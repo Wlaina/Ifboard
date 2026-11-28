@@ -108,6 +108,11 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             active = ClipSync.isEnabled()
         ),
         StatusAreaEntry.Android(
+            "传输文件",
+            R.drawable.ic_baseline_send_24,
+            StatusAreaEntry.Android.Type.Transfer
+        ),
+        StatusAreaEntry.Android(
             context.getString(R.string.virtual_keyboard),
             R.drawable.ic_baseline_keyboard_24,
             Keyboard
@@ -197,6 +202,8 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
                             onStatusAreaUpdate(lastActions)
                             if (!on) Toast.makeText(service, "剪贴板同步已关闭", Toast.LENGTH_SHORT).show()
                         }
+                        StatusAreaEntry.Android.Type.Transfer ->
+                            org.fcitx.fcitx5.android.ifboard.clipsync.TransferActivity.open(context)
                         AutoSpace -> {
                             val on = !autoSpaceAfterPeriod.getValue()
                             autoSpaceAfterPeriod.setValue(on)

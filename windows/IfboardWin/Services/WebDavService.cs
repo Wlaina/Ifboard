@@ -129,7 +129,7 @@ public static class WebDavService
     [DllImport("kernel32.dll")]
     private static extern nint LocalFree(nint hMem);
 
-    private static byte[] DpapiProtect(byte[] plain)
+    internal static byte[] DpapiProtect(byte[] plain)
     {
         var inBlob = new DATA_BLOB();
         var outBlob = new DATA_BLOB();
@@ -154,7 +154,7 @@ public static class WebDavService
         }
     }
 
-    private static byte[] DpapiUnprotect(byte[] cipher)
+    internal static byte[] DpapiUnprotect(byte[] cipher)
     {
         var inBlob = new DATA_BLOB();
         var outBlob = new DATA_BLOB();

@@ -10,7 +10,9 @@ namespace IfboardWin.Services;
 ///   发送方 fbeg{id,name,size,sha,mime} → 接收方 fok{id,off}（off = 已有字节数，可续传；off &lt; 0 表示拒收并附 why）
 ///   发送方 fdat{id,off}+正文（≤ 512 KB）→ 接收方 fack{id,off}（收到后的总字节数）；发送方最多领先 6 块
 ///   发送方 fend{id} → 接收方校验后 fdone{id,ok,file}
-/// 手机在另一层路由器后时电脑连不到手机，所以电脑要发的文件先排队，手机一连上（弹出键盘 / 点「接收文件」）就发。
+/// 手机在另一层路由器后时电脑连不到手机，所以电脑要发的文件先排队，手机一连上（弹出键盘 / 打开传输页）就发。
+/// 多设备（协议 v2）：fbeg 可带 to=目标设备号。目标不是电脑时，电脑先完整收下、校验，再排队转发给目标手机
+/// （转发时 fbeg 带 fromName=原发送设备名），手机之间不必在同一网段、也不必同时在线。
 /// </summary>
 public sealed partial class ClipboardSyncService
 {
@@ -47,14 +49,34 @@ public sealed partial class ClipboardSyncService
         public required IncrementalHash Hash { get; init; }
         public long Got;
         public DateTime LastUi = DateTime.MinValue;
+        /// <summary>转发目标设备号（空 = 收给电脑自己）</summary>
+        public string? To { get; init; }
+        public required string FromName { get; init; }
     }
+
+    /// <summary>传输界面显示的一项（发送或接收）</summary>
+    public sealed record XferProgress(
+        string Key, string Name, string Peer, bool Outgoing, long Done, long Total, XferState State, string? Message = null, string? Path = null);
+
+    public enum XferState { Queued, Running, Done, Relayed, Failed }
+
+    /// <summary>传输进度变化（后台线程触发，界面自行切回 UI 线程）</summary>
+    public static event Action<XferProgress>? TransferUpdated;
+
+    private static void RaiseXfer(XferProgress p)
+    {
+        try { TransferUpdated?.Invoke(p); } catch { }
+    }
+
+    /// <summary>排队待发的一项：Target 为空表示「任意一台手机」（旧版「发送到」右键菜单）</summary>
+    private sealed record OutItem(string Path, string? Target, string? FromName, bool DeleteAfter, string Key, long QueuedMs = 0);
 
     // ---------------------------------------------------------------- 发送队列（电脑 → 手机）
 
-    private static readonly List<string> PendingSends = new();
+    private static readonly List<OutItem> PendingSends = new();
 
-    /// <summary>右键「发送到 → Ifboard 手机」或拖放：把文件加入队列；手机在线就立即发</summary>
-    public static void EnqueueSend(IEnumerable<string> paths)
+    /// <summary>把文件发给指定设备（传输界面 / 「发送到」）：目标在线就立即发，否则排队等它连上</summary>
+    public static void EnqueueSend(IEnumerable<string> paths, string? target = null)
     {
         var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         var files = list.Where(File.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -73,60 +95,126 @@ public sealed partial class ClipboardSyncService
                 RaiseNotify("剪贴板同步未开启", "发送文件和剪贴板同步走同一条加密连接，请先在控制中心开启剪贴板同步。");
             return;
         }
+        var targetName = target == null ? "手机" : DeviceRegistry.NameOf(target) ?? "手机";
         lock (PendingSends)
         {
             foreach (var f in files)
-                if (!PendingSends.Contains(f, StringComparer.OrdinalIgnoreCase)) PendingSends.Add(f);
+            {
+                if (PendingSends.Any(p => string.Equals(p.Path, f, StringComparison.OrdinalIgnoreCase) && p.Target == target)) continue;
+                var item = new OutItem(f, target, null, false, NewId(), NowMs());
+                PendingSends.Add(item);
+                RaiseXfer(new XferProgress(item.Key, System.IO.Path.GetFileName(f), targetName, true, 0, SafeLength(f), XferState.Queued, "等待对方上线"));
+            }
         }
+        SaveOutbox();
         Log($"send queued {files.Count} file(s)");
         var skipped = dirs > 0 ? $"（跳过 {dirs} 个文件夹）" : "";
         if (!cur.KickOutbox())
             RaiseNotify("已加入发送队列", cur._sessions.Keys.Any(x => !x.CanXfer)
-                ? $"{files.Count} 个文件{skipped}。在线的手机版本太旧收不了文件，请把手机上的 Ifboard 更新到 1.3.3 或以上。"
-                : $"{files.Count} 个文件{skipped}。手机弹出键盘，或点手机通知栏的「接收文件」开关，就会自动发过去。");
+                ? $"{files.Count} 个文件{skipped}。在线的手机版本太旧收不了文件，请把手机上的 Ifboard 更新到最新版。"
+                : $"{files.Count} 个文件{skipped}。{targetName}弹出键盘或打开「传输文件」页，就会自动发过去。");
         else if (skipped.Length > 0)
             RaiseNotify("开始发送", $"{files.Count} 个文件{skipped}");
     }
 
+    private static long SafeLength(string path)
+    {
+        try { return new FileInfo(path).Length; } catch { return 0; }
+    }
+
+    /// <summary>取消一项排队中（还没开始发）的发送</summary>
+    public static bool CancelQueued(string key)
+    {
+        OutItem? removed;
+        lock (PendingSends)
+        {
+            removed = PendingSends.FirstOrDefault(p => p.Key == key);
+            if (removed != null) PendingSends.Remove(removed);
+        }
+        if (removed == null) return false;
+        SaveOutbox();
+        if (removed.DeleteAfter) try { Directory.Delete(System.IO.Path.GetDirectoryName(removed.Path)!, true); } catch { }
+        RaiseXfer(new XferProgress(key, System.IO.Path.GetFileName(removed.Path), "", true, 0, 0, XferState.Failed, "已取消"));
+        return true;
+    }
+
+    /// <summary>这一项该不该交给这条连接：指定了目标就只给目标；没指定（旧版右键菜单）就给任意一台手机</summary>
+    private static bool Matches(OutItem p, Session s) => p.Target == null ? s.Plat != "windows" : p.Target == s.DeviceId;
+
     /// <summary>有手机在线就开始发；返回是否已开始</summary>
     private bool KickOutbox()
     {
-        // 只发给声明支持收文件的手机（旧版手机收不了，会白等超时）
-        var target = _sessions.Keys.FirstOrDefault(s => s.CanXfer && !s.Sending);
-        if (target == null) return _sessions.Keys.Any(s => s.CanXfer && s.Sending);
-        _ = Task.Run(() => DeliverOutboxAsync(target));
-        return true;
+        var started = false;
+        List<OutItem> pending;
+        lock (PendingSends) pending = PendingSends.ToList();
+        if (pending.Count == 0) return false;
+        // 每台设备只用一条连接发；只发给声明支持收文件的手机（旧版收不了，会白等超时）
+        foreach (var g in _sessions.Keys.Where(s => s.CanXfer).GroupBy(s => s.DeviceId))
+        {
+            var s = g.FirstOrDefault(x => x.Sending) ?? g.First();
+            if (!pending.Any(p => Matches(p, s))) continue;
+            started = true;
+            // 「任意一台手机」的项只交给第一台手机
+            pending.RemoveAll(p => p.Target == null);
+            if (!s.Sending) _ = Task.Run(() => DeliverOutboxAsync(s));
+        }
+        return started;
     }
 
     private async Task DeliverOutboxAsync(Session s)
     {
-        List<string> files;
+        List<OutItem> files;
         lock (PendingSends)
         {
-            if (PendingSends.Count == 0 || s.Sending) return;
+            if (s.Sending) return;
+            files = PendingSends.Where(p => Matches(p, s)).ToList();
+            if (files.Count == 0) return;
             s.Sending = true;
-            files = PendingSends.ToList();
-            PendingSends.Clear();
+            foreach (var f in files) PendingSends.Remove(f);
+        }
+        // 发送中的项也要留在盘上的队列里：发到一半退出，下次启动接着发
+        var inFlight = files.ToList();
+        void Persist()
+        {
+            try
+            {
+                List<OutItem> all;
+                lock (PendingSends) all = PendingSends.Concat(inFlight).ToList();
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(OutboxPath)!);
+                File.WriteAllText(OutboxPath, System.Text.Json.JsonSerializer.Serialize(all));
+            }
+            catch { }
         }
         var ok = 0;
-        var failed = new List<string>();
+        var failed = new List<OutItem>();
         string? lastError = null;
         try
         {
-            RaiseNotify("正在发送到 " + s.PeerName, files.Count == 1 ? Path.GetFileName(files[0]) : $"{files.Count} 个文件");
+            RaiseNotify("正在发送到 " + s.PeerName, files.Count == 1 ? System.IO.Path.GetFileName(files[0].Path) : $"{files.Count} 个文件");
             for (var i = 0; i < files.Count; i++)
             {
+                var item = files[i];
                 try
                 {
-                    await SendFileAsync(s, files[i], i + 1, files.Count);
+                    await SendFileAsync(s, item, i + 1, files.Count);
                     ok++;
+                    inFlight.Remove(item);
+                    Persist();
+                    if (item.DeleteAfter)
+                        try { Directory.Delete(System.IO.Path.GetDirectoryName(item.Path)!, true); } catch { }
                 }
                 catch (Exception e)
                 {
                     lastError = e.Message;
-                    failed.Add(files[i]);
+                    failed.Add(item);
                     Log("send file failed: " + Err(e));
-                    if (!_sessions.ContainsKey(s)) { failed.AddRange(files.Skip(i + 1)); break; }
+                    RaiseXfer(new XferProgress(item.Key, System.IO.Path.GetFileName(item.Path), s.PeerName, true, 0, SafeLength(item.Path),
+                        XferState.Queued, "中断，对方重新连上后续传：" + e.Message));
+                    if (!_sessions.ContainsKey(s))
+                    {
+                        failed.AddRange(files.Skip(i + 1));
+                        break;
+                    }
                 }
             }
         }
@@ -134,29 +222,28 @@ public sealed partial class ClipboardSyncService
         {
             s.Sending = false;
         }
-        // 发送途中又加入队列的文件：接着发
-        bool more;
-        lock (PendingSends) more = PendingSends.Count > 0;
         if (failed.Count > 0)
         {
-            // 没发完的放回队列，手机下次连上时接着发（已传的部分会续传）
-            lock (PendingSends) PendingSends.InsertRange(0, failed.Where(f => File.Exists(f)));
-            // 还有别的手机在线：马上换一台试
-            if (_sessions.Keys.Any(x => x != s && x.CanXfer && !x.Sending)) KickOutbox();
+            // 没发完的放回队列（目标固定为这台设备），下次连上时接着发（已传的部分会续传）
+            lock (PendingSends)
+                PendingSends.InsertRange(0, failed.Where(f => File.Exists(f.Path)).Select(f => f with { Target = f.Target ?? s.DeviceId }));
         }
+        SaveOutbox();
         UpdateIdleStatus();
-        if (more && failed.Count == 0) KickOutbox();
+        KickOutbox();
         if (failed.Count == 0)
-            RaiseNotify("已发送到 " + s.PeerName, ok == 1 ? Path.GetFileName(files[0]) : $"{ok} 个文件");
+            RaiseNotify("已发送到 " + s.PeerName, ok == 1 ? System.IO.Path.GetFileName(files[0].Path) : $"{ok} 个文件");
         else
-            RaiseNotify("部分文件未发送", $"成功 {ok} 个，{failed.Count} 个已放回队列（{lastError}）。手机重新连上后会接着发。");
+            RaiseNotify("部分文件未发送", $"成功 {ok} 个，{failed.Count} 个已放回队列（{lastError}）。{s.PeerName}重新连上后会接着发。");
     }
 
-    private async Task SendFileAsync(Session s, string path, int index, int count)
+    private async Task SendFileAsync(Session s, OutItem item, int index, int count)
     {
         var ct = _cts.Token;
+        var path = item.Path;
         var fi = new FileInfo(path);
         var name = SafeFileName(fi.Name);
+        RaiseXfer(new XferProgress(item.Key, name, s.PeerName, true, 0, fi.Length, XferState.Running, "正在校验…"));
         string sha;
         await using (var hs = File.OpenRead(path))
             sha = Convert.ToHexString(await SHA256.HashDataAsync(hs, ct)).ToLowerInvariant();
@@ -166,7 +253,8 @@ public sealed partial class ClipboardSyncService
         try
         {
             await SendAsync(s, SessionMsg(s, "fbeg",
-                [new("id", id), new("name", name), new("size", fi.Length), new("sha", sha), new("mime", MimeOfFile(name))]), ct);
+                [new("id", id), new("name", name), new("size", fi.Length), new("sha", sha), new("mime", MimeOfFile(name)),
+                 new("fromName", item.FromName ?? DeviceName)]), ct);
             var (off, why) = await w.Ready.Task.WaitAsync(XferStepTimeout, ct);
             if (off < 0) throw new IOException(why ?? "对方拒收");
             Volatile.Write(ref w.Acked, off);
@@ -184,16 +272,18 @@ public sealed partial class ClipboardSyncService
                 if (n <= 0) throw new IOException("读取文件失败");
                 await SendAsync(s, SessionMsg(s, "fdat", [new("id", id), new("off", sent)], buf[..n]), ct);
                 sent += n;
-                if (DateTime.UtcNow - lastUi > TimeSpan.FromMilliseconds(500))
+                if (DateTime.UtcNow - lastUi > TimeSpan.FromMilliseconds(400))
                 {
                     lastUi = DateTime.UtcNow;
                     SetStatus($"正在发送 {index}/{count}：{name} {sent * 100 / Math.Max(1, fi.Length)}%");
+                    RaiseXfer(new XferProgress(item.Key, name, s.PeerName, true, sent, fi.Length, XferState.Running));
                 }
             }
             await SendAsync(s, SessionMsg(s, "fend", [new("id", id)]), ct);
             var (ok, _) = await w.Done.Task.WaitAsync(TimeSpan.FromSeconds(120), ct);
             if (!ok) throw new IOException("手机校验失败");
             Log($"sent file {fi.Length}B");
+            RaiseXfer(new XferProgress(item.Key, name, s.PeerName, true, fi.Length, fi.Length, XferState.Done, "已送达"));
         }
         finally
         {
@@ -250,10 +340,11 @@ public sealed partial class ClipboardSyncService
                     await inc.Stream.WriteAsync(m.Body, ct);
                     inc.Hash.AppendData(m.Body);
                     inc.Got += m.Body.Length;
-                    if (DateTime.UtcNow - inc.LastUi > TimeSpan.FromMilliseconds(500))
+                    if (DateTime.UtcNow - inc.LastUi > TimeSpan.FromMilliseconds(400))
                     {
                         inc.LastUi = DateTime.UtcNow;
                         SetStatus($"正在接收 {inc.Name} {inc.Got * 100 / Math.Max(1, inc.Size)}%");
+                        RaiseXfer(new XferProgress("in-" + inc.Id, inc.Name, IncomingLabel(inc), false, inc.Got, inc.Size, XferState.Running));
                     }
                 }
                 await SendAsync(s, SessionMsg(s, "fack",
@@ -308,7 +399,15 @@ public sealed partial class ClipboardSyncService
                 while ((n = await fs.ReadAsync(buf, ct)) > 0) hash.AppendData(buf, 0, n);
             }
             fs.Seek(have, SeekOrigin.Begin);
-            s.Incoming[id] = new Incoming { Id = id, Name = name, Size = size, Sha = sha, PartPath = part, Stream = fs, Hash = hash, Got = have };
+            var to = m.Str("to");
+            if (string.IsNullOrEmpty(to) || to == _deviceId) to = null;
+            var inc = new Incoming
+            {
+                Id = id, Name = name, Size = size, Sha = sha, PartPath = part, Stream = fs, Hash = hash, Got = have,
+                To = to, FromName = m.Str("fromName") is { Length: > 0 } fn ? fn : s.PeerName
+            };
+            s.Incoming[id] = inc;
+            RaiseXfer(new XferProgress("in-" + id, name, IncomingLabel(inc), false, have, size, XferState.Running));
             Log($"receiving file {size}B (resume at {have})");
             await SendAsync(s, SessionMsg(s, "fok", [new("id", id), new("off", have)]), ct);
         }
@@ -337,7 +436,30 @@ public sealed partial class ClipboardSyncService
             {
                 File.Delete(inc.PartPath);
                 Log("receive verify failed");
+                RaiseXfer(new XferProgress("in-" + id, inc.Name, IncomingLabel(inc), false, 0, inc.Size, XferState.Failed, "校验不通过"));
                 await SendAsync(s, SessionMsg(s, "fdone", [new("id", id), new("ok", false)]), ct);
+                return;
+            }
+            if (inc.To is { } to)
+            {
+                // 转发给另一台设备：先存进中转目录，排队等目标连上；送达后删除中转副本
+                var relayDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ifboard", "relay", id);
+                Directory.CreateDirectory(relayDir);
+                final = Path.Combine(relayDir, inc.Name);
+                if (File.Exists(final)) File.Delete(final);
+                File.Move(inc.PartPath, final);
+                var targetName = DeviceRegistry.NameOf(to) ?? "对方";
+                var online = IsOnline(to);
+                Log($"relay file {inc.Size}B queued (target online={online})");
+                await SendAsync(s, SessionMsg(s, "fdone", [new("id", id), new("ok", true), new("file", inc.Name), new("relay", true), new("online", online)]), ct);
+                RaiseXfer(new XferProgress("in-" + id, inc.Name, IncomingLabel(inc), false, inc.Size, inc.Size, XferState.Relayed,
+                    online ? "电脑已收下，正在转发" : $"电脑已收下，{targetName}上线后转发"));
+                var key = NewId();
+                lock (PendingSends) PendingSends.Add(new OutItem(final, to, inc.FromName, true, key, NowMs()));
+                if (!online && CloudReady) KickCloud();
+                SaveOutbox();
+                RaiseXfer(new XferProgress(key, inc.Name, targetName, true, 0, inc.Size, XferState.Queued, $"转发 {inc.FromName} 的文件"));
+                KickOutbox();
                 return;
             }
             final = UniqueTarget(Path.Combine(DownloadsDir(), "Ifboard"), inc.Name);
@@ -345,7 +467,8 @@ public sealed partial class ClipboardSyncService
             Log($"received file {inc.Size}B");
             await SendAsync(s, SessionMsg(s, "fdone", [new("id", id), new("ok", true), new("file", Path.GetFileName(final))]), ct);
             UpdateIdleStatus();
-            RaiseNotify($"收到 {s.PeerName} 的文件", $"{Path.GetFileName(final)}（已存到 下载\\Ifboard，点此打开）", final);
+            RaiseXfer(new XferProgress("in-" + id, Path.GetFileName(final), inc.FromName, false, inc.Size, inc.Size, XferState.Done, "已存到 下载\\Ifboard", final));
+            RaiseNotify($"收到 {inc.FromName} 的文件", $"{Path.GetFileName(final)}（已存到 下载\\Ifboard，点此打开）", final);
         }
         catch (Exception e)
         {
@@ -374,9 +497,16 @@ public sealed partial class ClipboardSyncService
     }
 
     /// <summary>连接断开：关掉接收中的文件（保留 .part 以便续传），唤醒等待中的发送</summary>
+    private static string IncomingLabel(Incoming inc) =>
+        inc.To is { } to ? $"{inc.FromName} → {DeviceRegistry.NameOf(to) ?? "对方"}" : inc.FromName;
+
     private static void CleanupXfers(Session s)
     {
-        foreach (var inc in s.Incoming.Values) CloseIncoming(inc);
+        foreach (var inc in s.Incoming.Values)
+        {
+            CloseIncoming(inc);
+            RaiseXfer(new XferProgress("in-" + inc.Id, inc.Name, IncomingLabel(inc), false, inc.Got, inc.Size, XferState.Failed, "连接断开，对方重发时会续传"));
+        }
         s.Incoming.Clear();
         foreach (var w in s.Xfers.Values)
         {

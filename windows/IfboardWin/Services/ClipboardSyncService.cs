@@ -46,7 +46,6 @@ public sealed partial class ClipboardSyncService : IDisposable
     private readonly WebDavConfig _dav;
     private readonly bool _davReady;
     private readonly string _deviceId;
-    private readonly string _deviceName = Environment.MachineName;
     private readonly Dispatcher _ui;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<Session, byte> _sessions = new();
@@ -110,6 +109,9 @@ public sealed partial class ClipboardSyncService : IDisposable
         public volatile bool Sending;
         /// <summary>手机版本支持主动收发文件（握手时声明）</summary>
         public bool CanXfer;
+        /// <summary>协议版本：2 起支持设备表（peers）与指定目标设备发送文件（to）</summary>
+        public int Ver;
+        public string Plat { get; set; } = "android";
     }
 
     private ClipboardSyncService(ClipSyncKeys keys, WebDavConfig dav, string deviceId, Dispatcher ui)
@@ -147,6 +149,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
         var keys = await Task.Run(() => ClipSyncKeys.Derive(dav.User, dav.Password));
         var svc = new ClipboardSyncService(keys, dav, settings.ClipSyncDeviceId!, ui);
+        LoadOutbox();
         try
         {
             await ui.InvokeAsync(svc.StartClipboardListener);
@@ -182,6 +185,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         foreach (var s in _sessions.Keys) { try { s.Client.Dispose(); } catch { } }
         _pollTimer?.Dispose();
         _peerTimer?.Dispose();
+        StopCloud();
         _http?.Dispose();
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _ui.BeginInvoke(() =>
@@ -228,9 +232,9 @@ public sealed partial class ClipboardSyncService : IDisposable
     private void UpdateIdleStatus()
     {
         if (_disposed) return;
-        var peer = _sessions.Keys.FirstOrDefault();
-        SetStatus(peer != null
-            ? $"已连接：{peer.PeerName}（局域网）"
+        var names = _sessions.Keys.Select(x => x.PeerName).Distinct().ToList();
+        SetStatus(names.Count > 0
+            ? $"已连接：{string.Join("、", names)}（局域网）"
             : $"等待手机连接（钥匙 {_keys.Fingerprint}）");
     }
 
@@ -361,6 +365,7 @@ public sealed partial class ClipboardSyncService : IDisposable
             var item = new ClipItem(NewId(), mime, bytes, NowMs(), _deviceId);
             _latest = item;
             AddHistory(item);
+            ClipHistory.Add(item.Id, mime, bytes, null, _deviceId, DeviceName, item.Ts);
             return PublishLocalAsync(item);
         });
     }
@@ -385,11 +390,15 @@ public sealed partial class ClipboardSyncService : IDisposable
     private async Task PublishLocalAsync(ClipItem item)
     {
         var sent = await SendToSessionsAsync(item, excludeDevice: null);
+        // 有设备不在局域网：经 OneDrive（已登录时）送过去；旧版手机写了「不在局域网」标记的仍走 WebDAV
+        var cloud = CloudReady && AnyDeviceOffline;
+        if (cloud)
+            await CloudPutClipAsync(item);
         if (PhoneAway)
             ScheduleDavPut(item);
         if (sent > 0)
-            SetStatus($"已同步到 {sent} 台手机（局域网）");
-        else if (!PhoneAway)
+            SetStatus(cloud ? $"已同步到 {sent} 台手机（局域网），其余经 OneDrive" : $"已同步到 {sent} 台手机（局域网）");
+        else if (!PhoneAway && !cloud)
             SetStatus("已复制；手机弹出键盘时会通过局域网取回");
     }
 
@@ -438,6 +447,9 @@ public sealed partial class ClipboardSyncService : IDisposable
             try
             {
                 var fi = new FileInfo(path);
+                // 太大不同步的文件也记进面板历史（只记路径）
+                if (fi.Exists && fi.Length > MaxLanItem)
+                    ClipHistory.Add(NewId(), MimeOfFile(fi.Name), [], fi.FullName, _deviceId, DeviceName, NowMs());
                 if (!fi.Exists || fi.Length == 0 || fi.Length > MaxLanItem)
                 {
                     skipped++;
@@ -446,6 +458,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 var bytes = await File.ReadAllBytesAsync(path);
                 var hash = HashOf("file", bytes);
                 if (hash == suppress) continue; // 刚从手机收到的文件，不再发回
+                ClipHistory.Add(NewId(), MimeOfFile(fi.Name), [], fi.FullName, _deviceId, DeviceName, NowMs());
                 var latest = _latest;
                 if (latest != null && latest.From == _deviceId && latest.File != null && HashOf("file", latest.Data) == hash) continue;
                 var item = new ClipItem(NewId(), MimeOfFile(fi.Name), bytes, NowMs(), _deviceId, null, SafeFileName(fi.Name));
@@ -551,7 +564,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         // 多设备：电脑当中转站，把这台手机的内容转给其他在线手机（保留原编号、来源与设备名，各设备按编号去重）
         var from = m.Str("from") ?? "";
         var file = m.Str("file") is { } rawName ? SafeFileName(rawName) : null;
-        var relay = new ClipItem(id, mime, body, m.Long("ts"), from, m.Str("name"), file);
+        var relay = new ClipItem(id, mime, body, m.Long("ts"), from, DeviceRegistry.NameOf(from) ?? m.Str("name"), file);
         string? savedPath = null;
         if (file != null)
         {
@@ -564,12 +577,16 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
         _latest = relay;
         AddHistory(relay);
+        if (file == null || savedPath != null)
+            ClipHistory.Add(id, mime, file != null ? [] : body, savedPath, from, relay.Name ?? peer, m.Long("ts") > 0 ? m.Long("ts") : NowMs());
         _ = Task.Run(async () =>
         {
             var n = await SendToSessionsAsync(relay, excludeDevice: from);
             if (n > 0) Log($"relayed {mime} {body.Length}B to {n} device(s)");
             // 有手机在外面：经网盘中转。内容本来就来自网盘时，其他手机可直接读原文件，不再重复上传
             if (!viaDav && PhoneAway) ScheduleDavPut(relay);
+            if (!viaDav && CloudReady && DeviceRegistry.All().Any(d => d.Id != from && d.Id != _deviceId && !IsOnline(d.Id)))
+                await CloudPutClipAsync(relay);
         });
 
         _ui.BeginInvoke(() =>
@@ -616,10 +633,76 @@ public sealed partial class ClipboardSyncService : IDisposable
         });
     }
 
+    // ---------------------------------------------------------------- 剪贴板面板（Alt+V）
+
+    /// <summary>把面板里选中的一条放进本机剪贴板（界面线程调用）；不会再当作新复制发给手机</summary>
+    public static bool PutOnClipboard(ClipEntry e)
+    {
+        var svc = Current;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                if (e.IsFile)
+                {
+                    if (!File.Exists(e.FilePath)) return false;
+                    if (svc != null) svc._suppressHash = HashOf("file", File.ReadAllBytes(e.FilePath!));
+                    WinForms.Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { e.FilePath! });
+                }
+                else if (e.IsImage)
+                {
+                    if (svc != null) svc._suppressHash = HashOf(e.Mime, e.Data);
+                    using var src = Drawing.Image.FromStream(new MemoryStream(e.Data));
+                    var bmp = new Drawing.Bitmap(src);
+                    var dobj = new WinForms.DataObject();
+                    dobj.SetData(WinForms.DataFormats.Bitmap, true, bmp);
+                    if (e.Mime == "image/png") dobj.SetData("PNG", false, new MemoryStream(e.Data));
+                    WinForms.Clipboard.SetDataObject(dobj, true);
+                }
+                else
+                {
+                    if (svc != null) svc._suppressHash = HashOf(e.Mime, e.Data);
+                    WinForms.Clipboard.SetText(e.Text, WinForms.TextDataFormat.UnicodeText);
+                }
+                return true;
+            }
+            catch (ExternalException)
+            {
+                Thread.Sleep(50);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 手动同步（以防自动同步漏掉）：请在线手机把最近复制的内容重发一遍，同时立即检查网盘中转，
+    /// 并把电脑最近的内容再推给在线手机。返回给界面显示的结果。
+    /// </summary>
+    public async Task<string> SyncNowAsync()
+    {
+        var online = _sessions.Keys.ToList();
+        foreach (var s in online.Where(x => x.Ver >= 2))
+        {
+            try { await SendAsync(s, SessionMsg(s, "syncreq"), _cts.Token); } catch { }
+        }
+        if (_latest is { } latest && latest.From == _deviceId)
+            await SendToSessionsAsync(latest, excludeDevice: null);
+        if (_http != null) await PollDavAsync();
+        var names = online.Select(x => x.PeerName).Distinct().ToList();
+        return names.Count > 0
+            ? $"已与 {string.Join("、", names)} 同步，并检查了网盘中转"
+            : _http != null ? "没有手机在线；已检查网盘中转" : "没有手机在线";
+    }
+
     // ---------------------------------------------------------------- LAN
 
     private void StartNetwork()
     {
+        StartCloud();
         _tcp = new TcpListener(IPAddress.Any, TcpPort);
         _tcp.Start();
         _ = Task.Run(AcceptLoopAsync);
@@ -675,7 +758,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         try
         {
             await SendAsync(ss, ClipMessage.Of("hello",
-                [new("s", ss.SNonce), new("from", _deviceId), new("name", _deviceName)]), ct);
+                [new("s", ss.SNonce), new("from", _deviceId), new("name", DeviceName), new("plat", "windows"), new("ver", 2)]), ct);
 
             // 握手须在 5 秒内完成，且必须回显本次会话随机数（防重放），解密失败直接断开
             using var hs = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -688,10 +771,21 @@ public sealed partial class ClipboardSyncService : IDisposable
             ss.PeerName = first.Str("name") ?? "手机";
             ss.DeviceId = first.Str("from") ?? "";
             ss.CanXfer = first.Long("xfer") >= 1;
+            ss.Ver = (int)first.Long("ver");
+            ss.Plat = first.Str("plat") ?? "android";
+            // 同一台手机的旧连接（切网后半开、还没超时）：直接关掉，免得发内容时先白等它超时
+            foreach (var old in _sessions.Keys.Where(o => o.DeviceId == ss.DeviceId && !string.IsNullOrEmpty(ss.DeviceId)).ToList())
+            {
+                if (!old.Sending && old.Incoming.IsEmpty) try { old.Client.Dispose(); } catch { }
+            }
             _sessions[ss] = 0;
             TouchLan(ss.DeviceId);
-            Log($"lan session from {(client.Client.RemoteEndPoint as IPEndPoint)?.Address}");
+            DeviceRegistry.Upsert(ss.DeviceId, ss.PeerName, ss.Plat);
+            // 在任一设备上改过名：用改过的名字
+            ss.PeerName = DeviceRegistry.NameOf(ss.DeviceId) ?? ss.PeerName;
+            Log($"lan session from {(client.Client.RemoteEndPoint as IPEndPoint)?.Address} v{ss.Ver}");
             UpdateIdleStatus();
+            OnDevicesChanged();
 
             // 补发这台设备错过的内容：它上次收到的那条之后的所有记录（最多 5 条）；不认识它的记录时只补最新一条
             var last = first.Str("last");
@@ -716,8 +810,8 @@ public sealed partial class ClipboardSyncService : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                // 手机每 25 秒发一次心跳：40 秒没有消息就认定连接已死（例如手机刚切到流量）
-                idle.CancelAfter(TimeSpan.FromSeconds(40));
+                // 手机打字时每 25 秒、键盘收起时每 90 秒发一次心跳：150 秒没有消息就认定连接已死（例如手机刚切到流量）
+                idle.CancelAfter(TimeSpan.FromSeconds(150));
                 var m = await ReadMsgAsync(stream, idle.Token);
                 if (m == null) break;
                 if (m.Str("s") != ss.SNonce || m.Str("c") != ss.CNonce) break;
@@ -737,6 +831,27 @@ public sealed partial class ClipboardSyncService : IDisposable
                         break;
                     case "bye":
                         return;
+                    case "syncreq":
+                    {
+                        // 手机点了「立即同步」：补发它错过的内容（同握手时的补发）
+                        var lastId = m.Str("last");
+                        List<ClipItem> missed;
+                        lock (_historyLock)
+                        {
+                            var idx = _history.FindIndex(h => h.Id == lastId);
+                            missed = idx >= 0 ? _history.Skip(idx + 1).ToList() : _history.TakeLast(1).ToList();
+                        }
+                        foreach (var it in missed.Where(it => it.From != ss.DeviceId))
+                        {
+                            await SendClipAsync(ss, it, ct);
+                            await Task.Delay(60, ct);
+                        }
+                        if (_http != null) _ = Task.Run(PollDavAsync);
+                        break;
+                    }
+                    case "rename":
+                        if (m.Str("id") is { Length: > 0 } rid) RenameDevice(rid, m.Str("name"));
+                        break;
                     default:
                         await HandleXferAsync(ss, m, ct);
                         break;
@@ -749,10 +864,15 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
         finally
         {
-            _sessions.TryRemove(ss, out _);
+            var wasListed = _sessions.TryRemove(ss, out _);
             CleanupXfers(ss);
             try { client.Dispose(); } catch { }
             UpdateIdleStatus();
+            if (wasListed)
+            {
+                DeviceRegistry.Touch(ss.DeviceId);
+                OnDevicesChanged();
+            }
         }
     }
 
@@ -795,7 +915,7 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private Task SendClipAsync(Session s, ClipItem item, CancellationToken ct) =>
         SendAsync(s, SessionMsg(s, "clip",
-            [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? _deviceName), new("file", item.File)],
+            [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
             item.Data), ct);
 
     private async Task SendAsync(Session s, ClipMessage m, CancellationToken ct)
@@ -904,7 +1024,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 return;
             }
             var msg = ClipMessage.Of("peer",
-                [new("ips", ips), new("port", TcpPort), new("from", _deviceId), new("name", _deviceName), new("ts", NowMs())]);
+                [new("ips", ips), new("port", TcpPort), new("from", _deviceId), new("name", DeviceName), new("ts", NowMs())]);
             await _davLock.WaitAsync(_cts.Token);
             string written;
             try { written = await WebDavService.ClipPutWithLockFallbackAsync(_http, _dav, PeerFileName, ClipSyncCrypto.Seal(_keys.Enc, msg.Encode()), _cts.Token); }
@@ -950,7 +1070,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 while (recent.Count > 1 && recent.Sum(h => h.Data.Length) > MaxDavItem) recent.RemoveAt(0);
                 var msg = ClipMessage.Of("batch", [new("ts", NowMs()), new("from", _deviceId), new("n", recent.Count)],
                     ClipMessage.EncodeBatch(recent.Select(h => ClipMessage.Of("clip",
-                        [new("id", h.Id), new("mime", h.Mime), new("ts", h.Ts), new("from", h.From), new("name", h.Name ?? _deviceName), new("file", h.File)],
+                        [new("id", h.Id), new("mime", h.Mime), new("ts", h.Ts), new("from", h.From), new("name", h.Name ?? DeviceName), new("file", h.File)],
                         h.Data))));
                 await _davLock.WaitAsync(cts.Token);
                 try { await WebDavService.ClipPutWithLockFallbackAsync(_http, _dav, ClipFileName, ClipSyncCrypto.Seal(_keys.Enc, msg.Encode()), cts.Token); }

@@ -23,7 +23,8 @@ sealed class StatusAreaEntry(
             ThemeList,
             FloatingKeyboard,
             AutoSpace,
-            ClipSync
+            ClipSync,
+            Transfer
         }
     }
 

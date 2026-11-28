@@ -141,6 +141,9 @@ public partial class App : System.Windows.Application
         ConfigureJumpList();
         _ = Task.Run(EnsureSendToShortcut);
         InitializeTrayIcon();
+        OneDriveService.LoadSaved();
+        TransferWindow.HookEvents();
+        RegisterClipPanelHotkey();
         // 文件收发的托盘通知；点通知在资源管理器里选中收到的文件
         ClipboardSyncService.Notify += (title, text, path) => Dispatcher.BeginInvoke(() =>
         {
@@ -172,6 +175,85 @@ public partial class App : System.Windows.Application
         {
             ExecuteStartupCommand(e.Args);
         }
+    }
+
+    private TransferWindow? _transferWindow;
+    private ClipPanelWindow? _clipPanel;
+    private HotkeyHost? _hotkey;
+
+    /// <summary>只收 WM_HOTKEY 的消息窗口（不初始化 WPF 渲染，常驻零开销）</summary>
+    private sealed class HotkeyHost : WinForms.NativeWindow
+    {
+        private const int WM_HOTKEY = 0x0312;
+        private readonly Action _onHotkey;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        public HotkeyHost(Action onHotkey)
+        {
+            _onHotkey = onHotkey;
+            CreateHandle(new WinForms.CreateParams { Caption = "IfboardHotkey", Parent = new IntPtr(-3) });
+        }
+
+        protected override void WndProc(ref WinForms.Message m)
+        {
+            if (m.Msg == WM_HOTKEY) _onHotkey();
+            base.WndProc(ref m);
+        }
+    }
+
+    /// <summary>Alt+V 呼出全设备剪贴板面板；被别的程序占用时提示一次</summary>
+    private void RegisterClipPanelHotkey()
+    {
+        const uint MOD_ALT = 0x0001, MOD_NOREPEAT = 0x4000, VK_V = 0x56;
+        try
+        {
+            _hotkey = new HotkeyHost(() => Dispatcher.BeginInvoke(ShowClipPanel));
+            if (!HotkeyHost.RegisterHotKey(_hotkey.Handle, 1, MOD_ALT | MOD_NOREPEAT, VK_V))
+                ShowTrayNotification("Alt+V 被占用", "另一个程序已经占用了 Alt+V，剪贴板面板暂时只能从托盘菜单打开。");
+        }
+        catch
+        {
+            // 注册失败不影响其他功能
+        }
+    }
+
+    public void ShowClipPanel()
+    {
+        if (_isExplicitExit) return;
+        _trimCts?.Cancel();
+        _clipPanel ??= new ClipPanelWindow();
+        // 再按一次 Alt+V：收起
+        if (_clipPanel.IsVisible)
+        {
+            _clipPanel.HidePanel();
+            return;
+        }
+        _clipPanel.ShowAtCursor();
+    }
+
+    /// <summary>打开（或切到）传输文件窗口；staged 为「发送到」带来的待发文件</summary>
+    public void ShowTransferWindow(IReadOnlyCollection<string>? staged)
+    {
+        _trimCts?.Cancel();
+        if (_transferWindow == null)
+        {
+            _transferWindow = new TransferWindow(staged);
+            _transferWindow.Closed += (_, _) =>
+            {
+                _transferWindow = null;
+                if (!_isExplicitExit) ScheduleTrayTrim(aggressive: false, delayMs: 1500);
+            };
+        }
+        else if (staged is { Count: > 0 })
+        {
+            _transferWindow.Stage(staged);
+        }
+        ForceForegroundWindow(_transferWindow);
     }
 
     public void ShowMainWindow()
@@ -294,6 +376,8 @@ public partial class App : System.Windows.Application
 
                 var hasVisibleOrBusy = await Dispatcher.InvokeAsync(() =>
                     _mainWindow is { IsVisible: true } ||
+                    _transferWindow is { IsVisible: true } ||
+                    _clipPanel is { IsVisible: true } ||
                     _mainWindow is { IsOperationBusy: true } ||
                     _trayMenu is { IsOpen: true } ||
                     OperationGate.CurrentCount == 0);
@@ -336,6 +420,7 @@ public partial class App : System.Windows.Application
     {
         _isExplicitExit = true;
         ClipboardSyncService.Stop();
+        try { if (_hotkey != null) { HotkeyHost.UnregisterHotKey(_hotkey.Handle, 1); _hotkey.DestroyHandle(); } } catch { }
         _autoBgTimer?.Stop();
         _autoBgTimer = null;
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
@@ -425,14 +510,13 @@ public partial class App : System.Windows.Application
     {
         if (IsSendCommand(args))
         {
-            var paths = SendPaths(args).ToList();
-            _ = Task.Run(async () =>
-            {
-                // 冷启动时同步服务还在推导密钥：最多等 15 秒
-                for (var i = 0; i < 30 && ClipboardSyncService.Current == null && AppSettingsService.Load().ClipboardSyncEnabled; i++)
-                    await Task.Delay(500);
-                ClipboardSyncService.EnqueueSend(paths);
-            });
+            // 「发送到 → Ifboard」：打开传输窗口，文件先暂存，选好设备再发（两台手机时要选发给谁）
+            ShowTransferWindow(SendPaths(args).ToList());
+            return;
+        }
+        if (args.Any(a => string.Equals(a, "--transfer", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShowTransferWindow(null);
             return;
         }
         if (args.Any(a => string.Equals(a, "--quit", StringComparison.OrdinalIgnoreCase)))
@@ -480,6 +564,8 @@ public partial class App : System.Windows.Application
             cmd = "--send\t" + string.Join("\t", SendPaths(args)); // 文件路径里不可能出现制表符
         else if (isQuit)
             cmd = "--quit";
+        else if (args.Any(a => string.Equals(a, "--transfer", StringComparison.OrdinalIgnoreCase)))
+            cmd = "--transfer";
         else if (args.Any(a => string.Equals(a, "--sync", StringComparison.OrdinalIgnoreCase)))
             cmd = "--sync";
         else if (args.Any(a => string.Equals(a, "--theme-accent", StringComparison.OrdinalIgnoreCase)))
@@ -576,6 +662,15 @@ public partial class App : System.Windows.Application
                 Description = "打开主面板、词库设置与皮肤预览",
                 ApplicationPath = exePath,
                 Arguments = "--show",
+                IconResourcePath = exePath,
+                CustomCategory = "快捷操作"
+            });
+            jumpList.JumpItems.Add(new JumpTask
+            {
+                Title = "传输文件（手机 ⇄ 电脑）",
+                Description = "选择设备，发送或接收文件",
+                ApplicationPath = exePath,
+                Arguments = "--transfer",
                 IconResourcePath = exePath,
                 CustomCategory = "快捷操作"
             });
@@ -709,17 +804,12 @@ public partial class App : System.Windows.Application
 
         menu.Items.Add(MakeItem("打开 Ifboard 控制中心", ShowMainWindow, bold: true));
         menu.Items.Add(MakeSep());
+        menu.Items.Add(MakeItem("传输文件…（手机 ⇄ 电脑）", () => ShowTransferWindow(null)));
+        menu.Items.Add(MakeItem("剪贴板面板（Alt+V）", ShowClipPanel));
         menu.Items.Add(MakeItem("同步云端词库（WebDAV）", () => _ = RunTrayWebDavSyncAsync(), isEnabled: !busy));
         menu.Items.Add(MakeItem(
             settings.ClipboardSyncEnabled ? $"剪贴板同步：{ClipboardSyncService.Status}" : "剪贴板同步（手机 ⇄ 电脑）",
             () => _ = ToggleClipboardSyncAsync(), isChecked: settings.ClipboardSyncEnabled));
-        menu.Items.Add(MakeSep());
-        menu.Items.Add(MakeItem("切换至「跟随系统主题色」皮肤", () => _ = SwitchWeaselThemeFromTrayAsync(ThemePresetKind.SystemAccent), isEnabled: !busy, isChecked: settings.WeaselTheme == ThemePresetKind.SystemAccent));
-        menu.Items.Add(MakeItem("切换至「Claude 陶土橙」皮肤", () => _ = SwitchWeaselThemeFromTrayAsync(ThemePresetKind.ClaudeTerracotta), isEnabled: !busy, isChecked: settings.WeaselTheme == ThemePresetKind.ClaudeTerracotta));
-        menu.Items.Add(MakeItem("切换至「暖纸琥珀」皮肤", () => _ = SwitchWeaselThemeFromTrayAsync(ThemePresetKind.WarmAmber), isEnabled: !busy, isChecked: settings.WeaselTheme == ThemePresetKind.WarmAmber));
-        menu.Items.Add(MakeSep());
-        menu.Items.Add(MakeItem("任务栏显示「中 / 英」图标", () => _ = ToggleTaskbarImeIconFromTrayAsync(), isEnabled: !busy, isChecked: settings.ShowTaskbarImeIcon));
-        menu.Items.Add(MakeItem("切换中英文弹出「中 / 英」浮动提示", () => _ = ToggleAsciiSwitchTipFromTrayAsync(), isEnabled: !busy, isChecked: settings.ShowAsciiSwitchTip));
         menu.Items.Add(MakeSep());
         menu.Items.Add(MakeItem("重新部署小狼毫（/deploy）", () => _ = SafeDeployFromTrayAsync(), isEnabled: !busy));
         menu.Items.Add(MakeSep());

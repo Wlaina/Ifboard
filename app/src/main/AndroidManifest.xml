@@ -27,8 +27,11 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 局域网找电脑时临时拿组播锁，否则省电状态下收不到电脑的发现回应（普通权限，无需用户授权） -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- remove intent queries merged from library manifest (namely Android-Image-Cropper) -->
     <queries tools:node="removeAll" />
@@ -210,13 +213,20 @@
             </intent-filter>
         </receiver>
 
+        <!-- 传输文件页：选设备（电脑 / 其他手机）发送、查看收发记录 -->
+        <activity
+            android:name=".ifboard.clipsync.TransferActivity"
+            android:exported="false"
+            android:label="传输文件"
+            android:launchMode="singleTop" />
+
         <!-- 主动发送文件：系统分享菜单「发送到电脑」、后台发送服务、通知栏「接收文件」开关 -->
         <activity
             android:name=".ifboard.clipsync.FileSendActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:icon="@mipmap/app_icon"
-            android:label="发送到电脑"
+            android:label="Ifboard 传输"
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
@@ -240,8 +250,8 @@
         <service
             android:name=".ifboard.clipsync.ReceiveTileService"
             android:exported="true"
-            android:icon="@drawable/ic_baseline_sync_24"
-            android:label="接收文件"
+            android:icon="@drawable/ic_baseline_send_24"
+            android:label="传输文件"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

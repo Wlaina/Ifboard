@@ -1195,6 +1195,7 @@ public partial class MainWindow : Window
         var on = AppSettingsService.Load().ClipboardSyncEnabled;
         ClipboardSyncCheck.IsChecked = on;
         UpdateClipStatus(on ? ClipboardSyncService.Status : "未开启", on);
+        RefreshOneDriveUi();
         if (!_clipStatusHooked)
         {
             _clipStatusHooked = true;
@@ -1202,6 +1203,47 @@ public partial class MainWindow : Window
                 UpdateClipStatus(s, ClipboardSyncCheck.IsChecked == true));
         }
     }
+
+    private void RefreshOneDriveUi()
+    {
+        var od = OneDriveService.Current;
+        OneDriveStatusText.Text = od != null ? "已登录 " + od.Account : "未登录";
+        OneDriveButton.Content = od != null ? "退出登录" : "登录";
+        var cid = AppSettingsService.Load().OneDriveClientId ?? "";
+        if (!OneDriveClientIdBox.IsKeyboardFocused) OneDriveClientIdBox.Text = cid;
+    }
+
+    private void OneDriveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (OneDriveService.Current != null)
+        {
+            if (MessageBox.Show(this, "退出后，不在同一网络时剪贴板和文件将改回 WebDAV 中转（文件不能跨网络发送）。确定退出？", "退出 OneDrive",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+                OneDriveService.Logout();
+        }
+        else
+        {
+            SaveOneDriveClientId();
+            if (string.IsNullOrWhiteSpace(OneDriveService.ClientId()))
+            {
+                MessageBox.Show(this, "请先在下面填写 OneDrive 应用 ID（在 Azure 注册应用后得到）。", "Ifboard", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            OneDriveLoginWindow.Run(this);
+        }
+        RefreshOneDriveUi();
+    }
+
+    private void SaveOneDriveClientId()
+    {
+        var settings = AppSettingsService.Load();
+        var v = OneDriveClientIdBox.Text.Trim();
+        if ((settings.OneDriveClientId ?? "") == v) return;
+        settings.OneDriveClientId = v.Length == 0 ? null : v;
+        AppSettingsService.Save(settings);
+    }
+
+    private void OneDriveClientIdBox_LostFocus(object sender, RoutedEventArgs e) => SaveOneDriveClientId();
 
     private void UpdateClipStatus(string text, bool on)
     {
@@ -1213,6 +1255,9 @@ public partial class MainWindow : Window
         else key = "WpSageBrush";
         ClipSyncDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, key);
     }
+
+    private void OpenTransferButton_Click(object sender, RoutedEventArgs e) =>
+        ((App)System.Windows.Application.Current).ShowTransferWindow(null);
 
     private async void ClipboardSyncCheck_Click(object sender, RoutedEventArgs e)
     {

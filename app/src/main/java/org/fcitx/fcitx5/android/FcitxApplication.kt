@@ -137,6 +137,10 @@ class FcitxApplication : Application() {
         if (!isDirectBootMode) org.fcitx.fcitx5.android.ifboard.Bootstrap.run(this)
         org.fcitx.fcitx5.android.ifboard.BackgroundStart.register(this)
         ClipboardManager.init(ctx)
+        // Ifboard: 后台保持与电脑的连接（输入法进程常驻，不需要前台服务和通知）
+        if (!isDirectBootMode) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.startBackgroundLoop()
+        }, 3000)
         ThemeManager.init(resources.configuration)
         if (!isDirectBootMode) {
             org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics.migrateLegacyDefaultsIfNeeded(

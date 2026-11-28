@@ -193,6 +193,19 @@ class IfboardFragment : PaddingPreferenceFragment() {
         }
 
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
+            val xfer = PreferenceCategory(ctx).apply { title = "文件传输"; isIconSpaceReserved = false }
+            addPreference(xfer)
+            xfer.addPreference(Preference(ctx).apply {
+                key = "ifb_open_transfer"
+                title = "传输文件"
+                summary = "选择电脑或另一台手机发送文件，查看收发记录（发给手机时经电脑转发）"
+                isIconSpaceReserved = false
+                setOnPreferenceClickListener {
+                    org.fcitx.fcitx5.android.ifboard.clipsync.TransferActivity.open(ctx)
+                    true
+                }
+            })
+
             val dav = PreferenceCategory(ctx).apply { title = "WebDAV 词库与习惯同步"; isIconSpaceReserved = false }
             addPreference(dav)
 

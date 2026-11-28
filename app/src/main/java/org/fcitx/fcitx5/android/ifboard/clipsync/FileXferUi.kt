@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
  * Ifboard: 主动发送文件（类似 LocalSend）的界面部分——
- *  · 系统分享菜单「发送到电脑」（FileSendActivity → FileSendService 前台发送，通知栏显示进度）
- *  · 通知栏快捷开关「接收文件」（ReceiveTileService：马上连电脑，收下电脑排队要发的文件）
+ *  · 系统分享菜单「Ifboard 传输」（FileSendActivity：多台设备时打开传输页选目标，否则直接交给 FileSendService 前台发送）
+ *  · 通知栏快捷开关「传输文件」（ReceiveTileService：打开传输页）
  *  · 收发通知（XferNotifier）
  * 传输本身在 [ClipSync] 里，走剪贴板同步的同一条加密连接。
  */
@@ -138,14 +138,12 @@ class FileSendActivity : Activity() {
             Toast.makeText(this, "文字已发送到电脑剪贴板", Toast.LENGTH_SHORT).show()
             return
         }
-        val svc = Intent(this, FileSendService::class.java).apply {
-            putParcelableArrayListExtra(FileSendService.EXTRA_URIS, ArrayList(uris))
-            // 把读取权限一并交给服务（分享来的链接权限默认只属于本界面）
-            clipData = ClipData.newRawUri("files", uris[0]).also { cd -> uris.drop(1).forEach { cd.addItem(ClipData.Item(it)) } }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // 除了电脑还有别的手机：打开传输页选发给谁；只有电脑时直接发（读取权限随 Intent 一并转交）
+        if (ClipSync.peers().count() > 1) {
+            TransferActivity.open(this, uris)
+            return
         }
-        ContextCompat.startForegroundService(this, svc)
-        Toast.makeText(this, "正在发送 ${uris.size} 个文件到电脑…", Toast.LENGTH_SHORT).show()
+        TransferActivity.startSend(this, uris, null)
     }
 }
 
@@ -158,7 +156,9 @@ class FileSendService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val uris = intent?.let { IntentCompat.getParcelableArrayListExtra(it, EXTRA_URIS, Uri::class.java) }.orEmpty()
-        val n = XferNotifier.builder(this, "正在发送到电脑", "正在连接电脑…")
+        val target = intent?.getStringExtra(EXTRA_TARGET)
+        val targetName = target?.let { t -> ClipSync.peers().firstOrNull { it.id == t }?.name } ?: "电脑"
+        val n = XferNotifier.builder(this, "正在发送到 $targetName", "正在连接电脑…")
             .setOngoing(true)
             .setProgress(100, 0, true)
             .build()
@@ -173,8 +173,8 @@ class FileSendService : Service() {
         running++
         scope.launch {
             val nm = NotificationManagerCompat.from(this@FileSendService)
-            val result = ClipSync.sendFiles(uris) { i, total, name, pct ->
-                val notif = XferNotifier.builder(this@FileSendService, "正在发送到电脑（$i/$total）", "$name  $pct%")
+            val result = ClipSync.sendFiles(uris, target) { i, total, name, pct ->
+                val notif = XferNotifier.builder(this@FileSendService, "正在发送到 $targetName（$i/$total）", "$name  $pct%")
                     .setOngoing(true)
                     .setProgress(100, pct, false)
                     .build()
@@ -204,27 +204,35 @@ class FileSendService : Service() {
 
     companion object {
         const val EXTRA_URIS = "uris"
+        const val EXTRA_TARGET = "target"
     }
 }
 
-/** 通知栏快捷开关「接收文件」：电脑右键「发送到 → Ifboard 手机」后，点它马上收 */
+/** 通知栏快捷开关「传输文件」：直接打开传输页（打开期间保持连接，电脑排队的文件会自动收下） */
 @RequiresApi(Build.VERSION_CODES.N)
 class ReceiveTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.apply {
             state = Tile.STATE_INACTIVE
-            label = "接收文件"
+            label = "传输文件"
             updateTile()
         }
     }
 
     override fun onClick() {
         super.onClick()
-        ClipSync.receiveNow()
-        qsTile?.apply {
-            state = Tile.STATE_ACTIVE
-            updateTile()
+        val intent = Intent(this, TransferActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(intent)
+            }
+        }.onFailure {
+            Timber.w(it, "open transfer page from tile failed")
+            ClipSync.receiveNow()
         }
     }
 }

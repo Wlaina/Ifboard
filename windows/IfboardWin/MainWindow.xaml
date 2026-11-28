@@ -518,6 +518,18 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
+                                    <theme:SettingRow Title="跨网络同步（OneDrive）" Hint="手机不在同一网络时，剪贴板和文件经你的 OneDrive「应用/Ifboard」文件夹加密中转。电脑和每台手机登录同一个微软账号。" Keywords="onedrive 云 跨网络 外网 中转">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="OneDriveStatusText" Text="未登录" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
+                                            <Button x:Name="OneDriveButton" Content="登录" Style="{StaticResource GhostButtonStyle}" Click="OneDriveButton_Click" />
+                                        </StackPanel>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="OneDrive 应用 ID" Hint="在 Azure 注册的应用（客户端）ID。留空使用 Ifboard 内置的。" Keywords="onedrive client id 应用 azure">
+                                        <TextBox x:Name="OneDriveClientIdBox" Width="300" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12" LostFocus="OneDriveClientIdBox_LostFocus" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="传输文件" Hint="选择设备（电脑、每台手机）发送文件；手机之间的文件经电脑转发，对方离线时排队，上线后自动送达。" Keywords="传输 发送 文件 互传 localsend">
+                                        <Button Content="打开传输窗口" Style="{StaticResource GhostButtonStyle}" Click="OpenTransferButton_Click" />
+                                    </theme:SettingRow>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
