@@ -12,7 +12,7 @@
   2. **vivo / 小米**：系统默认禁止新装应用「后台弹出界面」，这会导致键盘上的设置、剪贴板编辑、语音授权等页面打不开。应用会提示你，并帮你跳到对应的权限页开启。
 - **Windows**：从 [Releases](https://github.com/Wlaina/Ifboard/releases) 下载 `Ifboard-Windows-Setup-<版本>.exe` 一键安装。内置小狼毫（Weasel `0.17.4`）、雾凇全拼/小鹤双拼、`wanxiang-lts-zh-hans.gram` 语法模型与 Warm Paper 桌面控制中心（详细说明见 [windows/README.md](windows/README.md)）。
 
-公开版双端均默认使用雾凇拼音·全拼，小鹤双拼、模糊拼音及个人词频可通过控制中心或 WebDAV 同步自由切换与迁移。
+双端统一为单一安装包，默认使用雾凇拼音·全拼；小鹤双拼、模糊音、按键绑定、自定义短语及个人词频可通过控制中心或 WebDAV 云盘自由同步与迁移。
 
 ## 功能
 
@@ -46,7 +46,7 @@
 - 剪贴板：文本与截图双列排布，最近的截图和复制的图片可以直接发送；分「最近 / 已固定」两区，最近区只保留一天内的内容，合计最多 20 条，一键清空未置顶条目时同步清理剪贴板截图（不删系统相册）。
 
 **同步、快捷粘贴与更新**
-- WebDAV 同步 Rime 用户词库与邻键纠错触摸习惯模型（`_touch_model/touch_model.json`），默认预置 **Koofr** 并支持 **Koofr / 坚果云** 一键切换及默认开启的每 24 小时自动同步；目录结构与电脑端小狼毫（`Ifboard for Windows`）的 `sync/<设备号>` 一致，支持手机/电脑全端自动合并（并自动跳过 `_pc_profile` 等辅助目录）。
+- WebDAV 双向同步 Rime 用户词库、个人输入设置与自定义短语（按平台隔离为 `_settings/android/` 与 `_settings/windows/`，共享短语存放在 `_settings/shared/`）以及邻键纠错触摸习惯模型（`_touch_model/touch_model.json`），默认预置 **Koofr** 并支持 **Koofr / 坚果云** 一键切换及默认开启的每 24 小时自动同步；目录结构与电脑端小狼毫（`Ifboard for Windows`）的 `sync/<设备号>` 一致，支持手机/电脑全端自动合并（并自动跳过 `_pc_profile` / `_settings` 等辅助目录）。新设备首次登录 WebDAV 并同步后，会自动拉取个人方案设置与短语（公开默认设置不会覆盖云端），并在本地留备份后自动重新部署。
 - 支持扩展候选栏保留拼音预览、截图与复制图片缩略图快捷粘贴、短信验证码自动复制与工具栏一键粘贴。
 - 万象语法模型支持前台服务后台下载与自动断点续传（GitHub 连不上时自动回退 CNB 国内镜像）；双端检查更新按 `.apk` / `.exe` 平台安装包筛选 GitHub Release。
 
@@ -60,12 +60,12 @@
 git clone --recurse-submodules https://github.com/Wlaina/Ifboard.git
 cd Ifboard
 # 签名信息放在仓库之外，文件内容：SIGN_KEY_FILE / SIGN_KEY_ALIAS / SIGN_KEY_PWD
-SIGN_ENV=/path/to/sign.env RIME_ICE_DIR=/path/to/rime-ice INCLUDE_USERDB=0 bash ifboard/build.sh
+SIGN_ENV=/path/to/sign.env RIME_ICE_DIR=/path/to/rime-ice bash ifboard/build.sh
 ```
 
-- `ifboard/build.sh` 会先编 Rime 插件，然后调用 `ifboard/stage-data.sh` 把 Rime 引擎和雾凇拼音数据放进 `app/src/main/assets`，最后打出 APK。
+- `ifboard/build.sh` 会先编 Rime 插件，然后调用 `ifboard/stage-data.sh` 把 Rime 引擎、雾凇拼音数据与纯净默认配置放进 `app/src/main/assets`，最后打出 APK。
 - `RIME_ICE_DIR` 指向一份雾凇拼音数据。仓库里自带全拼方案 `ifboard/data/rime_ice.schema.yaml`，数据目录里缺这个文件时会自动补上。
-- `INCLUDE_USERDB=0` 打的是公开版：使用雾凇拼音默认设置，不带个人配置和词频。
+- 安装包统一使用雾凇拼音默认设置，不含个人配置、短语或词频；个人配置与词频统一通过 WebDAV 在各设备间同步。
 - 语法模型不打进 APK，由应用在运行时下载（见 `app/src/main/java/org/fcitx/fcitx5/android/ifboard/GrammarModel.kt`）。
 - 输出：`app/build/outputs/apk/release/io.github.wlaina.ifboard-<版本>-arm64-v8a-release.apk`
 

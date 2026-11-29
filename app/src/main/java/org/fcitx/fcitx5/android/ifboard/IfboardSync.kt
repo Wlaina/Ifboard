@@ -33,6 +33,9 @@ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import timber.log.Timber
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -53,13 +56,16 @@ object IfboardSync {
         val downloaded: Int,
         val devices: List<String>,
         val touchSynced: Boolean = false,
-        val touchSamples: Int = 0
+        val touchSamples: Int = 0,
+        val settingsUploaded: Int = 0,
+        val settingsDownloaded: Int = 0
     )
 
     data class ConnectionTestResult(
         val deviceDirs: List<String>,
         val hasCloudTouchModel: Boolean,
-        val cloudTouchSamples: Int
+        val cloudTouchSamples: Int,
+        val cloudSettingsCount: Int = 0
     )
 
     private val autoSyncRunning = AtomicBoolean(false)
@@ -102,14 +108,39 @@ object IfboardSync {
         removeStaleTempUserDb()
         runCatching {
             val conn = FcitxDaemon.connect("IfboardSync")
-            conn.runOnReady {
-                val sync = statusArea().flatMap { listOf(it) + (it.menu?.toList() ?: emptyList()) }
-                    .firstOrNull { it.name.contains("sync", ignoreCase = true) }
-                if (sync != null) activateAction(sync.id)
+            try {
+                conn.runOnReady {
+                    val sync = statusArea().flatMap { listOf(it) + (it.menu?.toList() ?: emptyList()) }
+                        .firstOrNull { it.name.contains("sync", ignoreCase = true) }
+                    if (sync != null) {
+                        activateAction(sync.id)
+                    } else {
+                        setAddonSubConfig("rime", "sync")
+                    }
+                }
+                delay(2500)
+            } finally {
+                FcitxDaemon.disconnect("IfboardSync")
             }
-            FcitxDaemon.disconnect("IfboardSync")
         }
-        delay(2500)
+    }
+
+    /** 触发 Rime 重新部署（fullcheck=true），使同步下来的个人配置与自定义短语立即生效 */
+    suspend fun rimeDeploy() {
+        val ok = runCatching {
+            val conn = FcitxDaemon.connect("IfboardSyncDeploy")
+            try {
+                conn.runOnReady {
+                    setAddonSubConfig("rime", "deploy")
+                }
+                delay(3000)
+            } finally {
+                FcitxDaemon.disconnect("IfboardSyncDeploy")
+            }
+        }.isSuccess
+        if (!ok) {
+            runCatching { FcitxDaemon.restartFcitx() }
+        }
     }
 
     private fun removeStaleTempUserDb() = runCatching {
@@ -117,11 +148,11 @@ object IfboardSync {
         if (dir.isDirectory) dir.deleteRecursively()
     }
 
-    internal class Dav(base: String, private val user: String, private val pass: String) {
+    internal class Dav(base: String, private val user: String, private val pass: String) : SettingsSync.RemoteStore {
         val root = base.trimEnd('/') + "/"
         private fun req(url: String) = Request.Builder().url(url).header("Authorization", Credentials.basic(user, pass))
 
-        fun mkcol(path: String) {
+        override fun mkcol(path: String) {
             val clean = path.trim('/').ifEmpty { return }
             var current = ""
             for (seg in clean.split('/')) {
@@ -134,10 +165,28 @@ object IfboardSync {
             }
         }
 
-        fun put(path: String, bytes: ByteArray) {
-            executeFriendly(http, req(root + path).put(bytes.toRequestBody("text/plain".toMediaType())).build()).use {
+        override fun put(path: String, bytes: ByteArray, contentType: String) {
+            executeFriendly(http, req(root + path).put(bytes.toRequestBody(contentType.toMediaType())).build()).use {
                 if (it.code == 401) error("账号或密码不对")
                 if (!it.isSuccessful) error("上传失败（${it.code}）")
+            }
+        }
+
+        override fun getWithMeta(path: String): SettingsSync.RemoteBlob? {
+            executeFriendly(http, req(root + path).get().build()).use { resp ->
+                if (resp.code == 404) return null
+                if (resp.code == 401) error("账号或密码不对")
+                if (!resp.isSuccessful) error("下载失败（${resp.code}）")
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                val lmStr = resp.header("Last-Modified")
+                val lmMs = if (!lmStr.isNullOrBlank()) {
+                    runCatching {
+                        SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", Locale.US).apply {
+                            timeZone = TimeZone.getTimeZone("GMT")
+                        }.parse(lmStr)?.time ?: 0L
+                    }.getOrDefault(0L)
+                } else 0L
+                return SettingsSync.RemoteBlob(bytes, lmMs)
             }
         }
 
@@ -156,7 +205,7 @@ object IfboardSync {
             executeFriendly(http, req(root + path).get().build()).use { if (it.isSuccessful) it.body?.bytes() else null }
 
         /** names of direct children; folders end with "/" */
-        fun list(path: String): List<String> {
+        override fun list(path: String): List<String> {
             val body = """<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
             val clean = path.trim('/')
             val url = if (clean.isEmpty()) root else "$root$clean/"
@@ -234,10 +283,12 @@ object IfboardSync {
                 .filter { !it.startsWith("_") && !it.startsWith(".") }
             val touchJson = dav.get("$base/$TOUCH_MODEL_DIR/$TOUCH_MODEL_FILE")?.toString(Charsets.UTF_8)
             val parsedTouch = touchJson?.let { TypoCorrector.parsePayload(it) }
+            val cloudSettingsCount = runCatching { SettingsSync.countCloudSettings(dav, base) }.getOrDefault(0)
             ConnectionTestResult(
                 deviceDirs = dirs,
                 hasCloudTouchModel = parsedTouch != null,
-                cloudTouchSamples = parsedTouch?.samples ?: 0
+                cloudTouchSamples = parsedTouch?.samples ?: 0,
+                cloudSettingsCount = cloudSettingsCount
             )
         }
 
@@ -311,7 +362,28 @@ object IfboardSync {
             }.onFailure { Timber.w(it, "touch model webdav sync failed") }
 
             val samplesNow = TypoCorrector.snapshot(ctx).samples
-            Result(mine.size, down, devices, touchSynced, samplesNow)
+
+            // sync personal Rime settings & shared custom phrases (_settings/android/ & _settings/shared/)
+            val settingsOutcome = SettingsSync.syncAll(
+                rimeDir = rimeDir(ctx),
+                stateFile = File(ctx.filesDir, "ifboard_settings_sync.json"),
+                store = dav,
+                baseDir = base,
+                deviceId = id
+            )
+            if (settingsOutcome.downloaded > 0) {
+                rimeDeploy()
+            }
+
+            Result(
+                uploaded = mine.size,
+                downloaded = down,
+                devices = devices,
+                touchSynced = touchSynced,
+                touchSamples = samplesNow,
+                settingsUploaded = settingsOutcome.uploaded,
+                settingsDownloaded = settingsOutcome.downloaded
+            )
         }
 
     /** 检查是否满足每日（24小时）自动同步条件并在后台静默执行 */

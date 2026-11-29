@@ -206,7 +206,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
                 }
             })
 
-            val dav = PreferenceCategory(ctx).apply { title = "WebDAV 词库与习惯同步"; isIconSpaceReserved = false }
+            val dav = PreferenceCategory(ctx).apply { title = "WebDAV 同步（词库、设置与习惯）"; isIconSpaceReserved = false }
             addPreference(dav)
 
             val prov = WebDavProviderPreference(ctx).apply {
@@ -258,7 +258,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
             val testConn = Preference(ctx).apply {
                 key = "ifb_webdav_test"
                 title = "测试连接"
-                summary = "验证 WebDAV 凭证与云端触摸习惯状态"
+                summary = "验证 WebDAV 凭证与云端设置、触摸习惯状态"
                 isIconSpaceReserved = false
                 setOnPreferenceClickListener {
                     if (testing) return@setOnPreferenceClickListener true
@@ -275,11 +275,16 @@ class IfboardFragment : PaddingPreferenceFragment() {
                                 )
                             }.onSuccess { r ->
                                 val touchDesc = if (r.hasCloudTouchModel) {
-                                    "云端触摸习惯 ${r.cloudTouchSamples} 条样本"
+                                    "触摸习惯 ${r.cloudTouchSamples} 条样本"
                                 } else {
-                                    "云端暂无触摸习惯"
+                                    "暂无触摸习惯"
                                 }
-                                summary = "连接成功 · ${r.deviceDirs.size} 台设备，$touchDesc"
+                                val settingsDesc = if (r.cloudSettingsCount > 0) {
+                                    "，云端设置 ${r.cloudSettingsCount} 项"
+                                } else {
+                                    ""
+                                }
+                                summary = "连接成功 · ${r.deviceDirs.size} 台设备，$touchDesc$settingsDesc"
                                 Toast.makeText(ctx, summary, Toast.LENGTH_SHORT).show()
                             }.onFailure {
                                 summary = "测试失败：${it.message ?: "请检查网络或账号"}"
@@ -303,7 +308,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
                 setOnPreferenceClickListener {
                     if (syncing) return@setOnPreferenceClickListener true
                     syncing = true
-                    summary = syncSummary(ctx, "正在同步词库与触摸习惯…")
+                    summary = syncSummary(ctx, "正在同步词库、个人设置与触摸习惯…")
                     lifecycleScope.launch {
                         try {
                             runCatching {
@@ -318,9 +323,16 @@ class IfboardFragment : PaddingPreferenceFragment() {
                                 sp.edit().putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
                                 refreshTouchSummary()
                                 val touchPart = if (r.touchSynced) "，触摸习惯已同步（${r.touchSamples} 条）" else ""
+                                val settingsPart = when {
+                                    r.settingsUploaded > 0 || r.settingsDownloaded > 0 -> {
+                                        val deployed = if (r.settingsDownloaded > 0) "并已重新部署" else ""
+                                        "，设置上传 ${r.settingsUploaded} 项、拉取 ${r.settingsDownloaded} 项$deployed"
+                                    }
+                                    else -> ""
+                                }
                                 Toast.makeText(
                                     ctx,
-                                    "已同步：上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）$touchPart",
+                                    "已同步：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）$settingsPart$touchPart",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }.onFailure {
@@ -340,7 +352,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
             dav.addPreference(SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_auto_sync_daily"
                 title = "每日自动同步"
-                summary = "开启后每 24 小时在后台自动同步 Rime 词库与触摸习惯"
+                summary = "开启后每 24 小时在后台自动同步 Rime 词库、个人设置与触摸习惯"
                 isIconSpaceReserved = false
                 setDefaultValue(true)
             })
@@ -357,7 +369,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
                     pref.summary = "正在重新部署…"
                     lifecycleScope.launch {
                         withContext(Dispatchers.IO) {
-                            runCatching { FcitxDaemon.restartFcitx() }
+                            IfboardSync.rimeDeploy()
                         }
                         pref.summary = "立即重载输入方案配置、语法模型与同步词库"
                         Toast.makeText(ctx, "Rime 已重新部署", Toast.LENGTH_SHORT).show()

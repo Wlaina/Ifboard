@@ -1123,10 +1123,15 @@ public partial class MainWindow : Window
                 WebDavService.SaveConfig(cfg);
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
                 var res = await WebDavService.SyncUserDbAsync(cfg, prog);
+                if (res.SettingsDownloaded > 0)
+                    LoadAllStateIntoUi();
                 LastSyncText.Text = $"上次同步 {DateTime.Now:MM-dd HH:mm}";
                 var others = res.OtherDevices.Count > 0 ? string.Join("、", res.OtherDevices) : "无";
-                SetStatus($"同步完成：上传 {res.Uploaded} 份，合并 {res.Downloaded} 份", detail: $"其他设备：{others}");
-                ShowToast($"同步完成 · 上传 {res.Uploaded} · 合并 {res.Downloaded}");
+                var settingsSummary = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
+                    ? $" · 设置 +{res.SettingsUploaded}/↓{res.SettingsDownloaded}"
+                    : "";
+                SetStatus($"同步完成：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
+                ShowToast($"同步完成 · 词库 +{res.Uploaded}/↓{res.Downloaded}{settingsSummary}");
             }
             catch (Exception ex)
             {

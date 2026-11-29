@@ -196,11 +196,15 @@ public static class WebDavService
             .ToList();
         var hasProfile = items.Any(i => i.IsDirectory && i.Name == "_pc_profile");
         var touchSamples = await TryReadRemoteTouchModelSamplesAsync(http, baseUrl, ct);
+        var store = new WebDavSettingsRemoteStore(http, baseUrl);
+        var cloudSettings = 0;
+        try { cloudSettings = await SettingsSyncEngine.CountCloudSettingsAsync(store, ct); } catch { }
         var listStr = deviceNames.Count > 0 ? $"（{string.Join(" · ", deviceNames)}）" : "";
         var touchStr = touchSamples > 0 ? $" · 手机触摸习惯（{touchSamples} 样本）" : "";
+        var settingsStr = cloudSettings > 0 ? $" · 云端设置（{cloudSettings} 项）" : "";
         return hasProfile
-            ? $"连接成功：云端已存在 {deviceNames.Count} 台同步设备{listStr} 与个人配置快照{touchStr}"
-            : $"连接成功：云端已存在 {deviceNames.Count} 台同步设备{listStr}{touchStr}";
+            ? $"连接成功：云端已存在 {deviceNames.Count} 台同步设备{listStr} 与个人配置快照{touchStr}{settingsStr}"
+            : $"连接成功：云端已存在 {deviceNames.Count} 台同步设备{listStr}{touchStr}{settingsStr}";
     }
 
     public static async Task<SyncResult> SyncUserDbAsync(
@@ -270,20 +274,43 @@ public static class WebDavService
 
         if (downloaded > 0)
         {
-            progress?.Report($"4/4 已获取 {downloaded} 份云端词库，正在合并生效...");
+            progress?.Report($"4/5 已获取 {downloaded} 份云端词库，正在合并生效...");
             var mergeCode = await RimeProcessService.SyncAsync();
             if (mergeCode != 0)
                 throw new InvalidOperationException($"云端词库已拉取，但合并时返回码 {mergeCode}，请点击左侧「立即部署小狼毫」重试。");
         }
         else
         {
-            progress?.Report("4/4 云端暂无更多其他设备词库需要合并");
+            progress?.Report("4/5 云端暂无更多其他设备词库需要合并");
+        }
+
+        progress?.Report("5/5 正在同步个人设置与自定义短语...");
+        var settingsStore = new WebDavSettingsRemoteStore(http, remoteRoot);
+        var settingsRes = await SettingsSyncEngine.SyncAllAsync(
+            Paths.RimeUserDir,
+            Paths.SettingsSyncStateFile,
+            settingsStore,
+            deviceId,
+            ct);
+        if (settingsRes.Downloaded > 0)
+        {
+            progress?.Report($"正在应用 {settingsRes.Downloaded} 项设置并重新部署小狼毫...");
+            RimeConfigService.EnsurePostSyncSupportFiles();
+            var deployCode = await RimeProcessService.DeployAsync();
+            if (deployCode != 0)
+                throw new InvalidOperationException($"云端设置已拉取，但小狼毫部署返回码 {deployCode}，请点击左侧「重新部署小狼毫」重试。");
         }
 
         var touchSamples = await TryReadRemoteTouchModelSamplesAsync(http, remoteRoot, ct);
         cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         SaveConfig(cfg);
-        return new SyncResult(uploaded, downloaded, otherDevices, touchSamples);
+        return new SyncResult(
+            uploaded,
+            downloaded,
+            otherDevices,
+            touchSamples,
+            settingsRes.Uploaded,
+            settingsRes.Downloaded);
     }
 
     public static async Task<ProfileTransferResult> BackupProfileAsync(
@@ -1027,6 +1054,59 @@ public static class WebDavService
         };
 
         throw new HttpRequestException(message, null, resp.StatusCode);
+    }
+
+    private sealed class WebDavSettingsRemoteStore(HttpClient http, string remoteRoot) : SettingsSyncEngine.IRemoteStore
+    {
+        private string BuildUrl(string relPath)
+        {
+            var segs = relPath.Split('/', StringSplitOptions.RemoveEmptyEntries)
+                .Select(Uri.EscapeDataString);
+            return $"{remoteRoot}/{string.Join("/", segs)}";
+        }
+
+        public async Task EnsureDirAsync(string relPath, CancellationToken ct)
+        {
+            var current = remoteRoot;
+            foreach (var seg in relPath.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = $"{current}/{Uri.EscapeDataString(seg)}";
+                await EnsureMkcolAsync(http, current, ct);
+            }
+        }
+
+        public async Task<SettingsSyncEngine.RemoteBlob?> GetWithMetaAsync(string relPath, CancellationToken ct)
+        {
+            var url = BuildUrl(relPath);
+            using var resp = await SendWithRetryAsync(
+                http,
+                () => new HttpRequestMessage(HttpMethod.Get, url),
+                HttpCompletionOption.ResponseContentRead,
+                "下载设置文件",
+                ct);
+            if (resp.StatusCode == HttpStatusCode.NotFound)
+                return null;
+            EnsureSuccessOrThrowDav(resp, "下载设置文件", url);
+            var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+            var lmMs = resp.Content.Headers.LastModified?.ToUnixTimeMilliseconds() ?? 0L;
+            return new SettingsSyncEngine.RemoteBlob(bytes, lmMs);
+        }
+
+        public async Task PutAsync(string relPath, byte[] bytes, string contentType, CancellationToken ct) =>
+            await PutBytesAsync(http, BuildUrl(relPath), bytes, contentType, ct);
+
+        public async Task<IReadOnlyList<string>> ListNamesAsync(string relPath, CancellationToken ct)
+        {
+            try
+            {
+                var entries = await PropFindAsync(http, BuildUrl(relPath), ct);
+                return entries.Where(e => !e.IsDirectory).Select(e => e.Name).ToList();
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                return [];
+            }
+        }
     }
 
     #endregion

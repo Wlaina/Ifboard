@@ -676,8 +676,8 @@ public partial class App : System.Windows.Application
             });
             jumpList.JumpItems.Add(new JumpTask
             {
-                Title = "同步云端词库（WebDAV）",
-                Description = "导出本机词频快照并与云端多设备词库合并",
+                Title = "同步云端词库与设置（WebDAV）",
+                Description = "导出本机词频与个人设置，并与云端多设备数据合并",
                 ApplicationPath = exePath,
                 Arguments = "--sync",
                 IconResourcePath = exePath,
@@ -806,7 +806,7 @@ public partial class App : System.Windows.Application
         menu.Items.Add(MakeSep());
         menu.Items.Add(MakeItem("传输文件…（手机 ⇄ 电脑）", () => ShowTransferWindow(null)));
         menu.Items.Add(MakeItem("剪贴板面板（Alt+V）", ShowClipPanel));
-        menu.Items.Add(MakeItem("同步云端词库（WebDAV）", () => _ = RunTrayWebDavSyncAsync(), isEnabled: !busy));
+        menu.Items.Add(MakeItem("同步云端词库与设置（WebDAV）", () => _ = RunTrayWebDavSyncAsync(), isEnabled: !busy));
         menu.Items.Add(MakeItem(
             settings.ClipboardSyncEnabled ? $"剪贴板同步：{ClipboardSyncService.Status}" : "剪贴板同步（手机 ⇄ 电脑）",
             () => _ = ToggleClipboardSyncAsync(), isChecked: settings.ClipboardSyncEnabled));
@@ -979,10 +979,13 @@ public partial class App : System.Windows.Application
             }
 
             var res = await WebDavService.SyncUserDbAsync(cfg);
+            var settingsPart = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
+                ? $"；设置上传 {res.SettingsUploaded} 项，拉取 {res.SettingsDownloaded} 项"
+                : "";
             _trayIcon?.ShowBalloonTip(
                 3000,
                 "Ifboard 云端同步完成",
-                $"上传 {res.Uploaded} 份，合并下载 {res.Downloaded} 份",
+                $"词库上传 {res.Uploaded} 份，合并下载 {res.Downloaded} 份{settingsPart}",
                 WinForms.ToolTipIcon.Info
             );
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());

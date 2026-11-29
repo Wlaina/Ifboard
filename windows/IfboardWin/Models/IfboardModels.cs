@@ -38,7 +38,9 @@ public sealed record SyncResult(
     int Uploaded,
     int Downloaded,
     IReadOnlyList<string> OtherDevices,
-    int TouchSamples = 0
+    int TouchSamples = 0,
+    int SettingsUploaded = 0,
+    int SettingsDownloaded = 0
 );
 
 public sealed record ProfileTransferResult(

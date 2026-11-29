@@ -219,6 +219,19 @@ public static class RimeConfigService
         }
     }
 
+    /// <summary>
+    /// 从云端拉取设置后，确保桌面端依赖的支撑文件与 default.yaml Tab 规则与当前配置一致。
+    /// </summary>
+    public static void EnsurePostSyncSupportFiles()
+    {
+        EnsureCustomPhrasePlaceholders();
+        var prefs = LoadPreferences();
+        PatchDefaultYamlTabBinding(prefs.TabPageFlip);
+        EnsureSelectAllInstalled();
+        if (prefs.AsciiAutoSpace)
+            WriteAsciiAutoSpaceLua();
+    }
+
     private static void WriteDefaultCustomYaml(RimePreferences prefs)
     {
         var secondary = prefs.PrimarySchema == "rime_ice" ? "double_pinyin_flypy" : "rime_ice";

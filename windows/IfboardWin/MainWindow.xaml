@@ -489,10 +489,10 @@
                             <TextBlock Text="词库与配置" Style="{StaticResource CardTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="立即同步词库" Hint="上传这台电脑的词频，再合并手机和其他电脑的。" Keywords="同步 词频 userdb 上传 下载">
+                                    <theme:SettingRow Title="立即同步词库与设置" Hint="上传本机词频、个人输入设置与自定义短语，并合并手机和其他电脑的数据（按平台隔离同步）。" Keywords="同步 词频 userdb 设置 短语 上传 下载">
                                         <Button x:Name="SyncNowBtn" Style="{StaticResource BrandButtonStyle}" Content="立即同步" Click="SyncNow_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="每天自动同步一次" Hint="开着托盘时，每隔 24 小时在后台同步。" Keywords="自动同步 每日">
+                                    <theme:SettingRow Title="每天自动同步一次" Hint="开着托盘时，每隔 24 小时在后台自动同步词库、个人设置与短语。" Keywords="自动同步 每日">
                                         <CheckBox x:Name="DailyAutoSyncCheck" Style="{StaticResource PillSwitchStyle}" Checked="AppOptionCheck_Changed" Unchecked="AppOptionCheck_Changed" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="备份电脑配置" Hint="把方案、模糊音、皮肤和自定义短语存到网盘。" Keywords="备份 配置">

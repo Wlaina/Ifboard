@@ -5,7 +5,7 @@ namespace IfboardWin.Services;
 
 public static class Paths
 {
-    public const string AppVersion = "1.3.5";
+    public const string AppVersion = "1.3.6";
     public static string UserAgent => $"Ifboard-Windows/{AppVersion}";
 
     public static string RimeUserDir =>
@@ -17,6 +17,7 @@ public static class Paths
     public static string SettingsFile => Path.Combine(IfboardDataDir, "settings.json");
     public static string WebDavFile => Path.Combine(IfboardDataDir, "webdav.dat");
     public static string GrammarMetaFile => Path.Combine(IfboardDataDir, "grammar_meta.json");
+    public static string SettingsSyncStateFile => Path.Combine(IfboardDataDir, "settings_sync_state.json");
 
     public static string GrammarFile => Path.Combine(RimeUserDir, "wanxiang-lts-zh-hans.gram");
     public static string GrammarPartFile => Path.Combine(RimeUserDir, "wanxiang-lts-zh-hans.gram.part");

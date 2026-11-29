@@ -101,7 +101,7 @@ object SettingNotes {
         "ifb_webdav_user" to "WebDAV 账号（Koofr / 坚果云均为登录邮箱）",
         "ifb_webdav_password" to "WebDAV 专用应用密码（在网盘安全设置里生成，不是网盘登录密码）",
         "ifb_webdav_dir" to "词库在云盘里存放的文件夹名，手机与电脑保持一致即可互通",
-        "ifb_webdav_sync_now" to "把本机的个人词频上传，并合并其他设备（如电脑小狼毫）同步来的词库",
+        "ifb_webdav_sync_now" to "把本机的个人词频、输入方案设置与自定义短语上传，并合并其他设备同步来的词库与设置",
         "ifb_gram_status" to "万象语法模型文件约 400 MB，用于提升长句与双拼整句识别准确率",
         "ifb_check_update" to "到 GitHub 检查 Ifboard 是否有新版本",
         "ifb_auto_check_update" to "每次打开设置主页时自动在后台检查一次新版本",
@@ -123,7 +123,7 @@ object SettingNotes {
 
     val byTitle: Map<String, String> = mapOf(
         // ---- 设置首页（精简为清晰单行）
-        "同步与更新" to "WebDAV 跨设备词库与万象语法模型",
+        "同步与更新" to "WebDAV 跨设备词库、个人设置与万象语法模型",
         "主题" to "配色方案、圆角间距与液态玻璃效果",
         "输入法" to "中文 Rime / 小鹤双拼与英文输入管理",
         "附加组件" to "Rime 引擎、剪贴板、云拼音与标点模块",
