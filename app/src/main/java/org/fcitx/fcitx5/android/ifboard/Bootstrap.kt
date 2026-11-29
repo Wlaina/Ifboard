@@ -26,7 +26,7 @@ object Bootstrap {
             copyTree(ctx, ROOT + "/rime", File(ext, "data/rime"))
             copyTree(ctx, ROOT + "/config", File(ext, "config"))
             ensureRimeCorrection(File(ext, "data/rime"))
-            // readable Rime device id for dictionary sync, e.g. "Android-houji"
+            // readable Rime device id for dictionary sync, e.g. "Android-device"
             val inst = File(ext, "data/rime/installation.yaml")
             if (!inst.exists()) {
                 inst.parentFile?.mkdirs()

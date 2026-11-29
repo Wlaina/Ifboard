@@ -1,56 +1,49 @@
-# Ifboard for Windows（小狼毫增强公开版）
+# Ifboard for Windows
 
-Warm Paper · Liquid Glass 风格的 Windows 小狼毫（Weasel `0.17.4`）一键安装与桌面伴侣控制中心，体验与 [Ifboard 手机端](https://github.com/Wlaina/Ifboard) 对齐。
+Warm Paper · Liquid Glass 风格的 Windows 小狼毫（Weasel `0.17.4`）一键安装与桌面控制中心，能力与 [Ifboard Android 端](../README.md) 对齐。
 
 ## 核心特性
 
-- **开箱即用一体化安装包**：单文件 `.exe` 内置小狼毫 `0.17.4`、雾凇全拼（`rime_ice` 默认）+ 小鹤双拼（`double_pinyin_flypy` 随切）、`wanxiang-lts-zh-hans.gram` 万象中文语法模型及全部标准词库。
-- **零隐私泄露公开架构**：安装包完全剥离任何个人词频、自定义短语与云端账号；个人词库与偏好均通过 WebDAV 运行时加密导入或双向同步。
+- **开箱即用一体化安装包**：单文件 `.exe` 内置小狼毫 `0.17.4`、雾凇全拼（`rime_ice` 默认）+ 小鹤双拼（`double_pinyin_flypy` 随切）、`wanxiang-lts-zh-hans.gram` 万象中文语法模型与标准词库；安装包不含任何个人词频、自定义短语或账号凭据。
 - **双端一致的桌面外观与热换肤**：
-  - 内置 **Claude 陶土橙（默认推荐）**、**跟随 Windows 系统主体色**、**暖纸琥珀** 三套浅色/深色双模小狼毫候选窗皮肤。
-  - 支持后台超低功耗托盘模式（`--tray`），监听 Windows 11 系统取色与浅/深色切换并自动更新小狼毫皮肤。
-- **WebDAV 云端同步与每日自动同步**：
-  - 兼容手机端 Ifboard `/Ifboard/<DeviceId>/*.userdb.txt` 结构，自动跳过 `_pc_profile` / `_touch_model` / `_settings` 等辅助目录，手机/电脑全端词频打通合并，并支持默认开启的每 24 小时后台自动同步与云端触摸习惯统计展示。
-  - 支持同步个人输入方案设置（`_settings/windows/`：`default.custom.yaml`、`double_pinyin_flypy.custom.yaml`、`rime_ice.custom.yaml`）与两端共用自定义短语（`_settings/shared/`：`custom_phrase.txt`、`custom_phrase_double.txt`），按修改时间较新者为准并留本地备份、禁止空文件或公开默认设置覆盖云端，拉取后自动重新部署小狼毫。
-  - 使用 Windows DPAPI 硬件级加密保存云盘密码；支持一键备份与还原电脑整套方案、模糊音、皮肤与短语。
-- **万象语法模型与控制中心对齐**：
-  - 对接 `amzxyz/rime-wanxiang-data` 官方 `LTS` Release，支持无限超时保护、后台托盘提醒与自动断点续传（GitHub 连不上时自动回退 CNB 国内镜像），并通过 `Rime::Grammar/` 头与 SHA-256 校验后热替换部署。
-  - 控制中心与 Android 端能力对齐，支持 `librime` 整句纠错开关（`translator/enable_correction`）与仅匹配 Windows `.exe` 安装包的 Release 检查更新。
-  - 新增**任务栏右下角「中 / 英」状态图标**（`HKCU\Software\Microsoft\CTF\LangBar` + COM `ITfLangBarMgr` + `style/display_tray_icon`）与**切换中英文浮动「中 / 英」提示图标**（`show_notifications`）双开关，支持在「输入与方案」、「外观与皮肤」及系统托盘菜单随时切换，并在启动时自动守护状态以抵御 Windows 系统更新重置。
+  - 内置 **Claude 陶土橙（默认推荐）**、**跟随 Windows 系统主体色**、**暖纸琥珀** 三套浅色/深色双模小狼毫候选窗皮肤；
+  - 支持后台低功耗托盘模式（`--tray`），监听 Windows 11 系统取色与浅/深色切换自动更新皮肤；
+  - 支持任务栏右下角「中 / 英」状态图标与切换浮动提示图标双开关，以及打拼音时 `Ctrl+A` 全选拼音、`Ctrl+Z` 撤回拼音和英文模式 `.` `,` 自动空格。
+- **WebDAV 云端双向同步**：
+  - 兼容手机端 Ifboard `/Ifboard/<DeviceId>/*.userdb.txt` 词库结构，手机/电脑全端词频自动合并，并支持每 24 小时后台自动同步与云端触摸习惯统计展示；
+  - 同步个人输入方案设置（`_settings/windows/`：`default.custom.yaml`、`double_pinyin_flypy.custom.yaml`、`rime_ice.custom.yaml`）与两端共用自定义短语（`_settings/shared/`：`custom_phrase.txt`、`custom_phrase_double.txt`），按修改时间较新者为准并在本地保留备份，禁止空文件或公开默认配置覆盖云端，拉取后自动补全支撑规则并重新部署小狼毫；
+  - 使用 Windows DPAPI 加密保存云盘密码；支持手工快照备份与还原（`_pc_profile`）。
+- **全设备剪贴板面板与文件互传**：
+  - 支持局域网端到端加密直连及 OneDrive / WebDAV 跨网络加密中转；
+  - 按 `Alt+V` 呼出全设备剪贴板面板（纯内存保存、支持 `Tab`/`↑↓`、置顶、删除与一键同步），支持多设备选设备文件互传及资源管理器右键「发送到 → Ifboard 手机」。
+- **万象语法模型管理**：对接 `amzxyz/rime-wanxiang-data` 官方 `LTS` Release，支持断点续传、CNB 国内镜像回退、SHA-256 校验与一键检查更新。
 
 ## 目录结构
 
 ```text
-Ifboard-Win/
+windows/
 ├─ IfboardWin/                 # .NET 8 WPF 暖纸液态玻璃控制中心源码
 ├─ scripts/
-│  ├─ public-defaults/         # 公开版纯净默认 custom.yaml 与空短语模板
-│  ├─ stage-public-data.ps1    # 公开版词库整理与隐私泄露审计脚本
+│  ├─ public-defaults/         # 纯净默认 custom.yaml、空短语模板与托盘图标
+│  ├─ stage-public-data.ps1    # 词库整理与隐私泄露审计脚本
 │  └─ post-install.ps1         # 安装后用户目录展开与首次自动部署脚本
 ├─ installer/
 │  └─ IfboardSetup.iss         # Inno Setup 6 一体化安装打包脚本
-└─ installer-assets/           # 打包所需外部二进制（gitignored）
+└─ installer-assets/           # 打包所需外部安装器（gitignored）
 ```
 
 ## 本地构建安装包
 
 1. 安装 `.NET 8 SDK` 与 `Inno Setup 6`。
-2. 确保 `installer-assets/weasel-0.17.4.0-installer.exe` 就位，并运行公开版词库整理与隐私审计：
+2. 准备外部依赖：
+   - 将 `weasel-0.17.4.0-installer.exe` 放入 `windows/installer-assets/`；
+   - 准备包含 `wanxiang-lts-zh-hans.gram` 的雾凇拼音数据目录（可通过 `-RimeIceSource` 或环境变量 `RIME_ICE_DIR` 指定，默认读取 `%APPDATA%\Rime`）。
+3. 在 `windows/` 目录依次执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\stage-public-data.ps1
-```
-
-3. 发布自包含控制中心：
-
-```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\stage-public-data.ps1 -RimeIceSource "C:\path\to\rime-ice-data"
 dotnet publish .\IfboardWin\IfboardWin.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:DebugSymbols=false -o .\dist\IfboardWin-win-x64
-```
-
-4. 编译一体化安装包：
-
-```powershell
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer\IfboardSetup.iss
 ```
 
-输出产物位于 `dist\Ifboard-Windows-Setup-1.3.6.exe`。
+输出安装包位于 `windows\dist\Ifboard-Windows-Setup-<版本>.exe`。

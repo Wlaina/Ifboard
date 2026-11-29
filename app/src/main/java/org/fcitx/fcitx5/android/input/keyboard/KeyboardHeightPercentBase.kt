@@ -47,8 +47,7 @@ enum class KeyboardHeightPercentBase(override val stringRes: Int) : ManagedPrefe
     }
 
     companion object {
-        // 实测 Gboard：Xiaomi 14 (460.4 ydpi) 竖屏 Header 44dp + Body 732px (40.38mm)；
-        // vivo (397.0 ydpi) 竖屏 Header 44dp + Body 633px (40.49mm)；横屏 Header 41dp + Body 28.5mm
+        // 参考 Gboard 物理高度（460.4 ydpi 高密度屏与 397.0 ydpi 常规屏）：竖屏 Header 44dp + Body ~40.4mm；横屏 Header 41dp + Body 28.5mm
         private const val GBOARD_PORTRAIT_HEADER_DP = 44f
         private const val GBOARD_PORTRAIT_BODY_MM = 40.4f
         private const val GBOARD_LANDSCAPE_HEADER_DP = 41f

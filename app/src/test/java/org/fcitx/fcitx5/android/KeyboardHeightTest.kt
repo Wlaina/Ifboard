@@ -9,29 +9,29 @@ class KeyboardHeightTest {
 
     @Test
     fun `portrait matches Gboard physical height across different ydpi at same 480dpi`() {
-        // 小米 14 (1200x2670, density=3.0, ydpi=460.407)：Gboard Header 132 + Body 732 = 864px；扣除工具栏与上下留白 156px -> 708px
-        val xiaomiKeyArea = KeyboardHeightPercentBase.computeGboardHeightPx(
+        // 高密度屏 (460.407 ydpi, density=3.0)：Gboard Header 132 + Body 732 = 864px；扣除工具栏与上下留白 156px -> 708px
+        val highDpiKeyArea = KeyboardHeightPercentBase.computeGboardHeightPx(
             density = 3.0f,
             ydpi = 460.407f,
             percent = 27,
             landscape = false
         )
-        assertEquals(708, xiaomiKeyArea)
+        assertEquals(708, highDpiKeyArea)
 
-        // vivo (1080x2376, density=3.0, ydpi=397.042)：Gboard Header 132 + Body 633 = 765px；扣除 156px -> 608px
-        val vivoKeyArea = KeyboardHeightPercentBase.computeGboardHeightPx(
+        // 常规屏 (397.042 ydpi, density=3.0)：Gboard Header 132 + Body 633 = 765px；扣除 156px -> 608px
+        val stdDpiKeyArea = KeyboardHeightPercentBase.computeGboardHeightPx(
             density = 3.0f,
             ydpi = 397.042f,
             percent = 27,
             landscape = false
         )
-        assertEquals(608, vivoKeyArea)
-        assertTrue(xiaomiKeyArea > vivoKeyArea)
+        assertEquals(608, stdDpiKeyArea)
+        assertTrue(highDpiKeyArea > stdDpiKeyArea)
     }
 
     @Test
     fun `landscape matches Gboard physical height`() {
-        // 小米 14 横屏：Gboard Header 123 + Body 516 = 639px；扣除工具栏 120px -> 519px
+        // 高密度屏横屏：Gboard Header 123 + Body 516 = 639px；扣除工具栏 120px -> 519px
         assertEquals(
             519,
             KeyboardHeightPercentBase.computeGboardHeightPx(

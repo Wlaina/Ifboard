@@ -918,7 +918,7 @@ class VoiceBar(
             // 本机已装离线模型时直接走离线识别：不经网络往返，实时文字明显更快（Gboard 默认也是离线优先）
             preferOffline = isOfflineInstalled(lang)
             if (preferOffline) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            // 实测（小米 14 / Google 语音服务，中英文）：分段会话模式说话期间经常完全不推送实时文字，
+            // 实测（Google 语音服务，中英文）：分段会话模式说话期间经常完全不推送实时文字，
             // 整句说完才一次性出字，体感很慢；逐句模式能边说边出字，所以默认使用逐句模式 + 快速续听
             segmentedSession = UseSegmentedSession && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !segmentedUnsupported
             if (segmentedSession) {

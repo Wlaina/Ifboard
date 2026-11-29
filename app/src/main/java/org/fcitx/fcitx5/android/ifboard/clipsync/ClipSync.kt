@@ -1793,7 +1793,7 @@ object ClipSync {
         }
     }
 
-    /** 设备名：优先用系统设置里的「设备名称」（如 Xiaomi 14），没有时用型号 */
+    /** 设备名：优先用系统设置里的「设备名称」，没有时用型号 */
     private fun deviceLabel(): String = runCatching {
         android.provider.Settings.Global.getString(app.contentResolver, "device_name")
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL

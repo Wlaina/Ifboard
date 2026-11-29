@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$RimeIceSource = "D:\OneDrive\文档\Ifboard_project\rime-ice-data",
+    [string]$RimeIceSource = $(if ($env:RIME_ICE_DIR) { $env:RIME_ICE_DIR } else { Join-Path $env:APPDATA "Rime" }),
     [string]$RimeIceSchemaSource = "",
     [string]$RepoRoot = (Split-Path $PSScriptRoot -Parent)
 )
@@ -7,12 +7,7 @@
 $ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($RimeIceSchemaSource)) {
-    $parentSchema = Join-Path (Split-Path $RepoRoot -Parent) "ifboard\data\rime_ice.schema.yaml"
-    $RimeIceSchemaSource = if (Test-Path $parentSchema) {
-        $parentSchema
-    } else {
-        "D:\Android\src\fcitx5-android\ifboard\data\rime_ice.schema.yaml"
-    }
+    $RimeIceSchemaSource = Join-Path (Split-Path $RepoRoot -Parent) "ifboard\data\rime_ice.schema.yaml"
 }
 
 $stageDir = Join-Path $RepoRoot "stage-public\rime-data"
