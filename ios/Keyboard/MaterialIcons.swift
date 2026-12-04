@@ -24,11 +24,32 @@ enum MaterialIcon: String, Hashable {
     case close
     case translate
     case undo
+    case redo
     case palette
     case sync
     case keyboard
     case code
     case arrowDropDown
+    case arrowBack
+    case swapHoriz
+    case accessTime
+    case emojiPeople
+    case flower
+    case cake
+    case directionsCar
+    case sportsBasketball
+    case emojiObjects
+    case emojiSymbols
+    case flag
+    case arrowUp
+    case arrowDown
+    case arrowLeft
+    case arrowRight
+    case firstPage
+    case lastPage
+    case cursorMove
+    case contentCopy
+    case tune
 }
 
 enum MaterialIcons {
@@ -44,6 +65,7 @@ enum MaterialIcons {
     private struct VectorSpec {
         let viewport: CGFloat
         let translateY: CGFloat
+        var flipX: Bool = false
         let layers: [PathLayer]
     }
 
@@ -429,6 +451,249 @@ enum MaterialIcons {
                 ),
             ]
         ),
+        .redo: VectorSpec(
+            viewport: 960,
+            translateY: 960,
+            flipX: true,
+            layers: [
+                PathLayer(
+                    data: "M320-200q-17 0-28.5-11.5T280-240q0-17 11.5-28.5T320-280h244q63 0 109.5-40T720-420q0-60-46.5-100T564-560H312l76 76q11 11 11 28t-11 28q-11 11-28 11t-28-11L188-572q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l144-144q11-11 28-11t28 11q11 11 11 28t-11 28l-76 76h252q97 0 166.5 63T800-420q0 94-69.5 157T564-200H320Z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .arrowBack: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .swapHoriz: VectorSpec(
+            viewport: 960,
+            translateY: 960,
+            layers: [
+                PathLayer(
+                    data: "m233-320 75 75q11 11 11 27.5T308-189q-12 12-28.5 12T251-189L108-332q-6-6-8.5-13T97-360q0-8 2.5-15t8.5-13l144-144q12-12 28-11.5t28 12.5q11 12 11.5 28T308-475l-75 75h247q17 0 28.5 11.5T520-360q0 17-11.5 28.5T480-320H233Zm494-240H480q-17 0-28.5-11.5T440-600q0-17 11.5-28.5T480-640h247l-75-75q-11-11-11-27.5t11-28.5q12-12 28.5-12t28.5 12l143 143q6 6 8.5 13t2.5 15q0 8-2.5 15t-8.5 13L708-428q-12 12-28 11.5T652-429q-11-12-11.5-28t11.5-28l75-75Z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .accessTime: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+                PathLayer(
+                    data: "M12.5,7H11v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .emojiPeople: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                // 圆头 (cx=12, cy=4, r=2) 以 4 段三次贝塞尔绘制
+                PathLayer(
+                    data: "M12,2C13.105,2 14,2.895 14,4C14,5.105 13.105,6 12,6C10.895,6 10,5.105 10,4C10,2.895 10.895,2 12,2Z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+                PathLayer(
+                    data: "M15.89,8.11C15.5,7.72 14.83,7 13.53,7c-0.21,0 -1.42,0 -2.54,0C8.24,6.99 6,4.75 6,2H4c0,3.16 2.11,5.84 5,6.71V22h2v-6h2v6h2V10.05L18.95,14l1.41,-1.41L15.89,8.11z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .flower: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M12,22c4.97,0 9,-4.03 9,-9 -4.97,0 -9,4.03 -9,9zM5.6,10.25c0,1.38 1.12,2.5 2.5,2.5 0.53,0 1.01,-0.16 1.42,-0.44l-0.02,0.19c0,1.38 1.12,2.5 2.5,2.5s2.5,-1.12 2.5,-2.5l-0.02,-0.19c0.4,0.28 0.89,0.44 1.42,0.44 1.38,0 2.5,-1.12 2.5,-2.5 0,-1 -0.59,-1.85 -1.43,-2.25 0.84,-0.4 1.43,-1.25 1.43,-2.25 0,-1.38 -1.12,-2.5 -2.5,-2.5 -0.53,0 -1.01,0.16 -1.42,0.44l0.02,-0.19C14.5,2.12 13.38,1 12,1S9.5,2.12 9.5,3.5l0.02,0.19c-0.4,-0.28 -0.89,-0.44 -1.42,-0.44 -1.38,0 -2.5,1.12 -2.5,2.5 0,1 0.59,1.85 1.43,2.25 -0.84,0.4 -1.43,1.25 -1.43,2.25zM12,5.5c1.38,0 2.5,1.12 2.5,2.5s-1.12,2.5 -2.5,2.5S9.5,9.38 9.5,8s1.12,-2.5 2.5,-2.5zM3,13c0,4.97 4.03,9 9,9 0,-4.97 -4.03,-9 -9,-9z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .cake: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M12,6c1.11,0 2,-0.9 2,-2 0,-0.38 -0.1,-0.73 -0.29,-1.03L12,0l-1.71,2.97c-0.19,0.3 -0.29,0.65 -0.29,1.03 0,1.1 0.9,2 2,2zM16.6,15.99l-1.07,-1.07 -1.08,1.07c-1.3,1.3 -3.58,1.31 -4.89,0l-1.07,-1.07 -1.09,1.07C6.75,16.64 5.88,17 4.96,17c-0.73,0 -1.4,-0.23 -1.96,-0.61L3,21c0,0.55 0.45,1 1,1h16c0.55,0 1,-0.45 1,-1v-4.61c-0.56,0.38 -1.23,0.61 -1.96,0.61 -0.92,0 -1.79,-0.36 -2.44,-1.01zM18,9h-5L13,7h-2v2L6,9c-1.66,0 -3,1.34 -3,3v1.54c0,1.08 0.88,1.96 1.96,1.96 0.52,0 1.02,-0.2 1.38,-0.57l2.14,-2.13 2.13,2.13c0.74,0.74 2.03,0.74 2.77,0l2.14,-2.13 2.13,2.13c0.37,0.37 0.86,0.57 1.38,0.57 1.08,0 1.96,-0.88 1.96,-1.96L20.99,12C21,10.34 19.66,9 18,9z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .directionsCar: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M18.92,6.01C18.72,5.42 18.16,5 17.5,5h-11c-0.66,0 -1.21,0.42 -1.42,1.01L3,12v8c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-1h12v1c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-8l-2.08,-5.99zM6.5,16c-0.83,0 -1.5,-0.67 -1.5,-1.5S5.67,13 6.5,13s1.5,0.67 1.5,1.5S7.33,16 6.5,16zM17.5,16c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5 1.5,0.67 1.5,1.5 -0.67,1.5 -1.5,1.5zM5,11l1.5,-4.5h11L19,11L5,11z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .sportsBasketball: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M17.09,11h4.86c-0.16,-1.61 -0.71,-3.11 -1.54,-4.4C18.68,7.43 17.42,9.05 17.09,11z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M6.91,11C6.58,9.05 5.32,7.43 3.59,6.6C2.76,7.89 2.21,9.39 2.05,11H6.91z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M15.07,11c0.32,-2.59 1.88,-4.79 4.06,-6c-1.6,-1.63 -3.74,-2.71 -6.13,-2.95V11H15.07z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M8.93,11H11V2.05C8.61,2.29 6.46,3.37 4.87,5C7.05,6.21 8.61,8.41 8.93,11z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M15.07,13H13v8.95c2.39,-0.24 4.54,-1.32 6.13,-2.95C16.95,17.79 15.39,15.59 15.07,13z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M3.59,17.4c1.72,-0.83 2.99,-2.46 3.32,-4.4H2.05C2.21,14.61 2.76,16.11 3.59,17.4z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M17.09,13c0.33,1.95 1.59,3.57 3.32,4.4c0.83,-1.29 1.38,-2.79 1.54,-4.4H17.09z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M8.93,13c-0.32,2.59 -1.88,4.79 -4.06,6c1.6,1.63 3.74,2.71 6.13,2.95V13H8.93z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .emojiObjects: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M12,3c-0.46,0 -0.93,0.04 -1.4,0.14C7.84,3.67 5.64,5.9 5.12,8.66c-0.48,2.61 0.48,5.01 2.22,6.56C7.77,15.6 8,16.13 8,16.69V19c0,1.1 0.9,2 2,2h0.28c0.35,0.6 0.98,1 1.72,1s1.38,-0.4 1.72,-1H14c1.1,0 2,-0.9 2,-2v-2.31c0,-0.55 0.22,-1.09 0.64,-1.46C18.09,13.95 19,12.08 19,10C19,6.13 15.87,3 12,3zM14,19h-4v-1h4V19zM14,17h-4v-1h4V17zM12.5,11.41V14h-1v-2.59L9.67,9.59l0.71,-0.71L12,10.5l1.62,-1.62l0.71,0.71L12.5,11.41z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .emojiSymbols: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M3,2h8v2h-8z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M6,11l2,0l0,-4l3,0l0,-2l-8,0l0,2l3,0z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M12.4036,20.1819l7.7781,-7.7781l1.4142,1.4142l-7.7781,7.7781z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M14.5,13C15.328,13 16,13.672 16,14.5C16,15.328 15.328,16 14.5,16C13.672,16 13,15.328 13,14.5C13,13.672 13.672,13 14.5,13Z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M19.5,18C20.328,18 21,18.672 21,19.5C21,20.328 20.328,21 19.5,21C18.672,21 18,20.328 18,19.5C18,18.672 18.672,18 19.5,18Z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M15.5,11c1.38,0 2.5,-1.12 2.5,-2.5V4h3V2h-4v4.51C16.58,6.19 16.07,6 15.5,6C14.12,6 13,7.12 13,8.5C13,9.88 14.12,11 15.5,11z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "M9.74,15.96l-1.41,1.41l-0.71,-0.71l0.35,-0.35c0.98,-0.98 0.98,-2.56 0,-3.54c-0.49,-0.49 -1.13,-0.73 -1.77,-0.73c-0.64,0 -1.28,0.24 -1.77,0.73c-0.98,0.98 -0.98,2.56 0,3.54l0.35,0.35l-1.06,1.06c-0.98,0.98 -0.98,2.56 0,3.54C4.22,21.76 4.86,22 5.5,22s1.28,-0.24 1.77,-0.73l1.06,-1.06l1.41,1.41l1.41,-1.41l-1.41,-1.41l1.41,-1.41L9.74,15.96zM5.85,14.2c0.12,-0.12 0.26,-0.15 0.35,-0.15s0.23,0.03 0.35,0.15c0.19,0.2 0.19,0.51 0,0.71l-0.35,0.35L5.85,14.9C5.66,14.71 5.66,14.39 5.85,14.2zM5.85,19.85C5.73,19.97 5.59,20 5.5,20s-0.23,-0.03 -0.35,-0.15c-0.19,-0.19 -0.19,-0.51 0,-0.71l1.06,-1.06l0.71,0.71L5.85,19.85z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .flag: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M14.4,6L14,4H5v17h2v-7h5.6l0.4,2h7V6z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .arrowUp: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M7.41,15.41L12,10.83l4.59,4.58L18,14l-6,-6 -6,6z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .arrowDown: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M7.41,8.59L12,13.17l4.59,-4.58L18,10l-6,6 -6,-6 1.41,-1.41z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .arrowLeft: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M15.41,16.59L10.83,12l4.58,-4.59L14,6l-6,6 6,6 1.41,-1.41z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .arrowRight: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M8.59,16.59L13.17,12 8.59,7.41 10,6l6,6 -6,6 -1.41,-1.41z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .firstPage: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M18.41,16.59L13.82,12l4.59,-4.59L17,6l-6,6 6,6zM6,6h2v12H6z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .lastPage: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M5.59,7.41L10.18,12l-4.59,4.59L7,18l6,-6 -6,-6zM16,6h2v12h-2z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .cursorMove: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "m17,16 l4,-4L17,8Z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "m7,8 l-4,4 4,4z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+                PathLayer(data: "m8,3v2h3v14h-3v2h8v-2h-3v-14h3v-2z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .contentCopy: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M16,1L4,1c-1.1,0 -2,0.9 -2,2v14h2L4,3h12L16,1zM19,5L8,5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2L21,7c0,-1.1 -0.9,-2 -2,-2zM19,21L8,21L8,7h11v14z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
+        .tune: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(data: "M3,17v2h6v-2L3,17zM3,5v2h10L13,5L3,5zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2L3,11v2h4v2h2L9,9L7,9zM21,13v-2L11,11v2h10zM15,9h2L17,7h4L21,5h-4L17,3h-2v6z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
+            ]
+        ),
     ]
 
     static func image(_ icon: MaterialIcon, size: CGFloat, color: UIColor) -> UIImage {
@@ -440,7 +705,12 @@ enum MaterialIcons {
         let img = renderer.image { ctx in
             let cg = ctx.cgContext
             let scale = size / spec.viewport
-            cg.scaleBy(x: scale, y: scale)
+            if spec.flipX {
+                cg.translateBy(x: size, y: 0)
+                cg.scaleBy(x: -scale, y: scale)
+            } else {
+                cg.scaleBy(x: scale, y: scale)
+            }
             if spec.translateY != 0 {
                 cg.translateBy(x: 0, y: spec.translateY)
             }

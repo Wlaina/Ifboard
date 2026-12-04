@@ -3,6 +3,7 @@ import UIKit
 enum ToolbarAction: Equatable {
     case translate
     case undo
+    case redo
     case clipboard
     case emoji
     case settings
@@ -16,16 +17,30 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView)
     func candidateBarDidToggleStatusPanel(_ bar: CandidateBarView)
     func candidateBar(_ bar: CandidateBarView, didTapToolbarAction action: ToolbarAction)
+    func candidateBar(_ bar: CandidateBarView, undoLongPressGesture gesture: UILongPressGestureRecognizer, anchorFrameInBar: CGRect)
+    func candidateBar(_ bar: CandidateBarView, didTapClipboardSuggestion text: String)
+    func candidateBarDidLongPressClipboardSuggestion(_ bar: CandidateBarView)
     func candidateBarDidTapDismissKeyboard(_ bar: CandidateBarView)
     func candidateBar(_ bar: CandidateBarView, didTapPasswordDigit digit: String)
     func candidateBarDidCollapsePasswordNumberRow(_ bar: CandidateBarView)
+    func candidateBarDidRequestShowPasswordNumberRow(_ bar: CandidateBarView)
+    func candidateBarDidTapExtendedBack(_ bar: CandidateBarView)
+    func candidateBar(_ bar: CandidateBarView, didSelectPickerTab index: Int)
 }
 
-/// 键盘顶部栏（保持 32pt 高度不变，对齐安卓 KawaiiBarComponent / IdleUi / ButtonsBarUi / NumberRow）：
-/// - 候选非空时：横向滚动候选词 + 右侧 Material Symbols `expand_more` 按钮（150ms 旋转 0°↔180°）；
-/// - 候选为空且处于密码框（开启快捷数字行）时：显示 `1`~`0` 快捷数字行 + 右侧收起按钮；
-/// - 候选为空时：最左九宫格菜单（打开状态面板时变为 `×`）、中间 5 个工具按钮（翻译/撤销/剪贴板/表情/设置，受 `expandToolbar` 控制；有 Toast 时临时替换为居中提示文字）、最右收起键盘按钮。
+/// 键盘顶部栏（保持 32pt 高度不变，对齐安卓 KawaiiBarComponent / IdleUi / ButtonsBarUi / ClipboardSuggestionUi / NumberRow / TitleUi / PickerTabsUi）：
+/// - 扩展面板顶栏态：表情面板显示 `←` + 分类标签（`PickerTabsUi`）；文本编辑面板显示 `← 文本编辑` + 剪贴板快捷按钮（`TitleUi`）；
+/// - 候选非空时：横向滚动候选词（带宽度缓存与增量分页插入）+ 右侧 `expand_more` 按钮（150ms 旋转 0°↔180°，支持下滑收起键盘）；
+/// - 密码框快捷数字行：显示 `1`~`0` 数字按钮 + 收起按钮，支持右滑收起与收起键左滑唤出；
+/// - 剪贴板快捷粘贴条：新复制文本 60 秒内居中显示一键粘贴胶囊，点按粘贴、长按进剪贴板面板；
+/// - 空闲工具栏：最左九宫格↔`×`，中间 5 键（翻译 / 撤销[长按弹撤销·重做] / 剪贴板 / 表情 / 设置），最右收起键盘（支持下滑收起与密码框左滑唤出数字行）。
 final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+    enum ExtendedBarMode: Equatable {
+        case none
+        case pickerTabs([PickerTabDescriptor])
+        case titleBar(title: String, showClipboard: Bool)
+    }
+
     weak var delegate: CandidateBarViewDelegate?
 
     var isDark: Bool = false {
@@ -49,6 +64,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     var isStatusPanelOpen: Bool = false {
         didSet {
             guard oldValue != isStatusPanelOpen else { return }
+            if isStatusPanelOpen {
+                clearClipboardSuggestion()
+            }
             updateMenuIcon()
             updateVisibility(animated: !disableAnimation)
         }
@@ -62,8 +80,17 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
     }
 
+    var isTranslatePanelOpen: Bool = false {
+        didSet {
+            guard oldValue != isTranslatePanelOpen else { return }
+            updateTranslateActiveAppearance()
+        }
+    }
+
+    private(set) var extendedBarMode: ExtendedBarMode = .none
+
     private var isAnyOverlayPanelOpen: Bool {
-        isStatusPanelOpen || isClipboardPanelOpen
+        isStatusPanelOpen || isClipboardPanelOpen || extendedBarMode != .none
     }
 
     var expandToolbar: Bool = true {
@@ -83,17 +110,23 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     var disableAnimation: Bool = false
 
     private var candidates: [RimeCandidateItem] = []
+    private var cachedCandidateWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
     private var wasShowingCandidates: Bool = false
+    private var currentTheme: IfboardTheme = KeyStyle.theme(false)
     private var toastTimer: Timer?
     private var persistentStatusText: String?
+
+    // 剪贴板快捷粘贴条状态
+    private var clipboardSuggestionText: String?
+    private var clipboardSuggestionTimer: Timer?
 
     // 候选态视图
     private let collectionView: UICollectionView
     private let expandButton = ToolCircleButton()
     private let modeButton = UIButton(type: .system)
 
-    // 空闲工具栏视图（对齐 IdleUi + ButtonsBarUi）
+    // 空闲工具栏视图（对齐 IdleUi + ButtonsBarUi + ClipboardSuggestionUi）
     private let idleBarView = UIView()
     private let menuButton = ToolCircleButton()
     private let dismissButton = ToolCircleButton()
@@ -105,11 +138,29 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private let settingsButton = ToolCircleButton()
     private let statusLabel = UILabel()
 
+    // 剪贴板快捷粘贴胶囊
+    private let clipSuggestionButton = UIControl()
+    private let clipSuggestionIcon = UIImageView()
+    private let clipSuggestionLabel = UILabel()
+
     // 密码框快捷数字行视图（对齐 IdleUi.NumberRow）
     private let passwordNumberRow = UIView()
     private let passwordDigitsStack = UIStackView()
     private let passwordCollapseButton = ToolCircleButton()
     private var passwordDigitButtons: [UIButton] = []
+
+    // 扩展面板顶栏：PickerTabsUi（← + 分类图标/标签）
+    private let pickerTabsBar = UIView()
+    private let pickerBackButton = ToolCircleButton()
+    private let pickerTabsStack = UIStackView()
+    private var pickerTabButtons: [PickerTabButton] = []
+    private var activePickerTabIndex: Int = 0
+
+    // 扩展面板顶栏：TitleUi（← + 标题 + 右侧剪贴板）
+    private let titleBar = UIView()
+    private let titleBackButton = ToolCircleButton()
+    private let titleLabel = UILabel()
+    private let titleClipboardButton = ToolCircleButton()
 
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
@@ -125,6 +176,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         setupCandidateViews()
         setupIdleBarViews()
         setupPasswordNumberRow()
+        setupPickerTabsBar()
+        setupTitleBar()
         applyTheme()
         updateVisibility(animated: false)
     }
@@ -143,6 +196,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
         expandButton.translatesAutoresizingMaskIntoConstraints = false
         expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
+        let expandSwipeDown = UISwipeGestureRecognizer(target: self, action: #selector(handleDismissSwipeDown))
+        expandSwipeDown.direction = .down
+        expandButton.addGestureRecognizer(expandSwipeDown)
         addSubview(expandButton)
 
         // 保留隐藏的 modeButton 兼容旧代理签名
@@ -188,6 +244,12 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         dismissButton.translatesAutoresizingMaskIntoConstraints = false
         dismissButton.accessibilityLabel = "收起键盘"
         dismissButton.addTarget(self, action: #selector(handleDismissTap), for: .touchUpInside)
+        let dismissSwipeDown = UISwipeGestureRecognizer(target: self, action: #selector(handleDismissSwipeDown))
+        dismissSwipeDown.direction = .down
+        dismissButton.addGestureRecognizer(dismissSwipeDown)
+        let dismissSwipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(handleDismissSwipeLeft))
+        dismissSwipeLeft.direction = .left
+        dismissButton.addGestureRecognizer(dismissSwipeLeft)
         idleBarView.addSubview(dismissButton)
 
         buttonsStack.axis = .horizontal
@@ -208,6 +270,33 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             btn.addTarget(self, action: action, for: .touchUpInside)
             buttonsStack.addArrangedSubview(btn)
         }
+
+        // 对齐安卓 KawaiiBarComponent.kt:394-452：撤销按钮长按弹出 撤销 / 重做 横向气泡菜单
+        let undoLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleUndoLongPress(_:)))
+        undoLongPress.minimumPressDuration = 0.28
+        undoButton.addGestureRecognizer(undoLongPress)
+
+        // 剪贴板快捷粘贴胶囊（对齐 ClipboardSuggestionUi）
+        clipSuggestionButton.isHidden = true
+        clipSuggestionButton.layer.cornerRadius = 13
+        clipSuggestionButton.clipsToBounds = true
+        clipSuggestionButton.translatesAutoresizingMaskIntoConstraints = false
+        clipSuggestionButton.addTarget(self, action: #selector(handleClipboardSuggestionTap), for: .touchUpInside)
+        let clipLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleClipboardSuggestionLongPress(_:)))
+        clipLongPress.minimumPressDuration = 0.4
+        clipSuggestionButton.addGestureRecognizer(clipLongPress)
+        idleBarView.addSubview(clipSuggestionButton)
+
+        clipSuggestionIcon.contentMode = .center
+        clipSuggestionIcon.isUserInteractionEnabled = false
+        clipSuggestionIcon.translatesAutoresizingMaskIntoConstraints = false
+        clipSuggestionButton.addSubview(clipSuggestionIcon)
+
+        clipSuggestionLabel.font = GboardFont.font(ofSize: 13)
+        clipSuggestionLabel.lineBreakMode = .byTruncatingTail
+        clipSuggestionLabel.isUserInteractionEnabled = false
+        clipSuggestionLabel.translatesAutoresizingMaskIntoConstraints = false
+        clipSuggestionButton.addSubview(clipSuggestionLabel)
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = GboardFont.font(ofSize: 13)
@@ -237,6 +326,21 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             buttonsStack.topAnchor.constraint(equalTo: idleBarView.topAnchor),
             buttonsStack.bottomAnchor.constraint(equalTo: idleBarView.bottomAnchor),
 
+            clipSuggestionButton.centerXAnchor.constraint(equalTo: idleBarView.centerXAnchor),
+            clipSuggestionButton.centerYAnchor.constraint(equalTo: idleBarView.centerYAnchor),
+            clipSuggestionButton.heightAnchor.constraint(equalToConstant: 26),
+            clipSuggestionButton.leadingAnchor.constraint(greaterThanOrEqualTo: menuButton.trailingAnchor, constant: 8),
+            clipSuggestionButton.trailingAnchor.constraint(lessThanOrEqualTo: dismissButton.leadingAnchor, constant: -8),
+
+            clipSuggestionIcon.leadingAnchor.constraint(equalTo: clipSuggestionButton.leadingAnchor, constant: 8),
+            clipSuggestionIcon.centerYAnchor.constraint(equalTo: clipSuggestionButton.centerYAnchor),
+            clipSuggestionIcon.widthAnchor.constraint(equalToConstant: 16),
+            clipSuggestionIcon.heightAnchor.constraint(equalToConstant: 16),
+
+            clipSuggestionLabel.leadingAnchor.constraint(equalTo: clipSuggestionIcon.trailingAnchor, constant: 5),
+            clipSuggestionLabel.trailingAnchor.constraint(equalTo: clipSuggestionButton.trailingAnchor, constant: -10),
+            clipSuggestionLabel.centerYAnchor.constraint(equalTo: clipSuggestionButton.centerYAnchor),
+
             statusLabel.leadingAnchor.constraint(equalTo: menuButton.trailingAnchor, constant: 6),
             statusLabel.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -6),
             statusLabel.centerYAnchor.constraint(equalTo: idleBarView.centerYAnchor),
@@ -247,6 +351,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         passwordNumberRow.backgroundColor = .clear
         passwordNumberRow.isHidden = true
         passwordNumberRow.translatesAutoresizingMaskIntoConstraints = false
+        let swipeRight = UISwipeGestureRecognizer(target: self, action: #selector(handlePasswordCollapseTap))
+        swipeRight.direction = .right
+        passwordNumberRow.addGestureRecognizer(swipeRight)
         addSubview(passwordNumberRow)
 
         passwordDigitsStack.axis = .horizontal
@@ -291,14 +398,192 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         ])
     }
 
+    private func setupPickerTabsBar() {
+        pickerTabsBar.backgroundColor = .clear
+        pickerTabsBar.isHidden = true
+        pickerTabsBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pickerTabsBar)
+
+        pickerBackButton.translatesAutoresizingMaskIntoConstraints = false
+        pickerBackButton.accessibilityLabel = "返回键盘"
+        pickerBackButton.addTarget(self, action: #selector(handleExtendedBackTap), for: .touchUpInside)
+        pickerTabsBar.addSubview(pickerBackButton)
+
+        pickerTabsStack.axis = .horizontal
+        pickerTabsStack.alignment = .fill
+        pickerTabsStack.distribution = .fillEqually
+        pickerTabsStack.translatesAutoresizingMaskIntoConstraints = false
+        pickerTabsBar.addSubview(pickerTabsStack)
+
+        NSLayoutConstraint.activate([
+            pickerTabsBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pickerTabsBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pickerTabsBar.topAnchor.constraint(equalTo: topAnchor),
+            pickerTabsBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            pickerBackButton.leadingAnchor.constraint(equalTo: pickerTabsBar.leadingAnchor, constant: 2),
+            pickerBackButton.topAnchor.constraint(equalTo: pickerTabsBar.topAnchor),
+            pickerBackButton.bottomAnchor.constraint(equalTo: pickerTabsBar.bottomAnchor),
+            pickerBackButton.widthAnchor.constraint(equalToConstant: 36),
+
+            pickerTabsStack.leadingAnchor.constraint(equalTo: pickerBackButton.trailingAnchor, constant: 2),
+            pickerTabsStack.trailingAnchor.constraint(equalTo: pickerTabsBar.trailingAnchor, constant: -4),
+            pickerTabsStack.topAnchor.constraint(equalTo: pickerTabsBar.topAnchor),
+            pickerTabsStack.bottomAnchor.constraint(equalTo: pickerTabsBar.bottomAnchor),
+        ])
+    }
+
+    private func setupTitleBar() {
+        titleBar.backgroundColor = .clear
+        titleBar.isHidden = true
+        titleBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleBar)
+
+        titleBackButton.translatesAutoresizingMaskIntoConstraints = false
+        titleBackButton.accessibilityLabel = "返回键盘"
+        titleBackButton.addTarget(self, action: #selector(handleExtendedBackTap), for: .touchUpInside)
+        titleBar.addSubview(titleBackButton)
+
+        titleLabel.font = GboardFont.font(ofSize: 15, weight: .semibold)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleBar.addSubview(titleLabel)
+
+        titleClipboardButton.translatesAutoresizingMaskIntoConstraints = false
+        titleClipboardButton.accessibilityLabel = "剪贴板"
+        titleClipboardButton.addTarget(self, action: #selector(handleClipboardTap), for: .touchUpInside)
+        titleBar.addSubview(titleClipboardButton)
+
+        NSLayoutConstraint.activate([
+            titleBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            titleBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            titleBar.topAnchor.constraint(equalTo: topAnchor),
+            titleBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            titleBackButton.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 4),
+            titleBackButton.topAnchor.constraint(equalTo: titleBar.topAnchor),
+            titleBackButton.bottomAnchor.constraint(equalTo: titleBar.bottomAnchor),
+            titleBackButton.widthAnchor.constraint(equalToConstant: 38),
+
+            titleLabel.leadingAnchor.constraint(equalTo: titleBackButton.trailingAnchor, constant: 6),
+            titleLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor),
+
+            titleClipboardButton.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -4),
+            titleClipboardButton.topAnchor.constraint(equalTo: titleBar.topAnchor),
+            titleClipboardButton.bottomAnchor.constraint(equalTo: titleBar.bottomAnchor),
+            titleClipboardButton.widthAnchor.constraint(equalToConstant: 38),
+        ])
+    }
+
+    // MARK: 公开更新接口
+
+    func setExtendedBarMode(_ mode: ExtendedBarMode) {
+        guard extendedBarMode != mode else { return }
+        extendedBarMode = mode
+        switch mode {
+        case .none:
+            break
+        case .pickerTabs(let tabs):
+            rebuildPickerTabs(tabs)
+        case .titleBar(let title, let showClipboard):
+            titleLabel.text = title
+            titleClipboardButton.isHidden = !showClipboard
+        }
+        updateMenuIcon()
+        updateVisibility(animated: false)
+    }
+
+    func setActivePickerTab(_ index: Int) {
+        activePickerTabIndex = index
+        for (i, btn) in pickerTabButtons.enumerated() {
+            btn.setActive(i == index, theme: currentTheme)
+        }
+    }
+
+    private func rebuildPickerTabs(_ tabs: [PickerTabDescriptor]) {
+        pickerTabsStack.arrangedSubviews.forEach {
+            pickerTabsStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        pickerTabButtons.removeAll(keepingCapacity: true)
+        for (idx, tab) in tabs.enumerated() {
+            let btn = PickerTabButton(descriptor: tab)
+            btn.tag = idx
+            btn.setActive(idx == activePickerTabIndex, theme: currentTheme)
+            btn.addTarget(self, action: #selector(handlePickerTabTap(_:)), for: .touchUpInside)
+            pickerTabsStack.addArrangedSubview(btn)
+            pickerTabButtons.append(btn)
+        }
+    }
+
+    func showClipboardSuggestion(_ text: String, timeout: TimeInterval = 60.0) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clearClipboardSuggestion()
+            return
+        }
+        clipboardSuggestionTimer?.invalidate()
+        clipboardSuggestionText = text
+        let preview = trimmed.replacingOccurrences(of: "\n", with: " ")
+        clipSuggestionLabel.text = String(preview.prefix(40))
+        if timeout > 0 {
+            clipboardSuggestionTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+                self?.clearClipboardSuggestion()
+            }
+        }
+        updateIdleCenterVisibility()
+    }
+
+    func clearClipboardSuggestion() {
+        clipboardSuggestionTimer?.invalidate()
+        clipboardSuggestionTimer = nil
+        guard clipboardSuggestionText != nil else { return }
+        clipboardSuggestionText = nil
+        updateIdleCenterVisibility()
+    }
+
+    /// 差量/缓存候选更新：
+    /// - 空列表重复更新直接跳过；
+    /// - 分页加载追加（`!resetScroll`）使用 `insertItems(at:)` 增量插入，不重排已有 cell；
+    /// - 候选宽度查缓存数组，避免 `sizeForItemAt` 每次重新走 CoreText 测量。
     func updateCandidates(_ items: [RimeCandidateItem], hasMore: Bool, resetScroll: Bool) {
+        let oldCount = candidates.count
+        if items.isEmpty && oldCount == 0 {
+            hasMoreCandidates = false
+            return
+        }
+
+        let isAppend = !resetScroll && items.count > oldCount && oldCount > 0
+        if isAppend {
+            let appended = items[oldCount..<items.count]
+            candidates = items
+            hasMoreCandidates = hasMore
+            cachedCandidateWidths.append(contentsOf: appended.map {
+                CandidateBarCell.preferredWidth(text: $0.text, comment: $0.comment)
+            })
+            let newPaths = (oldCount..<items.count).map { IndexPath(item: $0, section: 0) }
+            UIView.performWithoutAnimation {
+                collectionView.insertItems(at: newPaths)
+            }
+            return
+        }
+
         candidates = items
         hasMoreCandidates = hasMore
-        updateVisibility(animated: !disableAnimation)
-        collectionView.reloadData()
-        if resetScroll && !items.isEmpty {
-            collectionView.setContentOffset(.zero, animated: false)
+        cachedCandidateWidths = items.map {
+            CandidateBarCell.preferredWidth(text: $0.text, comment: $0.comment)
         }
+        updateVisibility(animated: !disableAnimation)
+        UIView.performWithoutAnimation {
+            collectionView.reloadData()
+            if resetScroll && !items.isEmpty {
+                collectionView.setContentOffset(.zero, animated: false)
+            }
+        }
+    }
+
+    /// 内存警告时清理候选宽度缓存
+    func clearMeasurementCache() {
+        CandidateBarCell.clearWidthCache()
     }
 
     /// 持续性状态文本（例如首次加载词库提示），传 nil 清除
@@ -325,22 +610,56 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private func updateIdleCenterVisibility() {
         let showingToast = (toastTimer != nil && !(statusLabel.text?.isEmpty ?? true))
         let showingPersistent = (!showingToast && !(persistentStatusText?.isEmpty ?? true))
+        let showingClipSuggestion = (!showingToast && !showingPersistent && clipboardSuggestionText != nil && !isStatusPanelOpen)
+
         if showingToast {
             statusLabel.isHidden = false
+            clipSuggestionButton.isHidden = true
             buttonsStack.isHidden = true
         } else if showingPersistent {
             statusLabel.text = persistentStatusText
             statusLabel.isHidden = false
+            clipSuggestionButton.isHidden = true
+            buttonsStack.isHidden = true
+        } else if showingClipSuggestion {
+            statusLabel.text = nil
+            statusLabel.isHidden = true
+            clipSuggestionButton.isHidden = false
             buttonsStack.isHidden = true
         } else {
             statusLabel.text = nil
             statusLabel.isHidden = true
+            clipSuggestionButton.isHidden = true
             buttonsStack.isHidden = !expandToolbar
         }
     }
 
     /// 对齐安卓 KawaiiBarComponent ViewAnimator：候选栏淡入 120ms、淡出 90ms
     private func updateVisibility(animated: Bool) {
+        switch extendedBarMode {
+        case .pickerTabs:
+            collectionView.isHidden = true
+            expandButton.isHidden = true
+            idleBarView.isHidden = true
+            passwordNumberRow.isHidden = true
+            titleBar.isHidden = true
+            pickerTabsBar.isHidden = false
+            wasShowingCandidates = false
+            return
+        case .titleBar:
+            collectionView.isHidden = true
+            expandButton.isHidden = true
+            idleBarView.isHidden = true
+            passwordNumberRow.isHidden = true
+            pickerTabsBar.isHidden = true
+            titleBar.isHidden = false
+            wasShowingCandidates = false
+            return
+        case .none:
+            pickerTabsBar.isHidden = true
+            titleBar.isHidden = true
+        }
+
         let hasCandidates = !candidates.isEmpty && !isAnyOverlayPanelOpen
         let showNumRow = !hasCandidates && !isAnyOverlayPanelOpen && showPasswordNumberRow
         let changed = (hasCandidates != wasShowingCandidates)
@@ -397,10 +716,13 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     }
 
     private func updateMenuIcon() {
-        let theme = KeyStyle.theme(isDark)
         let icon: MaterialIcon = isAnyOverlayPanelOpen ? .close : .gridView
-        menuButton.configure(icon: icon, iconSize: 20, theme: theme)
+        menuButton.configure(icon: icon, iconSize: 20, theme: currentTheme)
         menuButton.accessibilityLabel = isAnyOverlayPanelOpen ? "关闭面板" : "打开功能面板"
+    }
+
+    private func updateTranslateActiveAppearance() {
+        translateButton.setPersistentCircle(isTranslatePanelOpen ? currentTheme.keyBackground : nil)
     }
 
     private func updateModeButtonTitle() {
@@ -425,22 +747,40 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     private func applyTheme() {
         let theme = KeyStyle.theme(isDark)
+        currentTheme = theme
         expandButton.configure(icon: .expandMore, iconSize: 22, theme: theme)
         updateMenuIcon()
         dismissButton.configure(icon: .arrowDropDown, iconSize: 22, theme: theme)
         translateButton.configure(icon: .translate, iconSize: 19, theme: theme)
+        updateTranslateActiveAppearance()
         undoButton.configure(icon: .undo, iconSize: 19, theme: theme)
         clipboardButton.configure(icon: .contentPaste, iconSize: 19, theme: theme)
         emojiButton.configure(icon: .sentimentSatisfied, iconSize: 19, theme: theme)
         settingsButton.configure(icon: .settings, iconSize: 19, theme: theme)
         passwordCollapseButton.configure(icon: .close, iconSize: 17, theme: theme)
+        pickerBackButton.configure(icon: .arrowBack, iconSize: 19, theme: theme)
+        titleBackButton.configure(icon: .arrowBack, iconSize: 19, theme: theme)
+        titleClipboardButton.configure(icon: .contentPaste, iconSize: 19, theme: theme)
+        titleLabel.textColor = theme.altKeyText
+
+        clipSuggestionButton.backgroundColor = theme.keyBackground.withAlphaComponent(isDark ? 0.85 : 0.92)
+        clipSuggestionIcon.image = MaterialIcons.image(.contentPaste, size: 15, color: theme.altKeyText)
+        clipSuggestionLabel.textColor = theme.keyText
+
         for btn in passwordDigitButtons {
             btn.setTitleColor(theme.keyText, for: .normal)
             btn.backgroundColor = theme.keyBackground.withAlphaComponent(isDark ? 0.65 : 0.8)
         }
+        for (i, btn) in pickerTabButtons.enumerated() {
+            btn.setActive(i == activePickerTabIndex, theme: theme)
+        }
         statusLabel.textColor = theme.candidateComment
-        collectionView.reloadData()
+        if !candidates.isEmpty {
+            collectionView.reloadData()
+        }
     }
+
+    // MARK: 事件转发
 
     @objc private func handleExpandTap() {
         delegate?.candidateBarDidToggleExpand(self)
@@ -464,12 +804,25 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         delegate?.candidateBarDidTapDismissKeyboard(self)
     }
 
+    @objc private func handleDismissSwipeDown() {
+        delegate?.candidateBarDidTapDismissKeyboard(self)
+    }
+
+    @objc private func handleDismissSwipeLeft() {
+        delegate?.candidateBarDidRequestShowPasswordNumberRow(self)
+    }
+
     @objc private func handleTranslateTap() {
         delegate?.candidateBar(self, didTapToolbarAction: .translate)
     }
 
     @objc private func handleUndoTap() {
         delegate?.candidateBar(self, didTapToolbarAction: .undo)
+    }
+
+    @objc private func handleUndoLongPress(_ gesture: UILongPressGestureRecognizer) {
+        let anchor = undoButton.convert(undoButton.bounds, to: self)
+        delegate?.candidateBar(self, undoLongPressGesture: gesture, anchorFrameInBar: anchor)
     }
 
     @objc private func handleClipboardTap() {
@@ -484,6 +837,19 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         delegate?.candidateBar(self, didTapToolbarAction: .settings)
     }
 
+    @objc private func handleClipboardSuggestionTap() {
+        guard let text = clipboardSuggestionText else { return }
+        clearClipboardSuggestion()
+        delegate?.candidateBar(self, didTapClipboardSuggestion: text)
+    }
+
+    @objc private func handleClipboardSuggestionLongPress(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began {
+            clearClipboardSuggestion()
+            delegate?.candidateBarDidLongPressClipboardSuggestion(self)
+        }
+    }
+
     @objc private func handlePasswordDigitTap(_ sender: UIButton) {
         guard let title = sender.title(for: .normal), !title.isEmpty else { return }
         delegate?.candidateBar(self, didTapPasswordDigit: title)
@@ -491,6 +857,15 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     @objc private func handlePasswordCollapseTap() {
         delegate?.candidateBarDidCollapsePasswordNumberRow(self)
+    }
+
+    @objc private func handleExtendedBackTap() {
+        delegate?.candidateBarDidTapExtendedBack(self)
+    }
+
+    @objc private func handlePickerTabTap(_ sender: UIControl) {
+        setActivePickerTab(sender.tag)
+        delegate?.candidateBar(self, didSelectPickerTab: sender.tag)
     }
 
     // MARK: UICollectionViewDataSource & Delegate
@@ -503,10 +878,10 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CandidateBarCell.reuseID, for: indexPath) as! CandidateBarCell
         let item = candidates[indexPath.item]
         let showDivider = indexPath.item < candidates.count - 1
-        cell.configure(text: item.text, comment: item.comment, showDivider: showDivider, dark: isDark)
+        cell.configure(text: item.text, comment: item.comment, showDivider: showDivider, theme: currentTheme)
 
         // 接近尾部时自动触发分页加载更多候选
-        if hasMoreCandidates && indexPath.item >= candidates.count - 5 {
+        if hasMoreCandidates && indexPath.item >= candidates.count - 4 {
             delegate?.candidateBarNeedsMoreCandidates(self)
         }
         return cell
@@ -520,21 +895,93 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView,
                         layout collectionViewLayout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
-        let item = candidates[indexPath.item]
-        let width = CandidateBarCell.preferredWidth(text: item.text, comment: item.comment)
+        let width: CGFloat
+        if indexPath.item < cachedCandidateWidths.count {
+            width = cachedCandidateWidths[indexPath.item]
+        } else {
+            let item = candidates[indexPath.item]
+            width = CandidateBarCell.preferredWidth(text: item.text, comment: item.comment)
+        }
         return CGSize(width: width, height: KeyStyle.candidateBarHeight)
     }
 }
 
-/// 对齐安卓 ToolButton：圆形按下高亮（keyPressHighlightColor）+ 可独立旋转的 Material Symbols 图标
+/// 表情/颜文字/符号顶栏单个分类标签按钮（对齐 PickerTabsUi.TabUi）
+private final class PickerTabButton: UIControl {
+    private let descriptor: PickerTabDescriptor
+    private let iconView = UIImageView()
+    private let label = UILabel()
+    private let indicator = UIView()
+
+    init(descriptor: PickerTabDescriptor) {
+        self.descriptor = descriptor
+        super.init(frame: .zero)
+        backgroundColor = .clear
+
+        iconView.contentMode = .center
+        iconView.isUserInteractionEnabled = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        label.textAlignment = .center
+        label.font = GboardFont.font(ofSize: 12, weight: .semibold)
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.65
+        label.isUserInteractionEnabled = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        indicator.layer.cornerRadius = 1
+        indicator.isUserInteractionEnabled = false
+        indicator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(indicator)
+
+        NSLayoutConstraint.activate([
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            indicator.centerXAnchor.constraint(equalTo: centerXAnchor),
+            indicator.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            indicator.widthAnchor.constraint(equalToConstant: 16),
+            indicator.heightAnchor.constraint(equalToConstant: 2),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setActive(_ active: Bool, theme: IfboardTheme) {
+        let fg = active ? theme.keyText : theme.keyText.withAlphaComponent(0.45)
+        if let icon = descriptor.icon {
+            iconView.isHidden = false
+            label.isHidden = true
+            iconView.image = MaterialIcons.image(icon, size: 17, color: fg)
+        } else {
+            iconView.isHidden = true
+            label.isHidden = false
+            label.text = descriptor.label
+            label.textColor = fg
+        }
+        indicator.backgroundColor = theme.genericActiveBackground
+        indicator.isHidden = !active
+    }
+}
+
+/// 对齐安卓 ToolButton：圆形按下高亮（keyPressHighlightColor）+ 可选常驻底圆 + 可独立旋转的 Material Symbols 图标
 private final class ToolCircleButton: UIControl {
     let iconImageView = UIImageView()
+    private let persistentCircle = UIView()
     private let highlightCircle = UIView()
     private var highlightColor: UIColor = .clear
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+
+        persistentCircle.isUserInteractionEnabled = false
+        persistentCircle.isHidden = true
+        addSubview(persistentCircle)
 
         highlightCircle.isUserInteractionEnabled = false
         highlightCircle.alpha = 0
@@ -550,9 +997,11 @@ private final class ToolCircleButton: UIControl {
     override func layoutSubviews() {
         super.layoutSubviews()
         let diameter = min(bounds.width, bounds.height) - 2
-        highlightCircle.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
-        highlightCircle.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        highlightCircle.layer.cornerRadius = diameter / 2
+        for circle in [persistentCircle, highlightCircle] {
+            circle.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+            circle.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            circle.layer.cornerRadius = diameter / 2
+        }
 
         let savedTransform = iconImageView.transform
         iconImageView.transform = .identity
@@ -568,6 +1017,15 @@ private final class ToolCircleButton: UIControl {
         }
     }
 
+    func setPersistentCircle(_ color: UIColor?) {
+        if let color {
+            persistentCircle.backgroundColor = color
+            persistentCircle.isHidden = false
+        } else {
+            persistentCircle.isHidden = true
+        }
+    }
+
     func configure(icon: MaterialIcon, iconSize: CGFloat, theme: IfboardTheme) {
         iconImageView.image = MaterialIcons.image(icon, size: iconSize, color: theme.keyText)
         highlightColor = theme.keyPressHighlight
@@ -578,6 +1036,9 @@ private final class ToolCircleButton: UIControl {
 /// 单个候选词单元：严格对齐安卓 CandidateItemUi.kt + FlexboxVerticalDecoration.kt
 private final class CandidateBarCell: UICollectionViewCell {
     static let reuseID = "CandidateBarCell"
+
+    private static var widthCache: [String: CGFloat] = [:]
+    private static let maxWidthCacheEntries = 512
 
     private let stack = UIStackView()
     private let textLabel = UILabel()
@@ -595,9 +1056,11 @@ private final class CandidateBarCell: UICollectionViewCell {
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
 
+        textLabel.font = KeyStyle.candidateFont
         textLabel.lineBreakMode = .byTruncatingTail
         textLabel.adjustsFontSizeToFitWidth = true
         textLabel.minimumScaleFactor = 0.78
+        commentLabel.font = KeyStyle.candidateCommentFont
         commentLabel.lineBreakMode = .byTruncatingTail
         stack.addArrangedSubview(textLabel)
         stack.addArrangedSubview(commentLabel)
@@ -627,37 +1090,50 @@ private final class CandidateBarCell: UICollectionViewCell {
         }
     }
 
-    func configure(text: String, comment: String?, showDivider: Bool, dark: Bool) {
-        let theme = KeyStyle.theme(dark)
+    func configure(text: String, comment: String?, showDivider: Bool, theme: IfboardTheme) {
         pressHighlightColor = theme.keyPressHighlight
         contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
 
-        textLabel.font = KeyStyle.candidateFont
         textLabel.text = text
         textLabel.textColor = theme.candidateText
 
-        commentLabel.font = KeyStyle.candidateCommentFont
         if let comment, !comment.isEmpty {
             commentLabel.text = comment
             commentLabel.textColor = theme.candidateComment
             commentLabel.isHidden = false
-        } else {
+        } else if !commentLabel.isHidden {
             commentLabel.text = nil
             commentLabel.isHidden = true
         }
 
-        dividerView.backgroundColor = theme.divider.withAlphaComponent(dark ? 0.65 : 0.85)
+        dividerView.backgroundColor = theme.divider.withAlphaComponent(theme.isDark ? 0.65 : 0.85)
         dividerView.isHidden = !showDivider
     }
 
+    static func clearWidthCache() {
+        widthCache.removeAll(keepingCapacity: false)
+    }
+
     static func preferredWidth(text: String, comment: String?) -> CGFloat {
-        let font = KeyStyle.candidateFont
-        var width = (text as NSString).size(withAttributes: [.font: font]).width
+        let key: String
+        if let comment, !comment.isEmpty {
+            key = text + "\u{1F}" + comment
+        } else {
+            key = text
+        }
+        if let hit = widthCache[key] {
+            return hit
+        }
+        var width = (text as NSString).size(withAttributes: [.font: KeyStyle.candidateFont]).width
         if let comment, !comment.isEmpty {
             let cw = (comment as NSString).size(withAttributes: [.font: KeyStyle.candidateCommentFont]).width
             width += 3 + min(cw, 72)
         }
-        // 对齐安卓 HorizontalCandidateViewAdapter：minimumWidth = 40dp, horizontalPadding = 10dp×2
-        return max(40, ceil(width) + 21)
+        let result = max(40, ceil(width) + 21)
+        if widthCache.count >= maxWidthCacheEntries {
+            widthCache.removeAll(keepingCapacity: true)
+        }
+        widthCache[key] = result
+        return result
     }
 }

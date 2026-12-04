@@ -44,6 +44,10 @@ private final class SettingsStore: ObservableObject {
     @Published var themeAppearance: KeyboardThemeAppearance { didSet { settings.themeAppearance = themeAppearance } }
     @Published var themeStyle: KeyboardThemeStyle { didSet { settings.themeStyle = themeStyle } }
     @Published var customSeedARGB: UInt32 { didSet { settings.themeCustomSeedARGB = customSeedARGB } }
+    @Published var clipboardSuggestionEnabled: Bool { didSet { settings.clipboardSuggestionEnabled = clipboardSuggestionEnabled } }
+    @Published var defaultEmojiSkinTone: EmojiSkinTone { didSet { settings.defaultEmojiSkinTone = defaultEmojiSkinTone } }
+    @Published var perfLoggingEnabled: Bool { didSet { settings.perfLoggingEnabled = perfLoggingEnabled } }
+    @Published var appGroupAvailable: Bool
 
     var customSeedColorBinding: Binding<Color> {
         Binding<Color>(
@@ -123,9 +127,15 @@ private final class SettingsStore: ObservableObject {
         themeAppearance = settings.themeAppearance
         themeStyle = settings.themeStyle
         customSeedARGB = settings.themeCustomSeedARGB
+        clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        defaultEmojiSkinTone = settings.defaultEmojiSkinTone
+        perfLoggingEnabled = settings.perfLoggingEnabled
+        appGroupAvailable = settings.isAppGroupAvailable
     }
 
     func reload() {
+        appGroupAvailable = settings.reverifyAppGroupAvailability()
+        settings.reloadHotCache()
         schema = settings.selectedSchema
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
@@ -157,6 +167,9 @@ private final class SettingsStore: ObservableObject {
         themeAppearance = settings.themeAppearance
         themeStyle = settings.themeStyle
         customSeedARGB = settings.themeCustomSeedARGB
+        clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        defaultEmojiSkinTone = settings.defaultEmojiSkinTone
+        perfLoggingEnabled = settings.perfLoggingEnabled
     }
 }
 
@@ -291,14 +304,26 @@ struct ContentView: View {
     @StateObject private var clipSyncVM = ClipSyncSettingsViewModel()
     @State private var sample = ""
     @State private var samplePassword = ""
-    private let appGroupAvailable = SharedSettings.shared.isAppGroupAvailable
+    @State private var perfLogPreview = ""
+    @State private var showPerfLogSheet = false
+    @State private var perfCopiedNotice = false
 
     var body: some View {
         NavigationStack {
             Form {
-                if !appGroupAvailable {
-                    Section {
-                        Text("当前签名未启用 App Group，主 App 的改动无法跨进程同步到键盘扩展。键盘扩展会自动退回自身默认配置，可在键盘顶部工具栏最左侧九宫格状态面板中实时切换常用开关。")
+                Section("运行状态") {
+                    HStack {
+                        Image(systemName: store.appGroupAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(store.appGroupAvailable ? .green : .orange)
+                        Text("App Group：\(store.appGroupAvailable ? "可用" : "不可用")")
+                            .fontWeight(.medium)
+                        Spacer()
+                        Text(store.appGroupAvailable ? "跨进程已互通" : "独立容器")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !store.appGroupAvailable {
+                        Text("通过免费账号 / Sideloadly 自签时系统不会授权共享容器，主 App 的设置无法同步到键盘扩展。请在键盘内点击顶部最左九宫格状态面板直接切换主题颜色与常用开关。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -360,7 +385,7 @@ struct ContentView: View {
                 } header: {
                     Text("雾凇拼音与标点（Rime）")
                 } footer: {
-                    if appGroupAvailable {
+                    if store.appGroupAvailable {
                         Text("已启用 App Group，修改后重新弹出键盘或点击状态面板「重载配置」即可生效。")
                     }
                 }
@@ -463,6 +488,21 @@ struct ContentView: View {
                         isOn: $store.showLangSwitchKey
                     )
                     SettingToggleRow(
+                        title: "工具栏显示剪贴板快捷粘贴",
+                        note: SettingDescriptions.clipboardSuggestion,
+                        isOn: $store.clipboardSuggestionEnabled
+                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("表情默认肤色", selection: $store.defaultEmojiSkinTone) {
+                            ForEach(EmojiSkinTone.allCases) { tone in
+                                Text(tone.displayName).tag(tone)
+                            }
+                        }
+                        Text(SettingDescriptions.defaultEmojiSkinTone)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    SettingToggleRow(
                         title: "边缘空白并入边缘按键",
                         note: SettingDescriptions.expandKeypressArea,
                         isOn: $store.expandKeypressArea
@@ -485,7 +525,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("预设种子色")
                             .font(.subheadline)
-                        HStack(spacing: 0) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
                             ForEach(ThemeColorPreset.presets) { preset in
                                 let selected = (store.themeStyle == .custom) &&
                                     ((store.customSeedARGB & 0x00FFFFFF) == (preset.argb & 0x00FFFFFF))
@@ -500,13 +540,13 @@ struct ContentView: View {
                                                     selected ? Color.primary : Color.clear,
                                                     lineWidth: 2
                                                 )
-                                                .frame(width: 34, height: 34)
+                                                .frame(width: 32, height: 32)
                                             Circle()
                                                 .fill(SettingsStore.swiftUIColor(fromARGB: preset.argb))
-                                                .frame(width: 26, height: 26)
+                                                .frame(width: 24, height: 24)
                                             if selected {
                                                 Image(systemName: "checkmark")
-                                                    .font(.system(size: 12, weight: .bold))
+                                                    .font(.system(size: 11, weight: .bold))
                                                     .foregroundStyle(.white)
                                             }
                                         }
@@ -517,20 +557,38 @@ struct ContentView: View {
                                     .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(!store.appGroupAvailable)
                             }
                         }
+                        .opacity(store.appGroupAvailable ? 1.0 : 0.45)
                     }
                     .padding(.vertical, 2)
 
-                    HStack {
-                        ColorPicker(
-                            "自定义种子色",
-                            selection: store.customSeedColorBinding,
-                            supportsOpacity: false
-                        )
-                        Text(SharedSettings.formatHexRGB(store.customSeedARGB))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                    if store.appGroupAvailable {
+                        HStack {
+                            ColorPicker(
+                                "自定义种子色",
+                                selection: store.customSeedColorBinding,
+                                supportsOpacity: false
+                            )
+                            Text(SharedSettings.formatHexRGB(store.customSeedARGB))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("自定义种子色")
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("已禁用")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("请在键盘的状态面板 → 主题里选色")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
                     }
 
                     ThemePalettePreviewStrip(
@@ -551,10 +609,10 @@ struct ContentView: View {
                 } header: {
                     Text("主题与配色")
                 } footer: {
-                    if appGroupAvailable {
+                    if store.appGroupAvailable {
                         Text("已启用 App Group，修改后重新弹出键盘即可生效。")
                     } else {
-                        Text("当前签名未启用 App Group，主 App 中的主题选择不会同步到键盘扩展；请直接在键盘内点击左上角九宫格 →「主题」切换。")
+                        Text("App Group 不可用：请在键盘的状态面板 → 主题里选色（支持 24 色色板与 HSB 连续取色，选完立即生效并保存在键盘本地）。")
                     }
                 }
 
@@ -579,6 +637,31 @@ struct ContentView: View {
                         note: SettingDescriptions.disableAnimation,
                         isOn: $store.disableAnimation
                     )
+                }
+
+                Section("诊断与性能日志") {
+                    SettingToggleRow(
+                        title: "性能日志（记录按键耗时）",
+                        note: SettingDescriptions.perfLogging,
+                        isOn: $store.perfLoggingEnabled
+                    )
+                    Button("查看 / 导出性能日志") {
+                        perfLogPreview = KeyboardPerfMonitor.shared.readLogText(
+                            sharedContainerURL: SharedSettings.shared.verifiedAppGroupContainerURL
+                        )
+                        showPerfLogSheet = true
+                    }
+                    Button("清空性能日志", role: .destructive) {
+                        KeyboardPerfMonitor.shared.clearLog(
+                            sharedContainerURL: SharedSettings.shared.verifiedAppGroupContainerURL
+                        )
+                        perfLogPreview = ""
+                    }
+                    if !store.appGroupAvailable {
+                        Text("App Group 不可用时，键盘的按键耗时保存在键盘自身容器，可在键盘状态面板点击「性能日志」一键开启并复制到剪贴板导出。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("启用键盘") {
@@ -609,6 +692,46 @@ struct ContentView: View {
             .onOpenURL { _ in
                 store.reload()
                 clipSyncVM.reload()
+            }
+            .sheet(isPresented: $showPerfLogSheet) {
+                NavigationStack {
+                    Group {
+                        if perfLogPreview.isEmpty {
+                            Text("暂无性能日志。打开「性能日志」开关并在键盘中打字后再回到此处查看。")
+                                .foregroundStyle(.secondary)
+                                .padding()
+                        } else {
+                            ScrollView {
+                                Text(perfLogPreview)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding()
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .navigationTitle("性能日志")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button("关闭") { showPerfLogSheet = false }
+                        }
+                        ToolbarItemGroup(placement: .navigationBarTrailing) {
+                            if !perfLogPreview.isEmpty {
+                                ShareLink(item: perfLogPreview) {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                                Button(perfCopiedNotice ? "已复制" : "复制") {
+                                    UIPasteboard.general.string = perfLogPreview
+                                    perfCopiedNotice = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                        perfCopiedNotice = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             .onChange(of: scenePhase) { newPhase in
                 if newPhase == .active {

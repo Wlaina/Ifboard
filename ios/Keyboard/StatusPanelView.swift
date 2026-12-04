@@ -16,6 +16,8 @@ struct StatusTileItem: Equatable {
         case reloadConfig = "a:ReloadConfig"
         case virtualKeyboard = "a:Keyboard"
         case schema = "f:rime-schema"
+        case textEditing = "a:TextEditing"
+        case perfLog = "a:PerfLog"
     }
 
     enum Icon: Equatable {
@@ -36,8 +38,11 @@ protocol StatusPanelViewDelegate: AnyObject {
     func statusPanel(_ panel: StatusPanelView, didSelectTile kind: StatusTileItem.Kind)
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema)
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle)
-    func statusPanel(_ panel: StatusPanelView, didSelectCustomSeedARGB argb: UInt32)
+    func statusPanel(_ panel: StatusPanelView, didSelectCustomSeedARGB argb: UInt32, silent: Bool)
     func statusPanelDidCycleThemeAppearance(_ panel: StatusPanelView)
+    func statusPanelDidTogglePerfLogging(_ panel: StatusPanelView)
+    func statusPanelDidCopyPerfLog(_ panel: StatusPanelView)
+    func statusPanelDidClearPerfLog(_ panel: StatusPanelView)
     func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String])
     func statusPanelDidTriggerHaptic(_ panel: StatusPanelView)
 }
@@ -64,19 +69,43 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
     // 方案切换弹层
     private let schemaDimView = UIControl()
-    private let schemaCardView = UIView()
+    private let schemaCardView = ShadowCardView(cornerRadius: 18)
     private let schemaStackView = UIStackView()
 
-    // 主题配色选择弹层（无色 / 安卓同款 / 自定义 + 预设种子色 + 深浅模式）
+    // 性能日志操作弹层（无 App Group 时也可在键盘内直接导出）
+    private let perfDimView = UIControl()
+    private let perfCardView = ShadowCardView(cornerRadius: 18)
+    private let perfStackView = UIStackView()
+
+    // 主题配色与键盘内取色弹层（无色 / 安卓同款 / 自定义 + 24 色色板 + HSB 连续滑条 + 深浅模式）
+    private enum ColorPickerTab: Int {
+        case palette = 0
+        case sliders = 1
+    }
+    private var colorPickerTab: ColorPickerTab = .palette
+    private var currentH: Double = 0.04
+    private var currentS: Double = 0.60
+    private var currentB: Double = 0.85
+    private var lastLiveColorDispatch: CFTimeInterval = 0
+
     private let themeDimView = UIControl()
-    private let themeCardView = UIView()
+    private let themeCardView = ShadowCardView(cornerRadius: 18)
     private let themeScrollView = UIScrollView()
     private let themeContentStack = UIStackView()
     private let themeTitleLabel = UILabel()
     private let themeAppearanceButton = UIButton(type: .system)
     private let themeCloseButton = UIButton(type: .system)
     private let themeModesStack = UIStackView()
-    private let themeSwatchesStack = UIStackView()
+    private let colorTabRow = UIStackView()
+    private let paletteTabButton = UIButton(type: .system)
+    private let slidersTabButton = UIButton(type: .system)
+    private let colorPreviewDot = UIView()
+    private let colorHexLabel = UILabel()
+    private let themeSwatchesGridStack = UIStackView()
+    private let themeSlidersStack = UIStackView()
+    private let hueSlider = ColorGradientSlider(kind: .hue)
+    private let satSlider = ColorGradientSlider(kind: .saturation)
+    private let briSlider = ColorGradientSlider(kind: .brightness)
     private let themeFooterLabel = UILabel()
 
     override init(frame: CGRect) {
@@ -92,6 +121,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
         setupCollectionView()
         setupSchemaPickerOverlay()
+        setupPerfLogOverlay()
         setupThemePickerOverlay()
         applyTheme()
     }
@@ -157,6 +187,38 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         ])
     }
 
+    private func setupPerfLogOverlay() {
+        perfDimView.isHidden = true
+        perfDimView.alpha = 0
+        perfDimView.translatesAutoresizingMaskIntoConstraints = false
+        perfDimView.addTarget(self, action: #selector(dismissPerfLogOverlay), for: .touchUpInside)
+        addSubview(perfDimView)
+
+        perfCardView.translatesAutoresizingMaskIntoConstraints = false
+        perfDimView.addSubview(perfCardView)
+
+        perfStackView.axis = .vertical
+        perfStackView.spacing = 6
+        perfStackView.translatesAutoresizingMaskIntoConstraints = false
+        perfCardView.addSubview(perfStackView)
+
+        NSLayoutConstraint.activate([
+            perfDimView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            perfDimView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            perfDimView.topAnchor.constraint(equalTo: topAnchor),
+            perfDimView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            perfCardView.centerXAnchor.constraint(equalTo: perfDimView.centerXAnchor),
+            perfCardView.centerYAnchor.constraint(equalTo: perfDimView.centerYAnchor),
+            perfCardView.widthAnchor.constraint(equalToConstant: 230),
+
+            perfStackView.leadingAnchor.constraint(equalTo: perfCardView.leadingAnchor, constant: 10),
+            perfStackView.trailingAnchor.constraint(equalTo: perfCardView.trailingAnchor, constant: -10),
+            perfStackView.topAnchor.constraint(equalTo: perfCardView.topAnchor, constant: 10),
+            perfStackView.bottomAnchor.constraint(equalTo: perfCardView.bottomAnchor, constant: -10),
+        ])
+    }
+
     private func setupThemePickerOverlay() {
         themeDimView.isHidden = true
         themeDimView.alpha = 0
@@ -164,17 +226,12 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         themeDimView.addTarget(self, action: #selector(dismissThemePicker), for: .touchUpInside)
         addSubview(themeDimView)
 
-        themeCardView.layer.cornerRadius = 18
-        themeCardView.layer.shadowColor = UIColor.black.cgColor
-        themeCardView.layer.shadowOpacity = 0.25
-        themeCardView.layer.shadowRadius = 12
-        themeCardView.layer.shadowOffset = CGSize(width: 0, height: 4)
         themeCardView.translatesAutoresizingMaskIntoConstraints = false
         themeDimView.addSubview(themeCardView)
 
         themeScrollView.showsVerticalScrollIndicator = false
         themeScrollView.showsHorizontalScrollIndicator = false
-        themeScrollView.alwaysBounceVertical = false
+        themeScrollView.alwaysBounceVertical = true
         themeScrollView.translatesAutoresizingMaskIntoConstraints = false
         themeCardView.addSubview(themeScrollView)
 
@@ -189,7 +246,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         headerRow.alignment = .center
         headerRow.spacing = 6
 
-        themeTitleLabel.text = "主题配色"
+        themeTitleLabel.text = "主题与取色"
         themeTitleLabel.font = GboardFont.font(ofSize: 13, weight: .semibold)
         headerRow.addArrangedSubview(themeTitleLabel)
 
@@ -221,12 +278,65 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         themeModesStack.spacing = 8
         themeContentStack.addArrangedSubview(themeModesStack)
 
-        // 第二排：预设种子色色板
-        themeSwatchesStack.axis = .horizontal
-        themeSwatchesStack.alignment = .top
-        themeSwatchesStack.distribution = .fillEqually
-        themeSwatchesStack.spacing = 4
-        themeContentStack.addArrangedSubview(themeSwatchesStack)
+        // 第二排：取色方式切换（24 色板 / 调色滑条）+ 当前种子色实时预览圆点与 HEX
+        colorTabRow.axis = .horizontal
+        colorTabRow.alignment = .center
+        colorTabRow.spacing = 6
+
+        for (btn, title, tag) in [(paletteTabButton, "24 色板", 0), (slidersTabButton, "自定义调色", 1)] {
+            var cfg = UIButton.Configuration.plain()
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+            btn.configuration = cfg
+            btn.setTitle(title, for: .normal)
+            btn.layer.cornerRadius = 11
+            btn.clipsToBounds = true
+            btn.tag = tag
+            btn.addTarget(self, action: #selector(handleColorPickerTabTap(_:)), for: .touchUpInside)
+            colorTabRow.addArrangedSubview(btn)
+        }
+
+        let tabSpacer = UIView()
+        tabSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        colorTabRow.addArrangedSubview(tabSpacer)
+
+        colorPreviewDot.layer.cornerRadius = 8
+        colorPreviewDot.layer.borderWidth = 1
+        colorPreviewDot.translatesAutoresizingMaskIntoConstraints = false
+        colorPreviewDot.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        colorPreviewDot.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        colorTabRow.addArrangedSubview(colorPreviewDot)
+
+        colorHexLabel.font = UIFont.monospacedSystemFont(ofSize: 11, weight: .medium)
+        colorTabRow.addArrangedSubview(colorHexLabel)
+
+        themeContentStack.addArrangedSubview(colorTabRow)
+
+        // 面板 A：24 色色板网格（4 行 × 6 列）
+        themeSwatchesGridStack.axis = .vertical
+        themeSwatchesGridStack.alignment = .fill
+        themeSwatchesGridStack.spacing = 6
+        themeContentStack.addArrangedSubview(themeSwatchesGridStack)
+
+        // 面板 B：HSB 连续调色滑条（色相 / 饱和度 / 明度）
+        themeSlidersStack.axis = .vertical
+        themeSlidersStack.alignment = .fill
+        themeSlidersStack.spacing = 8
+        themeSlidersStack.isHidden = true
+
+        hueSlider.onValueChanged = { [weak self] v, ended in
+            self?.handleHSBSliderChanged(h: v, s: nil, b: nil, ended: ended)
+        }
+        satSlider.onValueChanged = { [weak self] v, ended in
+            self?.handleHSBSliderChanged(h: nil, s: v, b: nil, ended: ended)
+        }
+        briSlider.onValueChanged = { [weak self] v, ended in
+            self?.handleHSBSliderChanged(h: nil, s: nil, b: v, ended: ended)
+        }
+
+        themeSlidersStack.addArrangedSubview(makeSliderRow(label: "色相", slider: hueSlider))
+        themeSlidersStack.addArrangedSubview(makeSliderRow(label: "饱和", slider: satSlider))
+        themeSlidersStack.addArrangedSubview(makeSliderRow(label: "明度", slider: briSlider))
+        themeContentStack.addArrangedSubview(themeSlidersStack)
 
         // 底部说明
         themeFooterLabel.font = GboardFont.font(ofSize: 11)
@@ -240,27 +350,43 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             themeDimView.topAnchor.constraint(equalTo: topAnchor),
             themeDimView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            themeCardView.leadingAnchor.constraint(equalTo: themeDimView.leadingAnchor, constant: 10),
-            themeCardView.trailingAnchor.constraint(equalTo: themeDimView.trailingAnchor, constant: -10),
-            themeCardView.centerYAnchor.constraint(equalTo: themeDimView.centerYAnchor),
-            themeCardView.topAnchor.constraint(greaterThanOrEqualTo: themeDimView.topAnchor, constant: 6),
-            themeCardView.bottomAnchor.constraint(lessThanOrEqualTo: themeDimView.bottomAnchor, constant: -6),
+            themeCardView.leadingAnchor.constraint(equalTo: themeDimView.leadingAnchor, constant: 8),
+            themeCardView.trailingAnchor.constraint(equalTo: themeDimView.trailingAnchor, constant: -8),
+            themeCardView.topAnchor.constraint(equalTo: themeDimView.topAnchor, constant: 4),
+            themeCardView.bottomAnchor.constraint(equalTo: themeDimView.bottomAnchor, constant: -4),
 
             themeScrollView.leadingAnchor.constraint(equalTo: themeCardView.leadingAnchor),
             themeScrollView.trailingAnchor.constraint(equalTo: themeCardView.trailingAnchor),
             themeScrollView.topAnchor.constraint(equalTo: themeCardView.topAnchor),
             themeScrollView.bottomAnchor.constraint(equalTo: themeCardView.bottomAnchor),
 
-            themeContentStack.leadingAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.leadingAnchor, constant: 12),
-            themeContentStack.trailingAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.trailingAnchor, constant: -12),
-            themeContentStack.topAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.topAnchor, constant: 10),
-            themeContentStack.bottomAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.bottomAnchor, constant: -10),
-            themeContentStack.widthAnchor.constraint(equalTo: themeScrollView.frameLayoutGuide.widthAnchor, constant: -24),
+            themeContentStack.leadingAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.leadingAnchor, constant: 10),
+            themeContentStack.trailingAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.trailingAnchor, constant: -10),
+            themeContentStack.topAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.topAnchor, constant: 8),
+            themeContentStack.bottomAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.bottomAnchor, constant: -8),
+            themeContentStack.widthAnchor.constraint(equalTo: themeScrollView.frameLayoutGuide.widthAnchor, constant: -20),
         ])
+    }
 
-        let contentHeightConstraint = themeScrollView.heightAnchor.constraint(equalTo: themeContentStack.heightAnchor, constant: 20)
-        contentHeightConstraint.priority = .defaultHigh
-        contentHeightConstraint.isActive = true
+    private func makeSliderRow(label: String, slider: ColorGradientSlider) -> UIView {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 8
+
+        let lbl = UILabel()
+        lbl.text = label
+        lbl.font = GboardFont.font(ofSize: 11.5, weight: .medium)
+        lbl.tag = 901
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+        lbl.widthAnchor.constraint(equalToConstant: 28).isActive = true
+
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.heightAnchor.constraint(equalToConstant: 26).isActive = true
+
+        row.addArrangedSubview(lbl)
+        row.addArrangedSubview(slider)
+        return row
     }
 
     func update(items: [StatusTileItem], currentSchema: RimeSchema) {
@@ -276,6 +402,77 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     func hideOverlays() {
         dismissSchemaPicker()
         dismissThemePicker()
+        dismissPerfLogOverlay()
+    }
+
+    func presentPerfLogOverlay() {
+        dismissSchemaPicker()
+        dismissThemePicker()
+
+        let theme = KeyStyle.theme(isDark)
+        let enabled = SharedSettings.shared.perfLoggingEnabled
+        perfDimView.backgroundColor = theme.scrim
+        perfCardView.backgroundColor = theme.popupBackground
+
+        perfStackView.arrangedSubviews.forEach {
+            perfStackView.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+
+        let titleLabel = UILabel()
+        titleLabel.text = enabled ? "性能日志（记录中）" : "性能日志（已关闭）"
+        titleLabel.font = GboardFont.font(ofSize: 12.5, weight: .semibold)
+        titleLabel.textColor = theme.keyText
+        titleLabel.textAlignment = .center
+        perfStackView.addArrangedSubview(titleLabel)
+
+        let entries: [(String, Selector, Bool)] = [
+            (enabled ? "关闭性能日志" : "开启性能日志", #selector(handlePerfToggleTap), enabled),
+            ("复制性能日志到剪贴板", #selector(handlePerfCopyTap), false),
+            ("清空性能日志", #selector(handlePerfClearTap), false),
+        ]
+        for (title, sel, accent) in entries {
+            let btn = UIButton(type: .system)
+            btn.setTitle(title, for: .normal)
+            btn.titleLabel?.font = GboardFont.font(ofSize: 14, weight: accent ? .semibold : .regular)
+            btn.setTitleColor(accent ? theme.genericActiveForeground : theme.keyText, for: .normal)
+            btn.backgroundColor = accent ? theme.genericActiveBackground : theme.surfaceContainerHigh
+            btn.layer.cornerRadius = 12
+            btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            btn.addTarget(self, action: sel, for: .touchUpInside)
+            perfStackView.addArrangedSubview(btn)
+        }
+
+        perfDimView.isHidden = false
+        perfCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
+            self.perfDimView.alpha = 1
+            self.perfCardView.transform = .identity
+        }
+    }
+
+    @objc private func dismissPerfLogOverlay() {
+        guard !perfDimView.isHidden else { return }
+        UIView.animate(withDuration: 0.12, animations: {
+            self.perfDimView.alpha = 0
+        }) { _ in
+            self.perfDimView.isHidden = true
+        }
+    }
+
+    @objc private func handlePerfToggleTap() {
+        dismissPerfLogOverlay()
+        delegate?.statusPanelDidTogglePerfLogging(self)
+    }
+
+    @objc private func handlePerfCopyTap() {
+        dismissPerfLogOverlay()
+        delegate?.statusPanelDidCopyPerfLog(self)
+    }
+
+    @objc private func handlePerfClearTap() {
+        dismissPerfLogOverlay()
+        delegate?.statusPanelDidClearPerfLog(self)
     }
 
     func presentSchemaPicker() {
@@ -336,6 +533,11 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
     func presentThemePicker() {
         dismissSchemaPicker()
+        dismissPerfLogOverlay()
+        let hsb = SharedSettings.hsbFromARGB(SharedSettings.shared.themeCustomSeedARGB)
+        currentH = hsb.h
+        currentS = max(0.05, hsb.s)
+        currentB = max(0.15, hsb.b)
         rebuildThemePickerContents()
 
         themeDimView.isHidden = false
@@ -408,34 +610,105 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             themeModesStack.addArrangedSubview(btn)
         }
 
-        // 重建 6 个预设种子色圆钮
-        themeSwatchesStack.arrangedSubviews.forEach {
-            themeSwatchesStack.removeArrangedSubview($0)
+        // 更新取色方式切换栏与实时色点/HEX
+        for (btn, tab) in [(paletteTabButton, ColorPickerTab.palette), (slidersTabButton, ColorPickerTab.sliders)] {
+            let active = (colorPickerTab == tab)
+            var cfg = btn.configuration ?? UIButton.Configuration.plain()
+            var attrs = AttributeContainer()
+            attrs.uiKit.font = GboardFont.font(ofSize: 11.5, weight: active ? .semibold : .regular)
+            attrs.uiKit.foregroundColor = active ? theme.genericActiveForeground : theme.keyText
+            cfg.attributedTitle = AttributedString(tab == .palette ? "24 色板" : "自定义调色", attributes: attrs)
+            btn.configuration = cfg
+            btn.backgroundColor = active ? theme.genericActiveBackground : theme.surfaceContainerHigh
+        }
+        colorPreviewDot.backgroundColor = IfboardTheme.color(currentSeed)
+        colorPreviewDot.layer.borderColor = theme.keyText.withAlphaComponent(0.28).cgColor
+        colorHexLabel.text = SharedSettings.formatHexRGB(currentSeed)
+        colorHexLabel.textColor = theme.candidateComment
+
+        themeSwatchesGridStack.isHidden = (colorPickerTab != .palette)
+        themeSlidersStack.isHidden = (colorPickerTab != .sliders)
+
+        // 重建 24 色色板网格（每行 6 色，共 4 行）
+        themeSwatchesGridStack.arrangedSubviews.forEach {
+            themeSwatchesGridStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        for (idx, preset) in ThemeColorPreset.presets.enumerated() {
-            let selected = (currentStyle == .custom) && ((currentSeed & 0x00FFFFFF) == (preset.argb & 0x00FFFFFF))
-            let swatch = ThemeSwatchButton(
-                preset: preset,
-                selected: selected,
-                theme: theme
-            )
-            swatch.tag = idx
-            swatch.addTarget(self, action: #selector(handleThemeSwatchTap(_:)), for: .touchUpInside)
-            themeSwatchesStack.addArrangedSubview(swatch)
+        let presets = ThemeColorPreset.presets
+        let cols = 6
+        var rowIdx = 0
+        while rowIdx * cols < presets.count {
+            let rowStack = UIStackView()
+            rowStack.axis = .horizontal
+            rowStack.alignment = .top
+            rowStack.distribution = .fillEqually
+            rowStack.spacing = 2
+            let end = min(presets.count, (rowIdx + 1) * cols)
+            for idx in (rowIdx * cols)..<end {
+                let preset = presets[idx]
+                let selected = (currentStyle == .custom) && ((currentSeed & 0x00FFFFFF) == (preset.argb & 0x00FFFFFF))
+                let swatch = ThemeSwatchButton(preset: preset, selected: selected, theme: theme)
+                swatch.tag = idx
+                swatch.addTarget(self, action: #selector(handleThemeSwatchTap(_:)), for: .touchUpInside)
+                rowStack.addArrangedSubview(swatch)
+            }
+            themeSwatchesGridStack.addArrangedSubview(rowStack)
+            rowIdx += 1
         }
+
+        // 更新 HSB 滑条视觉状态与标签颜色
+        for row in themeSlidersStack.arrangedSubviews {
+            if let lbl = row.viewWithTag(901) as? UILabel {
+                lbl.textColor = theme.keyText
+            }
+        }
+        syncSlidersUI()
 
         // 底部说明文字
         switch currentStyle {
         case .nativeNeutral:
-            themeFooterLabel.text = "当前：Apple 原生中性无色 · 点击下方色圆可快速切自定义色"
+            themeFooterLabel.text = "当前：Apple 原生中性无色 · 点击色板或调色滑条立即切换"
         case .androidMonet:
             themeFooterLabel.text = "当前：安卓同款 Monet #769CDF"
         case .custom:
             let hex = SharedSettings.formatHexRGB(currentSeed)
-            themeFooterLabel.text = "当前：自定义 \(hex) · 任意颜色可在主 App 取色器中选择"
+            themeFooterLabel.text = "当前：自定义 \(hex)（已保存至键盘本地，立即生效）"
         }
         themeFooterLabel.textColor = theme.candidateComment
+    }
+
+    private func syncSlidersUI() {
+        hueSlider.setValue(currentH, hue: currentH, saturation: currentS, brightness: currentB)
+        satSlider.setValue(currentS, hue: currentH, saturation: currentS, brightness: currentB)
+        briSlider.setValue(currentB, hue: currentH, saturation: currentS, brightness: currentB)
+    }
+
+    @objc private func handleColorPickerTabTap(_ sender: UIButton) {
+        guard let next = ColorPickerTab(rawValue: sender.tag), next != colorPickerTab else { return }
+        colorPickerTab = next
+        if next == .sliders {
+            let hsb = SharedSettings.hsbFromARGB(SharedSettings.shared.themeCustomSeedARGB)
+            currentH = hsb.h
+            currentS = max(0.05, hsb.s)
+            currentB = max(0.15, hsb.b)
+        }
+        rebuildThemePickerContents()
+    }
+
+    private func handleHSBSliderChanged(h: Double?, s: Double?, b: Double?, ended: Bool) {
+        if let h { currentH = h }
+        if let s { currentS = s }
+        if let b { currentB = b }
+        let argb = SharedSettings.argbFromHSB(h: currentH, s: currentS, b: currentB)
+        colorPreviewDot.backgroundColor = IfboardTheme.color(argb)
+        colorHexLabel.text = SharedSettings.formatHexRGB(argb)
+        syncSlidersUI()
+
+        let now = CACurrentMediaTime()
+        if ended || (now - lastLiveColorDispatch) >= 0.045 {
+            lastLiveColorDispatch = now
+            delegate?.statusPanel(self, didSelectCustomSeedARGB: argb, silent: !ended)
+        }
     }
 
     @objc private func handleThemeStyleTap(_ sender: UIControl) {
@@ -447,7 +720,12 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     @objc private func handleThemeSwatchTap(_ sender: UIControl) {
         let presets = ThemeColorPreset.presets
         guard sender.tag >= 0 && sender.tag < presets.count else { return }
-        delegate?.statusPanel(self, didSelectCustomSeedARGB: presets[sender.tag].argb)
+        let argb = presets[sender.tag].argb
+        let hsb = SharedSettings.hsbFromARGB(argb)
+        currentH = hsb.h
+        currentS = hsb.s
+        currentB = hsb.b
+        delegate?.statusPanel(self, didSelectCustomSeedARGB: argb, silent: false)
     }
 
     @objc private func handleThemeAppearanceTap() {
@@ -548,16 +826,24 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         emoji: Bool,
         asciiPunct: Bool,
         searchSingleChar: Bool,
+        perfLoggingEnabled: Bool,
         schema: RimeSchema,
         savedOrder: [String]
     ) -> [StatusTileItem] {
-        // 默认顺序按参考截图排列（去掉 iOS 无法实现的悬浮键盘）
+        // 默认顺序按参考截图排列（去掉 iOS 无法实现的悬浮键盘，新增文本编辑与性能日志入口）
         let defaults: [StatusTileItem] = [
             StatusTileItem(
                 kind: .autoSpace,
                 label: "「. ,」后加空格",
                 icon: .material(.spaceBar),
                 active: autoSpace,
+                isPlaceholder: false
+            ),
+            StatusTileItem(
+                kind: .textEditing,
+                label: "文本编辑",
+                icon: .material(.cursorMove),
+                active: false,
                 isPlaceholder: false
             ),
             StatusTileItem(
@@ -642,6 +928,13 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                 label: schema.statusLabel,
                 icon: .material(.code),
                 active: false,
+                isPlaceholder: false
+            ),
+            StatusTileItem(
+                kind: .perfLog,
+                label: perfLoggingEnabled ? "性能日志·开" : "性能日志",
+                icon: .material(.tune),
+                active: perfLoggingEnabled,
                 isPlaceholder: false
             ),
         ]
@@ -832,7 +1125,7 @@ private final class ThemeSwatchButton: UIControl {
         addSubview(stack)
 
         let ring = UIView()
-        ring.layer.cornerRadius = 17
+        ring.layer.cornerRadius = 14
         ring.layer.borderWidth = selected ? 2.0 : 0
         ring.layer.borderColor = theme.genericActiveBackground.cgColor
         ring.translatesAutoresizingMaskIntoConstraints = false
@@ -840,12 +1133,12 @@ private final class ThemeSwatchButton: UIControl {
 
         let circle = UIView()
         circle.backgroundColor = IfboardTheme.color(preset.argb)
-        circle.layer.cornerRadius = 13
+        circle.layer.cornerRadius = 11
         circle.translatesAutoresizingMaskIntoConstraints = false
         ring.addSubview(circle)
 
         if selected {
-            let check = UIImageView(image: MaterialIcons.image(.done, size: 16, color: .white))
+            let check = UIImageView(image: MaterialIcons.image(.done, size: 14, color: .white))
             check.contentMode = .center
             check.translatesAutoresizingMaskIntoConstraints = false
             circle.addSubview(check)
@@ -857,16 +1150,16 @@ private final class ThemeSwatchButton: UIControl {
 
         let nameLabel = UILabel()
         nameLabel.text = preset.name
-        nameLabel.font = GboardFont.font(ofSize: 10.5, weight: selected ? .semibold : .regular)
+        nameLabel.font = GboardFont.font(ofSize: 9.5, weight: selected ? .semibold : .regular)
         nameLabel.textColor = selected ? theme.keyText : theme.candidateComment
         nameLabel.textAlignment = .center
         stack.addArrangedSubview(nameLabel)
 
         NSLayoutConstraint.activate([
-            ring.widthAnchor.constraint(equalToConstant: 34),
-            ring.heightAnchor.constraint(equalToConstant: 34),
-            circle.widthAnchor.constraint(equalToConstant: 26),
-            circle.heightAnchor.constraint(equalToConstant: 26),
+            ring.widthAnchor.constraint(equalToConstant: 28),
+            ring.heightAnchor.constraint(equalToConstant: 28),
+            circle.widthAnchor.constraint(equalToConstant: 22),
+            circle.heightAnchor.constraint(equalToConstant: 22),
             circle.centerXAnchor.constraint(equalTo: ring.centerXAnchor),
             circle.centerYAnchor.constraint(equalTo: ring.centerYAnchor),
 
@@ -881,5 +1174,142 @@ private final class ThemeSwatchButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.72 : 1.0 }
+    }
+}
+
+/// 带预计算 `shadowPath` 的圆角浮层卡片，避免 CoreAnimation 离屏阴影计算
+final class ShadowCardView: UIView {
+    private let cardCornerRadius: CGFloat
+
+    init(cornerRadius: CGFloat) {
+        self.cardCornerRadius = cornerRadius
+        super.init(frame: .zero)
+        layer.cornerRadius = cornerRadius
+        layer.masksToBounds = false
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.24
+        layer.shadowRadius = 10
+        layer.shadowOffset = CGSize(width: 0, height: 4)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: cardCornerRadius).cgPath
+    }
+}
+
+/// 键盘内 HSB 渐变取色滑条（色相 / 饱和度 / 明度），支持点击与连续拖动
+private final class ColorGradientSlider: UIControl {
+    enum Kind {
+        case hue
+        case saturation
+        case brightness
+    }
+
+    private let kind: Kind
+    private let gradientLayer = CAGradientLayer()
+    private let thumbView = UIView()
+    private var value: Double = 0.5
+
+    var onValueChanged: ((Double, Bool) -> Void)?
+
+    init(kind: Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
+        backgroundColor = .clear
+
+        gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        gradientLayer.cornerRadius = 7
+        gradientLayer.masksToBounds = true
+        layer.addSublayer(gradientLayer)
+
+        thumbView.isUserInteractionEnabled = false
+        thumbView.layer.cornerRadius = 10
+        thumbView.layer.borderWidth = 2.5
+        thumbView.layer.borderColor = UIColor.white.cgColor
+        thumbView.layer.shadowColor = UIColor.black.cgColor
+        thumbView.layer.shadowOpacity = 0.30
+        thumbView.layer.shadowRadius = 2
+        thumbView.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(thumbView)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setValue(_ v: Double, hue: Double, saturation: Double, brightness: Double) {
+        value = min(1.0, max(0.0, v))
+        switch kind {
+        case .hue:
+            gradientLayer.colors = [
+                UIColor(hue: 0.0, saturation: 0.9, brightness: 0.92, alpha: 1).cgColor,
+                UIColor(hue: 1.0 / 6.0, saturation: 0.9, brightness: 0.92, alpha: 1).cgColor,
+                UIColor(hue: 2.0 / 6.0, saturation: 0.9, brightness: 0.92, alpha: 1).cgColor,
+                UIColor(hue: 3.0 / 6.0, saturation: 0.9, brightness: 0.92, alpha: 1).cgColor,
+                UIColor(hue: 4.0 / 6.0, saturation: 0.9, brightness: 0.92, alpha: 1).cgColor,
+                UIColor(hue: 5.0 / 6.0, saturation: 0.9, brightness: 0.92, alpha: 1).cgColor,
+                UIColor(hue: 1.0, saturation: 0.9, brightness: 0.92, alpha: 1).cgColor,
+            ]
+        case .saturation:
+            gradientLayer.colors = [
+                UIColor(hue: hue, saturation: 0.0, brightness: brightness, alpha: 1).cgColor,
+                UIColor(hue: hue, saturation: 1.0, brightness: brightness, alpha: 1).cgColor,
+            ]
+        case .brightness:
+            gradientLayer.colors = [
+                UIColor(hue: hue, saturation: saturation, brightness: 0.12, alpha: 1).cgColor,
+                UIColor(hue: hue, saturation: saturation, brightness: 1.0, alpha: 1).cgColor,
+            ]
+        }
+        thumbView.backgroundColor = UIColor(hue: hue, saturation: saturation, brightness: brightness, alpha: 1)
+        positionThumb()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let trackH: CGFloat = 14
+        let trackRect = CGRect(x: 10, y: (bounds.height - trackH) / 2, width: max(1, bounds.width - 20), height: trackH)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = trackRect
+        CATransaction.commit()
+        positionThumb()
+    }
+
+    private func positionThumb() {
+        let trackW = max(1, bounds.width - 20)
+        let cx = 10 + CGFloat(value) * trackW
+        thumbView.bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
+        thumbView.center = CGPoint(x: cx, y: bounds.midY)
+        thumbView.layer.shadowPath = UIBezierPath(ovalIn: thumbView.bounds).cgPath
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        updateFromTouch(touch, ended: false)
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        updateFromTouch(touch, ended: false)
+        return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        if let touch {
+            updateFromTouch(touch, ended: true)
+        } else {
+            onValueChanged?(value, true)
+        }
+    }
+
+    private func updateFromTouch(_ touch: UITouch, ended: Bool) {
+        let p = touch.location(in: self)
+        let trackW = max(1, bounds.width - 20)
+        let norm = Double(min(1, max(0, (p.x - 10) / trackW)))
+        value = norm
+        positionThumb()
+        onValueChanged?(norm, ended)
     }
 }

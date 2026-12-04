@@ -18,7 +18,9 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
     }
 
     private var candidates: [RimeCandidateItem] = []
+    private var cachedItemWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
+    private var currentTheme: IfboardTheme = KeyStyle.theme(false)
     private let collectionView: UICollectionView
 
     override init(frame: CGRect) {
@@ -54,11 +56,36 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
     required init?(coder: NSCoder) { fatalError() }
 
     func updateCandidates(_ items: [RimeCandidateItem], hasMore: Bool, resetScroll: Bool) {
+        let oldCount = candidates.count
+        if items.isEmpty && oldCount == 0 {
+            hasMoreCandidates = false
+            return
+        }
+        let isAppend = !resetScroll && items.count > oldCount && oldCount > 0
+        if isAppend {
+            let appended = items[oldCount..<items.count]
+            candidates = items
+            hasMoreCandidates = hasMore
+            cachedItemWidths.append(contentsOf: appended.map {
+                CandidateGridCell.preferredWidth(text: $0.text, comment: $0.comment)
+            })
+            let newPaths = (oldCount..<items.count).map { IndexPath(item: $0, section: 0) }
+            UIView.performWithoutAnimation {
+                collectionView.insertItems(at: newPaths)
+            }
+            return
+        }
+
         candidates = items
         hasMoreCandidates = hasMore
-        collectionView.reloadData()
-        if resetScroll {
-            collectionView.setContentOffset(.zero, animated: false)
+        cachedItemWidths = items.map {
+            CandidateGridCell.preferredWidth(text: $0.text, comment: $0.comment)
+        }
+        UIView.performWithoutAnimation {
+            collectionView.reloadData()
+            if resetScroll {
+                collectionView.setContentOffset(.zero, animated: false)
+            }
         }
     }
 
@@ -67,8 +94,11 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
     }
 
     private func applyTheme() {
+        currentTheme = KeyStyle.theme(isDark)
         backgroundColor = .clear
-        collectionView.reloadData()
+        if !candidates.isEmpty {
+            collectionView.reloadData()
+        }
     }
 
     // MARK: UICollectionViewDataSource & Delegate
@@ -84,7 +114,7 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
             text: item.text,
             comment: item.comment,
             showDivider: indexPath.item < candidates.count - 1,
-            dark: isDark
+            theme: currentTheme
         )
 
         if hasMoreCandidates && indexPath.item >= candidates.count - 12 {
@@ -105,7 +135,12 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         let available = max(120, collectionView.bounds.width - 8)
         // 每行基础按 5 列宽度对齐（对齐安卓 expandedCandidateGridSpanCount = 5），长词自动跨多列
         let colUnit = floor(available / 5)
-        let needed = CandidateGridCell.preferredWidth(text: item.text, comment: item.comment)
+        let needed: CGFloat
+        if indexPath.item < cachedItemWidths.count {
+            needed = cachedItemWidths[indexPath.item]
+        } else {
+            needed = CandidateGridCell.preferredWidth(text: item.text, comment: item.comment)
+        }
         let width: CGFloat
         if needed <= colUnit {
             width = colUnit
@@ -170,8 +205,7 @@ private final class CandidateGridCell: UICollectionViewCell {
         }
     }
 
-    func configure(text: String, comment: String?, showDivider: Bool, dark: Bool) {
-        let theme = KeyStyle.theme(dark)
+    func configure(text: String, comment: String?, showDivider: Bool, theme: IfboardTheme) {
         pressHighlightColor = theme.keyPressHighlight
         contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
 
@@ -184,12 +218,12 @@ private final class CandidateGridCell: UICollectionViewCell {
             commentLabel.text = comment
             commentLabel.textColor = theme.candidateComment
             commentLabel.isHidden = false
-        } else {
+        } else if !commentLabel.isHidden {
             commentLabel.text = nil
             commentLabel.isHidden = true
         }
 
-        rightDivider.backgroundColor = theme.divider.withAlphaComponent(dark ? 0.55 : 0.75)
+        rightDivider.backgroundColor = theme.divider.withAlphaComponent(theme.isDark ? 0.55 : 0.75)
         rightDivider.isHidden = !showDivider
     }
 
