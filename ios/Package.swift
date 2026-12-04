@@ -14,6 +14,14 @@ let package = Package(
         .target(
             name: "ClipSyncCore",
             path: "Shared",
+            exclude: [
+                "SharedSettings.swift",
+                "PairingKeychain.swift",
+                "WebDavClient.swift",
+                "OneDriveClient.swift",
+                "LanClipClient.swift",
+                "ClipSyncManager.swift",
+            ],
             sources: ["ClipSyncCrypto.swift", "ClipboardStore.swift"]
         ),
         .testTarget(

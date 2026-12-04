@@ -39,7 +39,7 @@ public final class ClipboardStore {
     public static let maxUnpinnedCount = 20
     public static let maxUnpinnedAgeMs: Int64 = 24 * 60 * 60 * 1000
 
-    public static let shared = ClipboardStore(storageDirectory: Self.defaultStorageDirectory())
+    public static let shared = ClipboardStore(storageDirectory: ClipboardStore.defaultStorageDirectory())
 
     private let lock = NSLock()
     private let storageDir: URL
