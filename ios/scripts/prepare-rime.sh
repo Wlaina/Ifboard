@@ -175,6 +175,8 @@ if [[ -n "$MACOS_LIB" && -d "$MACOS_INC" ]]; then
 
 namespace fs = std::filesystem;
 
+void rime_declare_module_dependencies();
+
 static std::vector<std::string> get_candidates(RimeApi* api, RimeSessionId sid, int limit) {
   std::vector<std::string> out;
   RimeCandidateListIterator iter = {0};
@@ -240,6 +242,7 @@ int main(int argc, char** argv) {
     inst << "sync_dir: \"" << sync_dir << "\"\n";
   }
 
+  rime_declare_module_dependencies();
   RimeApi* api = rime_get_api();
   RIME_STRUCT(RimeTraits, traits);
   init_traits(traits, shared_dir, user_dir, build_dir);
@@ -249,9 +252,10 @@ int main(int argc, char** argv) {
 
   bool has_lua = api->find_module("lua") != nullptr;
   bool has_octagram = api->find_module("octagram") != nullptr;
-  printf("Modules: lua=%d octagram=%d\n", has_lua ? 1 : 0, has_octagram ? 1 : 0);
-  if (!has_lua) {
-    fprintf(stderr, "FAIL: lua module not registered!\n");
+  bool has_levers = api->find_module("levers") != nullptr;
+  printf("Modules: lua=%d octagram=%d levers=%d\n", has_lua ? 1 : 0, has_octagram ? 1 : 0, has_levers ? 1 : 0);
+  if (!has_lua || !has_levers) {
+    fprintf(stderr, "FAIL: required module missing (lua=%d levers=%d)!\n", has_lua ? 1 : 0, has_levers ? 1 : 0);
     return 1;
   }
 
