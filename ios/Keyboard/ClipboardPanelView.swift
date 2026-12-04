@@ -61,12 +61,12 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
     // 长按操作菜单浮层
     private let actionDimView = UIControl()
-    private let actionCardView = UIView()
+    private let actionCardView = ShadowCardView(cornerRadius: 16)
     private let actionStackView = UIStackView()
 
     // 键盘内配对码弹层（支持明文输入 24 位 Crockford 码、从剪贴板粘贴、生成新码）
     private let pairDimView = UIControl()
-    private let pairCardView = UIView()
+    private let pairCardView = ShadowCardView(cornerRadius: 16)
     private let pairTitleLabel = UILabel()
     private let pairCodeLabel = UILabel()
     private let pairFingerprintLabel = UILabel()

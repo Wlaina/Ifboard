@@ -275,10 +275,10 @@ final class PopupScrimFrostView: UIView {
         frostImageView.image = nil
     }
 
-    /// 生成近似安卓 `RenderEffect.createBlurEffect(6f, 6f, CLAMP)` 的轻量高斯磨砂快照
+    /// 生成近似安卓 `RenderEffect.createBlurEffect(6f, 6f, CLAMP)` 的轻量高斯磨砂快照（0.5x 降采样，像素量减少 4 倍）
     private func makeFrostedSnapshot(of view: UIView) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
+        format.scale = 0.5
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: view.bounds.size, format: format)
         let snap = renderer.image { ctx in
@@ -288,7 +288,7 @@ final class PopupScrimFrostView: UIView {
         let clamped = ciImg.clampedToExtent()
         guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
         filter.setValue(clamped, forKey: kCIInputImageKey)
-        filter.setValue(2.4, forKey: kCIInputRadiusKey)
+        filter.setValue(1.5, forKey: kCIInputRadiusKey)
         guard let output = filter.outputImage?.cropped(to: ciImg.extent),
               let cg = Self.ciContext.createCGImage(output, from: ciImg.extent) else {
             return nil
@@ -643,10 +643,13 @@ final class PopupCandidatesView: UIView {
         var x = triggerFrame.midX - focusCenterX
         x = min(max(x, 4), max(4, bounds.width - bubbleW - 4))
 
-        // 垂直定位：放在触发键上方 4pt；若顶排气泡超出顶部安全区，则贴顶留 2pt
+        // 垂直定位：默认放在触发键上方 4pt；若触发源位于最顶栏（如工具栏撤销键），则自动开在按钮正下方避免遮挡手指
         var y = triggerFrame.minY - bubbleH - 4
         var belowTrigger = false
-        if y < 2 {
+        if triggerFrame.minY < 16 && triggerFrame.maxY + 4 + bubbleH <= bounds.height {
+            y = triggerFrame.maxY + 4
+            belowTrigger = true
+        } else if y < 2 {
             y = 2
             belowTrigger = false
         }

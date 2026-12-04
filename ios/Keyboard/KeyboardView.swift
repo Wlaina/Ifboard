@@ -46,7 +46,7 @@ protocol KeyboardViewDelegate: AnyObject {
     var currentInputModeChoice: InputModeChoice { get }
 }
 
-enum ReturnLabel {
+enum ReturnLabel: Equatable {
     case icon(MaterialIcon)
     case text(String)
 }
@@ -81,9 +81,19 @@ final class KeyboardView: UIView {
             relayout()
         }
     }
-    var shift: ShiftState = .off { didSet { setNeedsDisplay() } }
+    var shift: ShiftState = .off {
+        didSet {
+            guard oldValue != shift else { return }
+            invalidateStaticKeys()
+        }
+    }
     private var autoCapped: Bool = false
-    var showGlobe = false { didSet { relayout() } }
+    var showGlobe = false {
+        didSet {
+            guard oldValue != showGlobe else { return }
+            relayout()
+        }
+    }
     var showLangSwitchKey = true {
         didSet {
             guard oldValue != showLangSwitchKey else { return }
@@ -92,19 +102,30 @@ final class KeyboardView: UIView {
     }
     var isDark = false {
         didSet {
+            guard oldValue != isDark else { return }
             numberStrip.isDark = isDark
-            setNeedsDisplay()
+            invalidateStaticKeys()
         }
     }
 
     func refreshTheme() {
         numberStrip.isDark = isDark
         numberStrip.applyTheme()
-        setNeedsDisplay()
+        invalidateStaticKeys()
     }
-    var isAsciiMode = false { didSet { setNeedsDisplay() } }
+    var isAsciiMode = false {
+        didSet {
+            guard oldValue != isAsciiMode else { return }
+            invalidateStaticKeys()
+        }
+    }
     var swipeSymbolDirection: SwipeSymbolDirection = .down
-    var keepLettersUppercase: Bool = false { didSet { setNeedsDisplay() } }
+    var keepLettersUppercase: Bool = false {
+        didSet {
+            guard oldValue != keepLettersUppercase else { return }
+            invalidateStaticKeys()
+        }
+    }
     var popupOnKeyPress: Bool = true
     var longPressDelay: TimeInterval = 0.30
     var spaceSwipeMoveCursor: Bool = true
@@ -132,6 +153,12 @@ final class KeyboardView: UIView {
     let overlayView = KeyboardOverlayView()
 
     private var keys: [Key] = []
+    private let staticKeysImageView = UIImageView()
+    private let effectsOverlayView = KeyboardEffectsOverlayView()
+    private var staticKeysDirty: Bool = true
+    private var cachedStaticBounds: CGSize = .zero
+    private var lastReturnLabel: ReturnLabel?
+    private var lastReturnEnabled: Bool?
     private let scrimFrostView = PopupScrimFrostView()
     private let previewContainer = UIView()
     private lazy var previewPool = KeyPreviewPool(container: previewContainer)
@@ -139,7 +166,7 @@ final class KeyboardView: UIView {
     private let numberStrip = NumberStripView()
 
     // 按键水波纹（对齐安卓 KeyView RippleDrawable）与 ?123 滑选连线 140ms 淡出动画
-    private struct KeyRipple {
+    struct KeyRipple {
         let id: Int
         let keyFrame: CGRect
         let cornerRadius: CGFloat
@@ -236,9 +263,18 @@ final class KeyboardView: UIView {
         super.init(frame: frame)
         GboardFont.registerIfNeeded()
         isMultipleTouchEnabled = true
-        contentMode = .redraw
         backgroundColor = .clear
         isOpaque = false
+
+        staticKeysImageView.isUserInteractionEnabled = false
+        staticKeysImageView.backgroundColor = .clear
+        staticKeysImageView.contentMode = .topLeft
+        addSubview(staticKeysImageView)
+
+        effectsOverlayView.isUserInteractionEnabled = false
+        effectsOverlayView.backgroundColor = .clear
+        effectsOverlayView.isOpaque = false
+        addSubview(effectsOverlayView)
 
         numberStrip.isHidden = true
         numberStrip.onPressDown = { [weak self] in
@@ -278,6 +314,8 @@ final class KeyboardView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        staticKeysImageView.frame = bounds
+        effectsOverlayView.frame = bounds
         if overlayView.superview === self {
             overlayView.frame = bounds
         }
@@ -305,10 +343,66 @@ final class KeyboardView: UIView {
         } else {
             numberStrip.isHidden = true
         }
-        setNeedsDisplay()
+        invalidateStaticKeys()
     }
 
-    func refreshReturnKey() { setNeedsDisplay() }
+    /// 仅当回车键图标或可用态实际变化时重绘静态键面，避免每次打字无谓全键盘重绘
+    func refreshReturnKey() {
+        let label = delegate?.returnKeyLabel ?? .icon(.keyboardReturn)
+        let enabled = delegate?.returnKeyEnabled ?? true
+        if label == lastReturnLabel && enabled == lastReturnEnabled && !staticKeysDirty {
+            return
+        }
+        lastReturnLabel = label
+        lastReturnEnabled = enabled
+        invalidateStaticKeys()
+    }
+
+    private func invalidateStaticKeys() {
+        staticKeysDirty = true
+        renderStaticKeysIfNeeded()
+    }
+
+    private func renderStaticKeysIfNeeded() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if !staticKeysDirty && cachedStaticBounds == bounds.size {
+            return
+        }
+        staticKeysDirty = false
+        cachedStaticBounds = bounds.size
+
+        let sp = KeyboardPerfMonitor.shared.beginInterval("StaticKeyRender")
+        let theme = KeyStyle.theme(isDark)
+        lastReturnLabel = delegate?.returnKeyLabel ?? .icon(.keyboardReturn)
+        lastReturnEnabled = delegate?.returnKeyEnabled ?? true
+
+        let format = UIGraphicsImageRendererFormat()
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        format.scale = scale > 0 ? scale : 3.0
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
+        let image = renderer.image { _ in
+            for key in keys {
+                drawKey(key, theme: theme)
+            }
+        }
+        staticKeysImageView.image = image
+        KeyboardPerfMonitor.shared.endInterval("StaticKeyRender", sp)
+    }
+
+    private func syncEffectsOverlay() {
+        let theme = KeyStyle.theme(isDark)
+        effectsOverlayView.update(
+            ripples: ripples,
+            slideLineStart: slideLineStart,
+            slideLineEnd: slideLineEnd,
+            slideLineAlpha: slideLineAlpha,
+            rippleExpandDuration: Self.rippleExpandDuration,
+            rippleFadeDuration: Self.rippleFadeDuration,
+            highlightColor: theme.keyPressHighlight,
+            activeColor: theme.genericActiveBackground
+        )
+    }
 
     /// 切出面板或键盘隐藏时取消一切进行中的触摸、涟漪与气泡
     func cancelAllInteractions() {
@@ -325,10 +419,10 @@ final class KeyboardView: UIView {
         slideLineAlpha = 0
         ripples.removeAll()
         stopDisplayLink()
+        syncEffectsOverlay()
         previewPool.dismissAll()
         scrimFrostView.hide()
         popupView.dismiss(animated: false)
-        setNeedsDisplay()
     }
 
     // MARK: 涟漪与滑选连线动画驱动
@@ -425,75 +519,19 @@ final class KeyboardView: UIView {
             }
         }
 
-        setNeedsDisplay()
+        syncEffectsOverlay()
         if !needsMoreFrames {
             stopDisplayLink()
         }
     }
 
-    // MARK: 绘制
+    // MARK: 绘制（静态键面离屏缓存至 staticKeysImageView，动效由独立透明 effectsOverlayView 轻量绘制）
 
     private func cornerRadius(for key: Key) -> CGFloat {
         if key.isPill {
             return key.frame.height / 2
         }
         return KeyStyle.keyCornerRadius(forWidth: bounds.width)
-    }
-
-    override func draw(_ rect: CGRect) {
-        let theme = KeyStyle.theme(isDark)
-        let now = CACurrentMediaTime()
-
-        for key in keys {
-            drawKey(key, theme: theme)
-        }
-
-        // 绘制按键水波纹高亮（对齐安卓 KeyView RippleDrawable，按按键圆角/药丸裁剪）
-        if !ripples.isEmpty, let ctx = UIGraphicsGetCurrentContext() {
-            for ripple in ripples {
-                let expandT = min(1.0, max(0.0, (now - ripple.startTime) / Self.rippleExpandDuration))
-                let easedExpand = 1.0 - pow(1.0 - expandT, 3.0)
-                let fadeAlpha: CGFloat
-                if let rel = ripple.releaseTime {
-                    let fadeT = min(1.0, max(0.0, (now - rel) / Self.rippleFadeDuration))
-                    fadeAlpha = CGFloat(1.0 - fadeT)
-                } else {
-                    fadeAlpha = 1.0
-                }
-                guard fadeAlpha > 0.01 else { continue }
-
-                let kf = ripple.keyFrame
-                let dx = max(ripple.center.x - kf.minX, kf.maxX - ripple.center.x)
-                let dy = max(ripple.center.y - kf.minY, kf.maxY - ripple.center.y)
-                let maxR = hypot(dx, dy) + 2
-                let minR = min(kf.width, kf.height) * 0.25
-                let curR = minR + (maxR - minR) * CGFloat(easedExpand)
-
-                ctx.saveGState()
-                let clipPath = UIBezierPath(roundedRect: kf, cornerRadius: ripple.cornerRadius)
-                clipPath.addClip()
-                theme.keyPressHighlight.withAlphaComponent(theme.keyPressHighlight.cgColor.alpha * fadeAlpha).setFill()
-                let circleRect = CGRect(
-                    x: ripple.center.x - curR,
-                    y: ripple.center.y - curR,
-                    width: curR * 2,
-                    height: curR * 2
-                )
-                UIBezierPath(ovalIn: circleRect).fill()
-                ctx.restoreGState()
-            }
-        }
-
-        // 按住 ?123 滑动选符号时的连线提示（对齐安卓 SlideFrame：5pt 宽、primary 色 92% 透明、松手 140ms 淡出）
-        if slideLineAlpha > 0.01 {
-            let path = UIBezierPath()
-            path.move(to: slideLineStart)
-            path.addLine(to: slideLineEnd)
-            path.lineWidth = 5.0
-            path.lineCapStyle = .round
-            theme.genericActiveBackground.withAlphaComponent((235.0 / 255.0) * slideLineAlpha).setStroke()
-            path.stroke()
-        }
     }
 
     private func showsPreview(_ kind: KeyKind) -> Bool {
@@ -769,7 +807,7 @@ final class KeyboardView: UIView {
                 if let bottomLeft = keys.first(where: { $0.frame.contains(p) }) {
                     state.rippleId = spawnRipple(for: bottomLeft, at: p)
                 }
-                setNeedsDisplay()
+                syncEffectsOverlay()
                 delegate?.keyboardViewDidPressDown(self, kind: key.kind)
                 continue
             }
@@ -787,7 +825,7 @@ final class KeyboardView: UIView {
             activeTouches[touch] = state
             beginKeyInteraction(touch: touch, state: state)
         }
-        setNeedsDisplay()
+        syncEffectsOverlay()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -823,7 +861,9 @@ final class KeyboardView: UIView {
                 handleNormalMove(touch: touch, state: state, point: p, prevPoint: prev)
             }
         }
-        setNeedsDisplay()
+        if slideLineActive || !ripples.isEmpty {
+            syncEffectsOverlay()
+        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -888,7 +928,7 @@ final class KeyboardView: UIView {
                 popupView.dismiss(animated: true)
             }
         }
-        setNeedsDisplay()
+        syncEffectsOverlay()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -917,7 +957,7 @@ final class KeyboardView: UIView {
             scrimFrostView.hide()
             popupView.dismiss(animated: false)
         }
-        setNeedsDisplay()
+        syncEffectsOverlay()
     }
 
     // MARK: 各按键按下与移动逻辑
@@ -1240,7 +1280,6 @@ final class KeyboardView: UIView {
             guard let self, self.activeTouches[touch] === state else { return }
             guard case .normal = state.mode else { return }
             action()
-            self.setNeedsDisplay()
         }
     }
 
@@ -1342,6 +1381,97 @@ final class KeyboardView: UIView {
         case .inputModePicker(let choices):
             guard index >= 0, index < choices.count else { return }
             delegate?.keyboardView(self, didSelectInputMode: choices[index])
+        }
+    }
+}
+
+/// 独立透明动效覆盖层：仅重绘当前 1~2 个按键水波纹与 `?123` 滑选连线，
+/// 彻底避免在 60~120Hz 涟漪动画或手指滑动期间重绘全部 35+ 静态按键与文字。
+private final class KeyboardEffectsOverlayView: UIView {
+    private var ripples: [KeyboardView.KeyRipple] = []
+    private var slideLineStart: CGPoint = .zero
+    private var slideLineEnd: CGPoint = .zero
+    private var slideLineAlpha: CGFloat = 0
+    private var rippleExpandDuration: CFTimeInterval = 0.18
+    private var rippleFadeDuration: CFTimeInterval = 0.16
+    private var highlightColor: UIColor = .clear
+    private var activeColor: UIColor = .clear
+    private var wasEmpty: Bool = true
+
+    func update(
+        ripples: [KeyboardView.KeyRipple],
+        slideLineStart: CGPoint,
+        slideLineEnd: CGPoint,
+        slideLineAlpha: CGFloat,
+        rippleExpandDuration: CFTimeInterval,
+        rippleFadeDuration: CFTimeInterval,
+        highlightColor: UIColor,
+        activeColor: UIColor
+    ) {
+        let nowEmpty = ripples.isEmpty && slideLineAlpha <= 0.01
+        if nowEmpty && wasEmpty {
+            return
+        }
+        wasEmpty = nowEmpty
+        self.ripples = ripples
+        self.slideLineStart = slideLineStart
+        self.slideLineEnd = slideLineEnd
+        self.slideLineAlpha = slideLineAlpha
+        self.rippleExpandDuration = rippleExpandDuration
+        self.rippleFadeDuration = rippleFadeDuration
+        self.highlightColor = highlightColor
+        self.activeColor = activeColor
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard !ripples.isEmpty || slideLineAlpha > 0.01 else { return }
+        let now = CACurrentMediaTime()
+
+        if !ripples.isEmpty, let ctx = UIGraphicsGetCurrentContext() {
+            let baseAlpha = highlightColor.cgColor.alpha
+            for ripple in ripples {
+                let expandT = min(1.0, max(0.0, (now - ripple.startTime) / rippleExpandDuration))
+                let easedExpand = 1.0 - pow(1.0 - expandT, 3.0)
+                let fadeAlpha: CGFloat
+                if let rel = ripple.releaseTime {
+                    let fadeT = min(1.0, max(0.0, (now - rel) / rippleFadeDuration))
+                    fadeAlpha = CGFloat(1.0 - fadeT)
+                } else {
+                    fadeAlpha = 1.0
+                }
+                guard fadeAlpha > 0.01 else { continue }
+
+                let kf = ripple.keyFrame
+                let dx = max(ripple.center.x - kf.minX, kf.maxX - ripple.center.x)
+                let dy = max(ripple.center.y - kf.minY, kf.maxY - ripple.center.y)
+                let maxR = hypot(dx, dy) + 2
+                let minR = min(kf.width, kf.height) * 0.25
+                let curR = minR + (maxR - minR) * CGFloat(easedExpand)
+
+                ctx.saveGState()
+                let clipPath = UIBezierPath(roundedRect: kf, cornerRadius: ripple.cornerRadius)
+                clipPath.addClip()
+                highlightColor.withAlphaComponent(baseAlpha * fadeAlpha).setFill()
+                let circleRect = CGRect(
+                    x: ripple.center.x - curR,
+                    y: ripple.center.y - curR,
+                    width: curR * 2,
+                    height: curR * 2
+                )
+                UIBezierPath(ovalIn: circleRect).fill()
+                ctx.restoreGState()
+            }
+        }
+
+        if slideLineAlpha > 0.01 {
+            let path = UIBezierPath()
+            path.move(to: slideLineStart)
+            path.addLine(to: slideLineEnd)
+            path.lineWidth = 5.0
+            path.lineCapStyle = .round
+            activeColor.withAlphaComponent((235.0 / 255.0) * slideLineAlpha).setStroke()
+            path.stroke()
         }
     }
 }

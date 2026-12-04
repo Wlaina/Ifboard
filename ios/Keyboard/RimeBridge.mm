@@ -58,6 +58,35 @@ static void IfboardForceLinkRimeModules(void) {
 }
 @end
 
+@interface RimeStateSnapshot ()
+- (instancetype)initWithHandled:(BOOL)handled
+                     commitText:(nullable NSString *)commitText
+                    isComposing:(BOOL)isComposing
+                        preedit:(nullable NSString *)preedit
+                     candidates:(NSArray<RimeCandidateItem *> *)candidates
+              hasMoreCandidates:(BOOL)hasMoreCandidates;
+@end
+
+@implementation RimeStateSnapshot
+- (instancetype)initWithHandled:(BOOL)handled
+                     commitText:(nullable NSString *)commitText
+                    isComposing:(BOOL)isComposing
+                        preedit:(nullable NSString *)preedit
+                     candidates:(NSArray<RimeCandidateItem *> *)candidates
+              hasMoreCandidates:(BOOL)hasMoreCandidates {
+    self = [super init];
+    if (self) {
+        _handled = handled;
+        _commitText = [commitText copy];
+        _isComposing = isComposing;
+        _preedit = [preedit copy];
+        _candidates = [candidates copy];
+        _hasMoreCandidates = hasMoreCandidates;
+    }
+    return self;
+}
+@end
+
 static void IfboardRimeNotificationHandler(void *context_object,
                                            RimeSessionId session_id,
                                            const char *message_type,
@@ -185,6 +214,119 @@ static void IfboardRimeNotificationHandler(void *context_object,
             return NO;
         }
         return _api->process_key(_sessionId, keycode, mask) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+/// 内部已持锁时采集完整状态快照：1 次 get_commit + 1 次 get_status +（仅组字时）1 次 get_context 与首批候选遍历
+- (RimeStateSnapshot *)collectSnapshotLockedWithHandled:(BOOL)handled
+                                         candidateLimit:(NSUInteger)limit {
+    NSString *commitText = nil;
+    RIME_STRUCT(RimeCommit, commit);
+    if (_api->get_commit(_sessionId, &commit)) {
+        if (commit.text != NULL && commit.text[0] != '\0') {
+            commitText = [NSString stringWithUTF8String:commit.text];
+        }
+        _api->free_commit(&commit);
+    }
+
+    BOOL composing = NO;
+    RIME_STRUCT(RimeStatus, status);
+    if (_api->get_status(_sessionId, &status)) {
+        composing = status.is_composing ? YES : NO;
+        _api->free_status(&status);
+    }
+
+    NSString *preedit = nil;
+    NSMutableArray<RimeCandidateItem *> *candidates = nil;
+    BOOL hasMore = NO;
+
+    if (composing) {
+        RIME_STRUCT(RimeContext, context);
+        if (_api->get_context(_sessionId, &context)) {
+            if (context.composition.length > 0 && context.composition.preedit != NULL) {
+                preedit = [NSString stringWithUTF8String:context.composition.preedit];
+            }
+            _api->free_context(&context);
+        }
+        if (preedit.length == 0 && RIME_API_AVAILABLE(_api, get_input)) {
+            const char *raw = _api->get_input(_sessionId);
+            if (raw != NULL && raw[0] != '\0') {
+                preedit = [NSString stringWithUTF8String:raw];
+            }
+        }
+
+        if (limit > 0 && RIME_API_AVAILABLE(_api, candidate_list_from_index)) {
+            RimeCandidateListIterator iter = {0};
+            if (_api->candidate_list_from_index(_sessionId, &iter, 0)) {
+                candidates = [NSMutableArray arrayWithCapacity:limit];
+                NSUInteger count = 0;
+                while (_api->candidate_list_next(&iter)) {
+                    if (count >= limit) {
+                        hasMore = YES;
+                        break;
+                    }
+                    NSString *text = iter.candidate.text ? [NSString stringWithUTF8String:iter.candidate.text] : @"";
+                    NSString *comment = (iter.candidate.comment && iter.candidate.comment[0] != '\0')
+                        ? [NSString stringWithUTF8String:iter.candidate.comment]
+                        : nil;
+                    [candidates addObject:[[RimeCandidateItem alloc] initWithText:text
+                                                                          comment:comment
+                                                                            index:(NSUInteger)iter.index]];
+                    count++;
+                }
+                _api->candidate_list_end(&iter);
+            }
+        }
+    }
+
+    return [[RimeStateSnapshot alloc] initWithHandled:handled
+                                           commitText:commitText
+                                          isComposing:composing
+                                              preedit:preedit
+                                           candidates:candidates ?: @[]
+                                    hasMoreCandidates:hasMore];
+}
+
+- (RimeStateSnapshot *)processKey:(int)keycode mask:(int)mask candidateLimit:(NSUInteger)limit {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return [[RimeStateSnapshot alloc] initWithHandled:NO commitText:nil isComposing:NO preedit:nil candidates:@[] hasMoreCandidates:NO];
+        }
+        BOOL handled = _api->process_key(_sessionId, keycode, mask) ? YES : NO;
+        return [self collectSnapshotLockedWithHandled:handled candidateLimit:limit];
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (RimeStateSnapshot *)selectCandidateAtIndex:(NSUInteger)index candidateLimit:(NSUInteger)limit {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return [[RimeStateSnapshot alloc] initWithHandled:NO commitText:nil isComposing:NO preedit:nil candidates:@[] hasMoreCandidates:NO];
+        }
+        BOOL ok = NO;
+        if (RIME_API_AVAILABLE(_api, select_candidate)) {
+            ok = _api->select_candidate(_sessionId, (size_t)index) ? YES : NO;
+        } else {
+            ok = _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+        }
+        return [self collectSnapshotLockedWithHandled:ok candidateLimit:limit];
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (RimeStateSnapshot *)stateSnapshotWithCandidateLimit:(NSUInteger)limit {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return [[RimeStateSnapshot alloc] initWithHandled:NO commitText:nil isComposing:NO preedit:nil candidates:@[] hasMoreCandidates:NO];
+        }
+        return [self collectSnapshotLockedWithHandled:YES candidateLimit:limit];
     } @finally {
         [_lock unlock];
     }

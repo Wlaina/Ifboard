@@ -1,0 +1,424 @@
+import UIKit
+
+protocol TranslatePanelViewDelegate: AnyObject {
+    func translatePanelDidRequestClose(_ panel: TranslatePanelView)
+    func translatePanel(_ panel: TranslatePanelView, didUpdateTranslationMarkedText text: String)
+    func translatePanelDidCommitTranslation(_ panel: TranslatePanelView)
+    func translatePanelDidTriggerHaptic(_ panel: TranslatePanelView)
+}
+
+/// 照安卓 `input/inline/InlineTools.kt`（`TranslatePanel`）实现的内联实时翻译条：
+/// - 停靠在键盘上方（高 76pt），下方按键与候选栏保持完全可打字；
+/// - 9 种语言（中/英/日/韩/法/德/西/俄/匈），点击语言胶囊轮切，点 `⇄` 互换；
+/// - 拦截键入的原文，350ms 防抖异步请求 Google Translate 公共接口，实时以 `markedText` 写入宿主输入框，回车或关闭时定稿；
+/// - 未开启「允许完全访问」时在输入框内明确提示，绝不崩溃或阻塞主线程。
+final class TranslatePanelView: UIView {
+    static let panelHeight: CGFloat = 76
+
+    struct Lang: Equatable {
+        let code: String
+        let name: String
+    }
+
+    static let languages: [Lang] = [
+        Lang(code: "zh-CN", name: "中文"),
+        Lang(code: "en", name: "英语"),
+        Lang(code: "ja", name: "日语"),
+        Lang(code: "ko", name: "韩语"),
+        Lang(code: "fr", name: "法语"),
+        Lang(code: "de", name: "德语"),
+        Lang(code: "es", name: "西班牙语"),
+        Lang(code: "ru", name: "俄语"),
+        Lang(code: "hu", name: "匈牙利语"),
+    ]
+
+    weak var delegate: TranslatePanelViewDelegate?
+
+    var isDark: Bool = false {
+        didSet {
+            guard oldValue != isDark else { return }
+            applyTheme()
+        }
+    }
+
+    var hasFullAccess: Bool = false {
+        didSet { updateInputDisplay() }
+    }
+
+    private(set) var isActive: Bool = false
+
+    private var srcCode: String = SharedSettings.shared.translateSourceLang
+    private var dstCode: String = SharedSettings.shared.translateTargetLang
+    private var sourceBuffer: String = ""
+    private var composingText: String = ""
+    private var lastInsertedTranslation: String = ""
+    private var translatedForSource: String = ""
+    private var statusHint: String?
+
+    private var debounceTimer: Timer?
+    private var currentTask: URLSessionDataTask?
+
+    private let backButton = UIButton(type: .system)
+    private let srcButton = UIButton(type: .system)
+    private let swapButton = UIButton(type: .system)
+    private let dstButton = UIButton(type: .system)
+    private let inputBox = UIView()
+    private let inputLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        setupUI()
+        applyTheme()
+        refreshLangLabels()
+        updateInputDisplay()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func setupUI() {
+        let langRow = UIView()
+        langRow.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(langRow)
+
+        backButton.accessibilityLabel = "关闭翻译"
+        backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.addTarget(self, action: #selector(handleCloseTap), for: .touchUpInside)
+        langRow.addSubview(backButton)
+
+        for (btn, sel) in [(srcButton, #selector(handleSrcTap)), (dstButton, #selector(handleDstTap))] {
+            var cfg = UIButton.Configuration.plain()
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
+            btn.configuration = cfg
+            btn.layer.cornerRadius = 13
+            btn.clipsToBounds = true
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.addTarget(self, action: sel, for: .touchUpInside)
+            langRow.addSubview(btn)
+        }
+
+        swapButton.accessibilityLabel = "交换语言"
+        swapButton.translatesAutoresizingMaskIntoConstraints = false
+        swapButton.addTarget(self, action: #selector(handleSwapTap), for: .touchUpInside)
+        langRow.addSubview(swapButton)
+
+        inputBox.layer.cornerRadius = 16
+        inputBox.layer.borderWidth = 1
+        inputBox.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(inputBox)
+
+        inputLabel.font = GboardFont.font(ofSize: 14)
+        inputLabel.lineBreakMode = .byTruncatingHead
+        inputLabel.numberOfLines = 1
+        inputLabel.translatesAutoresizingMaskIntoConstraints = false
+        inputBox.addSubview(inputLabel)
+
+        NSLayoutConstraint.activate([
+            langRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            langRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            langRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            langRow.heightAnchor.constraint(equalToConstant: 30),
+
+            backButton.leadingAnchor.constraint(equalTo: langRow.leadingAnchor),
+            backButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 34),
+            backButton.heightAnchor.constraint(equalToConstant: 30),
+
+            swapButton.centerXAnchor.constraint(equalTo: langRow.centerXAnchor),
+            swapButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
+            swapButton.widthAnchor.constraint(equalToConstant: 36),
+            swapButton.heightAnchor.constraint(equalToConstant: 30),
+
+            srcButton.trailingAnchor.constraint(equalTo: swapButton.leadingAnchor, constant: -6),
+            srcButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
+            srcButton.heightAnchor.constraint(equalToConstant: 26),
+
+            dstButton.leadingAnchor.constraint(equalTo: swapButton.trailingAnchor, constant: 6),
+            dstButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
+            dstButton.heightAnchor.constraint(equalToConstant: 26),
+
+            inputBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            inputBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            inputBox.topAnchor.constraint(equalTo: langRow.bottomAnchor, constant: 4),
+            inputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+
+            inputLabel.leadingAnchor.constraint(equalTo: inputBox.leadingAnchor, constant: 12),
+            inputLabel.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -12),
+            inputLabel.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
+        ])
+    }
+
+    // MARK: 开关与文本拦截（对齐安卓 TextInterceptor）
+
+    func activate() {
+        isActive = true
+        srcCode = SharedSettings.shared.translateSourceLang
+        dstCode = SharedSettings.shared.translateTargetLang
+        resetBuffer(commitExisting: false)
+        refreshLangLabels()
+        updateInputDisplay()
+    }
+
+    func deactivate(commitExisting: Bool) {
+        isActive = false
+        debounceTimer?.invalidate()
+        debounceTimer = nil
+        currentTask?.cancel()
+        currentTask = nil
+        if commitExisting && !lastInsertedTranslation.isEmpty {
+            delegate?.translatePanelDidCommitTranslation(self)
+        }
+        sourceBuffer = ""
+        composingText = ""
+        lastInsertedTranslation = ""
+        translatedForSource = ""
+        statusHint = nil
+        updateInputDisplay()
+    }
+
+    func onCommitText(_ text: String) {
+        guard isActive, !text.isEmpty else { return }
+        sourceBuffer.append(text)
+        composingText = ""
+        statusHint = nil
+        updateInputDisplay()
+        scheduleTranslate()
+    }
+
+    func onComposingText(_ preedit: String) {
+        guard isActive else { return }
+        composingText = preedit
+        updateInputDisplay()
+    }
+
+    /// 返回 true 表示本次退格已被翻译框消费
+    func onBackspace() -> Bool {
+        guard isActive else { return false }
+        if sourceBuffer.isEmpty {
+            if !lastInsertedTranslation.isEmpty {
+                debounceTimer?.invalidate()
+                currentTask?.cancel()
+                lastInsertedTranslation = ""
+                translatedForSource = ""
+                delegate?.translatePanel(self, didUpdateTranslationMarkedText: "")
+                return true
+            }
+            return false
+        }
+        sourceBuffer.removeLast()
+        statusHint = nil
+        updateInputDisplay()
+        scheduleTranslate()
+        return true
+    }
+
+    /// 返回 true 表示本次回车已被翻译框消费（定稿译文并开始新一句）
+    func onReturn() -> Bool {
+        guard isActive, !sourceBuffer.isEmpty else { return false }
+        let query = sourceBuffer
+        sourceBuffer = ""
+        composingText = ""
+        statusHint = nil
+        updateInputDisplay()
+        debounceTimer?.invalidate()
+        currentTask?.cancel()
+
+        if query == translatedForSource && !lastInsertedTranslation.isEmpty {
+            lastInsertedTranslation = ""
+            translatedForSource = ""
+            delegate?.translatePanelDidCommitTranslation(self)
+        } else if hasFullAccess {
+            requestTranslation(query: query, sl: srcCode, tl: dstCode, commitImmediately: true)
+        } else {
+            delegate?.translatePanel(self, didUpdateTranslationMarkedText: query)
+            delegate?.translatePanelDidCommitTranslation(self)
+        }
+        return true
+    }
+
+    func resetBuffer(commitExisting: Bool) {
+        debounceTimer?.invalidate()
+        currentTask?.cancel()
+        if commitExisting && !lastInsertedTranslation.isEmpty {
+            delegate?.translatePanelDidCommitTranslation(self)
+        }
+        sourceBuffer = ""
+        composingText = ""
+        lastInsertedTranslation = ""
+        translatedForSource = ""
+        statusHint = nil
+        updateInputDisplay()
+    }
+
+    // MARK: 翻译请求
+
+    private func scheduleTranslate() {
+        debounceTimer?.invalidate()
+        currentTask?.cancel()
+        let q = sourceBuffer
+        if q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !lastInsertedTranslation.isEmpty {
+                lastInsertedTranslation = ""
+                translatedForSource = ""
+                delegate?.translatePanel(self, didUpdateTranslationMarkedText: "")
+            }
+            return
+        }
+        guard hasFullAccess else {
+            statusHint = "需开启「允许完全访问」以使用在线翻译"
+            updateInputDisplay()
+            return
+        }
+        let sl = srcCode
+        let tl = dstCode
+        debounceTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            self?.requestTranslation(query: q, sl: sl, tl: tl, commitImmediately: false)
+        }
+    }
+
+    private func requestTranslation(query: String, sl: String, tl: String, commitImmediately: Bool) {
+        var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
+        comps?.queryItems = [
+            URLQueryItem(name: "client", value: "gtx"),
+            URLQueryItem(name: "dt", value: "t"),
+            URLQueryItem(name: "sl", value: sl),
+            URLQueryItem(name: "tl", value: tl),
+            URLQueryItem(name: "q", value: query),
+        ]
+        guard let url = comps?.url else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+
+        let task = URLSession.shared.dataTask(with: req) { [weak self] data, _, error in
+            guard let self else { return }
+            let translated = data.flatMap { Self.parseGoogleTranslateJSON($0) }
+            DispatchQueue.main.async {
+                guard self.isActive || commitImmediately else { return }
+                if let translated, !translated.isEmpty {
+                    self.lastInsertedTranslation = translated
+                    self.translatedForSource = query
+                    self.statusHint = nil
+                    self.delegate?.translatePanel(self, didUpdateTranslationMarkedText: translated)
+                    if commitImmediately {
+                        self.lastInsertedTranslation = ""
+                        self.translatedForSource = ""
+                        self.delegate?.translatePanelDidCommitTranslation(self)
+                    }
+                } else if error == nil || (error as NSError?)?.code != NSURLErrorCancelled {
+                    self.statusHint = "翻译请求失败，请检查网络"
+                    self.updateInputDisplay()
+                }
+            }
+        }
+        currentTask = task
+        task.resume()
+    }
+
+    static func parseGoogleTranslateJSON(_ data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              let segments = root.first as? [Any] else {
+            return nil
+        }
+        var out = ""
+        for seg in segments {
+            if let arr = seg as? [Any], let piece = arr.first as? String {
+                out.append(piece)
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    // MARK: 按钮动作与主题
+
+    @objc private func handleCloseTap() {
+        delegate?.translatePanelDidTriggerHaptic(self)
+        delegate?.translatePanelDidRequestClose(self)
+    }
+
+    @objc private func handleSrcTap() {
+        delegate?.translatePanelDidTriggerHaptic(self)
+        srcCode = nextLang(after: srcCode, avoid: dstCode)
+        saveLangsAndRetranslate()
+    }
+
+    @objc private func handleDstTap() {
+        delegate?.translatePanelDidTriggerHaptic(self)
+        dstCode = nextLang(after: dstCode, avoid: srcCode)
+        saveLangsAndRetranslate()
+    }
+
+    @objc private func handleSwapTap() {
+        delegate?.translatePanelDidTriggerHaptic(self)
+        swap(&srcCode, &dstCode)
+        saveLangsAndRetranslate()
+    }
+
+    private func nextLang(after current: String, avoid other: String) -> String {
+        let langs = Self.languages
+        let idx = langs.firstIndex(where: { $0.code == current }) ?? 0
+        var next = langs[(idx + 1) % langs.count].code
+        if next == other {
+            let idx2 = langs.firstIndex(where: { $0.code == next }) ?? 0
+            next = langs[(idx2 + 1) % langs.count].code
+        }
+        return next
+    }
+
+    private func saveLangsAndRetranslate() {
+        SharedSettings.shared.translateSourceLang = srcCode
+        SharedSettings.shared.translateTargetLang = dstCode
+        refreshLangLabels()
+        scheduleTranslate()
+    }
+
+    private func langName(_ code: String) -> String {
+        Self.languages.first(where: { $0.code == code })?.name ?? code
+    }
+
+    private func refreshLangLabels() {
+        let theme = KeyStyle.theme(isDark)
+        for (btn, title) in [(srcButton, langName(srcCode)), (dstButton, langName(dstCode))] {
+            var cfg = btn.configuration ?? UIButton.Configuration.plain()
+            var attrs = AttributeContainer()
+            attrs.uiKit.font = GboardFont.font(ofSize: 13, weight: .medium)
+            attrs.uiKit.foregroundColor = theme.genericActiveForeground
+            cfg.attributedTitle = AttributedString(title, attributes: attrs)
+            btn.configuration = cfg
+        }
+    }
+
+    private func updateInputDisplay() {
+        let theme = KeyStyle.theme(isDark)
+        let combined = sourceBuffer + composingText
+        if !combined.isEmpty {
+            inputLabel.text = combined
+            inputLabel.textColor = theme.keyText
+        } else if let statusHint {
+            inputLabel.text = statusHint
+            inputLabel.textColor = theme.candidateComment
+        } else if !hasFullAccess {
+            inputLabel.text = "需开启「允许完全访问」以使用在线翻译"
+            inputLabel.textColor = theme.candidateComment
+        } else {
+            inputLabel.text = "在这里输入要翻译的内容（回车定稿）"
+            inputLabel.textColor = theme.candidateComment
+        }
+    }
+
+    func refreshTheme() {
+        applyTheme()
+    }
+
+    private func applyTheme() {
+        let theme = KeyStyle.theme(isDark)
+        backButton.setImage(MaterialIcons.image(.arrowBack, size: 20, color: theme.keyText), for: .normal)
+        swapButton.setImage(MaterialIcons.image(.swapHoriz, size: 20, color: theme.keyText), for: .normal)
+        srcButton.backgroundColor = theme.genericActiveBackground
+        dstButton.backgroundColor = theme.genericActiveBackground
+        inputBox.backgroundColor = theme.keyBackground
+        inputBox.layer.borderColor = theme.genericActiveBackground.withAlphaComponent(0.65).cgColor
+        refreshLangLabels()
+        updateInputDisplay()
+    }
+}

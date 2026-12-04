@@ -182,7 +182,11 @@ struct IfboardTheme {
 enum GboardFont {
     private static let postScriptName = "GoogleSans-Regular"
     private static var registered = false
-    private static var cache: [Int: UIFont] = [:]
+    private struct FontKey: Hashable {
+        let sizeTenths: Int
+        let weightRaw: CGFloat
+    }
+    private static var cache: [FontKey: UIFont] = [:]
 
     static func registerIfNeeded() {
         guard !registered else { return }
@@ -202,14 +206,11 @@ enum GboardFont {
 
     static func font(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         registerIfNeeded()
-        if weight == .regular {
-            let key = Int(round(size * 10))
-            if let cached = cache[key] { return cached }
-            let f = UIFont(name: postScriptName, size: size) ?? UIFont.systemFont(ofSize: size, weight: .regular)
-            cache[key] = f
-            return f
-        }
-        return UIFont(name: postScriptName, size: size) ?? UIFont.systemFont(ofSize: size, weight: weight)
+        let key = FontKey(sizeTenths: Int(round(size * 10)), weightRaw: weight.rawValue)
+        if let cached = cache[key] { return cached }
+        let f = UIFont(name: postScriptName, size: size) ?? UIFont.systemFont(ofSize: size, weight: weight)
+        cache[key] = f
+        return f
     }
 }
 
@@ -241,22 +242,22 @@ enum KeyStyle {
         return width < 380 ? 6.0 : 7.0
     }
 
-    // ---- 安卓对齐的字体（Google Sans Regular，字号对照 KeyDefPreset / TextKeyboard / Popup） ----
-    static var letterFont: UIFont { GboardFont.font(ofSize: 25) }
-    static var uppercaseLetterFont: UIFont { GboardFont.font(ofSize: 21.5) }
-    static var topRowHintFont: UIFont { GboardFont.font(ofSize: 10.5) }
-    static var symbolFont: UIFont { GboardFont.font(ofSize: 26) }
-    static var gbSymbolFont: UIFont { GboardFont.font(ofSize: 26.8) }
-    static var numberPadFont: UIFont { GboardFont.font(ofSize: 30) }
-    static var numberStripFont: UIFont { GboardFont.font(ofSize: 25.5) }
-    static var functionFont: UIFont { GboardFont.font(ofSize: 19.5) }
-    static var langSwitchFont: UIFont { GboardFont.font(ofSize: 17.5) }
-    static var digitGridFont: UIFont { GboardFont.font(ofSize: 13.5) }
-    static var spaceLabelFont: UIFont { GboardFont.font(ofSize: 13) }
-    static var previewBubbleFont: UIFont { GboardFont.font(ofSize: 24) }
-    static var popupKeyFont: UIFont { GboardFont.font(ofSize: 22) }
-    static var candidateFont: UIFont { GboardFont.font(ofSize: 20) }
-    static var candidateCommentFont: UIFont { GboardFont.font(ofSize: 11) }
+    // ---- 安卓对齐的字体（Google Sans Regular，首次访问后全局常驻缓存，避免每帧查表） ----
+    static let letterFont: UIFont = GboardFont.font(ofSize: 25)
+    static let uppercaseLetterFont: UIFont = GboardFont.font(ofSize: 21.5)
+    static let topRowHintFont: UIFont = GboardFont.font(ofSize: 10.5)
+    static let symbolFont: UIFont = GboardFont.font(ofSize: 26)
+    static let gbSymbolFont: UIFont = GboardFont.font(ofSize: 26.8)
+    static let numberPadFont: UIFont = GboardFont.font(ofSize: 30)
+    static let numberStripFont: UIFont = GboardFont.font(ofSize: 25.5)
+    static let functionFont: UIFont = GboardFont.font(ofSize: 19.5)
+    static let langSwitchFont: UIFont = GboardFont.font(ofSize: 17.5)
+    static let digitGridFont: UIFont = GboardFont.font(ofSize: 13.5)
+    static let spaceLabelFont: UIFont = GboardFont.font(ofSize: 13)
+    static let previewBubbleFont: UIFont = GboardFont.font(ofSize: 24)
+    static let popupKeyFont: UIFont = GboardFont.font(ofSize: 22)
+    static let candidateFont: UIFont = GboardFont.font(ofSize: 20)
+    static let candidateCommentFont: UIFont = GboardFont.font(ofSize: 11)
 
     static func theme(_ dark: Bool) -> IfboardTheme {
         IfboardTheme.current(dark: dark)

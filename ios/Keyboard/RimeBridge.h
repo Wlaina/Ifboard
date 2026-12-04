@@ -18,6 +18,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL isLastPage;
 @end
 
+/// 单次锁内批量采集的 Rime 状态快照（减少每键 5~7 次锁竞争与重复 get_context/get_status 调用）
+@interface RimeStateSnapshot : NSObject
+@property (nonatomic, readonly) BOOL handled;
+@property (nonatomic, readonly, copy, nullable) NSString *commitText;
+@property (nonatomic, readonly) BOOL isComposing;
+@property (nonatomic, readonly, copy, nullable) NSString *preedit;
+@property (nonatomic, readonly, copy) NSArray<RimeCandidateItem *> *candidates;
+@property (nonatomic, readonly) BOOL hasMoreCandidates;
+@end
+
 /// Objective-C++ 桥接层，封装 librime C API 供 Swift 键盘扩展调用。
 /// 键盘扩展内存极小，初始化仅加载预编译的 sharedDataDir/build，不在扩展内触发部署。
 @interface RimeBridge : NSObject
@@ -33,6 +43,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// 处理按键（X11 keysym + modifier mask），返回 Rime 是否消费了该按键
 - (BOOL)processKey:(int)keycode mask:(int)mask;
+
+/// 单锁原子化处理按键并立刻返回状态快照（提交文本、组字态、preedit 与首批候选），消除每键多次锁与 C++ 重复查询
+- (RimeStateSnapshot *)processKey:(int)keycode mask:(int)mask candidateLimit:(NSUInteger)limit;
+
+/// 单锁原子化选词并立刻返回最新状态快照
+- (RimeStateSnapshot *)selectCandidateAtIndex:(NSUInteger)index candidateLimit:(NSUInteger)limit;
+
+/// 单锁原子化采集当前状态快照
+- (RimeStateSnapshot *)stateSnapshotWithCandidateLimit:(NSUInteger)limit;
 
 /// 当前是否处于组字状态
 - (BOOL)isComposing;

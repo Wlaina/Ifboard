@@ -21,8 +21,15 @@ let package = Package(
                 "OneDriveClient.swift",
                 "LanClipClient.swift",
                 "ClipSyncManager.swift",
+                "MaterialColorHct.swift",
+                "KeyboardPerfMonitor.swift",
             ],
-            sources: ["ClipSyncCrypto.swift", "ClipboardStore.swift"]
+            sources: [
+                "ClipSyncCrypto.swift",
+                "ClipboardStore.swift",
+                "EmojiModifier.swift",
+                "InputUndoManager.swift",
+            ]
         ),
         .testTarget(
             name: "ClipSyncCoreTests",

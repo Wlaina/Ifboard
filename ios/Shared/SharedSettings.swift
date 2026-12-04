@@ -110,6 +110,24 @@ struct ThemeColorPreset: Equatable, Identifiable {
         ThemeColorPreset(id: "purple", name: "薰衣草", argb: 0xFF8B6FD6),
         ThemeColorPreset(id: "pink", name: "樱粉", argb: 0xFFD86C96),
         ThemeColorPreset(id: "amber", name: "琥珀", argb: 0xFFD4913B),
+        ThemeColorPreset(id: "crimson", name: "绯红", argb: 0xFFD34A53),
+        ThemeColorPreset(id: "coral", name: "珊瑚", argb: 0xFFE36B5B),
+        ThemeColorPreset(id: "tangerine", name: "橘橙", argb: 0xFFE07E3E),
+        ThemeColorPreset(id: "ochre", name: "姜黄", argb: 0xFFCFA23A),
+        ThemeColorPreset(id: "olive", name: "橄榄", argb: 0xFF869E45),
+        ThemeColorPreset(id: "mint", name: "薄荷", argb: 0xFF4AA88C),
+        ThemeColorPreset(id: "teal", name: "青碧", argb: 0xFF39959E),
+        ThemeColorPreset(id: "cyan", name: "天青", argb: 0xFF45A1C9),
+        ThemeColorPreset(id: "cobalt", name: "钴蓝", argb: 0xFF4B75C9),
+        ThemeColorPreset(id: "indigo", name: "靛蓝", argb: 0xFF5D65C8),
+        ThemeColorPreset(id: "violet", name: "紫罗兰", argb: 0xFFA265D4),
+        ThemeColorPreset(id: "magenta", name: "洋红", argb: 0xFFC95DA8),
+        ThemeColorPreset(id: "rose", name: "玫瑰", argb: 0xFFD45B7A),
+        ThemeColorPreset(id: "peach", name: "蜜桃", argb: 0xFFE58C77),
+        ThemeColorPreset(id: "sage", name: "鼠尾草", argb: 0xFF6B8E78),
+        ThemeColorPreset(id: "ocean", name: "深海", argb: 0xFF3D6F8E),
+        ThemeColorPreset(id: "cocoa", name: "可可", argb: 0xFF9C715B),
+        ThemeColorPreset(id: "slate", name: "石板", argb: 0xFF667788),
     ]
 }
 
@@ -169,6 +187,9 @@ enum SettingDescriptions {
     static let disableAnimation = "关闭键盘与设置里的动态过渡效果，最省电、最快"
     static let themeStyle = "默认采用与 Apple 原生键盘一致的无色中性配色；也可切换安卓同款 Monet 蓝，或任选种子色按 MD3 算法自动生成浅/深两套色板"
     static let themeAppearance = "手机切换深色 / 浅色模式时，键盘主题自动跟着换，也可以手动固定浅色或深色"
+    static let clipboardSuggestion = "新复制文本后，在键盘顶部空闲工具栏显示一键粘贴胶囊（60 秒自动消失）"
+    static let defaultEmojiSkinTone = "表情面板中支持肤色的 Emoji 默认采用的肤色（长按任意支持肤色的表情仍可临时选其他肤色）"
+    static let perfLogging = "开启后记录每次按键、候选刷新与词库加载耗时到日志，方便排查卡顿与导出；关闭时零磁盘开销"
 }
 
 /// 主 App 与键盘扩展共用的配置与目录解析。
@@ -214,6 +235,14 @@ final class SharedSettings {
         static let themeCustomSeed = "ifboard.theme.custom_seed"
 
         static let statusAreaOrder = "ifboard.status_area.order"
+        static let clipboardSuggestionEnabled = "ifboard.clip.suggestion_enabled"
+        static let defaultEmojiSkinTone = "ifboard.emoji.default_skin_tone"
+        static let recentEmojis = "ifboard.picker.recent_emoji"
+        static let recentEmoticons = "ifboard.picker.recent_emoticon"
+        static let recentSymbols = "ifboard.picker.recent_symbol"
+        static let translateSourceLang = "ifboard.translate.src"
+        static let translateTargetLang = "ifboard.translate.dst"
+        static let perfLoggingEnabled = "ifboard.perf.logging_enabled"
 
         // 剪贴板与剪贴板同步
         static let clipboardListening = "ifboard.clip.listening"
@@ -239,27 +268,154 @@ final class SharedSettings {
         static let oneDriveAccount = "ifboard.od.account"
     }
 
-    private init() {}
-
-    /// App Group 容器是否真正可用（仅当签名包含对应 entitlements 时非 nil）
-    var appGroupContainerURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupID)
+    private struct HotCache {
+        var autoSpaceAfterPeriod: Bool = true
+        var englishAutoCorrect: Bool = true
+        var englishAutoCapitalize: Bool = false
+        var englishDoubleSpacePeriod: Bool = false
+        var hapticOnKeyPress: Bool = true
+        var hapticOnRepeat: Bool = false
+        var soundOnKeyPress: Bool = true
+        var disableAnimation: Bool = false
+        var themeAppearance: KeyboardThemeAppearance = .system
+        var themeStyle: KeyboardThemeStyle = .nativeNeutral
+        var themeCustomSeedARGB: UInt32 = 0xFFD97757
+        var perfLoggingEnabled: Bool = false
+        var clipboardSuggestionEnabled: Bool = true
+        var defaultEmojiSkinTone: EmojiSkinTone = .default
     }
 
+    private let cacheLock = NSLock()
+    private var hotCache = HotCache()
+    private var cachedAppGroupAvailable: Bool = false
+    private var cachedAppGroupContainerURL: URL?
+    private var resolvedDefaults: UserDefaults = .standard
+
+    private init() {
+        _ = reverifyAppGroupAvailability()
+        reloadHotCache()
+    }
+
+    /// 原始系统返回的 App Group 容器路径（仅用于排查，不做可用性结论）
+    var appGroupContainerURL: URL? {
+        cacheLock.lock()
+        let url = cachedAppGroupContainerURL
+        cacheLock.unlock()
+        return url
+    }
+
+    /// 经写入并回读验证通过的 App Group 容器目录；不可用时为 nil
+    var verifiedAppGroupContainerURL: URL? {
+        cacheLock.lock()
+        let ok = cachedAppGroupAvailable
+        let url = cachedAppGroupContainerURL
+        cacheLock.unlock()
+        return ok ? url : nil
+    }
+
+    /// App Group 是否真正可用（已写入共享容器并回读校验通过）
     var isAppGroupAvailable: Bool {
-        appGroupContainerURL != nil
+        cacheLock.lock()
+        let ok = cachedAppGroupAvailable
+        cacheLock.unlock()
+        return ok
+    }
+
+    /// 实测 App Group 共享容器：向共享目录写入探针文件再回读比对，同时校验 suite UserDefaults 读写。
+    /// 避免仅依赖 `containerURL != nil` 在自签/重签环境下出现假阳性。
+    @discardableResult
+    func reverifyAppGroupAvailability() -> Bool {
+        let fm = FileManager.default
+        guard let url = fm.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupID) else {
+            applyAppGroupCheckResult(available: false, containerURL: nil)
+            return false
+        }
+
+        let probeFile = url.appendingPathComponent(".ifboard_appgroup_probe_\(ProcessInfo.processInfo.processIdentifier)")
+        let token = UUID().uuidString
+        var containerOK = false
+        do {
+            try token.write(to: probeFile, atomically: true, encoding: .utf8)
+            let readBack = try String(contentsOf: probeFile, encoding: .utf8)
+            containerOK = (readBack == token)
+            try? fm.removeItem(at: probeFile)
+        } catch {
+            containerOK = false
+        }
+
+        var suiteOK = false
+        if containerOK, let suite = UserDefaults(suiteName: Self.appGroupID) {
+            let probeKey = "ifboard.internal.appgroup_probe"
+            suite.set(token, forKey: probeKey)
+            suiteOK = (suite.string(forKey: probeKey) == token)
+            suite.removeObject(forKey: probeKey)
+        }
+
+        let available = containerOK && suiteOK
+        applyAppGroupCheckResult(available: available, containerURL: available ? url : nil)
+        return available
+    }
+
+    private func applyAppGroupCheckResult(available: Bool, containerURL: URL?) {
+        let suite: UserDefaults
+        if available, let s = UserDefaults(suiteName: Self.appGroupID) {
+            suite = s
+        } else {
+            suite = .standard
+        }
+        cacheLock.lock()
+        cachedAppGroupAvailable = available
+        cachedAppGroupContainerURL = containerURL
+        resolvedDefaults = suite
+        cacheLock.unlock()
     }
 
     private var defaults: UserDefaults {
-        if isAppGroupAvailable, let suite = UserDefaults(suiteName: Self.appGroupID) {
-            return suite
+        cacheLock.lock()
+        let d = resolvedDefaults
+        cacheLock.unlock()
+        return d
+    }
+
+    /// 在 `viewWillAppear`、主 App 回到前台或「重载配置」时批量同步热路径内存缓存，
+    /// 避免打字热路径每次按键同步访问 `UserDefaults` / `FileManager`。
+    func reloadHotCache() {
+        let d = defaults
+        var next = HotCache()
+        next.autoSpaceAfterPeriod = readBool(d, key: Key.autoSpaceAfterPeriod, default: true)
+        next.englishAutoCorrect = readBool(d, key: Key.englishAutoCorrect, default: true)
+        next.englishAutoCapitalize = readBool(d, key: Key.englishAutoCapitalize, default: false)
+        next.englishDoubleSpacePeriod = readBool(d, key: Key.englishDoubleSpacePeriod, default: false)
+        next.hapticOnKeyPress = readBool(d, key: Key.hapticOnKeyPress, default: true)
+        next.hapticOnRepeat = readBool(d, key: Key.hapticOnRepeat, default: false)
+        next.soundOnKeyPress = readBool(d, key: Key.soundOnKeyPress, default: true)
+        next.disableAnimation = readBool(d, key: Key.disableAnimation, default: false)
+        if let raw = d.string(forKey: Key.themeAppearance), let m = KeyboardThemeAppearance(rawValue: raw) {
+            next.themeAppearance = m
         }
-        return .standard
+        if let raw = d.string(forKey: Key.themeStyle), let st = KeyboardThemeStyle(rawValue: raw) {
+            next.themeStyle = st
+        }
+        if let raw = d.string(forKey: Key.themeCustomSeed), let parsed = Self.parseHexARGB(raw) {
+            next.themeCustomSeedARGB = parsed
+        }
+        next.perfLoggingEnabled = readBool(d, key: Key.perfLoggingEnabled, default: false)
+        next.clipboardSuggestionEnabled = readBool(d, key: Key.clipboardSuggestionEnabled, default: true)
+        if let raw = d.string(forKey: Key.defaultEmojiSkinTone), let tone = EmojiSkinTone(rawValue: raw) {
+            next.defaultEmojiSkinTone = tone
+        }
+        cacheLock.lock()
+        hotCache = next
+        cacheLock.unlock()
+    }
+
+    private func readBool(_ d: UserDefaults, key: String, default defaultValue: Bool) -> Bool {
+        guard d.object(forKey: key) != nil else { return defaultValue }
+        return d.bool(forKey: key)
     }
 
     private func bool(forKey key: String, default defaultValue: Bool) -> Bool {
-        guard defaults.object(forKey: key) != nil else { return defaultValue }
-        return defaults.bool(forKey: key)
+        readBool(defaults, key: key, default: defaultValue)
     }
 
     private func integer(forKey key: String, default defaultValue: Int) -> Int {
@@ -320,29 +476,68 @@ final class SharedSettings {
 
     // MARK: 自动空格与英文辅助（默认值严格对齐安卓 AppPrefs.kt）
 
-    /// 「. ,」后自动加空格（默认 false）
+    /// 「. ,」后自动加空格（热路径读内存缓存）
     var autoSpaceAfterPeriod: Bool {
-        // 用户在安卓上开着这个功能（状态面板截图里是高亮的），iOS 默认开启
-        get { bool(forKey: Key.autoSpaceAfterPeriod, default: true) }
-        set { defaults.set(newValue, forKey: Key.autoSpaceAfterPeriod) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.autoSpaceAfterPeriod
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.autoSpaceAfterPeriod = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.autoSpaceAfterPeriod)
+        }
     }
 
     /// 仅英文：空格自动拼写纠错，退格撤销（默认 true）
     var englishAutoCorrect: Bool {
-        get { bool(forKey: Key.englishAutoCorrect, default: true) }
-        set { defaults.set(newValue, forKey: Key.englishAutoCorrect) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.englishAutoCorrect
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.englishAutoCorrect = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.englishAutoCorrect)
+        }
     }
 
     /// 仅英文：句首自动大写（默认 false）
     var englishAutoCapitalize: Bool {
-        get { bool(forKey: Key.englishAutoCapitalize, default: false) }
-        set { defaults.set(newValue, forKey: Key.englishAutoCapitalize) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.englishAutoCapitalize
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.englishAutoCapitalize = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.englishAutoCapitalize)
+        }
     }
 
     /// 仅英文：连按两下空格输入句号和空格（默认 false）
     var englishDoubleSpacePeriod: Bool {
-        get { bool(forKey: Key.englishDoubleSpacePeriod, default: false) }
-        set { defaults.set(newValue, forKey: Key.englishDoubleSpacePeriod) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.englishDoubleSpacePeriod
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.englishDoubleSpacePeriod = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.englishDoubleSpacePeriod)
+        }
     }
 
     // MARK: 键盘行为与反馈（默认值严格对齐安卓 AppPrefs.kt）
@@ -430,66 +625,237 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: Key.expandKeypressArea) }
     }
 
-    /// 按键振动反馈（默认 true）
+    /// 按键振动反馈（默认 true，热路径读内存缓存）
     var hapticOnKeyPress: Bool {
-        get { bool(forKey: Key.hapticOnKeyPress, default: true) }
-        set { defaults.set(newValue, forKey: Key.hapticOnKeyPress) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.hapticOnKeyPress
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.hapticOnKeyPress = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.hapticOnKeyPress)
+        }
     }
 
     /// 连续删字/滑移光标每步振动（默认 false）
     var hapticOnRepeat: Bool {
-        get { bool(forKey: Key.hapticOnRepeat, default: false) }
-        set { defaults.set(newValue, forKey: Key.hapticOnRepeat) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.hapticOnRepeat
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.hapticOnRepeat = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.hapticOnRepeat)
+        }
     }
 
     /// 按键音效（默认 true）
     var soundOnKeyPress: Bool {
-        get { bool(forKey: Key.soundOnKeyPress, default: true) }
-        set { defaults.set(newValue, forKey: Key.soundOnKeyPress) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.soundOnKeyPress
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.soundOnKeyPress = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.soundOnKeyPress)
+        }
     }
 
     /// 关闭过渡动画（默认 false）
     var disableAnimation: Bool {
-        get { bool(forKey: Key.disableAnimation, default: false) }
-        set { defaults.set(newValue, forKey: Key.disableAnimation) }
+        get {
+            cacheLock.lock()
+            let v = hotCache.disableAnimation
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.disableAnimation = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.disableAnimation)
+        }
     }
 
     /// 键盘外观模式（默认跟随系统）
     var themeAppearance: KeyboardThemeAppearance {
         get {
-            guard let raw = defaults.string(forKey: Key.themeAppearance),
-                  let mode = KeyboardThemeAppearance(rawValue: raw) else {
-                return .system
-            }
-            return mode
+            cacheLock.lock()
+            let v = hotCache.themeAppearance
+            cacheLock.unlock()
+            return v
         }
-        set { defaults.set(newValue.rawValue, forKey: Key.themeAppearance) }
+        set {
+            cacheLock.lock()
+            hotCache.themeAppearance = newValue
+            cacheLock.unlock()
+            defaults.set(newValue.rawValue, forKey: Key.themeAppearance)
+        }
     }
 
     /// 键盘主题配色风格（默认原生无色）
     var themeStyle: KeyboardThemeStyle {
         get {
-            guard let raw = defaults.string(forKey: Key.themeStyle),
-                  let style = KeyboardThemeStyle(rawValue: raw) else {
-                return .nativeNeutral
-            }
-            return style
+            cacheLock.lock()
+            let v = hotCache.themeStyle
+            cacheLock.unlock()
+            return v
         }
-        set { defaults.set(newValue.rawValue, forKey: Key.themeStyle) }
+        set {
+            cacheLock.lock()
+            hotCache.themeStyle = newValue
+            cacheLock.unlock()
+            defaults.set(newValue.rawValue, forKey: Key.themeStyle)
+        }
     }
 
     /// 自定义主题种子色（ARGB，默认陶土色 #D97757）
     var themeCustomSeedARGB: UInt32 {
         get {
-            guard let raw = defaults.string(forKey: Key.themeCustomSeed),
-                  let parsed = Self.parseHexARGB(raw) else {
-                return 0xFFD97757
-            }
-            return parsed
+            cacheLock.lock()
+            let v = hotCache.themeCustomSeedARGB
+            cacheLock.unlock()
+            return v
         }
         set {
-            defaults.set(Self.formatHexRGB(newValue), forKey: Key.themeCustomSeed)
+            let opaque = newValue | 0xFF000000
+            cacheLock.lock()
+            hotCache.themeCustomSeedARGB = opaque
+            cacheLock.unlock()
+            defaults.set(Self.formatHexRGB(opaque), forKey: Key.themeCustomSeed)
         }
+    }
+
+    /// 性能日志开关（默认关闭）
+    var perfLoggingEnabled: Bool {
+        get {
+            cacheLock.lock()
+            let v = hotCache.perfLoggingEnabled
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.perfLoggingEnabled = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.perfLoggingEnabled)
+        }
+    }
+
+    /// 工具栏剪贴板快捷粘贴胶囊开关（默认开启）
+    var clipboardSuggestionEnabled: Bool {
+        get {
+            cacheLock.lock()
+            let v = hotCache.clipboardSuggestionEnabled
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.clipboardSuggestionEnabled = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.clipboardSuggestionEnabled)
+        }
+    }
+
+    /// 表情默认肤色（默认黄色）
+    var defaultEmojiSkinTone: EmojiSkinTone {
+        get {
+            cacheLock.lock()
+            let v = hotCache.defaultEmojiSkinTone
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.defaultEmojiSkinTone = newValue
+            cacheLock.unlock()
+            defaults.set(newValue.rawValue, forKey: Key.defaultEmojiSkinTone)
+        }
+    }
+
+    /// HSB (0...1) 转不透明 ARGB
+    static func argbFromHSB(h: Double, s: Double, b: Double) -> UInt32 {
+        let hh = ((h.truncatingRemainder(dividingBy: 1.0)) + 1.0).truncatingRemainder(dividingBy: 1.0)
+        let ss = min(1.0, max(0.0, s))
+        let bb = min(1.0, max(0.0, b))
+        let c = bb * ss
+        let x = c * (1.0 - abs((hh * 6.0).truncatingRemainder(dividingBy: 2.0) - 1.0))
+        let m = bb - c
+        let (r1, g1, b1): (Double, Double, Double)
+        switch hh * 6.0 {
+        case 0..<1: (r1, g1, b1) = (c, x, 0)
+        case 1..<2: (r1, g1, b1) = (x, c, 0)
+        case 2..<3: (r1, g1, b1) = (0, c, x)
+        case 3..<4: (r1, g1, b1) = (0, x, c)
+        case 4..<5: (r1, g1, b1) = (x, 0, c)
+        default:    (r1, g1, b1) = (c, 0, x)
+        }
+        let ri = UInt32(min(255, max(0, Int(((r1 + m) * 255.0).rounded()))))
+        let gi = UInt32(min(255, max(0, Int(((g1 + m) * 255.0).rounded()))))
+        let bi = UInt32(min(255, max(0, Int(((b1 + m) * 255.0).rounded()))))
+        return 0xFF000000 | (ri << 16) | (gi << 8) | bi
+    }
+
+    /// ARGB 转 HSB (0...1)
+    static func hsbFromARGB(_ argb: UInt32) -> (h: Double, s: Double, b: Double) {
+        let r = Double((argb >> 16) & 0xFF) / 255.0
+        let g = Double((argb >> 8) & 0xFF) / 255.0
+        let b = Double(argb & 0xFF) / 255.0
+        let maxV = max(r, max(g, b))
+        let minV = min(r, min(g, b))
+        let delta = maxV - minV
+        var h: Double = 0
+        if delta > 1e-6 {
+            if maxV == r {
+                h = ((g - b) / delta).truncatingRemainder(dividingBy: 6.0) / 6.0
+            } else if maxV == g {
+                h = ((b - r) / delta + 2.0) / 6.0
+            } else {
+                h = ((r - g) / delta + 4.0) / 6.0
+            }
+            if h < 0 { h += 1.0 }
+        }
+        let s = maxV > 1e-6 ? (delta / maxV) : 0
+        return (h, s, maxV)
+    }
+
+    /// 表情 / 颜文字 / 符号最近使用记录（上限 32 项）
+    var recentEmojis: [String] {
+        get { defaults.stringArray(forKey: Key.recentEmojis) ?? [] }
+        set { defaults.set(Array(newValue.prefix(32)), forKey: Key.recentEmojis) }
+    }
+
+    var recentEmoticons: [String] {
+        get { defaults.stringArray(forKey: Key.recentEmoticons) ?? [] }
+        set { defaults.set(Array(newValue.prefix(32)), forKey: Key.recentEmoticons) }
+    }
+
+    var recentSymbols: [String] {
+        get { defaults.stringArray(forKey: Key.recentSymbols) ?? [] }
+        set { defaults.set(Array(newValue.prefix(32)), forKey: Key.recentSymbols) }
+    }
+
+    var translateSourceLang: String {
+        get { defaults.string(forKey: Key.translateSourceLang) ?? "zh-CN" }
+        set { defaults.set(newValue, forKey: Key.translateSourceLang) }
+    }
+
+    var translateTargetLang: String {
+        get { defaults.string(forKey: Key.translateTargetLang) ?? "en" }
+        set { defaults.set(newValue, forKey: Key.translateTargetLang) }
     }
 
     static func parseHexARGB(_ hex: String) -> UInt32? {
