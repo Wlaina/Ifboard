@@ -249,6 +249,7 @@ int main(int argc, char** argv) {
 
   api->setup(&traits);
   api->initialize(&traits);
+  api->deployer_initialize(&traits);
 
   bool has_lua = api->find_module("lua") != nullptr;
   bool has_octagram = api->find_module("octagram") != nullptr;
@@ -396,6 +397,7 @@ int main(int argc, char** argv) {
 
   init_traits(traits, shared_dir, user_dir, build_dir);
   api->initialize(&traits);
+  api->deployer_initialize(&traits);
   sid = api->create_session();
   api->select_schema(sid, "rime_ice");
 

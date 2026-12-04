@@ -178,6 +178,8 @@ static void IfboardRimeNotificationHandler(void *context_object,
             }
             _api->set_notification_handler(IfboardRimeNotificationHandler, NULL);
             _api->initialize(&traits);
+            // 加载 levers 部署模块（注册 installation_update / user_dict_sync 等任务），不会自动触发全量词典编译
+            _api->deployer_initialize(&traits);
 
             // 严禁在键盘扩展内调用 start_maintenance / deploy；
             // 如因任何原因检测到维护模式，跳过部署等待，避免 OOM 崩溃。
