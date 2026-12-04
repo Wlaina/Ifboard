@@ -138,6 +138,7 @@ cp "${STAGING_DIR}"/symbols_*.yaml "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}/LICENSE" "$SHARED_DATA_OUT/RIME_ICE_LICENSE"
 cp "${CACHE_DIR}/LIBRIME_LICENSE.txt" "$SHARED_DATA_OUT/"
 cp "${CACHE_DIR}/THIRD_PARTY_NOTICES.md" "$SHARED_DATA_OUT/"
+cp "${CACHE_DIR}/third-party-notices.zip" "$SHARED_DATA_OUT/"
 
 # Double-check no .gram or raw .dict.yaml leaked
 if find "$SHARED_DATA_OUT" \( -name '*.gram' -o -name '*.dict.yaml' \) | grep -q .; then
@@ -277,7 +278,7 @@ int main(int argc, char** argv) {
 }
 EOF
 
-  clang++ -std=c++17 -I"$MACOS_INC" "$SMOKE_CPP" "$MACOS_LIB" -lc++ -o "$SMOKE_BIN"
+  clang++ -std=c++17 -I"$MACOS_INC" "$SMOKE_CPP" "$MACOS_LIB" -o "$SMOKE_BIN"
   "$SMOKE_BIN" "$SHARED_DATA_OUT" "$SMOKE_USER"
 else
   echo "Warning: macOS slice not found in XCFramework, skipping smoke test"
