@@ -9,7 +9,7 @@ protocol CandidateBarViewDelegate: AnyObject {
 }
 
 /// 键盘顶部的候选栏（32pt 高，与 4pt topInset 合计 36pt，加上系统顶部留白对齐原生 52pt）：
-/// - 候选为空时：左侧显示「中/英」切换按钮（点击切中英，长按切全拼/小鹤双拼），中间可显示短暂状态提示；
+/// - 候选为空时：只显示短暂状态提示。中/英切换照安卓版放在键盘底排，不在候选栏上（用户要求）；
 /// - 候选非空时：横向滚动候选词，右侧显示展开/收起多行候选网格按钮。
 final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     weak var delegate: CandidateBarViewDelegate?
@@ -93,6 +93,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         addSubview(statusLabel)
 
         bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
+        bottomSeparator.isHidden = true   // 原生键盘候选栏和按键之间没有分隔线
         addSubview(bottomSeparator)
 
         NSLayoutConstraint.activate([
@@ -177,7 +178,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         collectionView.isHidden = !hasCandidates
         expandButton.isHidden = !hasCandidates
         expandSeparator.isHidden = !hasCandidates
-        modeButton.isHidden = hasCandidates
+        modeButton.isHidden = true   // 中/英在底排，候选栏不再放切换按钮
         if hasCandidates {
             statusLabel.isHidden = true
         } else if toastTimer == nil {

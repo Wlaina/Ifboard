@@ -6,3 +6,6 @@ xcodebuild.log
 Vendor/
 .rime-cache/
 Keyboard/RimeSharedData/
+
+# CI 从安卓的 ic_launcher_*.xml 渲染出来，不入库
+App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png

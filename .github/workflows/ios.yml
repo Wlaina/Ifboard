@@ -6,6 +6,7 @@ on:
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
+      - 'app/src/main/res/drawable/ic_launcher_*.xml'
   workflow_dispatch:
 
 jobs:
@@ -22,6 +23,18 @@ jobs:
 
       - name: Prepare librime and precompile rime-ice data
         run: bash ios/scripts/prepare-rime.sh
+
+      - name: Render app icon from Android launcher icon
+        run: |
+          brew install librsvg
+          python3 ios/scripts/android-icon-to-svg.py app/src/main/res ios/build-icon.svg
+          rsvg-convert -w 1024 -h 1024 -b '#D97757' ios/build-icon.svg             -o ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          file ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppIcon-1024
+          path: ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 
       - name: Generate Xcode project
         run: |
