@@ -184,6 +184,105 @@ class IfboardFragment : PaddingPreferenceFragment() {
             refreshSmsSummary()
         }
 
+    private fun pairingSummary(): String {
+        val clip = org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+        return clip.fingerprint()?.let { "已配对 · 钥匙指纹 $it（各设备一致才能互通）" }
+            ?: "未配对：剪贴板同步与文件传输需要所有设备使用同一个配对码"
+    }
+
+    private fun showPairingDialog(ctx: Context, onChanged: () -> Unit) {
+        val clip = org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+        val paired = clip.isPaired()
+        val items = buildList {
+            add("输入配对码（来自电脑或另一台已配对的设备）")
+            if (paired) add("查看本机配对码")
+            add(if (paired) "生成新配对码（其他设备都需要重新输入）" else "生成新配对码（第一台设备）")
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("剪贴板同步配对")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (items[which]) {
+                    items[0] -> showPairingInput(ctx, onChanged)
+                    "查看本机配对码" -> clip.pairingCode()?.let { showPairingCode(ctx, it) }
+                    else -> {
+                        val gen = {
+                            showPairingCode(ctx, clip.generatePairing())
+                            onChanged()
+                        }
+                        if (paired) AlertDialog.Builder(ctx)
+                            .setTitle("生成新配对码？")
+                            .setMessage("旧配对码立即失效，电脑和其他手机都要重新输入新配对码才能继续同步。")
+                            .setPositiveButton("生成") { _, _ -> gen() }
+                            .setNegativeButton("取消", null)
+                            .create()
+                            .showWarm(destructive = true)
+                        else gen()
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
+    }
+
+    private fun showPairingInput(ctx: Context, onChanged: () -> Unit) {
+        val clip = org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+        val edit = android.widget.EditText(ctx).apply {
+            hint = "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+            // 声明为密码框：fcitx5 对密码框直接停用拼音（否则拼音会把字母转成汉字），
+            // 也不会记进词频 / 剪贴板历史；再去掉圆点掩码，让用户看得见自己输入的配对码
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = null
+            filters = arrayOf(android.text.InputFilter.AllCaps())
+            typeface = android.graphics.Typeface.MONOSPACE
+            isSingleLine = true
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        val box = FrameLayout(ctx).apply {
+            val pad = (20 * resources.displayMetrics.density).roundToInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(edit)
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("输入配对码")
+            .setMessage("在电脑「Ifboard 控制中心 → 同步 → 剪贴板同步配对」或另一台手机上点「查看本机配对码」，把 24 位配对码输入到这里（不区分大小写，横线可省略）。")
+            .setView(box)
+            .setPositiveButton("确定") { _, _ ->
+                val fp = clip.setPairingCode(edit.text.toString())
+                if (fp == null) {
+                    Toast.makeText(ctx, "配对码格式不对：应为 24 位字母和数字", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(ctx, "已配对，钥匙指纹 $fp：请核对其他设备上显示的指纹相同", Toast.LENGTH_LONG).show()
+                    onChanged()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
+    }
+
+    private fun showPairingCode(ctx: Context, code: String) {
+        val clip = org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+        val tv = TextView(ctx).apply {
+            text = code
+            textSize = 20f
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            setTextIsSelectable(false)
+            val pad = (20 * resources.displayMetrics.density).roundToInt()
+            setPadding(pad, pad, pad, pad / 2)
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("本机配对码")
+            .setMessage("在其他设备上输入这个配对码。它就是同步的钥匙：不要截图分享、不要发给别人。钥匙指纹：${clip.fingerprint()}")
+            .setView(tv)
+            .setPositiveButton("完成", null)
+            .create()
+            .showWarm()
+    }
+
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         val ctx = requireContext()
         val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -252,7 +351,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
             urlPref = urlEdit
             dav.addPreference(urlEdit)
             dav.addPreference(text("ifb_webdav_user", "账号"))
-            dav.addPreference(text("ifb_webdav_password", "密码", password = true))
+            dav.addPreference(text("ifb_webdav_password", "密码", password = true).apply { preferenceDataStore = WebDavSecret.dataStore(sp) })
             dav.addPreference(text("ifb_webdav_dir", "文件夹", "Ifboard"))
 
             val testConn = Preference(ctx).apply {
@@ -270,7 +369,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
                                 IfboardSync.testConnection(
                                     sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty(),
                                     sp.getString("ifb_webdav_user", "").orEmpty(),
-                                    sp.getString("ifb_webdav_password", "").orEmpty(),
+                                    WebDavSecret.get(sp),
                                     sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
                                 )
                             }.onSuccess { r ->
@@ -316,7 +415,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
                                     ctx,
                                     sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty(),
                                     sp.getString("ifb_webdav_user", "").orEmpty(),
-                                    sp.getString("ifb_webdav_password", "").orEmpty(),
+                                    WebDavSecret.get(sp),
                                     sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
                                 )
                             }.onSuccess { r ->
@@ -355,6 +454,19 @@ class IfboardFragment : PaddingPreferenceFragment() {
                 summary = "开启后每 24 小时在后台自动同步 Rime 词库、个人设置与触摸习惯"
                 isIconSpaceReserved = false
                 setDefaultValue(true)
+            })
+
+            val pairCat = PreferenceCategory(ctx).apply { title = "剪贴板同步配对"; isIconSpaceReserved = false }
+            addPreference(pairCat)
+            pairCat.addPreference(Preference(ctx).apply {
+                key = "ifb_clip_pairing"
+                title = "配对码"
+                isIconSpaceReserved = false
+                summary = pairingSummary()
+                setOnPreferenceClickListener { pref ->
+                    showPairingDialog(ctx) { pref.summary = pairingSummary() }
+                    true
+                }
             })
 
             val smart = PreferenceCategory(ctx).apply { title = "输入方案与智能增强"; isIconSpaceReserved = false }

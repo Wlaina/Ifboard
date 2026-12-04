@@ -1201,6 +1201,7 @@ public partial class MainWindow : Window
         ClipboardSyncCheck.IsChecked = on;
         UpdateClipStatus(on ? ClipboardSyncService.Status : "未开启", on);
         RefreshOneDriveUi();
+        RefreshPairingUi();
         if (!_clipStatusHooked)
         {
             _clipStatusHooked = true;
@@ -1259,6 +1260,48 @@ public partial class MainWindow : Window
         else if (text.Contains("连接中") || text.Contains("正在")) key = "WpAmberBrush";
         else key = "WpSageBrush";
         ClipSyncDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, key);
+    }
+
+    private void RefreshPairingUi()
+    {
+        var fp = ClipboardSyncService.PairingFingerprint();
+        PairStatusText.Text = fp != null ? $"已配对 · 指纹 {fp}" : "未配对";
+        PairShowButton.IsEnabled = fp != null;
+    }
+
+    private void PairShow_Click(object sender, RoutedEventArgs e)
+    {
+        var code = ClipboardSyncService.CurrentPairingCode();
+        if (code != null) PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint());
+    }
+
+    private async void PairInput_Click(object sender, RoutedEventArgs e)
+    {
+        var input = PairingWindow.AskCode(this);
+        if (input == null) return;
+        var fp = ClipboardSyncService.SetPairing(input);
+        if (fp == null) return;
+        await RestartClipSyncAfterPairingAsync();
+        ShowToast($"已配对，钥匙指纹 {fp}");
+    }
+
+    private async void PairGenerate_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClipboardSyncService.IsPaired &&
+            MessageBox.Show(this, "旧配对码会立即失效，所有手机都要重新输入新配对码才能继续同步。确定生成？", "生成新配对码",
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+            return;
+        var code = ClipboardSyncService.GeneratePairing();
+        await RestartClipSyncAfterPairingAsync();
+        PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint());
+    }
+
+    /// <summary>换了配对码：正在运行的同步用的是旧钥匙，重启一次</summary>
+    private async Task RestartClipSyncAfterPairingAsync()
+    {
+        if (AppSettingsService.Load().ClipboardSyncEnabled)
+            await ClipboardSyncService.StartAsync(Dispatcher);
+        RefreshClipboardSyncUi();
     }
 
     private void OpenTransferButton_Click(object sender, RoutedEventArgs e) =>

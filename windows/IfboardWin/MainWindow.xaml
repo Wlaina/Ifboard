@@ -507,8 +507,16 @@
                             <TextBlock Text="剪贴板与文件" Style="{StaticResource CardTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="剪贴板同步（手机 ⇄ 电脑）" Hint="复制的文字、图片和文件自动互通：同一网络下直连，不在一起时经网盘中转。手机键盘菜单里也要打开。" Keywords="剪贴板 复制 粘贴 文件 互传 clipboard">
+                                    <theme:SettingRow Title="剪贴板同步（手机 ⇄ 电脑）" Hint="复制的文字、图片和文件自动互通：同一网络下直连，不在一起时经网盘中转（全程用配对码端到端加密）。手机键盘菜单里也要打开。" Keywords="剪贴板 复制 粘贴 文件 互传 clipboard">
                                         <CheckBox x:Name="ClipboardSyncCheck" Style="{StaticResource PillSwitchStyle}" Click="ClipboardSyncCheck_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="剪贴板同步配对" Hint="所有设备输入同一个随机配对码才能互通，与 WebDAV 账号无关：服务商和同一网络里的其他人都无法解密。第一台设备点「生成」，其余设备点「输入」。" Keywords="配对 配对码 钥匙 安全 加密 pairing">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="PairStatusText" Text="未配对" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
+                                            <Button x:Name="PairShowButton" Content="查看" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairShow_Click" />
+                                            <Button Content="输入…" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairInput_Click" />
+                                            <Button Content="生成新配对码" Style="{StaticResource GhostButtonStyle}" Click="PairGenerate_Click" />
+                                        </StackPanel>
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="当前状态" Keywords="连接状态">
                                         <Border Style="{StaticResource BadgeStyle}" Background="{DynamicResource WpGlassBgBrush}">

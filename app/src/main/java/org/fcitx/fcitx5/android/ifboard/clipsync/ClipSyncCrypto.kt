@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard clipboard sync: key derivation, authenticated encryption and message framing.
+ * Ifboard clipboard sync: pairing keys, authenticated LAN handshake, encryption and message framing.
  * Must stay byte-compatible with windows/IfboardWin/Services/ClipSyncCrypto.cs.
  */
 package org.fcitx.fcitx5.android.ifboard.clipsync
@@ -19,52 +19,197 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 两端用同一个 WebDAV 账号密码推导出相同的主密钥：
- *   master = PBKDF2-HMAC-SHA256(password, "ifboard-clip-v1|" + user.lowercase(), 120000, 32)
- *   enc  = HMAC(master, "enc")   AES-256-GCM 内容加密
- *   disc = HMAC(master, "disc")  局域网发现的请求 / 回应校验
- *   fp   = HMAC(master, "fp") 前 4 字节，仅用于界面上核对两端是否同一把钥匙（不泄露密钥）
+ * v3（1.3.7 起）：钥匙来自**随机配对码**，与 WebDAV 账号彻底无关——服务商拿不到，也无法暴力破解。
+ *   P    = 15 字节随机数（120 位），界面上显示为 24 位 Crockford Base32 配对码
+ *   root = HMAC(key = "ifboard-pair-v3", P)
+ *   enc  = HMAC(root, "cloud")  网盘 / OneDrive 中转内容的 AES-256-GCM 密钥
+ *   disc = HMAC(root, "disc")   局域网发现的请求 / 回应校验
+ *   auth = HMAC(root, "auth")   局域网握手认证（ECDH 临时密钥 + 认证 → 每次连接独立的会话密钥，前向保密）
+ *   fp   = HMAC(root, "fp") 前 4 字节，仅用于界面上核对两端是否同一把钥匙
  */
-class ClipSyncKeys private constructor(val enc: ByteArray, val disc: ByteArray, val fingerprint: String) {
+class ClipSyncKeys private constructor(
+    val enc: ByteArray,
+    val disc: ByteArray,
+    val auth: ByteArray,
+    val fingerprint: String
+) {
 
     companion object {
-        const val ITERATIONS = 120_000
-        private const val SALT_PREFIX = "ifboard-clip-v1|"
+        const val SECRET_LEN = 15
+        private val ROOT_LABEL = "ifboard-pair-v3".toByteArray()
 
-        fun derive(user: String, password: String, iterations: Int = ITERATIONS): ClipSyncKeys {
-            val salt = (SALT_PREFIX + user.trim().lowercase()).toByteArray(Charsets.UTF_8)
-            val master = pbkdf2Sha256(password.toByteArray(Charsets.UTF_8), salt, iterations, 32)
-            val enc = hmac(master, "enc".toByteArray())
-            val disc = hmac(master, "disc".toByteArray())
-            val fp = hmac(master, "fp".toByteArray()).copyOf(4).joinToString("") { "%02x".format(it) }
-            master.fill(0)
-            return ClipSyncKeys(enc, disc, fp)
+        fun fromSecret(secret: ByteArray): ClipSyncKeys {
+            require(secret.size == SECRET_LEN) { "bad pairing secret" }
+            val root = hmac(ROOT_LABEL, secret)
+            val enc = hmac(root, "cloud".toByteArray())
+            val disc = hmac(root, "disc".toByteArray())
+            val auth = hmac(root, "auth".toByteArray())
+            val fp = hmac(root, "fp".toByteArray()).copyOf(4).joinToString("") { "%02x".format(it) }
+            root.fill(0)
+            return ClipSyncKeys(enc, disc, auth, fp)
         }
-
-        /** 手写 PBKDF2，避免不同 Android 实现对密码字符编码的差异，保证与 .NET 完全一致 */
-        fun pbkdf2Sha256(password: ByteArray, salt: ByteArray, iterations: Int, length: Int): ByteArray {
-            val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(password, "HmacSHA256")) }
-            val hLen = 32
-            val blocks = (length + hLen - 1) / hLen
-            val out = ByteArray(blocks * hLen)
-            for (i in 1..blocks) {
-                mac.update(salt)
-                mac.update(byteArrayOf((i ushr 24).toByte(), (i ushr 16).toByte(), (i ushr 8).toByte(), i.toByte()))
-                var u = mac.doFinal()
-                val t = u.copyOf()
-                for (n in 1 until iterations) {
-                    u = mac.doFinal(u)
-                    for (k in t.indices) t[k] = (t[k].toInt() xor u[k].toInt()).toByte()
-                }
-                System.arraycopy(t, 0, out, (i - 1) * hLen, hLen)
-            }
-            return out.copyOf(length)
-        }
-
-        internal fun restore(enc: ByteArray, disc: ByteArray, fingerprint: String) = ClipSyncKeys(enc, disc, fingerprint)
 
         fun hmac(key: ByteArray, data: ByteArray): ByteArray =
             Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
+
+        fun hmac(key: ByteArray, vararg parts: ByteArray): ByteArray =
+            Mac.getInstance("HmacSHA256").apply {
+                init(SecretKeySpec(key, "HmacSHA256"))
+                parts.forEach { update(it) }
+            }.doFinal()
+    }
+}
+
+/** 配对码：Crockford Base32（不含 I L O U，输入时大小写、空格、横线、易混字母都能容错） */
+object PairingCode {
+    private const val ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    const val LENGTH = 24
+
+    fun generate(): ByteArray = ClipSyncCrypto.randomBytes(ClipSyncKeys.SECRET_LEN)
+
+    fun format(secret: ByteArray): String {
+        val sb = StringBuilder()
+        var buf = 0
+        var bits = 0
+        for (b in secret) {
+            buf = (buf shl 8) or (b.toInt() and 0xff)
+            bits += 8
+            while (bits >= 5) {
+                bits -= 5
+                sb.append(ALPHABET[(buf ushr bits) and 31])
+            }
+        }
+        return sb.chunked(4).joinToString("-")
+    }
+
+    /** 解析失败（长度不对、含非法字符）返回 null */
+    fun parse(input: String): ByteArray? {
+        val s = input.uppercase().filter { !it.isWhitespace() && it != '-' }
+            .map { c -> when (c) { 'O' -> '0'; 'I', 'L' -> '1'; else -> c } }
+        if (s.size != LENGTH) return null
+        val out = ByteArray(ClipSyncKeys.SECRET_LEN)
+        var buf = 0
+        var bits = 0
+        var n = 0
+        for (c in s) {
+            val v = ALPHABET.indexOf(c)
+            if (v < 0) return null
+            buf = (buf shl 5) or v
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                out[n++] = (buf ushr bits).toByte()
+            }
+        }
+        return out
+    }
+}
+
+/**
+ * 局域网握手（电脑 = 服务端 S，手机 = 客户端 C），每一帧都是 4 字节大端长度 + 内容：
+ *   A  S→C  "IFS3" | Qs(65) | ns(16)
+ *   B  C→S  "IFC3" | Qc(65) | nc(16) | HMAC(auth, "C" | A | B 的前 85 字节)
+ *   K  S→C  "IFK3" | HMAC(auth, "S" | A | B)
+ *   Z = ECDH(P-256) 的 x 坐标；prk = HMAC(auth, Z)；th = SHA256(A | B)
+ *   c2s = HMAC(prk, "c2s" | th)，s2c = HMAC(prk, "s2c" | th)
+ * 没有配对码的一方算不出 HMAC，握手直接失败；临时密钥用完即弃，事后泄露配对码也解不开录下的流量。
+ */
+object ClipHandshake {
+    val MAGIC_S = "IFS3".toByteArray()
+    val MAGIC_C = "IFC3".toByteArray()
+    val MAGIC_K = "IFK3".toByteArray()
+    const val PUB_LEN = 65
+    const val A_LEN = 4 + PUB_LEN + 16
+    const val B_LEN = 4 + PUB_LEN + 16 + 32
+    const val K_LEN = 4 + 32
+
+    fun macC(auth: ByteArray, a: ByteArray, bPrefix: ByteArray) = ClipSyncKeys.hmac(auth, "C".toByteArray(), a, bPrefix)
+
+    fun macS(auth: ByteArray, a: ByteArray, b: ByteArray) = ClipSyncKeys.hmac(auth, "S".toByteArray(), a, b)
+
+    /** 返回 (c2s, s2c) */
+    fun sessionKeys(auth: ByteArray, z: ByteArray, a: ByteArray, b: ByteArray): Pair<ByteArray, ByteArray> {
+        val prk = ClipSyncKeys.hmac(auth, z)
+        val th = java.security.MessageDigest.getInstance("SHA-256").run { update(a); digest(b) }
+        val c2s = ClipSyncKeys.hmac(prk, "c2s".toByteArray(), th)
+        val s2c = ClipSyncKeys.hmac(prk, "s2c".toByteArray(), th)
+        prk.fill(0)
+        return c2s to s2c
+    }
+
+    private val curve: java.security.spec.ECParameterSpec by lazy {
+        val kpg = java.security.KeyPairGenerator.getInstance("EC")
+        kpg.initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        (kpg.generateKeyPair().public as java.security.interfaces.ECPublicKey).params
+    }
+
+    fun newKeyPair(): java.security.KeyPair = java.security.KeyPairGenerator.getInstance("EC").run {
+        initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        generateKeyPair()
+    }
+
+    /** 未压缩点 04 | X(32) | Y(32) */
+    fun encodePub(kp: java.security.KeyPair): ByteArray {
+        val w = (kp.public as java.security.interfaces.ECPublicKey).w
+        fun fixed(v: java.math.BigInteger): ByteArray {
+            val b = v.toByteArray()
+            return when {
+                b.size == 32 -> b
+                b.size > 32 -> b.copyOfRange(b.size - 32, b.size)
+                else -> ByteArray(32 - b.size) + b
+            }
+        }
+        return byteArrayOf(4) + fixed(w.affineX) + fixed(w.affineY)
+    }
+
+    /** 对方公钥不合法（不在曲线上等）时抛异常 */
+    fun agree(kp: java.security.KeyPair, peerPub: ByteArray): ByteArray {
+        require(peerPub.size == PUB_LEN && peerPub[0] == 4.toByte()) { "bad point" }
+        val x = java.math.BigInteger(1, peerPub.copyOfRange(1, 33))
+        val y = java.math.BigInteger(1, peerPub.copyOfRange(33, 65))
+        val pub = java.security.KeyFactory.getInstance("EC")
+            .generatePublic(java.security.spec.ECPublicKeySpec(java.security.spec.ECPoint(x, y), curve))
+        return javax.crypto.KeyAgreement.getInstance("ECDH").run {
+            init(kp.private)
+            doPhase(pub, true)
+            generateSecret()
+        }
+    }
+}
+
+/**
+ * 会话信道：两个方向各一把钥匙，nonce = 4 字节 0 + 8 字节递增计数器（不随帧发送）。
+ * 每一帧只能按顺序被接受一次：重放、丢帧、乱序注入都会解密失败并断开。调用方负责串行化读 / 写。
+ */
+class SecureChannel(sendKey: ByteArray, recvKey: ByteArray) {
+    private val sendSpec = SecretKeySpec(sendKey, "AES")
+    private val recvSpec = SecretKeySpec(recvKey, "AES")
+    private var sendCtr = 0L
+    private var recvCtr = 0L
+
+    private fun nonce(ctr: Long) = ByteArray(12).also { n ->
+        for (i in 0 until 8) n[4 + i] = (ctr ushr (56 - 8 * i)).toByte()
+    }
+
+    fun seal(plain: ByteArray): ByteArray {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, sendSpec, GCMParameterSpec(128, nonce(sendCtr++)))
+        c.updateAAD(AAD)
+        return c.doFinal(plain)
+    }
+
+    fun open(sealed: ByteArray): ByteArray? {
+        if (sealed.size < 16) return null
+        return runCatching {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, recvSpec, GCMParameterSpec(128, nonce(recvCtr)))
+            c.updateAAD(AAD)
+            c.doFinal(sealed).also { recvCtr++ }
+        }.getOrNull()
+    }
+
+    companion object {
+        private val AAD = "IFBS3".toByteArray()
     }
 }
 

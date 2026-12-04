@@ -80,6 +80,8 @@ public sealed class AppSettings
     /// <summary>剪贴板同步（局域网直连 + WebDAV 兜底，端到端加密），默认关闭</summary>
     public bool ClipboardSyncEnabled { get; set; } = false;
     public string? ClipSyncDeviceId { get; set; }
+    /// <summary>剪贴板同步配对码（DPAPI 加密，仅当前 Windows 用户可解开）；未配对为空</summary>
+    public string? ClipPairProtected { get; set; }
     /// <summary>自己注册的 OneDrive 应用 ID（留空用内置的）</summary>
     public string? OneDriveClientId { get; set; }
 

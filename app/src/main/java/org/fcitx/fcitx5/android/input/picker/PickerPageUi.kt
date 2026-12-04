@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.input.picker
 
 import android.content.Context
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -49,7 +50,7 @@ import splitties.views.dsl.core.matchParent
 class PickerPageUi(
     override val ctx: Context,
     theme: Theme,
-    density: Density,
+    private val density: Density,
     bordered: Boolean = false
 ) : Ui {
 
@@ -179,6 +180,22 @@ class PickerPageUi(
             }
         }
         layoutParams = ViewGroup.LayoutParams(matchParent, matchParent)
+    }
+
+    /**
+     * Ifboard: 竖向列表里每行高度 = 面板高度 / 可见行数。横屏时面板很矮，固定字号的 emoji
+     * 会比行还高、底部被裁掉，所以把字号限制在行高放得下的范围内（竖屏行高足够时保持原字号）。
+     */
+    fun fitTextToRowHeight(rowHeight: Int) {
+        if (density.autoScale || rowHeight <= 0) return
+        val defaultPx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, density.textSize, ctx.resources.displayMetrics
+        )
+        keyViews.forEach { kv ->
+            // emoji 字形的实际绘制高度约为字号的 1.2~1.3 倍，留出余量
+            val maxPx = (rowHeight - 2 * kv.vMargin) / 1.35f
+            kv.mainText.setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(defaultPx, maxPx).coerceAtLeast(1f))
+        }
     }
 
     fun setItems(items: List<String>) {

@@ -105,6 +105,11 @@ object ClipSync {
     var status: String = "未开启"
         private set
 
+    /** 局域网里找到的电脑还是旧协议（≤1.3.6）：界面据此提示升级电脑端，而不是「不在同一网络」 */
+    @Volatile
+    var pcTooOld = false
+        private set
+
     /** 菜单等界面可订阅状态变化（主线程回调） */
     var onStatusChanged: ((String) -> Unit)? = null
 
@@ -117,7 +122,9 @@ object ClipSync {
         val peerName: String,
         /** 电脑的设备号 / 协议版本（2 起支持设备表与指定目标设备发送文件） */
         val peerId: String,
-        val ver: Int
+        val ver: Int,
+        /** 本次连接独立的会话信道（ECDH 临时密钥协商，前向保密）；读由 reader 协程独占，写在 synchronized(session) 内 */
+        val ch: SecureChannel
     ) {
         @Volatile
         var alive = true
@@ -142,7 +149,8 @@ object ClipSync {
     @Volatile
     private var suppressHash: String? = null
     private val seenIds = LinkedHashMap<String, Long>()
-    private var cachedKeys: Pair<String, ClipSyncKeys>? = null
+    @Volatile
+    private var cachedKeys: ClipSyncKeys? = null
     private var lastDavPull = 0L
     private var lastPeerFetch = 0L
     private val davEtags = HashMap<String, String>()
@@ -183,8 +191,38 @@ object ClipSync {
         }
     }
 
-    /** 用于界面核对两端是否同一把钥匙（不泄露密钥）。会做一次密钥推导，勿在主线程调用 */
+    /** 用于界面核对两端是否同一把钥匙（不泄露密钥） */
     fun fingerprint(): String? = runCatching { keys()?.fingerprint }.getOrNull()
+
+    fun isPaired(): Boolean = keys() != null
+
+    /** 当前配对码（给另一台设备输入用）；未配对返回 null */
+    fun pairingCode(): String? = PairingStore.load(sp)?.let { PairingCode.format(it) }
+
+    /** 生成新的配对码并启用；返回配对码。其他设备需要重新输入 */
+    fun generatePairing(): String {
+        val secret = PairingCode.generate()
+        applyPairing(secret)
+        return PairingCode.format(secret)
+    }
+
+    /** 输入另一台设备上显示的配对码；成功返回钥匙指纹，格式不对返回 null */
+    fun setPairingCode(input: String): String? {
+        val secret = PairingCode.parse(input) ?: return null
+        applyPairing(secret)
+        return keys()?.fingerprint
+    }
+
+    private fun applyPairing(secret: ByteArray) {
+        PairingStore.save(sp, secret)
+        synchronized(this) { cachedKeys = null }
+        // 旧钥匙下的连接 / 网盘缓存全部作废
+        session?.let { dropSession(it) }
+        davEtags.clear()
+        lastLanFailMs = 0L
+        sp.edit().remove(PREF_PC_ADDRS).apply()
+        if (isEnabled()) scope.launch { ensureSession() }
+    }
 
     fun onKeyboardShown() {
         keyboardVisible = true
@@ -419,7 +457,7 @@ object ClipSync {
             dropSession(s)
         }
         val keys = keys() ?: run {
-            setStatus("需要先填写 WebDAV 账号（用于加密配对）")
+            setStatus("需要先设置配对码（Ifboard 设置 → 剪贴板同步配对）")
             return null
         }
         registerNetworkCallback()
@@ -536,26 +574,28 @@ object ClipSync {
             socket.soTimeout = 5000
             val input = DataInputStream(socket.getInputStream().buffered())
             val output = DataOutputStream(socket.getOutputStream().buffered())
-            val hello = readMsg(input, keys) ?: return null.also { socket.close() }
+            val ch = handshake(input, output, keys) ?: return null.also { socket.close() }
+            val hello = readMsg(input, ch) ?: return null.also { socket.close() }
             val s = hello.str("s")
             if (hello.op != "hello" || s.isNullOrEmpty()) return null.also { socket.close() }
             val c = Base64.getEncoder().encodeToString(ClipSyncCrypto.randomBytes(16))
             writeMsg(
-                output, keys, ClipMessage.of(
+                output, ch, ClipMessage.of(
                     "hello", "s" to s, "c" to c, "from" to deviceId(), "name" to deviceLabel(),
                     "last" to sp.getString(PREF_LAST_PC, ""),
                     // 声明支持主动收发文件（旧版不带，电脑就不会给它发文件）
                     "xfer" to 1,
                     "plat" to "android",
-                    "ver" to 2
+                    "ver" to 3
                 )
             )
             socket.soTimeout = 0
-            val session = Session(socket, input, output, s, c, hello.str("name") ?: "电脑", hello.str("from").orEmpty(), hello.long("ver").toInt())
+            val session = Session(socket, input, output, s, c, hello.str("name") ?: "电脑", hello.str("from").orEmpty(), hello.long("ver").toInt(), ch)
             this.session = session
+            pcTooOld = false
             setStatus("已连接 ${session.peerName}（局域网）")
-            startReader(session, keys)
-            startKeepAlive(session, keys)
+            startReader(session)
+            startKeepAlive(session)
             return session
         } catch (e: Exception) {
             runCatching { socket.close() }
@@ -563,10 +603,46 @@ object ClipSync {
         }
     }
 
-    private fun startReader(s: Session, keys: ClipSyncKeys) = scope.launch {
+    /** 认证 + ECDH 握手（格式见 [ClipHandshake]）；对方没有同一配对码或版本太旧时返回 null */
+    private fun handshake(input: DataInputStream, output: DataOutputStream, keys: ClipSyncKeys): SecureChannel? {
+        val a = readFrame(input) ?: return null
+        if (a.size != ClipHandshake.A_LEN || !a.copyOf(4).contentEquals(ClipHandshake.MAGIC_S)) {
+            // 旧版电脑一上来发的是用旧钥匙加密的 hello
+            Timber.i("clip sync: peer speaks an old protocol")
+            pcTooOld = true
+            setStatus("电脑端 Ifboard 版本太旧，请升级到 1.3.7 或更新")
+            return null
+        }
+        val kp = ClipHandshake.newKeyPair()
+        val bPrefix = ClipHandshake.MAGIC_C + ClipHandshake.encodePub(kp) + ClipSyncCrypto.randomBytes(16)
+        val b = bPrefix + ClipHandshake.macC(keys.auth, a, bPrefix)
+        writeFrame(output, b)
+        val k = readFrame(input) ?: return null
+        if (k.size != ClipHandshake.K_LEN || !k.copyOf(4).contentEquals(ClipHandshake.MAGIC_K) ||
+            !MessageDigest.isEqual(k.copyOfRange(4, 36), ClipHandshake.macS(keys.auth, a, b))
+        ) return null
+        val z = ClipHandshake.agree(kp, a.copyOfRange(4, 4 + ClipHandshake.PUB_LEN))
+        val (c2s, s2c) = ClipHandshake.sessionKeys(keys.auth, z, a, b)
+        z.fill(0)
+        return SecureChannel(sendKey = c2s, recvKey = s2c).also { c2s.fill(0); s2c.fill(0) }
+    }
+
+    private fun readFrame(input: DataInputStream): ByteArray? {
+        val n = input.readInt()
+        if (n < 4 || n > 64 * 1024) return null
+        return ByteArray(n).also { input.readFully(it) }
+    }
+
+    private fun writeFrame(out: DataOutputStream, b: ByteArray) {
+        out.writeInt(b.size)
+        out.write(b)
+        out.flush()
+    }
+
+    private fun startReader(s: Session) = scope.launch {
         try {
             while (s.alive && isActive) {
-                val m = readMsg(s.input, keys) ?: break
+                val m = readMsg(s.input, s.ch) ?: break
                 if (m.str("s") != s.s || m.str("c") != s.c) break // 会话随机数不符：拒绝（防重放）
                 s.lastRecvMs = System.currentTimeMillis()
                 when (m.op) {
@@ -586,7 +662,7 @@ object ClipSync {
         }
     }
 
-    private fun startKeepAlive(s: Session, keys: ClipSyncKeys) = scope.launch {
+    private fun startKeepAlive(s: Session) = scope.launch {
         while (s.alive && isActive) {
             delay(if (keyboardVisible) PING_MS else PING_BG_MS)
             if (!s.alive) break
@@ -600,9 +676,8 @@ object ClipSync {
     }
 
     private fun send(s: Session, m: ClipMessage): Boolean {
-        val keys = keys() ?: return false
         return runCatching {
-            synchronized(s) { writeMsg(s.output, keys, m) }
+            synchronized(s) { writeMsg(s.output, s.ch, m) }
             true
         }.getOrElse {
             dropSession(s)
@@ -637,7 +712,8 @@ object ClipSync {
     fun shortState(): String = when {
         !isEnabled() -> "未开启"
         session?.alive == true -> "已连电脑"
-        creds() == null -> "缺 WebDAV 账号"
+        keys() == null -> "未配对"
+        pcTooOld -> "电脑需升级"
         lastLanFailMs > 0 && CloudDrive.isLoggedIn() -> "OneDrive"
         lastLanFailMs > 0 -> "网盘中转"
         else -> "待机"
@@ -647,7 +723,7 @@ object ClipSync {
         closeJob?.cancel()
         session?.let { s ->
             scope.launch {
-                runCatching { synchronized(s) { keys()?.let { writeMsg(s.output, it, ClipMessage.of("bye", "s" to s.s, "c" to s.c)) } } }
+                runCatching { synchronized(s) { writeMsg(s.output, s.ch, ClipMessage.of("bye", "s" to s.s, "c" to s.c)) } }
                 dropSession(s)
                 if (isEnabled()) setStatus("待机（弹出键盘时连接电脑）")
             }
@@ -665,32 +741,32 @@ object ClipSync {
         }
     }
 
-    private fun writeMsg(out: DataOutputStream, keys: ClipSyncKeys, m: ClipMessage) {
-        val sealed = ClipSyncCrypto.seal(keys.enc, m.encode())
+    private fun writeMsg(out: DataOutputStream, ch: SecureChannel, m: ClipMessage) {
+        val sealed = ch.seal(m.encode())
         out.writeInt(sealed.size)
         out.write(sealed)
         out.flush()
     }
 
-    private fun readMsg(input: DataInputStream, keys: ClipSyncKeys): ClipMessage? {
+    private fun readMsg(input: DataInputStream, ch: SecureChannel): ClipMessage? {
         val n = try {
             input.readInt()
         } catch (e: SocketTimeoutException) {
             return null
         }
-        if (n < 28 || n > MAX_FRAME) return null
+        if (n < 16 || n > MAX_FRAME) return null
         val buf = ByteArray(n)
         input.readFully(buf)
-        val plain = ClipSyncCrypto.open(keys.enc, buf) ?: return null
+        val plain = ch.open(buf) ?: return null
         return ClipMessage.decode(plain)
     }
 
     // ------------------------------------------------------------------ discovery
 
-    /** 请求：IFBD1 + nonce(16) + HMAC(disc,"q"+nonce)[16]；只接受带正确 HMAC 的回应 */
+    /** 请求：IFBD3 + nonce(16) + HMAC(disc,"q"+nonce)[16]；只接受带正确 HMAC 的回应（IFBR3） */
     private fun discover(keys: ClipSyncKeys): List<InetSocketAddress> {
         val nonce = ClipSyncCrypto.randomBytes(16)
-        val q = "IFBD1".toByteArray() + nonce + ClipSyncKeys.hmac(keys.disc, "q".toByteArray() + nonce).copyOf(16)
+        val q = "IFBD3".toByteArray() + nonce + ClipSyncKeys.hmac(keys.disc, "q".toByteArray() + nonce).copyOf(16)
         val expect = ClipSyncKeys.hmac(keys.disc, "r".toByteArray() + nonce).copyOf(16)
         val found = mutableListOf<InetSocketAddress>()
         // 不拿组播锁时，很多手机（尤其熄屏 / 省电时）会直接丢掉收到的组播 / 广播包，电脑的回应就收不到
@@ -725,7 +801,7 @@ object ClipSync {
                             break
                         }
                         val d = p.data.copyOf(p.length)
-                        if (d.size == 23 && String(d, 0, 5) == "IFBR1" &&
+                        if (d.size == 23 && String(d, 0, 5) == "IFBR3" &&
                             MessageDigest.isEqual(d.copyOfRange(5, 21), expect)
                         ) {
                             val port = ((d[21].toInt() and 0xff) shl 8) or (d[22].toInt() and 0xff)
@@ -764,7 +840,7 @@ object ClipSync {
         val url = sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty().trim()
             .ifEmpty { IfboardSync.DEFAULT_WEBDAV_URL }
         val user = sp.getString("ifb_webdav_user", "").orEmpty()
-        val pass = sp.getString("ifb_webdav_password", "").orEmpty()
+        val pass = org.fcitx.fcitx5.android.ifboard.WebDavSecret.get(sp)
         val dir = sp.getString("ifb_webdav_dir", "Ifboard").orEmpty().trim('/').ifEmpty { "Ifboard" }
         if (user.isBlank() || pass.isBlank()) return null
         return Creds(url, user, pass, dir)
@@ -1609,7 +1685,7 @@ object ClipSync {
     /** 连不上电脑、已登录 OneDrive：文件加密后经 OneDrive 发给目标设备（电脑或另一台手机） */
     private fun cloudSendFiles(uris: List<Uri>, target: String?, progress: (Int, Int, String, Int) -> Unit): SendResult {
         target ?: return SendResult(0, uris.size, "还不知道要发给哪台设备：请先在同一网络下连上电脑一次")
-        val keys = keys() ?: return SendResult(0, uris.size, "需要先填写 WebDAV 账号（用于加密配对）")
+        val keys = keys() ?: return SendResult(0, uris.size, "需要先设置配对码（Ifboard 设置 → 剪贴板同步配对）")
         val targetName = peers().firstOrNull { it.id == target }?.name ?: "电脑"
         var ok = 0
         var lastErr: String? = null
@@ -1776,20 +1852,13 @@ object ClipSync {
 
     @Synchronized
     private fun keys(): ClipSyncKeys? {
-        val c = creds() ?: return null
-        val tag = hex(MessageDigest.getInstance("SHA-256").digest((c.user.trim().lowercase() + "\u0000" + c.pass).toByteArray()))
-        cachedKeys?.let { if (it.first == tag) return it.second }
-        // 推导结果缓存起来：进程重启后不必再做 12 万次迭代（WebDAV 密码本身也保存在同一份私有设置里）
-        sp.getString(PREF_KEYS, null)?.split('|')?.takeIf { it.size == 4 && it[0] == tag }?.let { p ->
-            runCatching {
-                val d = Base64.getDecoder()
-                ClipSyncKeys.restore(d.decode(p[1]), d.decode(p[2]), p[3])
-            }.getOrNull()?.let { k -> cachedKeys = tag to k; return k }
-        }
-        return ClipSyncKeys.derive(c.user, c.pass).also { k ->
-            cachedKeys = tag to k
-            val e = Base64.getEncoder()
-            sp.edit().putString(PREF_KEYS, "$tag|${e.encodeToString(k.enc)}|${e.encodeToString(k.disc)}|${k.fingerprint}").apply()
+        cachedKeys?.let { return it }
+        // 旧版（≤1.3.6）把由 WebDAV 密码推导出的密钥明文缓存在设置里：清掉
+        if (sp.contains(PREF_KEYS)) sp.edit().remove(PREF_KEYS).apply()
+        val secret = PairingStore.load(sp) ?: return null
+        return ClipSyncKeys.fromSecret(secret).also {
+            secret.fill(0)
+            cachedKeys = it
         }
     }
 

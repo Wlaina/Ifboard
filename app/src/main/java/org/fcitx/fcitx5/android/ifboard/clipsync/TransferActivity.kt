@@ -171,10 +171,15 @@ class TransferActivity : AppCompatActivity() {
             statusText.text = "剪贴板同步未开启：请先在键盘菜单里打开「剪贴板同步」（收发文件走同一条加密连接）。"
             return
         }
+        if (!ClipSync.isPaired()) {
+            statusText.text = "还没有配对：请在「Ifboard 设置 → 剪贴板同步配对」输入电脑上显示的配对码。"
+            return
+        }
         statusText.text = "正在连接电脑…"
         lifecycleScope.launch {
             val ok = ClipSync.holdForTransferPage()
             statusText.text = if (ok) "已连上 ${ClipSync.connectedHubName() ?: "电脑"}。本页打开时保持连接，电脑排队的文件会自动收下。"
+            else if (ClipSync.pcTooOld) "找到了电脑，但电脑上的 Ifboard 版本太旧（新版改用配对码加密，旧版无法互通）：请把电脑端升级到 1.3.7 或更新，再在电脑上「剪贴板同步配对」里生成配对码，输入到本机。"
             else if (CloudDrive.isLoggedIn()) "没连上电脑（不在同一网络）：剪贴板和文件经 OneDrive 加密收发，约 20 秒内送达。"
             else "没连上电脑：请确认手机和电脑在同一网络、电脑上的 Ifboard 已开启剪贴板同步。登录 OneDrive 后不在同一网络也能收发。"
             renderDevices()

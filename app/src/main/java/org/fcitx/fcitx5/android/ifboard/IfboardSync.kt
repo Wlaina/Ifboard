@@ -393,7 +393,7 @@ object IfboardSync {
         if (!sp.getBoolean("ifb_auto_sync_daily", true)) return
         val url = sp.getString("ifb_webdav_url", DEFAULT_WEBDAV_URL).orEmpty()
         val user = sp.getString("ifb_webdav_user", "").orEmpty()
-        val pass = sp.getString("ifb_webdav_password", "").orEmpty()
+        val pass = WebDavSecret.get(sp)
         val dir = sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
         if (user.isBlank() || pass.isBlank()) return
 

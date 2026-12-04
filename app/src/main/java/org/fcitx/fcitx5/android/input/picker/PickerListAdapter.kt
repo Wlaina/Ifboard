@@ -86,6 +86,7 @@ class PickerListAdapter(
         val ui = PickerPageUi(parent.context, theme, density, bordered)
         val h = ((parent.height - parent.paddingTop - parent.paddingBottom) / visibleRows).toInt()
         ui.root.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h.coerceAtLeast(1))
+        ui.fitTextToRowHeight(h)
         return ViewHolder(ui)
     }
 

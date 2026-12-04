@@ -17,7 +17,8 @@ namespace IfboardWin.Services;
 
 /// <summary>
 /// 剪贴板同步（电脑端 = 服务端）：
-/// · 局域网：TCP 47321 接收手机连接（端到端 AES-GCM，会话双方随机数防重放）；UDP 47322 应答带 HMAC 的发现请求。
+/// · 局域网：TCP 47321 接收手机连接（配对码认证 + ECDH 临时密钥，每次连接独立会话密钥、计数器 nonce 防重放）；
+///   UDP 47322 只应答带正确 HMAC 的发现请求。钥匙来自随机配对码（DPAPI 加密保存），与 WebDAV 账号无关。
 /// · 手机在另一层路由器后面时广播到不了：把本机局域网地址加密写进 WebDAV（peer-*.dat），手机读到后直连。
 /// · WebDAV 兜底：没有手机在线时，复制内容加密写入 clip-*.dat；轮询手机写入的内容（自适应 20~60 秒）。
 /// 空闲时只有监听线程与剪贴板事件，几乎不占资源。
@@ -112,6 +113,72 @@ public sealed partial class ClipboardSyncService : IDisposable
         /// <summary>协议版本：2 起支持设备表（peers）与指定目标设备发送文件（to）</summary>
         public int Ver;
         public string Plat { get; set; } = "android";
+        /// <summary>本次连接的会话信道；读只在连接处理循环里，写在 WriteLock 内</summary>
+        public SecureChannel? Channel { get; set; }
+    }
+
+    // ---------------------------------------------------------------- pairing
+
+    /// <summary>读取配对码（DPAPI 解密）；未配对或解不开（例如换了 Windows 账户）返回 null</summary>
+    private static byte[]? LoadSecret()
+    {
+        var blob = AppSettingsService.Load().ClipPairProtected;
+        if (string.IsNullOrEmpty(blob)) return null;
+        try
+        {
+            var secret = WebDavService.DpapiUnprotect(Convert.FromBase64String(blob));
+            return secret.Length == ClipSyncKeys.SecretLen ? secret : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void SaveSecret(byte[] secret)
+    {
+        var settings = AppSettingsService.Load();
+        settings.ClipPairProtected = Convert.ToBase64String(WebDavService.DpapiProtect(secret));
+        AppSettingsService.Save(settings);
+    }
+
+    public static bool IsPaired => LoadSecret() != null;
+
+    public static string? PairingFingerprint()
+    {
+        var s = LoadSecret();
+        if (s == null) return null;
+        try { return ClipSyncKeys.FromSecret(s).Fingerprint; }
+        finally { CryptographicOperations.ZeroMemory(s); }
+    }
+
+    public static string? CurrentPairingCode()
+    {
+        var s = LoadSecret();
+        if (s == null) return null;
+        try { return PairingCode.Format(s); }
+        finally { CryptographicOperations.ZeroMemory(s); }
+    }
+
+    /// <summary>生成新配对码（旧码立即失效），返回配对码；调用方负责重启同步</summary>
+    public static string GeneratePairing()
+    {
+        var s = PairingCode.Generate();
+        SaveSecret(s);
+        var code = PairingCode.Format(s);
+        CryptographicOperations.ZeroMemory(s);
+        return code;
+    }
+
+    /// <summary>输入另一台设备上的配对码；成功返回钥匙指纹，格式不对返回 null</summary>
+    public static string? SetPairing(string input)
+    {
+        var s = PairingCode.Parse(input);
+        if (s == null) return null;
+        SaveSecret(s);
+        var fp = ClipSyncKeys.FromSecret(s).Fingerprint;
+        CryptographicOperations.ZeroMemory(s);
+        return fp;
     }
 
     private ClipboardSyncService(ClipSyncKeys keys, WebDavConfig dav, string deviceId, Dispatcher ui)
@@ -136,18 +203,21 @@ public sealed partial class ClipboardSyncService : IDisposable
             SetStatus("未开启");
             return Status;
         }
-        var dav = WebDavService.LoadConfig();
-        if (string.IsNullOrWhiteSpace(dav.User) || string.IsNullOrWhiteSpace(dav.Password))
+        var secret = LoadSecret();
+        if (secret == null)
         {
-            SetStatus("需要先填写 WebDAV 账号（用于加密配对）");
+            SetStatus("需要先设置配对码（下方「剪贴板同步配对」）");
             return Status;
         }
+        // WebDAV 只用作不在同一网络时的中转（可不填），与加密钥匙无关
+        var dav = WebDavService.LoadConfig();
         if (string.IsNullOrWhiteSpace(settings.ClipSyncDeviceId))
         {
             settings.ClipSyncDeviceId = "pc" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
             AppSettingsService.Save(settings);
         }
-        var keys = await Task.Run(() => ClipSyncKeys.Derive(dav.User, dav.Password));
+        var keys = ClipSyncKeys.FromSecret(secret);
+        CryptographicOperations.ZeroMemory(secret);
         var svc = new ClipboardSyncService(keys, dav, settings.ClipSyncDeviceId!, ui);
         LoadOutbox();
         try
@@ -739,7 +809,7 @@ public sealed partial class ClipboardSyncService : IDisposable
             TcpClient client;
             try { client = await _tcp!.AcceptTcpClientAsync(_cts.Token); }
             catch { return; }
-            if (_sessions.Count >= MaxSessions) { client.Dispose(); continue; }
+            if (_sessions.Count >= MaxSessions || !AdmitHandshake(client)) { client.Dispose(); continue; }
             _ = Task.Run(() => HandleClientAsync(client));
         }
     }
@@ -755,15 +825,23 @@ public sealed partial class ClipboardSyncService : IDisposable
             SNonce = Convert.ToBase64String(ClipSyncCrypto.RandomBytes(16))
         };
         var ct = _cts.Token;
+        var handshaking = true;
         try
         {
+            // 握手（含配对码认证与 ECDH）与 hello 交换须在 5 秒内完成；没有同一配对码的设备在这里就被断开
+            using var hs = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            hs.CancelAfter(TimeSpan.FromSeconds(5));
+            ss.Channel = await ServerHandshakeAsync(stream, hs.Token);
+            if (ss.Channel == null)
+            {
+                Log($"lan handshake rejected from {(client.Client.RemoteEndPoint as IPEndPoint)?.Address}");
+                return;
+            }
             await SendAsync(ss, ClipMessage.Of("hello",
                 [new("s", ss.SNonce), new("from", _deviceId), new("name", DeviceName), new("plat", "windows"), new("ver", 2)]), ct);
 
-            // 握手须在 5 秒内完成，且必须回显本次会话随机数（防重放），解密失败直接断开
-            using var hs = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            hs.CancelAfter(TimeSpan.FromSeconds(5));
-            var first = await ReadMsgAsync(stream, hs.Token);
+            // 必须回显本次会话随机数，解密失败直接断开
+            var first = await ReadMsgAsync(ss, hs.Token);
             if (first == null || first.Op != "hello" || first.Str("s") != ss.SNonce ||
                 string.IsNullOrEmpty(first.Str("c")))
                 return;
@@ -773,6 +851,9 @@ public sealed partial class ClipboardSyncService : IDisposable
             ss.CanXfer = first.Long("xfer") >= 1;
             ss.Ver = (int)first.Long("ver");
             ss.Plat = first.Str("plat") ?? "android";
+            // 认证通过：不再占用「未认证握手」名额
+            handshaking = false;
+            Interlocked.Decrement(ref _pendingHandshakes);
             // 同一台手机的旧连接（切网后半开、还没超时）：直接关掉，免得发内容时先白等它超时
             foreach (var old in _sessions.Keys.Where(o => o.DeviceId == ss.DeviceId && !string.IsNullOrEmpty(ss.DeviceId)).ToList())
             {
@@ -812,7 +893,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 // 手机打字时每 25 秒、键盘收起时每 90 秒发一次心跳：150 秒没有消息就认定连接已死（例如手机刚切到流量）
                 idle.CancelAfter(TimeSpan.FromSeconds(150));
-                var m = await ReadMsgAsync(stream, idle.Token);
+                var m = await ReadMsgAsync(ss, idle.Token);
                 if (m == null) break;
                 if (m.Str("s") != ss.SNonce || m.Str("c") != ss.CNonce) break;
                 TouchLan(ss.DeviceId);
@@ -867,6 +948,8 @@ public sealed partial class ClipboardSyncService : IDisposable
             var wasListed = _sessions.TryRemove(ss, out _);
             CleanupXfers(ss);
             try { client.Dispose(); } catch { }
+            ss.Channel?.Dispose();
+            if (handshaking) Interlocked.Decrement(ref _pendingHandshakes);
             UpdateIdleStatus();
             if (wasListed)
             {
@@ -878,7 +961,7 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private async Task UdpLoopAsync()
     {
-        var magicQ = "IFBD1"u8.ToArray();
+        var magicQ = "IFBD3"u8.ToArray();
         while (!_cts.IsCancellationRequested && _udp != null)
         {
             UdpReceiveResult r;
@@ -891,7 +974,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
     }
 
-    /// <summary>请求：IFBD1 + nonce(16) + HMAC(disc,"q"+nonce)[16]；回应：IFBR1 + HMAC(disc,"r"+nonce)[16] + 端口(2)</summary>
+    /// <summary>请求：IFBD3 + nonce(16) + HMAC(disc,"q"+nonce)[16]；回应：IFBR3 + HMAC(disc,"r"+nonce)[16] + 端口(2)</summary>
     private byte[]? BuildDiscoveryReply(byte[] b, byte[] magicQ)
     {
         if (b.Length != 37 || !b.AsSpan(0, 5).SequenceEqual(magicQ)) return null;
@@ -900,7 +983,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (!CryptographicOperations.FixedTimeEquals(expect.AsSpan(0, 16), b.AsSpan(21, 16))) return null;
         var proof = ClipSyncKeys.Hmac(_keys.Disc, Concat("r"u8.ToArray(), nonce));
         var reply = new byte[5 + 16 + 2];
-        "IFBR1"u8.CopyTo(reply);
+        "IFBR3"u8.CopyTo(reply);
         Array.Copy(proof, 0, reply, 5, 16);
         BinaryPrimitives.WriteUInt16BigEndian(reply.AsSpan(21), TcpPort);
         return reply;
@@ -920,12 +1003,14 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private async Task SendAsync(Session s, ClipMessage m, CancellationToken ct)
     {
-        var sealedData = ClipSyncCrypto.Seal(_keys.Enc, m.Encode());
-        var len = new byte[4];
-        BinaryPrimitives.WriteInt32BigEndian(len, sealedData.Length);
+        var plain = m.Encode();
         await s.WriteLock.WaitAsync(ct);
         try
         {
+            // 计数器 nonce：加密必须和写入在同一把锁里，保证帧序与计数器一致
+            var sealedData = s.Channel!.Seal(plain);
+            var len = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(len, sealedData.Length);
             await s.Stream.WriteAsync(len, ct);
             await s.Stream.WriteAsync(sealedData, ct);
             await s.Stream.FlushAsync(ct);
@@ -936,16 +1021,96 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
     }
 
-    private async Task<ClipMessage?> ReadMsgAsync(Stream s, CancellationToken ct)
+    private async Task<ClipMessage?> ReadMsgAsync(Session ss, CancellationToken ct)
+    {
+        var len = new byte[4];
+        if (!await ReadExactAsync(ss.Stream, len, ct)) return null;
+        var n = BinaryPrimitives.ReadInt32BigEndian(len);
+        if (n < 16 || n > MaxFrame) return null;
+        var buf = new byte[n];
+        if (!await ReadExactAsync(ss.Stream, buf, ct)) return null;
+        var plain = ss.Channel!.Open(buf);
+        return plain == null ? null : ClipMessage.Decode(plain);
+    }
+
+    // ---------------------------------------------------------------- handshake & rate limiting
+
+    /// <summary>同时进行中的未认证握手上限；单个地址每分钟最多发起的连接数</summary>
+    private const int MaxPendingHandshakes = 16;
+    private const int MaxConnectsPerIpPerMinute = 30;
+    private int _pendingHandshakes;
+    private readonly ConcurrentDictionary<IPAddress, (DateTime Window, int Count)> _connectRate = new();
+
+    private bool AdmitHandshake(TcpClient client)
+    {
+        var ip = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+        if (ip != null)
+        {
+            var now = DateTime.UtcNow;
+            var e = _connectRate.AddOrUpdate(ip, _ => (now, 1),
+                (_, old) => now - old.Window > TimeSpan.FromMinutes(1) ? (now, 1) : (old.Window, old.Count + 1));
+            if (e.Count > MaxConnectsPerIpPerMinute) return false;
+            if (_connectRate.Count > 1024)
+                foreach (var kv in _connectRate.Where(kv => now - kv.Value.Window > TimeSpan.FromMinutes(1)).ToList())
+                    _connectRate.TryRemove(kv.Key, out _);
+        }
+        if (Interlocked.Increment(ref _pendingHandshakes) > MaxPendingHandshakes)
+        {
+            Interlocked.Decrement(ref _pendingHandshakes);
+            return false;
+        }
+        return true;
+    }
+
+    private static async Task WriteFrameAsync(Stream s, byte[] b, CancellationToken ct)
+    {
+        var len = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(len, b.Length);
+        await s.WriteAsync(len, ct);
+        await s.WriteAsync(b, ct);
+        await s.FlushAsync(ct);
+    }
+
+    private static async Task<byte[]?> ReadFrameAsync(Stream s, int expectLen, CancellationToken ct)
     {
         var len = new byte[4];
         if (!await ReadExactAsync(s, len, ct)) return null;
-        var n = BinaryPrimitives.ReadInt32BigEndian(len);
-        if (n < 28 || n > MaxFrame) return null;
-        var buf = new byte[n];
-        if (!await ReadExactAsync(s, buf, ct)) return null;
-        var plain = ClipSyncCrypto.Open(_keys.Enc, buf);
-        return plain == null ? null : ClipMessage.Decode(plain);
+        if (BinaryPrimitives.ReadInt32BigEndian(len) != expectLen) return null;
+        var buf = new byte[expectLen];
+        return await ReadExactAsync(s, buf, ct) ? buf : null;
+    }
+
+    /// <summary>服务端握手（格式见 <see cref="ClipHandshake"/>）；对方没有同一配对码时返回 null</summary>
+    private async Task<SecureChannel?> ServerHandshakeAsync(Stream stream, CancellationToken ct)
+    {
+        using var ec = ClipHandshake.NewKey();
+        var a = new byte[ClipHandshake.ALen];
+        ClipHandshake.MagicS.CopyTo(a, 0);
+        ClipHandshake.EncodePub(ec).CopyTo(a, 4);
+        RandomNumberGenerator.Fill(a.AsSpan(4 + ClipHandshake.PubLen, 16));
+        await WriteFrameAsync(stream, a, ct);
+
+        var b = await ReadFrameAsync(stream, ClipHandshake.BLen, ct);
+        if (b == null || !b.AsSpan(0, 4).SequenceEqual(ClipHandshake.MagicC)) return null;
+        var bPrefix = b[..(ClipHandshake.BLen - 32)];
+        var expect = ClipHandshake.MacC(_keys.Auth, a, bPrefix);
+        if (!CryptographicOperations.FixedTimeEquals(expect, b.AsSpan(ClipHandshake.BLen - 32))) return null;
+
+        byte[] z;
+        try { z = ClipHandshake.Agree(ec, b[4..(4 + ClipHandshake.PubLen)]); }
+        catch (CryptographicException) { return null; }
+
+        var k = new byte[ClipHandshake.KLen];
+        ClipHandshake.MagicK.CopyTo(k, 0);
+        ClipHandshake.MacS(_keys.Auth, a, b).CopyTo(k, 4);
+        await WriteFrameAsync(stream, k, ct);
+
+        var (c2s, s2c) = ClipHandshake.SessionKeys(_keys.Auth, z, a, b);
+        CryptographicOperations.ZeroMemory(z);
+        var ch = new SecureChannel(sendKey: s2c, recvKey: c2s);
+        CryptographicOperations.ZeroMemory(c2s);
+        CryptographicOperations.ZeroMemory(s2c);
+        return ch;
     }
 
     private static async Task<bool> ReadExactAsync(Stream s, byte[] buf, CancellationToken ct)
