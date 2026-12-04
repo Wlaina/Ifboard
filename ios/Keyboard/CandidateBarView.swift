@@ -8,7 +8,7 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView)
 }
 
-/// 键盘顶部的 45pt 候选栏：
+/// 键盘顶部的候选栏（32pt 高，与 4pt topInset 合计 36pt，加上系统顶部留白对齐原生 52pt）：
 /// - 候选为空时：左侧显示「中/英」切换按钮（点击切中英，长按切全拼/小鹤双拼），中间可显示短暂状态提示；
 /// - 候选非空时：横向滚动候选词，右侧显示展开/收起多行候选网格按钮。
 final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
@@ -77,9 +77,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         addSubview(expandButton)
 
         modeButton.translatesAutoresizingMaskIntoConstraints = false
-        modeButton.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        modeButton.layer.cornerRadius = 7
-        modeButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        modeButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+        modeButton.layer.cornerRadius = 6
+        modeButton.contentEdgeInsets = UIEdgeInsets(top: 2, left: 9, bottom: 2, right: 9)
         modeButton.addTarget(self, action: #selector(handleModeTap), for: .touchUpInside)
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleModeLongPress(_:)))
         longPress.minimumPressDuration = 0.45
@@ -104,7 +104,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             expandSeparator.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor),
             expandSeparator.centerYAnchor.constraint(equalTo: centerYAnchor),
             expandSeparator.widthAnchor.constraint(equalToConstant: 0.5),
-            expandSeparator.heightAnchor.constraint(equalToConstant: 22),
+            expandSeparator.heightAnchor.constraint(equalToConstant: 18),
 
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: expandSeparator.leadingAnchor),
@@ -113,8 +113,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
             modeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             modeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            modeButton.heightAnchor.constraint(equalToConstant: 30),
-            modeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            modeButton.heightAnchor.constraint(equalToConstant: 24),
+            modeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
 
             statusLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor),

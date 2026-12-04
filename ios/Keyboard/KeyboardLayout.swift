@@ -1,101 +1,327 @@
 import UIKit
 
-enum Layer { case letters, numbers, symbols }
+/// 键盘层定义，对齐安卓版 Ifboard 四层结构：
+/// - letters：TextKeyboard（字母层）
+/// - symbols1：GboardSymbolKeyboard.Page1（?123 第一页）
+/// - symbols2：GboardSymbolKeyboard.Page2（=\< 第二页）
+/// - numbers：NumberKeyboard（数字层，含左侧可滚动符号条）
+enum Layer: Equatable {
+    case letters
+    case symbols1
+    case symbols2
+    case numbers
+}
+
+/// 字母键滑动输入副标符号的方向（对齐安卓 SwipeSymbolDirection，默认向下）
+enum SwipeSymbolDirection: String {
+    case down
+    case up
+    case disabled
+}
+
+/// 逗号键长按菜单项（对齐安卓 CommaKey 的 Popup.Menu）
+enum CommaMenuAction: Equatable {
+    case clipboard
+    case emoji
+    case settings
+}
+
+/// 空格键 / 语言键长按弹出的输入模式与方案选项
+enum InputModeChoice: Int, CaseIterable, Equatable {
+    case rimeIce = 0
+    case flypy = 1
+    case english = 2
+
+    var title: String {
+        switch self {
+        case .rimeIce: return "全拼"
+        case .flypy: return "双拼"
+        case .english: return "英文"
+        }
+    }
+}
 
 enum KeyKind: Equatable {
-    case char(String)          // 直接上屏的字符
+    /// 字母层字母键：点按输入字母（经 Rime/英文），下滑输入 swipe 符号（经 Rime/英文），长按弹候选
+    case letter(String, swipe: String)
+    /// 字母层底行标点键（, 或 .）：点按经 Rime，逗号长按弹功能菜单，句号长按弹 8×2 符号面板
+    case punct(String, isComma: Bool)
+    /// 符号层 / 数字层直接上屏字符键（对齐安卓 GbSymKey / NumPadKey）
+    case commit(String)
     case shift
     case backspace
-    case layer(Layer)          // 切换到某个键盘层
+    /// 层切换键（?123 / =\< / 返回 / 12/34 / !?#）
+    case layer(Layer, label: String, isDigitGrid: Bool = false)
+    /// 全面屏底行语言切换键（短按切中英，长按弹方案选择器）
+    case langSwitch
+    /// 非全面屏系统地球键（短按切系统输入法，长按弹方案选择器）
     case globe
-    case emoji                 // 原生键盘这个位置是表情键；表情面板稍后实现
+    /// 主空格键（短按选首选或输空格，左右滑移光标，长按弹方案选择器）
     case space
+    /// 数字层右侧小空格键
+    case miniSpace
     case ret
 }
 
 struct Key {
     let kind: KeyKind
     var frame: CGRect = .zero
+    /// 仅第 1 行数字副标显示右上角提示（对齐安卓 AltTextKeyView 的 TopRight 逻辑）
+    var cornerHint: String? = nil
 
     var isFunction: Bool {
         switch kind {
-        case .char, .space: return false
+        case .letter, .punct, .commit, .space: return false
         default: return true
         }
     }
 }
 
-/// 按 iPhone 原生键盘的比例，把一层键盘排进给定宽度。
-enum KeyboardLayout {
-    static func keys(for layer: Layer, width: CGFloat, top: CGFloat, showGlobe: Bool) -> [Key] {
-        let s = KeyStyle.self
-        let unit = (width - 2 * s.sideInset - 9 * s.keyGap) / 10
-        var out: [Key] = []
-        func y(_ row: Int) -> CGFloat { top + CGFloat(row) * (s.rowHeight + s.rowGap) }
+/// 长按候选与标点映射预设（严格对齐安卓 PopupComponent.kt / PopupPreset.kt / default.yaml）
+enum KeyboardPresets {
+    /// Gboard 拼音声调扩展（对应安卓 PopupComponent.GboardTones）
+    static let pinyinTones: [String: [String]] = [
+        "a": ["ā", "á", "ǎ", "à"],
+        "e": ["ê", "é", "ě", "ē", "è"],
+        "i": ["ī", "í", "ǐ", "ì"],
+        "o": ["ō", "ó", "ǒ", "ò"],
+        "u": ["ü", "ú", "ǔ", "ū", "ù"],
+        "v": ["ü", "ǘ", "ǚ", "ǖ", "ǜ"],
+    ]
 
-        // 一行等宽字符键，居中排列
-        func charRow(_ chars: [String], row: Int, keyWidth: CGFloat? = nil, leftX: CGFloat? = nil, rightX: CGFloat? = nil) {
-            let kw = keyWidth ?? unit
-            let total = CGFloat(chars.count) * kw + CGFloat(chars.count - 1) * s.keyGap
-            let l = leftX ?? 0, r = rightX ?? width
-            var x = l + (r - l - total) / 2
-            for c in chars {
-                out.append(Key(kind: .char(c), frame: CGRect(x: x, y: y(row), width: kw, height: s.rowHeight)))
-                x += kw + s.keyGap
+    /// 字母第一行对应的数字（对应安卓 TextKeyboard.Layout 第 1 行）
+    static let topRowDigits: [String: String] = [
+        "q": "1", "w": "2", "e": "3", "r": "4", "t": "5",
+        "y": "6", "u": "7", "i": "8", "o": "9", "p": "0",
+    ]
+
+    /// 字母长按候选顺序：对齐安卓 PopupComponent.gboardOrder
+    /// 第一行：[数字, 小写, 大写, 声调...]；第 2/3 行：[小写, 大写, 声调...]
+    static func letterLongPressItems(for letter: String) -> [String] {
+        let lower = letter.lowercased()
+        let upper = letter.uppercased()
+        var items: [String] = []
+        if let digit = topRowDigits[lower] {
+            items.append(digit)
+        }
+        items.append(lower)
+        items.append(upper)
+        if let tones = pinyinTones[lower] {
+            items.append(contentsOf: tones)
+        }
+        return items
+    }
+
+    /// 句号键长按 8×2 符号面板（对齐安卓 PopupComponent.GboardSymbolGrid["."]）
+    static let periodGridColumns = 8
+    static let periodGridInitialFocus = 14 // "……"
+    static let periodGridKeys: [String] = [
+        "^_^", ":)", ":(", ":D", ":P", "&", "$", "^",
+        "%", "_", ";", ":", "、", "!", "……", "?",
+    ]
+
+    /// 数字层左侧可滚动符号条（对齐安卓 NumberKeyboard.stripSymbols）
+    /// 显示为 "−" 时实际提交 ASCII "-"
+    static let numberStripItems: [(display: String, commit: String)] = [
+        ("+", "+"), ("−", "-"), ("*", "*"), ("/", "/"),
+        ("(", "("), (")", ")"), (",", ","), (":", ":"),
+        ("=", "="), ("#", "#"), ("^", "^"), ("~", "~"),
+        ("!", "!"), ("×", "×"), ("÷", "÷"),
+    ]
+
+    /// 中文模式下键面/气泡的半角→中文标点显示映射（对齐 rime-ice default.yaml half_shape）
+    private static let zhPunctDisplay: [String: String] = [
+        ",": "，",
+        ".": "。",
+        "<": "《",
+        ">": "》",
+        "?": "？",
+        ";": "；",
+        ":": "：",
+        "'": "‘",
+        "\"": "“",
+        "\\": "、",
+        "`": "·",
+        "!": "！",
+        "$": "¥",
+        "^": "……",
+        "(": "（",
+        ")": "）",
+        "_": "——",
+        "[": "【",
+        "]": "】",
+        "{": "「",
+        "}": "」",
+    ]
+
+    static func displayPunctuation(_ raw: String, isAsciiMode: Bool) -> String {
+        guard !isAsciiMode else { return raw }
+        return zhPunctDisplay[raw] ?? raw
+    }
+}
+
+/// 按安卓版 Ifboard 的相对宽度比例（percentWidth），配合 Apple 原生间距与行高排布四层键盘。
+enum KeyboardLayout {
+    private struct Spec {
+        let kind: KeyKind
+        let weight: CGFloat
+        var cornerHint: String? = nil
+    }
+
+    /// 计算给定宽度和顶部起点下的全部按键 frame
+    static func keys(for layer: Layer, width: CGFloat, top: CGFloat, showGlobe: Bool) -> [Key] {
+        guard width > 0 else { return [] }
+        let s = KeyStyle.self
+        let totalSlots = width - 2 * s.sideInset + s.keyGap
+        var out: [Key] = []
+
+        func y(_ row: Int) -> CGFloat {
+            top + CGFloat(row) * (s.rowHeight + s.rowGap)
+        }
+
+        /// 按安卓 percentWidth 排一行键；若行权重总和 < 1.0（如第 2 行 0.90），水平居中。
+        func placeRow(_ specs: [Spec], row: Int, startWeight: CGFloat? = nil) {
+            let sumWeight = specs.reduce(CGFloat(0)) { $0 + $1.weight }
+            let leadingWeight = startWeight ?? ((1 - sumWeight) / 2)
+            var x = s.sideInset + leadingWeight * totalSlots
+            let rowY = y(row)
+            for spec in specs {
+                let slotW = spec.weight * totalSlots
+                let keyW = max(1, slotW - s.keyGap)
+                out.append(
+                    Key(
+                        kind: spec.kind,
+                        frame: CGRect(x: x, y: rowY, width: keyW, height: s.rowHeight),
+                        cornerHint: spec.cornerHint
+                    )
+                )
+                x += slotW
             }
         }
 
-        let rows: [[String]]
-        let row3Left: KeyKind
         switch layer {
         case .letters:
-            rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].map { $0.map(String.init) }
-            row3Left = .shift
+            // 第 1 行：Q(1)~P(0)，每键 0.10，右上角显示数字提示
+            let row0: [(String, String)] = [
+                ("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"),
+                ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0"),
+            ]
+            placeRow(row0.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.1) }, row: 0)
+
+            // 第 2 行：A(@)~L())，9 键各 0.10，合计 0.90 水平居中
+            let row1: [(String, String)] = [
+                ("a", "@"), ("s", "*"), ("d", "+"), ("f", "-"), ("g", "="),
+                ("h", "/"), ("j", "#"), ("k", "("), ("l", ")"),
+            ]
+            placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10) }, row: 1)
+
+            // 第 3 行：Shift(0.15) + Z(')~M(\)(各 0.10) + Backspace(0.15)
+            let row2Letters: [(String, String)] = [
+                ("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\"),
+            ]
+            var row2: [Spec] = [Spec(kind: .shift, weight: 0.15)]
+            row2.append(contentsOf: row2Letters.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10) })
+            row2.append(Spec(kind: .backspace, weight: 0.15))
+            placeRow(row2, row: 2)
+
+            // 第 4 行：?123(0.15) ,(0.10) 语言/地球(0.10) Space(0.40) .(0.10) Return(0.15)
+            let langKind: KeyKind = showGlobe ? .globe : .langSwitch
+            placeRow([
+                Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15),
+                Spec(kind: .punct(",", isComma: true), weight: 0.10),
+                Spec(kind: langKind, weight: 0.10),
+                Spec(kind: .space, weight: 0.40),
+                Spec(kind: .punct(".", isComma: false), weight: 0.10),
+                Spec(kind: .ret, weight: 0.15),
+            ], row: 3)
+
+        case .symbols1:
+            // GboardSymbolKeyboard.Page1
+            let r0 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+            let r1 = ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"]
+            let r2 = ["、", "“", "”", ":", ";", "!", "?"]
+            placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10) }, row: 0)
+            placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10) }, row: 1)
+            var row2: [Spec] = [Spec(kind: .layer(.symbols2, label: "=\\<"), weight: 0.15)]
+            row2.append(contentsOf: r2.map { Spec(kind: .commit($0), weight: 0.10) })
+            row2.append(Spec(kind: .backspace, weight: 0.15))
+            placeRow(row2, row: 2)
+            placeRow([
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15),
+                Spec(kind: .commit(","), weight: 0.10),
+                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10),
+                Spec(kind: .space, weight: 0.40),
+                Spec(kind: .commit("."), weight: 0.10),
+                Spec(kind: .ret, weight: 0.15),
+            ], row: 3)
+
+        case .symbols2:
+            // GboardSymbolKeyboard.Page2
+            let r0 = ["~", "`", "|", "•", "√", "π", "÷", "×", "*", "§"]
+            let r1 = ["£", "¢", "€", "¥", "^", "°", "=", "「", "」", "\\"]
+            let r2 = ["%", "‘", "’", "™", "✓", "[", "]"]
+            placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10) }, row: 0)
+            placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10) }, row: 1)
+            var row2: [Spec] = [Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15)]
+            row2.append(contentsOf: r2.map { Spec(kind: .commit($0), weight: 0.10) })
+            row2.append(Spec(kind: .backspace, weight: 0.15))
+            placeRow(row2, row: 2)
+            placeRow([
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15),
+                Spec(kind: .commit("<"), weight: 0.10),
+                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10),
+                Spec(kind: .space, weight: 0.40),
+                Spec(kind: .commit(">"), weight: 0.10),
+                Spec(kind: .ret, weight: 0.15),
+            ], row: 3)
+
         case .numbers:
-            rows = [["1","2","3","4","5","6","7","8","9","0"],
-                    ["-","/","：","；","（","）","¥","@","“","”"],
-                    ["。","，","、","？","！","."]]
-            row3Left = .layer(.symbols)
-        case .symbols:
-            rows = [["【","】","｛","｝","#","%","^","*","+","="],
-                    ["_","—","\\","|","～","《","》","$","&","·"],
-                    ["…","，","^_^","？","！","‘"]]
-            row3Left = .layer(.numbers)
+            // NumberKeyboard：左侧 0.15 为跨 3 行的可滚动符号条（由 NumberStripView 承载）
+            let digitW: CGFloat = 0.70 / 3.0
+            placeRow([
+                Spec(kind: .commit("1"), weight: digitW),
+                Spec(kind: .commit("2"), weight: digitW),
+                Spec(kind: .commit("3"), weight: digitW),
+                Spec(kind: .commit("%"), weight: 0.15),
+            ], row: 0, startWeight: 0.15)
+
+            placeRow([
+                Spec(kind: .commit("4"), weight: digitW),
+                Spec(kind: .commit("5"), weight: digitW),
+                Spec(kind: .commit("6"), weight: digitW),
+                Spec(kind: .miniSpace, weight: 0.15),
+            ], row: 1, startWeight: 0.15)
+
+            placeRow([
+                Spec(kind: .commit("7"), weight: digitW),
+                Spec(kind: .commit("8"), weight: digitW),
+                Spec(kind: .commit("9"), weight: digitW),
+                Spec(kind: .backspace, weight: 0.15),
+            ], row: 2, startWeight: 0.15)
+
+            // 第 4 行：返回(0.15) ,(0.10) !?#(0.13333) 0(0.23334) =(0.13333) .(0.10) Return(0.15)
+            placeRow([
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15),
+                Spec(kind: .commit(","), weight: 0.10),
+                Spec(kind: .layer(.symbols1, label: "!?#"), weight: 0.13333),
+                Spec(kind: .commit("0"), weight: 0.23334),
+                Spec(kind: .commit("="), weight: 0.13333),
+                Spec(kind: .commit("."), weight: 0.10),
+                Spec(kind: .ret, weight: 0.15),
+            ], row: 3, startWeight: 0)
         }
 
-        charRow(rows[0], row: 0)
-        charRow(rows[1], row: 1)
-
-        // 第三行：左功能键 + 字符 + 退格
-        let scale = width / 375   // 量自 375pt 宽的 iPhone 12 mini
-        let fnW = 41 * scale
-        out.append(Key(kind: row3Left, frame: CGRect(x: s.sideInset, y: y(2), width: fnW, height: s.rowHeight)))
-        out.append(Key(kind: .backspace, frame: CGRect(x: width - s.sideInset - fnW, y: y(2), width: fnW, height: s.rowHeight)))
-        let innerL = s.sideInset + fnW + s.keyGap * 2
-        let innerR = width - s.sideInset - fnW - s.keyGap * 2
-        if layer == .letters {
-            charRow(rows[2], row: 2, leftX: innerL, rightX: innerR)
-        } else {
-            let n = CGFloat(rows[2].count)
-            let kw = (innerR - innerL - (n - 1) * s.keyGap) / n
-            charRow(rows[2], row: 2, keyWidth: kw, leftX: innerL, rightX: innerR)
-        }
-
-        // 第四行：123/ABC、(地球)、空格、换行
-        let modeW = 39.4 * scale
-        let globeW = 39.4 * scale
-        let retW = 85 * scale
-        var x = s.sideInset
-        let modeKind: KeyKind = layer == .letters ? .layer(.numbers) : .layer(.letters)
-        out.append(Key(kind: modeKind, frame: CGRect(x: x, y: y(3), width: modeW, height: s.rowHeight)))
-        x += modeW + s.keyGap
-        // 全面屏机型由系统在键盘下方画地球键，这个位置放表情键（和原生一致）
-        out.append(Key(kind: showGlobe ? .globe : .emoji, frame: CGRect(x: x, y: y(3), width: globeW, height: s.rowHeight)))
-        x += globeW + s.keyGap
-        let retX = width - s.sideInset - retW
-        out.append(Key(kind: .space, frame: CGRect(x: x, y: y(3), width: retX - s.keyGap - x, height: s.rowHeight)))
-        out.append(Key(kind: .ret, frame: CGRect(x: retX, y: y(3), width: retW, height: s.rowHeight)))
         return out
+    }
+
+    /// 数字层左侧跨 3 行符号滚动条的 frame
+    static func numberStripFrame(width: CGFloat, top: CGFloat) -> CGRect {
+        guard width > 0 else { return .zero }
+        let s = KeyStyle.self
+        let totalSlots = width - 2 * s.sideInset + s.keyGap
+        let stripW = max(1, 0.15 * totalSlots - s.keyGap)
+        let stripH = 3 * s.rowHeight + 2 * s.rowGap
+        return CGRect(x: s.sideInset, y: top, width: stripW, height: stripH)
     }
 
     static var height: CGFloat {
