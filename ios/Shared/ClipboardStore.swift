@@ -132,12 +132,14 @@ public final class ClipboardStore {
         _ text: String,
         id: String? = nil,
         timestampMs: Int64 = ClipboardStore.nowMs(),
-        sourceName: String? = nil
+        sourceName: String? = nil,
+        nowMs: Int64? = nil
     ) -> ClipboardItem? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let effectiveNow = nowMs ?? max(timestampMs, Self.nowMs())
         lock.lock()
         defer { lock.unlock() }
-        reloadIfChangedLocked(nowMs: timestampMs)
+        reloadIfChangedLocked(nowMs: effectiveNow)
 
         if let existingIdx = items.firstIndex(where: { !$0.isImage && $0.text == text }) {
             var existing = items[existingIdx]
@@ -148,7 +150,7 @@ public final class ClipboardStore {
                 existing.sourceName = sourceName
             }
             items[existingIdx] = existing
-            _ = pruneLocked(nowMs: max(timestampMs, Self.nowMs()))
+            _ = pruneLocked(nowMs: effectiveNow)
             saveLocked()
             return existing
         }
@@ -163,7 +165,7 @@ public final class ClipboardStore {
             imageFileName: nil
         )
         items.append(item)
-        _ = pruneLocked(nowMs: max(timestampMs, Self.nowMs()))
+        _ = pruneLocked(nowMs: effectiveNow)
         saveLocked()
         return item
     }
@@ -174,12 +176,14 @@ public final class ClipboardStore {
         mime: String,
         id: String,
         timestampMs: Int64 = ClipboardStore.nowMs(),
-        sourceName: String? = nil
+        sourceName: String? = nil,
+        nowMs: Int64? = nil
     ) -> ClipboardItem? {
         guard !data.isEmpty else { return nil }
+        let effectiveNow = nowMs ?? max(timestampMs, Self.nowMs())
         lock.lock()
         defer { lock.unlock() }
-        reloadIfChangedLocked(nowMs: timestampMs)
+        reloadIfChangedLocked(nowMs: effectiveNow)
 
         if let existing = items.first(where: { $0.id == id }) {
             return existing
@@ -212,7 +216,7 @@ public final class ClipboardStore {
             imageFileName: fileName
         )
         items.append(item)
-        _ = pruneLocked(nowMs: max(timestampMs, Self.nowMs()))
+        _ = pruneLocked(nowMs: effectiveNow)
         saveLocked()
         return item
     }
@@ -223,14 +227,14 @@ public final class ClipboardStore {
         return try? Data(contentsOf: url)
     }
 
-    public func setPinned(id: String, pinned: Bool) {
+    public func setPinned(id: String, pinned: Bool, nowMs: Int64 = ClipboardStore.nowMs()) {
         lock.lock()
         defer { lock.unlock() }
-        reloadIfChangedLocked(nowMs: Self.nowMs())
+        reloadIfChangedLocked(nowMs: nowMs)
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].pinned = pinned
         if !pinned {
-            _ = pruneLocked(nowMs: Self.nowMs())
+            _ = pruneLocked(nowMs: nowMs)
         }
         saveLocked()
     }
