@@ -3,3 +3,6 @@ build/
 Payload/
 *.ipa
 xcodebuild.log
+Vendor/
+.rime-cache/
+Keyboard/RimeSharedData/

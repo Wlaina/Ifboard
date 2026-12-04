@@ -14,6 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache librime xcframework and deployer tools
+        uses: actions/cache@v4
+        with:
+          path: ios/.rime-cache
+          key: rime-prebuilt-1.18.0-pack.0.0.0-v1
+
+      - name: Prepare librime and precompile rime-ice data
+        run: bash ios/scripts/prepare-rime.sh
+
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -30,15 +39,28 @@ jobs:
             build | tee xcodebuild.log | grep -E 'error:|warning: .*Keyboard|BUILD' || true
           test "${PIPESTATUS[0]}" -eq 0
 
-      - name: Package ipa
+      - name: Package ipa and report sizes
         run: |
           cd ios
           APP=build/Build/Products/Release-iphoneos/Ifboard.app
-          test -d "$APP/PlugIns/IfboardKeyboard.appex"
+          APPEX="$APP/PlugIns/IfboardKeyboard.appex"
+          test -d "$APPEX"
+          test -d "$APPEX/RimeSharedData/build"
           mkdir -p Payload && cp -R "$APP" Payload/
           VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")
-          zip -qry "Ifboard-iOS-$VER-unsigned.ipa" Payload
-          ls -la *.ipa
+          IPA="Ifboard-iOS-$VER-unsigned.ipa"
+          zip -qry "$IPA" Payload
+          echo "=== Size Report ==="
+          ls -lh "$IPA"
+          echo "IPA size (bytes): $(stat -f%z "$IPA")"
+          echo "Appex total size:"
+          du -sh "$APPEX"
+          echo "Appex RimeSharedData total size:"
+          du -sh "$APPEX/RimeSharedData"
+          echo "Appex RimeSharedData breakdown:"
+          du -sh "$APPEX/RimeSharedData"/*
+          echo "Appex RimeSharedData/build files:"
+          ls -lh "$APPEX/RimeSharedData/build"
 
       - uses: actions/upload-artifact@v4
         with:

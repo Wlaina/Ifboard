@@ -1,0 +1,513 @@
+#import "RimeBridge.h"
+
+#include <rime_api.h>
+#include <string>
+
+@interface RimeCandidateItem ()
+- (instancetype)initWithText:(NSString *)text
+                     comment:(nullable NSString *)comment
+                       index:(NSUInteger)index;
+@end
+
+@implementation RimeCandidateItem
+- (instancetype)initWithText:(NSString *)text
+                     comment:(nullable NSString *)comment
+                       index:(NSUInteger)index {
+    self = [super init];
+    if (self) {
+        _text = [text copy];
+        _comment = [comment copy];
+        _index = index;
+    }
+    return self;
+}
+@end
+
+@interface RimeCandidatePage ()
+- (instancetype)initWithItems:(NSArray<RimeCandidateItem *> *)items
+                       pageNo:(NSInteger)pageNo
+                     pageSize:(NSInteger)pageSize
+             highlightedIndex:(NSInteger)highlightedIndex
+                   isLastPage:(BOOL)isLastPage;
+@end
+
+@implementation RimeCandidatePage
+- (instancetype)initWithItems:(NSArray<RimeCandidateItem *> *)items
+                       pageNo:(NSInteger)pageNo
+                     pageSize:(NSInteger)pageSize
+             highlightedIndex:(NSInteger)highlightedIndex
+                   isLastPage:(BOOL)isLastPage {
+    self = [super init];
+    if (self) {
+        _items = [items copy];
+        _pageNo = pageNo;
+        _pageSize = pageSize;
+        _highlightedIndex = highlightedIndex;
+        _isLastPage = isLastPage;
+    }
+    return self;
+}
+@end
+
+static void IfboardRimeNotificationHandler(void *context_object,
+                                           RimeSessionId session_id,
+                                           const char *message_type,
+                                           const char *message_value) {
+    // 键盘扩展内不响应重新部署通知，仅留作诊断日志钩子
+    (void)context_object;
+    (void)session_id;
+    (void)message_type;
+    (void)message_value;
+}
+
+@implementation RimeBridge {
+    NSRecursiveLock *_lock;
+    RimeApi *_api;
+    RimeSessionId _sessionId;
+    BOOL _engineInitialized;
+    std::string _sharedDir;
+    std::string _userDir;
+    std::string _prebuiltDir;
+}
+
++ (instancetype)sharedInstance {
+    static RimeBridge *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[RimeBridge alloc] init];
+    });
+    return instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _lock = [[NSRecursiveLock alloc] init];
+        _api = rime_get_api();
+        _sessionId = 0;
+        _engineInitialized = NO;
+    }
+    return self;
+}
+
+- (BOOL)isReady {
+    [_lock lock];
+    BOOL ready = (_api != NULL && _engineInitialized && _sessionId != 0 && _api->find_session(_sessionId));
+    [_lock unlock];
+    return ready;
+}
+
+- (BOOL)ensureSessionLocked {
+    if (!_api || !_engineInitialized) {
+        return NO;
+    }
+    if (_sessionId != 0 && _api->find_session(_sessionId)) {
+        return YES;
+    }
+    _sessionId = _api->create_session();
+    return (_sessionId != 0);
+}
+
+- (BOOL)startWithSharedDataDir:(NSString *)sharedDataDir
+                   userDataDir:(NSString *)userDataDir {
+    [_lock lock];
+    @try {
+        if (!_api) {
+            return NO;
+        }
+
+        if (!_engineInitialized) {
+            // 确保用户目录存在
+            [[NSFileManager defaultManager] createDirectoryAtPath:userDataDir
+                                      withIntermediateDirectories:YES
+                                                       attributes:nil
+                                                            error:nil];
+
+            NSString *prebuiltPath = [sharedDataDir stringByAppendingPathComponent:@"build"];
+            _sharedDir = sharedDataDir.UTF8String ?: "";
+            _userDir = userDataDir.UTF8String ?: "";
+            _prebuiltDir = prebuiltPath.UTF8String ?: "";
+
+            // 预编译的 build 目录必须存在；不在键盘扩展内触发部署
+            BOOL isDir = NO;
+            if (![[NSFileManager defaultManager] fileExistsAtPath:prebuiltPath isDirectory:&isDir] || !isDir) {
+                NSLog(@"[RimeBridge] Missing prebuilt data dir: %@", prebuiltPath);
+                return NO;
+            }
+
+            RIME_STRUCT(RimeTraits, traits);
+            traits.shared_data_dir = _sharedDir.c_str();
+            traits.user_data_dir = _userDir.c_str();
+            traits.prebuilt_data_dir = _prebuiltDir.c_str();
+            // staging_dir 也指向预编译目录，避免扩展读取不到 build/ 或尝试重新部署
+            traits.staging_dir = _prebuiltDir.c_str();
+            traits.distribution_name = "Ifboard";
+            traits.distribution_code_name = "Ifboard";
+            traits.distribution_version = "0.1.0";
+            traits.app_name = "rime.ifboard";
+            traits.log_dir = "";
+            traits.min_log_level = 2; // ERROR
+
+            _api->setup(&traits);
+            _api->set_notification_handler(IfboardRimeNotificationHandler, NULL);
+            _api->initialize(&traits);
+
+            // 严禁在键盘扩展内调用 start_maintenance / deploy；
+            // 如因任何原因检测到维护模式，跳过部署等待，避免 OOM 崩溃。
+            if (_api->is_maintenance_mode()) {
+                NSLog(@"[RimeBridge] Engine reported maintenance mode; skipping deployment in extension.");
+            }
+
+            _engineInitialized = YES;
+        }
+
+        return [self ensureSessionLocked];
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)processKey:(int)keycode mask:(int)mask {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return NO;
+        }
+        return _api->process_key(_sessionId, keycode, mask) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)isComposing {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return NO;
+        }
+        RIME_STRUCT(RimeStatus, status);
+        BOOL composing = NO;
+        if (_api->get_status(_sessionId, &status)) {
+            composing = status.is_composing ? YES : NO;
+            _api->free_status(&status);
+        }
+        return composing;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (nullable NSString *)preedit {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return nil;
+        }
+        RIME_STRUCT(RimeContext, context);
+        NSString *result = nil;
+        if (_api->get_context(_sessionId, &context)) {
+            if (context.composition.length > 0 && context.composition.preedit != NULL) {
+                result = [NSString stringWithUTF8String:context.composition.preedit];
+            }
+            _api->free_context(&context);
+        }
+        return result;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (nullable NSString *)rawInput {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return nil;
+        }
+        if (!RIME_API_AVAILABLE(_api, get_input)) {
+            return nil;
+        }
+        const char *input = _api->get_input(_sessionId);
+        if (!input || input[0] == '\0') {
+            return nil;
+        }
+        return [NSString stringWithUTF8String:input];
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (nullable NSString *)commitTextPreview {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return nil;
+        }
+        RIME_STRUCT(RimeContext, context);
+        NSString *result = nil;
+        if (_api->get_context(_sessionId, &context)) {
+            if (context.commit_text_preview != NULL && context.commit_text_preview[0] != '\0') {
+                result = [NSString stringWithUTF8String:context.commit_text_preview];
+            }
+            _api->free_context(&context);
+        }
+        return result;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (nullable RimeCandidatePage *)currentCandidatePage {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return nil;
+        }
+        RIME_STRUCT(RimeContext, context);
+        if (!_api->get_context(_sessionId, &context)) {
+            return nil;
+        }
+
+        NSMutableArray<RimeCandidateItem *> *items = [NSMutableArray arrayWithCapacity:(NSUInteger)MAX(0, context.menu.num_candidates)];
+        NSInteger pageNo = context.menu.page_no;
+        NSInteger pageSize = context.menu.page_size;
+        NSUInteger baseIndex = (pageNo >= 0 && pageSize > 0) ? (NSUInteger)(pageNo * pageSize) : 0;
+
+        for (int i = 0; i < context.menu.num_candidates; ++i) {
+            const RimeCandidate &cand = context.menu.candidates[i];
+            NSString *text = cand.text ? [NSString stringWithUTF8String:cand.text] : @"";
+            NSString *comment = (cand.comment && cand.comment[0] != '\0')
+                ? [NSString stringWithUTF8String:cand.comment]
+                : nil;
+            [items addObject:[[RimeCandidateItem alloc] initWithText:text
+                                                             comment:comment
+                                                               index:baseIndex + (NSUInteger)i]];
+        }
+
+        RimeCandidatePage *page = [[RimeCandidatePage alloc] initWithItems:items
+                                                                    pageNo:pageNo
+                                                                  pageSize:pageSize
+                                                          highlightedIndex:context.menu.highlighted_candidate_index
+                                                                isLastPage:context.menu.is_last_page ? YES : NO];
+        _api->free_context(&context);
+        return page;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)changePageBackward:(BOOL)backward {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return NO;
+        }
+        if (RIME_API_AVAILABLE(_api, change_page)) {
+            return _api->change_page(_sessionId, backward ? True : False) ? YES : NO;
+        }
+        // 兜底：使用 PageUp / PageDown keysym
+        return _api->process_key(_sessionId, backward ? 0xff55 : 0xff56, 0) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (NSArray<RimeCandidateItem *> *)candidatesFromIndex:(NSUInteger)startIndex
+                                                limit:(NSUInteger)limit
+                                              hasMore:(BOOL * _Nullable)hasMore {
+    [_lock lock];
+    @try {
+        if (hasMore) {
+            *hasMore = NO;
+        }
+        if (limit == 0 || ![self ensureSessionLocked]) {
+            return @[];
+        }
+        if (!RIME_API_AVAILABLE(_api, candidate_list_from_index)) {
+            RimeCandidatePage *page = [self currentCandidatePage];
+            return page ? page.items : @[];
+        }
+
+        RimeCandidateListIterator iter = {0};
+        if (!_api->candidate_list_from_index(_sessionId, &iter, (int)startIndex)) {
+            return @[];
+        }
+
+        NSMutableArray<RimeCandidateItem *> *results = [NSMutableArray arrayWithCapacity:limit];
+        NSUInteger count = 0;
+        while (_api->candidate_list_next(&iter)) {
+            if (count >= limit) {
+                if (hasMore) {
+                    *hasMore = YES;
+                }
+                break;
+            }
+            NSString *text = iter.candidate.text ? [NSString stringWithUTF8String:iter.candidate.text] : @"";
+            NSString *comment = (iter.candidate.comment && iter.candidate.comment[0] != '\0')
+                ? [NSString stringWithUTF8String:iter.candidate.comment]
+                : nil;
+            [results addObject:[[RimeCandidateItem alloc] initWithText:text
+                                                               comment:comment
+                                                                 index:(NSUInteger)iter.index]];
+            count++;
+        }
+        _api->candidate_list_end(&iter);
+        return results;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)selectCandidateAtIndex:(NSUInteger)index {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return NO;
+        }
+        if (RIME_API_AVAILABLE(_api, select_candidate)) {
+            return _api->select_candidate(_sessionId, (size_t)index) ? YES : NO;
+        }
+        return _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)selectCandidateOnCurrentPageAtIndex:(NSUInteger)index {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return NO;
+        }
+        return _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (nullable NSString *)consumeCommitText {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return nil;
+        }
+        RIME_STRUCT(RimeCommit, commit);
+        NSString *result = nil;
+        if (_api->get_commit(_sessionId, &commit)) {
+            if (commit.text != NULL && commit.text[0] != '\0') {
+                result = [NSString stringWithUTF8String:commit.text];
+            }
+            _api->free_commit(&commit);
+        }
+        return result;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)commitComposition {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return NO;
+        }
+        return _api->commit_composition(_sessionId) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (void)clearComposition {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return;
+        }
+        _api->clear_composition(_sessionId);
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (nullable NSString *)currentSchemaId {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return nil;
+        }
+        char buffer[128] = {0};
+        if (_api->get_current_schema(_sessionId, buffer, sizeof(buffer))) {
+            return [NSString stringWithUTF8String:buffer];
+        }
+        return nil;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)selectSchema:(NSString *)schemaId {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked] || schemaId.length == 0) {
+            return NO;
+        }
+        return _api->select_schema(_sessionId, schemaId.UTF8String) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (void)setOption:(NSString *)option value:(BOOL)value {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked] || option.length == 0) {
+            return;
+        }
+        _api->set_option(_sessionId, option.UTF8String, value ? True : False);
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)getOption:(NSString *)option {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked] || option.length == 0) {
+            return NO;
+        }
+        return _api->get_option(_sessionId, option.UTF8String) ? YES : NO;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)hasModule:(NSString *)moduleName {
+    [_lock lock];
+    @try {
+        if (!_api || moduleName.length == 0) {
+            return NO;
+        }
+        return _api->find_module(moduleName.UTF8String) != NULL;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (void)shutdown {
+    [_lock lock];
+    @try {
+        if (_api) {
+            if (_sessionId != 0) {
+                _api->destroy_session(_sessionId);
+                _sessionId = 0;
+            }
+            if (_engineInitialized) {
+                _api->finalize();
+                _engineInitialized = NO;
+            }
+        }
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+@end

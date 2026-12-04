@@ -1,4 +1,5 @@
 # XcodeGen 项目描述。没有 Mac，Xcode 工程由 CI 在 macOS 机器上生成：
+#   bash ios/scripts/prepare-rime.sh
 #   brew install xcodegen && cd ios && xcodegen generate
 name: Ifboard
 options:
@@ -18,20 +19,41 @@ targets:
   Ifboard:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - path: App
+      - path: Shared
     dependencies:
       - target: IfboardKeyboard
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard
         INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Ifboard.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
   IfboardKeyboard:
     type: app-extension
     platform: iOS
-    sources: [Keyboard]
+    sources:
+      - path: Keyboard
+        excludes:
+          - RimeSharedData
+          - RimeSharedData/**
+      - path: Keyboard/RimeSharedData
+        type: folder
+        buildPhase: resources
+      - path: Shared
+    dependencies:
+      - framework: Vendor/librime-static.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.keyboard
         INFOPLIST_FILE: Keyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Keyboard/IfboardKeyboard.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Keyboard/IfboardKeyboard-Bridging-Header.h
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
+        CLANG_CXX_LIBRARY: libc++
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lc++"
