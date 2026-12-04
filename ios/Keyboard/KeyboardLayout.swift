@@ -63,11 +63,24 @@ enum KeyKind: Equatable {
     case ret
 }
 
+/// 按键外观变体（严格对齐安卓 KeyDef.Appearance.Variant）
+enum KeyVariant: Equatable {
+    case normal
+    case altForeground
+    case alternative
+    case accent
+}
+
 struct Key {
     let kind: KeyKind
     var frame: CGRect = .zero
     /// 仅第 1 行数字副标显示右上角提示（对齐安卓 AltTextKeyView 的 TopRight 逻辑）
     var cornerHint: String? = nil
+    var variant: KeyVariant = .normal
+    /// 对齐安卓 KeyView.isPill：Return 与 ?123 / ABC / 返回 为药丸形状
+    var isPill: Bool = false
+    /// 对应安卓 KeyDef.Appearance.Text.textSize（可选，未指定则由 KeyboardView 按 kind 取默认字号）
+    var textSize: CGFloat? = nil
 
     var isFunction: Bool {
         switch kind {
@@ -160,12 +173,15 @@ enum KeyboardPresets {
     }
 }
 
-/// 按安卓版 Ifboard 的相对宽度比例（percentWidth），配合 Apple 原生间距与行高排布四层键盘。
+/// 按安卓版 Ifboard 的相对宽度比例（percentWidth）与按键外观变体排布四层键盘。
 enum KeyboardLayout {
     private struct Spec {
         let kind: KeyKind
         let weight: CGFloat
         var cornerHint: String? = nil
+        var variant: KeyVariant = .normal
+        var isPill: Bool = false
+        var textSize: CGFloat? = nil
     }
 
     /// 计算给定宽度和顶部起点下的全部按键 frame
@@ -192,7 +208,10 @@ enum KeyboardLayout {
                     Key(
                         kind: spec.kind,
                         frame: CGRect(x: x, y: rowY, width: keyW, height: s.rowHeight),
-                        cornerHint: spec.cornerHint
+                        cornerHint: spec.cornerHint,
+                        variant: spec.variant,
+                        isPill: spec.isPill,
+                        textSize: spec.textSize
                     )
                 )
                 x += slotW
@@ -206,33 +225,33 @@ enum KeyboardLayout {
                 ("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"),
                 ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0"),
             ]
-            placeRow(row0.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.1) }, row: 0)
+            placeRow(row0.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.1, variant: .normal, textSize: 25) }, row: 0)
 
             // 第 2 行：A(@)~L())，9 键各 0.10，合计 0.90 水平居中
             let row1: [(String, String)] = [
                 ("a", "@"), ("s", "*"), ("d", "+"), ("f", "-"), ("g", "="),
                 ("h", "/"), ("j", "#"), ("k", "("), ("l", ")"),
             ]
-            placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10) }, row: 1)
+            placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, variant: .normal, textSize: 25) }, row: 1)
 
             // 第 3 行：Shift(0.15) + Z(')~M(\)(各 0.10) + Backspace(0.15)
             let row2Letters: [(String, String)] = [
                 ("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\"),
             ]
-            var row2: [Spec] = [Spec(kind: .shift, weight: 0.15)]
-            row2.append(contentsOf: row2Letters.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10) })
-            row2.append(Spec(kind: .backspace, weight: 0.15))
+            var row2: [Spec] = [Spec(kind: .shift, weight: 0.15, variant: .alternative)]
+            row2.append(contentsOf: row2Letters.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, variant: .normal, textSize: 25) })
+            row2.append(Spec(kind: .backspace, weight: 0.15, variant: .alternative))
             placeRow(row2, row: 2)
 
-            // 第 4 行：?123(0.15) ,(0.10) 语言/地球(0.10) Space(0.40) .(0.10) Return(0.15)
+            // 第 4 行：?123(0.15, pill) ,(0.10, alt) 语言/地球(0.10, altFg) Space(0.40) .(0.10, alt) Return(0.15, pill+accent)
             let langKind: KeyKind = showGlobe ? .globe : .langSwitch
             placeRow([
-                Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15),
-                Spec(kind: .punct(",", isComma: true), weight: 0.10),
-                Spec(kind: langKind, weight: 0.10),
-                Spec(kind: .space, weight: 0.40),
-                Spec(kind: .punct(".", isComma: false), weight: 0.10),
-                Spec(kind: .ret, weight: 0.15),
+                Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
+                Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: langKind, weight: 0.10, variant: .altForeground),
+                Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13),
+                Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
             ], row: 3)
 
         case .symbols1:
@@ -240,19 +259,19 @@ enum KeyboardLayout {
             let r0 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
             let r1 = ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"]
             let r2 = ["、", "“", "”", ":", ";", "!", "?"]
-            placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10) }, row: 0)
-            placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10) }, row: 1)
-            var row2: [Spec] = [Spec(kind: .layer(.symbols2, label: "=\\<"), weight: 0.15)]
-            row2.append(contentsOf: r2.map { Spec(kind: .commit($0), weight: 0.10) })
-            row2.append(Spec(kind: .backspace, weight: 0.15))
+            placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 0)
+            placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 1)
+            var row2: [Spec] = [Spec(kind: .layer(.symbols2, label: "=\\<"), weight: 0.15, variant: .alternative, textSize: 19.5)]
+            row2.append(contentsOf: r2.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) })
+            row2.append(Spec(kind: .backspace, weight: 0.15, variant: .alternative))
             placeRow(row2, row: 2)
             placeRow([
-                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15),
-                Spec(kind: .commit(","), weight: 0.10),
-                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10),
-                Spec(kind: .space, weight: 0.40),
-                Spec(kind: .commit("."), weight: 0.10),
-                Spec(kind: .ret, weight: 0.15),
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
+                Spec(kind: .commit(","), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10, variant: .normal),
+                Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13),
+                Spec(kind: .commit("."), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
             ], row: 3)
 
         case .symbols2:
@@ -260,54 +279,54 @@ enum KeyboardLayout {
             let r0 = ["~", "`", "|", "•", "√", "π", "÷", "×", "*", "§"]
             let r1 = ["£", "¢", "€", "¥", "^", "°", "=", "「", "」", "\\"]
             let r2 = ["%", "‘", "’", "™", "✓", "[", "]"]
-            placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10) }, row: 0)
-            placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10) }, row: 1)
-            var row2: [Spec] = [Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15)]
-            row2.append(contentsOf: r2.map { Spec(kind: .commit($0), weight: 0.10) })
-            row2.append(Spec(kind: .backspace, weight: 0.15))
+            placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 0)
+            placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 1)
+            var row2: [Spec] = [Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5)]
+            row2.append(contentsOf: r2.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) })
+            row2.append(Spec(kind: .backspace, weight: 0.15, variant: .alternative))
             placeRow(row2, row: 2)
             placeRow([
-                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15),
-                Spec(kind: .commit("<"), weight: 0.10),
-                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10),
-                Spec(kind: .space, weight: 0.40),
-                Spec(kind: .commit(">"), weight: 0.10),
-                Spec(kind: .ret, weight: 0.15),
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
+                Spec(kind: .commit("<"), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10, variant: .normal),
+                Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13),
+                Spec(kind: .commit(">"), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
             ], row: 3)
 
         case .numbers:
             // NumberKeyboard：左侧 0.15 为跨 3 行的可滚动符号条（由 NumberStripView 承载）
             let digitW: CGFloat = 0.70 / 3.0
             placeRow([
-                Spec(kind: .commit("1"), weight: digitW),
-                Spec(kind: .commit("2"), weight: digitW),
-                Spec(kind: .commit("3"), weight: digitW),
-                Spec(kind: .commit("%"), weight: 0.15),
+                Spec(kind: .commit("1"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .commit("2"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .commit("3"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .commit("%"), weight: 0.15, variant: .alternative, textSize: 26),
             ], row: 0, startWeight: 0.15)
 
             placeRow([
-                Spec(kind: .commit("4"), weight: digitW),
-                Spec(kind: .commit("5"), weight: digitW),
-                Spec(kind: .commit("6"), weight: digitW),
-                Spec(kind: .miniSpace, weight: 0.15),
+                Spec(kind: .commit("4"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .commit("5"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .commit("6"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .miniSpace, weight: 0.15, variant: .alternative),
             ], row: 1, startWeight: 0.15)
 
             placeRow([
-                Spec(kind: .commit("7"), weight: digitW),
-                Spec(kind: .commit("8"), weight: digitW),
-                Spec(kind: .commit("9"), weight: digitW),
-                Spec(kind: .backspace, weight: 0.15),
+                Spec(kind: .commit("7"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .commit("8"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .commit("9"), weight: digitW, variant: .normal, textSize: 30),
+                Spec(kind: .backspace, weight: 0.15, variant: .alternative),
             ], row: 2, startWeight: 0.15)
 
-            // 第 4 行：返回(0.15) ,(0.10) !?#(0.13333) 0(0.23334) =(0.13333) .(0.10) Return(0.15)
+            // 第 4 行：返回(0.15, pill) ,(0.10, alt) !?#(0.13333, altFg) 0(0.23334) =(0.13333, altFg) .(0.10, alt) Return(0.15, pill+accent)
             placeRow([
-                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15),
-                Spec(kind: .commit(","), weight: 0.10),
-                Spec(kind: .layer(.symbols1, label: "!?#"), weight: 0.13333),
-                Spec(kind: .commit("0"), weight: 0.23334),
-                Spec(kind: .commit("="), weight: 0.13333),
-                Spec(kind: .commit("."), weight: 0.10),
-                Spec(kind: .ret, weight: 0.15),
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
+                Spec(kind: .commit(","), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .layer(.symbols1, label: "!?#"), weight: 0.13333, variant: .altForeground, textSize: 19.5),
+                Spec(kind: .commit("0"), weight: 0.23334, variant: .normal, textSize: 30),
+                Spec(kind: .commit("="), weight: 0.13333, variant: .altForeground, textSize: 26),
+                Spec(kind: .commit("."), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
             ], row: 3, startWeight: 0)
         }
 

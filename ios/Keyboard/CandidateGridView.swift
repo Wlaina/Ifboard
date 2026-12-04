@@ -5,7 +5,8 @@ protocol CandidateGridViewDelegate: AnyObject {
     func candidateGridNeedsMoreCandidates(_ grid: CandidateGridView)
 }
 
-/// 展开后的多行候选词网格，覆盖在按键区域上方。
+/// 展开后的多行候选词网格：外观对齐安卓 GridExpandedCandidateWindow / CandidateItemUi / GridDecoration。
+/// 透明背景以透出系统液态玻璃底板（展开时由 KeyboardViewController 隐藏按键层并以安卓过渡动画切换）。
 final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     weak var delegate: CandidateGridViewDelegate?
 
@@ -22,15 +23,18 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
 
     override init(frame: CGRect) {
         let layout = LeftAlignedCandidateFlowLayout()
-        layout.minimumInteritemSpacing = 6
-        layout.minimumLineSpacing = 6
-        layout.sectionInset = UIEdgeInsets(top: 8, left: 8, bottom: 10, right: 8)
+        layout.minimumInteritemSpacing = 0
+        layout.minimumLineSpacing = 2
+        layout.sectionInset = UIEdgeInsets(top: 4, left: 4, bottom: 8, right: 4)
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
 
         super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
 
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
+        collectionView.showsVerticalScrollIndicator = false
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(CandidateGridCell.self, forCellWithReuseIdentifier: CandidateGridCell.reuseID)
@@ -59,7 +63,7 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
     }
 
     private func applyTheme() {
-        backgroundColor = KeyStyle.panel(isDark).withAlphaComponent(0.96)
+        backgroundColor = .clear
         collectionView.reloadData()
     }
 
@@ -72,7 +76,12 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CandidateGridCell.reuseID, for: indexPath) as! CandidateGridCell
         let item = candidates[indexPath.item]
-        cell.configure(text: item.text, comment: item.comment, highlighted: indexPath.item == 0, dark: isDark)
+        cell.configure(
+            text: item.text,
+            comment: item.comment,
+            showDivider: indexPath.item < candidates.count - 1,
+            dark: isDark
+        )
 
         if hasMoreCandidates && indexPath.item >= candidates.count - 12 {
             delegate?.candidateGridNeedsMoreCandidates(self)
@@ -89,16 +98,16 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
                         layout collectionViewLayout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
         let item = candidates[indexPath.item]
-        let available = max(120, collectionView.bounds.width - 16)
-        // 每行基础按 5 列宽度对齐，长词自动占多列宽度
-        let colUnit = floor((available - 4 * 6) / 5)
+        let available = max(120, collectionView.bounds.width - 8)
+        // 每行基础按 5 列宽度对齐（对齐安卓 expandedCandidateGridSpanCount = 5），长词自动跨多列
+        let colUnit = floor(available / 5)
         let needed = CandidateGridCell.preferredWidth(text: item.text, comment: item.comment)
         let width: CGFloat
         if needed <= colUnit {
             width = colUnit
         } else {
-            let cols = min(5, max(2, ceil((needed + 6) / (colUnit + 6))))
-            width = min(available, cols * colUnit + (cols - 1) * 6)
+            let cols = min(5, max(2, ceil(needed / colUnit)))
+            width = min(available, cols * colUnit)
         }
         return CGSize(width: width, height: 42)
     }
@@ -107,17 +116,16 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
 private final class CandidateGridCell: UICollectionViewCell {
     static let reuseID = "CandidateGridCell"
 
-    private static let textFont = UIFont.systemFont(ofSize: 18, weight: .regular)
-    private static let highlightedFont = UIFont.systemFont(ofSize: 18, weight: .medium)
-    private static let commentFont = UIFont.systemFont(ofSize: 10, weight: .regular)
-
     private let stack = UIStackView()
     private let textLabel = UILabel()
     private let commentLabel = UILabel()
+    private let rightDivider = UIView()
+    private var pressHighlightColor: UIColor = .clear
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.layer.cornerRadius = 8
+        contentView.backgroundColor = .clear
+        contentView.layer.cornerRadius = 6
 
         stack.axis = .vertical
         stack.alignment = .center
@@ -127,16 +135,26 @@ private final class CandidateGridCell: UICollectionViewCell {
 
         textLabel.textAlignment = .center
         textLabel.lineBreakMode = .byTruncatingTail
-        commentLabel.font = Self.commentFont
+        textLabel.adjustsFontSizeToFitWidth = true
+        textLabel.minimumScaleFactor = 0.78
         commentLabel.textAlignment = .center
         commentLabel.lineBreakMode = .byTruncatingTail
         stack.addArrangedSubview(textLabel)
         stack.addArrangedSubview(commentLabel)
 
+        rightDivider.translatesAutoresizingMaskIntoConstraints = false
+        rightDivider.isUserInteractionEnabled = false
+        contentView.addSubview(rightDivider)
+
         NSLayoutConstraint.activate([
             stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
             stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+
+            rightDivider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            rightDivider.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            rightDivider.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            rightDivider.widthAnchor.constraint(equalToConstant: 1),
         ])
     }
 
@@ -144,31 +162,36 @@ private final class CandidateGridCell: UICollectionViewCell {
 
     override var isHighlighted: Bool {
         didSet {
-            contentView.alpha = isHighlighted ? 0.6 : 1.0
+            contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
         }
     }
 
-    func configure(text: String, comment: String?, highlighted: Bool, dark: Bool) {
-        let fg = KeyStyle.text(dark)
-        textLabel.text = text
-        textLabel.font = highlighted ? Self.highlightedFont : Self.textFont
-        textLabel.textColor = fg
+    func configure(text: String, comment: String?, showDivider: Bool, dark: Bool) {
+        let theme = KeyStyle.theme(dark)
+        pressHighlightColor = theme.keyPressHighlight
+        contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
 
+        textLabel.font = KeyStyle.candidateFont
+        textLabel.text = text
+        textLabel.textColor = theme.candidateText
+
+        commentLabel.font = GboardFont.font(ofSize: 10)
         if let comment, !comment.isEmpty {
             commentLabel.text = comment
-            commentLabel.textColor = fg.withAlphaComponent(0.55)
+            commentLabel.textColor = theme.candidateComment
             commentLabel.isHidden = false
         } else {
             commentLabel.text = nil
             commentLabel.isHidden = true
         }
 
-        contentView.backgroundColor = KeyStyle.keyFill(dark, pressed: highlighted)
+        rightDivider.backgroundColor = theme.divider.withAlphaComponent(dark ? 0.55 : 0.75)
+        rightDivider.isHidden = !showDivider
     }
 
     static func preferredWidth(text: String, comment: String?) -> CGFloat {
-        let tw = (text as NSString).size(withAttributes: [.font: highlightedFont]).width
-        let cw = (comment.map { ($0 as NSString).size(withAttributes: [.font: commentFont]).width } ?? 0)
+        let tw = (text as NSString).size(withAttributes: [.font: KeyStyle.candidateFont]).width
+        let cw = (comment.map { ($0 as NSString).size(withAttributes: [.font: GboardFont.font(ofSize: 10)]).width } ?? 0)
         return ceil(max(tw, min(cw, 90))) + 18
     }
 }

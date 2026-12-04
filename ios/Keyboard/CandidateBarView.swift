@@ -8,9 +8,10 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView)
 }
 
-/// 键盘顶部的候选栏（32pt 高，与 4pt topInset 合计 36pt，加上系统顶部留白对齐原生 52pt）：
-/// - 候选为空时：只显示短暂状态提示。中/英切换照安卓版放在键盘底排，不在候选栏上（用户要求）；
-/// - 候选非空时：横向滚动候选词，右侧显示展开/收起多行候选网格按钮。
+/// 键盘顶部的候选栏（32pt 高度保持不变，外观与交互对齐安卓 CandidateUi / CandidateItemUi / KawaiiBarComponent）：
+/// - 候选为空时：只显示短暂状态提示（中/英切换放在键盘底排）；
+/// - 候选非空时：横向滚动候选词（Google Sans 20pt + 右侧 1pt 竖分隔线 + keyPressHighlightColor 按下高亮），
+///   右侧为 Material Symbols `expand_more` 按钮，展开/收起时 150ms 旋转 0°↔180°。
 final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     weak var delegate: CandidateBarViewDelegate?
 
@@ -26,27 +27,29 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     }
 
     var isExpanded: Bool = false {
-        didSet { updateExpandButtonIcon() }
+        didSet {
+            guard oldValue != isExpanded else { return }
+            updateExpandButtonRotation(animated: !expandButton.isHidden)
+        }
     }
 
     private var candidates: [RimeCandidateItem] = []
     private var hasMoreCandidates: Bool = false
+    private var wasShowingCandidates: Bool = false
     private var toastTimer: Timer?
     private var persistentStatusText: String?
 
     private let collectionView: UICollectionView
-    private let expandButton = UIButton(type: .system)
-    private let expandSeparator = UIView()
-    private let bottomSeparator = UIView()
+    private let expandButton = ToolCircleButton()
     private let modeButton = UIButton(type: .system)
     private let statusLabel = UILabel()
 
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
-        layout.minimumInteritemSpacing = 2
-        layout.minimumLineSpacing = 2
-        layout.sectionInset = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+        layout.minimumInteritemSpacing = 0
+        layout.minimumLineSpacing = 0
+        layout.sectionInset = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
 
         super.init(frame: frame)
@@ -54,7 +57,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
         setupViews()
         applyTheme()
-        updateVisibility()
+        updateVisibility(animated: false)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -69,17 +72,13 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(collectionView)
 
-        expandSeparator.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(expandSeparator)
-
         expandButton.translatesAutoresizingMaskIntoConstraints = false
         expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
         addSubview(expandButton)
 
+        // 保留隐藏的 modeButton 与代理方法签名兼容，中/英切换已对齐安卓放在底排
         modeButton.translatesAutoresizingMaskIntoConstraints = false
-        modeButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .medium)
-        modeButton.layer.cornerRadius = 6
-        modeButton.contentEdgeInsets = UIEdgeInsets(top: 2, left: 9, bottom: 2, right: 9)
+        modeButton.isHidden = true
         modeButton.addTarget(self, action: #selector(handleModeTap), for: .touchUpInside)
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleModeLongPress(_:)))
         longPress.minimumPressDuration = 0.45
@@ -87,28 +86,19 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         addSubview(modeButton)
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = UIFont.systemFont(ofSize: 13, weight: .regular)
+        statusLabel.font = GboardFont.font(ofSize: 13)
         statusLabel.textAlignment = .center
         statusLabel.isHidden = true
         addSubview(statusLabel)
-
-        bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
-        bottomSeparator.isHidden = true   // 原生键盘候选栏和按键之间没有分隔线
-        addSubview(bottomSeparator)
 
         NSLayoutConstraint.activate([
             expandButton.trailingAnchor.constraint(equalTo: trailingAnchor),
             expandButton.topAnchor.constraint(equalTo: topAnchor),
             expandButton.bottomAnchor.constraint(equalTo: bottomAnchor),
-            expandButton.widthAnchor.constraint(equalToConstant: 44),
-
-            expandSeparator.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor),
-            expandSeparator.centerYAnchor.constraint(equalTo: centerYAnchor),
-            expandSeparator.widthAnchor.constraint(equalToConstant: 0.5),
-            expandSeparator.heightAnchor.constraint(equalToConstant: 18),
+            expandButton.widthAnchor.constraint(equalToConstant: 40),
 
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: expandSeparator.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor),
             collectionView.topAnchor.constraint(equalTo: topAnchor),
             collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
@@ -119,23 +109,18 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
             statusLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: modeButton.trailingAnchor, constant: 8),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
-
-            bottomSeparator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bottomSeparator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bottomSeparator.bottomAnchor.constraint(equalTo: bottomAnchor),
-            bottomSeparator.heightAnchor.constraint(equalToConstant: 0.5),
+            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
 
         updateModeButtonTitle()
-        updateExpandButtonIcon()
+        updateExpandButtonRotation(animated: false)
     }
 
     func updateCandidates(_ items: [RimeCandidateItem], hasMore: Bool, resetScroll: Bool) {
         candidates = items
         hasMoreCandidates = hasMore
-        updateVisibility()
+        updateVisibility(animated: true)
         collectionView.reloadData()
         if resetScroll && !items.isEmpty {
             collectionView.setContentOffset(.zero, animated: false)
@@ -173,18 +158,54 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
     }
 
-    private func updateVisibility() {
+    /// 对齐安卓 KawaiiBarComponent ViewAnimator：候选栏淡入 120ms、淡出 90ms
+    private func updateVisibility(animated: Bool) {
         let hasCandidates = !candidates.isEmpty
-        collectionView.isHidden = !hasCandidates
-        expandButton.isHidden = !hasCandidates
-        expandSeparator.isHidden = !hasCandidates
-        modeButton.isHidden = true   // 中/英在底排，候选栏不再放切换按钮
+        let changed = (hasCandidates != wasShowingCandidates)
+        wasShowingCandidates = hasCandidates
+
+        modeButton.isHidden = true
         if hasCandidates {
             statusLabel.isHidden = true
-        } else if toastTimer == nil {
-            refreshStatusLabel()
+            if animated && changed {
+                collectionView.layer.removeAllAnimations()
+                expandButton.layer.removeAllAnimations()
+                collectionView.isHidden = false
+                expandButton.isHidden = false
+                collectionView.alpha = 0
+                expandButton.alpha = 0
+                UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                    self.collectionView.alpha = 1
+                    self.expandButton.alpha = 1
+                }
+            } else {
+                collectionView.isHidden = false
+                expandButton.isHidden = false
+                collectionView.alpha = 1
+                expandButton.alpha = 1
+            }
         } else {
-            statusLabel.isHidden = false
+            if animated && changed {
+                UIView.animate(withDuration: 0.09, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+                    self.collectionView.alpha = 0
+                    self.expandButton.alpha = 0
+                } completion: { _ in
+                    if self.candidates.isEmpty {
+                        self.collectionView.isHidden = true
+                        self.expandButton.isHidden = true
+                    }
+                }
+            } else {
+                collectionView.isHidden = true
+                expandButton.isHidden = true
+                collectionView.alpha = 0
+                expandButton.alpha = 0
+            }
+            if toastTimer == nil {
+                refreshStatusLabel()
+            } else {
+                statusLabel.isHidden = false
+            }
         }
     }
 
@@ -192,22 +213,22 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         modeButton.setTitle(isAsciiMode ? "英" : "中", for: .normal)
     }
 
-    private func updateExpandButtonIcon() {
-        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        let img = UIImage(systemName: isExpanded ? "chevron.up" : "chevron.down", withConfiguration: cfg)
-        expandButton.setImage(img, for: .normal)
+    /// 对齐安卓 KawaiiBarComponent.rotateExpandButton：150ms 平滑旋转 0° ↔ 180°
+    private func updateExpandButtonRotation(animated: Bool) {
+        let target: CGAffineTransform = isExpanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+        if animated {
+            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
+                self.expandButton.iconImageView.transform = target
+            }
+        } else {
+            expandButton.iconImageView.transform = target
+        }
     }
 
     private func applyTheme() {
-        let fg = KeyStyle.text(isDark)
-        let sep = isDark ? UIColor(white: 1.0, alpha: 0.16) : UIColor(white: 0.0, alpha: 0.12)
-        expandButton.tintColor = fg.withAlphaComponent(0.8)
-        expandSeparator.backgroundColor = sep
-        bottomSeparator.backgroundColor = sep.withAlphaComponent(0.6)
-
-        modeButton.setTitleColor(fg, for: .normal)
-        modeButton.backgroundColor = KeyStyle.keyFill(isDark, pressed: false).withAlphaComponent(0.85)
-        statusLabel.textColor = fg.withAlphaComponent(0.65)
+        let theme = KeyStyle.theme(isDark)
+        expandButton.configure(icon: .expandMore, iconSize: 22, theme: theme)
+        statusLabel.textColor = theme.candidateComment
         collectionView.reloadData()
     }
 
@@ -234,7 +255,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CandidateBarCell.reuseID, for: indexPath) as! CandidateBarCell
         let item = candidates[indexPath.item]
-        cell.configure(text: item.text, comment: item.comment, highlighted: indexPath.item == 0, dark: isDark)
+        let showDivider = indexPath.item < candidates.count - 1
+        cell.configure(text: item.text, comment: item.comment, showDivider: showDivider, dark: isDark)
 
         // 接近尾部时自动触发分页加载更多候选
         if hasMoreCandidates && indexPath.item >= candidates.count - 5 {
@@ -252,25 +274,73 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
                         layout collectionViewLayout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
         let item = candidates[indexPath.item]
-        let width = CandidateBarCell.preferredWidth(text: item.text, comment: item.comment, highlighted: indexPath.item == 0)
-        return CGSize(width: width, height: KeyStyle.candidateBarHeight - 2)
+        let width = CandidateBarCell.preferredWidth(text: item.text, comment: item.comment)
+        return CGSize(width: width, height: KeyStyle.candidateBarHeight)
     }
 }
 
+/// 对齐安卓 ToolButton：圆形按下高亮（keyPressHighlightColor）+ 可独立旋转的 Material Symbols 图标
+private final class ToolCircleButton: UIControl {
+    let iconImageView = UIImageView()
+    private let highlightCircle = UIView()
+    private var highlightColor: UIColor = .clear
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+
+        highlightCircle.isUserInteractionEnabled = false
+        highlightCircle.alpha = 0
+        addSubview(highlightCircle)
+
+        iconImageView.isUserInteractionEnabled = false
+        iconImageView.contentMode = .center
+        addSubview(iconImageView)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let diameter = min(bounds.width, bounds.height) - 2
+        highlightCircle.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+        highlightCircle.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        highlightCircle.layer.cornerRadius = diameter / 2
+
+        let savedTransform = iconImageView.transform
+        iconImageView.transform = .identity
+        iconImageView.frame = bounds
+        iconImageView.transform = savedTransform
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: isHighlighted ? 0.06 : 0.14, delay: 0, options: [.beginFromCurrentState]) {
+                self.highlightCircle.alpha = self.isHighlighted ? 1 : 0
+            }
+        }
+    }
+
+    func configure(icon: MaterialIcon, iconSize: CGFloat, theme: IfboardTheme) {
+        iconImageView.image = MaterialIcons.image(icon, size: iconSize, color: theme.keyText)
+        highlightColor = theme.keyPressHighlight
+        highlightCircle.backgroundColor = highlightColor
+    }
+}
+
+/// 单个候选词单元：严格对齐安卓 CandidateItemUi.kt + FlexboxVerticalDecoration.kt
 private final class CandidateBarCell: UICollectionViewCell {
     static let reuseID = "CandidateBarCell"
-
-    private static let textFont = UIFont.systemFont(ofSize: 18, weight: .regular)
-    private static let highlightedFont = UIFont.systemFont(ofSize: 18, weight: .medium)
-    private static let commentFont = UIFont.systemFont(ofSize: 11, weight: .regular)
 
     private let stack = UIStackView()
     private let textLabel = UILabel()
     private let commentLabel = UILabel()
+    private let dividerView = UIView()
+    private var pressHighlightColor: UIColor = .clear
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.layer.cornerRadius = 7
+        contentView.backgroundColor = .clear
 
         stack.axis = .horizontal
         stack.alignment = .firstBaseline
@@ -279,16 +349,26 @@ private final class CandidateBarCell: UICollectionViewCell {
         contentView.addSubview(stack)
 
         textLabel.lineBreakMode = .byTruncatingTail
-        commentLabel.font = Self.commentFont
+        textLabel.adjustsFontSizeToFitWidth = true
+        textLabel.minimumScaleFactor = 0.78
         commentLabel.lineBreakMode = .byTruncatingTail
         stack.addArrangedSubview(textLabel)
         stack.addArrangedSubview(commentLabel)
+
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+        dividerView.isUserInteractionEnabled = false
+        contentView.addSubview(dividerView)
 
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -10),
+
+            dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            dividerView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            dividerView.widthAnchor.constraint(equalToConstant: 1),
         ])
     }
 
@@ -296,39 +376,41 @@ private final class CandidateBarCell: UICollectionViewCell {
 
     override var isHighlighted: Bool {
         didSet {
-            contentView.alpha = isHighlighted ? 0.55 : 1.0
+            contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
         }
     }
 
-    func configure(text: String, comment: String?, highlighted: Bool, dark: Bool) {
-        let fg = KeyStyle.text(dark)
-        textLabel.text = text
-        textLabel.font = highlighted ? Self.highlightedFont : Self.textFont
-        textLabel.textColor = fg
+    func configure(text: String, comment: String?, showDivider: Bool, dark: Bool) {
+        let theme = KeyStyle.theme(dark)
+        pressHighlightColor = theme.keyPressHighlight
+        contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
 
+        textLabel.font = KeyStyle.candidateFont
+        textLabel.text = text
+        textLabel.textColor = theme.candidateText
+
+        commentLabel.font = KeyStyle.candidateCommentFont
         if let comment, !comment.isEmpty {
             commentLabel.text = comment
-            commentLabel.textColor = fg.withAlphaComponent(0.55)
+            commentLabel.textColor = theme.candidateComment
             commentLabel.isHidden = false
         } else {
             commentLabel.text = nil
             commentLabel.isHidden = true
         }
 
-        if highlighted {
-            contentView.backgroundColor = dark ? UIColor(white: 1.0, alpha: 0.12) : UIColor(white: 0.0, alpha: 0.07)
-        } else {
-            contentView.backgroundColor = .clear
-        }
+        dividerView.backgroundColor = theme.divider.withAlphaComponent(dark ? 0.65 : 0.85)
+        dividerView.isHidden = !showDivider
     }
 
-    static func preferredWidth(text: String, comment: String?, highlighted: Bool) -> CGFloat {
-        let font = highlighted ? highlightedFont : textFont
+    static func preferredWidth(text: String, comment: String?) -> CGFloat {
+        let font = KeyStyle.candidateFont
         var width = (text as NSString).size(withAttributes: [.font: font]).width
         if let comment, !comment.isEmpty {
-            let cw = (comment as NSString).size(withAttributes: [.font: commentFont]).width
+            let cw = (comment as NSString).size(withAttributes: [.font: KeyStyle.candidateCommentFont]).width
             width += 3 + min(cw, 72)
         }
-        return max(44, ceil(width) + 22)
+        // 对齐安卓 HorizontalCandidateViewAdapter：minimumWidth = 40dp, horizontalPadding = 10dp×2
+        return max(40, ceil(width) + 21)
     }
 }

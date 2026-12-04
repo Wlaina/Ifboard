@@ -44,11 +44,14 @@ protocol KeyboardViewDelegate: AnyObject {
     var currentInputModeChoice: InputModeChoice { get }
 }
 
-enum ReturnLabel { case symbol(String), text(String) }
+enum ReturnLabel {
+    case icon(MaterialIcon)
+    case text(String)
+}
 
 enum ShiftState { case off, once, locked }
 
-/// 透传触摸的气泡覆盖层，可由 Controller 置于候选栏之上，避免顶排气泡被候选栏遮挡
+/// 透传触摸的气泡与磨砂遮罩覆盖层，由 Controller 置于候选栏之上，避免顶排气泡被候选栏遮挡
 final class KeyboardOverlayView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -59,14 +62,19 @@ final class KeyboardOverlayView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// 自己画全部按键并处理完整多点触控与手势状态机（对齐安卓版 Ifboard 交互）
+/// 自己画全部按键（外观对齐安卓版 Ifboard）并处理完整多点触控与手势状态机
 final class KeyboardView: UIView {
     weak var delegate: KeyboardViewDelegate?
+    /// 长按弹窗展开时要进行磨砂快照的来源视图（通常由 Controller 设为根视图以同时磨砂候选栏与按键区）
+    weak var frostSourceView: UIView?
 
     var layer_: Layer = .letters {
         didSet {
             if layer_ == .letters && oldValue != .letters {
                 shift = .off
+            }
+            if layer_ != oldValue {
+                ripples.removeAll()
             }
             relayout()
         }
@@ -82,13 +90,36 @@ final class KeyboardView: UIView {
     var isAsciiMode = false { didSet { setNeedsDisplay() } }
     var swipeSymbolDirection: SwipeSymbolDirection = .down
 
-    /// 承载放大气泡与长按候选气泡的图层；默认在 KeyboardView 内，也可由 VC 移到候选栏上方
+    /// 承载磨砂遮罩、浮动药丸预览气泡与长按弹窗的图层；默认在 KeyboardView 内，由 VC 移到候选栏上方
     let overlayView = KeyboardOverlayView()
 
     private var keys: [Key] = []
-    private let callout = CalloutView()
+    private let scrimFrostView = PopupScrimFrostView()
+    private let previewContainer = UIView()
+    private lazy var previewPool = KeyPreviewPool(container: previewContainer)
     private let popupView = PopupCandidatesView()
     private let numberStrip = NumberStripView()
+
+    // 按键水波纹（对齐安卓 KeyView RippleDrawable）与 ?123 滑选连线 140ms 淡出动画
+    private struct KeyRipple {
+        let id: Int
+        let keyFrame: CGRect
+        let cornerRadius: CGFloat
+        let center: CGPoint
+        let startTime: CFTimeInterval
+        var releaseTime: CFTimeInterval?
+    }
+
+    private var ripples: [KeyRipple] = []
+    private var nextEffectId: Int = 1
+
+    private var slideLineStart: CGPoint = .zero
+    private var slideLineEnd: CGPoint = .zero
+    private var slideLineActive: Bool = false
+    private var slideLineFadeStart: CFTimeInterval? = nil
+    private var slideLineAlpha: CGFloat = 0
+
+    private var displayLink: CADisplayLink?
 
     // 手势常量（与安卓 BaseKeyboard / CustomGestureView / KeyboardWindow 对齐）
     private static let longPressDelay: TimeInterval = 0.30
@@ -101,6 +132,9 @@ final class KeyboardView: UIView {
     private static let backspaceClearPreUp: CGFloat = 16
     private static let symbolSlideThreshold: CGFloat = 12
     private static let symbolHoldReturnDelay: TimeInterval = 0.45
+    private static let slideLineFadeDuration: CFTimeInterval = 0.14
+    private static let rippleExpandDuration: CFTimeInterval = 0.18
+    private static let rippleFadeDuration: CFTimeInterval = 0.16
 
     private enum PopupContext {
         case letterItems([String])
@@ -137,14 +171,17 @@ final class KeyboardView: UIView {
         var symbolSlideMoved: Bool = false
         var symbolSlideChorded: Bool = false
         var symbolSlideHitIndex: Int? = nil
+        let previewId: Int
+        var rippleId: Int? = nil
 
-        init(keyIndex: Int, key: Key, point: CGPoint, time: TimeInterval) {
+        init(keyIndex: Int, key: Key, point: CGPoint, time: TimeInterval, previewId: Int) {
             self.keyIndex = keyIndex
             self.keyKind = key.kind
             self.keyFrame = key.frame
             self.startPoint = point
             self.currentPoint = point
             self.startTime = time
+            self.previewId = previewId
         }
 
         func invalidateTimers() {
@@ -160,6 +197,7 @@ final class KeyboardView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        GboardFont.registerIfNeeded()
         isMultipleTouchEnabled = true
         contentMode = .redraw
         backgroundColor = .clear
@@ -176,20 +214,37 @@ final class KeyboardView: UIView {
         }
         addSubview(numberStrip)
 
-        callout.isHidden = true
-        popupView.isHidden = true
-        overlayView.addSubview(callout)
+        previewContainer.isUserInteractionEnabled = false
+        previewContainer.backgroundColor = .clear
+        previewContainer.clipsToBounds = false
+        previewContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        previewContainer.frame = overlayView.bounds
+
+        overlayView.addSubview(scrimFrostView)
+        overlayView.addSubview(previewContainer)
         overlayView.addSubview(popupView)
         addSubview(overlayView)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit {
+        stopDisplayLink()
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopDisplayLink()
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         if overlayView.superview === self {
             overlayView.frame = bounds
         }
+        previewContainer.frame = overlayView.bounds
         relayout()
     }
 
@@ -210,7 +265,7 @@ final class KeyboardView: UIView {
 
     func refreshReturnKey() { setNeedsDisplay() }
 
-    /// 切出面板或键盘隐藏时取消一切进行中的触摸与气泡
+    /// 切出面板或键盘隐藏时取消一切进行中的触摸、涟漪与气泡
     func cancelAllInteractions() {
         for (_, state) in activeTouches {
             state.invalidateTimers()
@@ -220,48 +275,183 @@ final class KeyboardView: UIView {
         }
         activeTouches.removeAll()
         symbolSlideTouch = nil
-        callout.isHidden = true
-        popupView.dismiss()
+        slideLineActive = false
+        slideLineFadeStart = nil
+        slideLineAlpha = 0
+        ripples.removeAll()
+        stopDisplayLink()
+        previewPool.dismissAll()
+        scrimFrostView.hide()
+        popupView.dismiss(animated: false)
         setNeedsDisplay()
+    }
+
+    // MARK: 涟漪与滑选连线动画驱动
+
+    private func allocEffectId() -> Int {
+        let id = nextEffectId
+        nextEffectId &+= 1
+        if nextEffectId <= 0 { nextEffectId = 1 }
+        return id
+    }
+
+    private func spawnRipple(for key: Key, at point: CGPoint) -> Int {
+        let id = allocEffectId()
+        let corner = cornerRadius(for: key)
+        let clamped = CGPoint(
+            x: min(max(point.x, key.frame.minX), key.frame.maxX),
+            y: min(max(point.y, key.frame.minY), key.frame.maxY)
+        )
+        ripples.append(
+            KeyRipple(
+                id: id,
+                keyFrame: key.frame,
+                cornerRadius: corner,
+                center: clamped,
+                startTime: CACurrentMediaTime(),
+                releaseTime: nil
+            )
+        )
+        if ripples.count > 12 {
+            ripples.removeFirst(ripples.count - 12)
+        }
+        ensureDisplayLink()
+        return id
+    }
+
+    private func releaseRipple(id: Int?) {
+        guard let id, let idx = ripples.firstIndex(where: { $0.id == id }) else { return }
+        if ripples[idx].releaseTime == nil {
+            ripples[idx].releaseTime = CACurrentMediaTime()
+            ensureDisplayLink()
+        }
+    }
+
+    private func startSlideLineFade() {
+        slideLineActive = false
+        if slideLineAlpha > 0.01 {
+            slideLineFadeStart = CACurrentMediaTime()
+            ensureDisplayLink()
+        } else {
+            slideLineFadeStart = nil
+            slideLineAlpha = 0
+        }
+    }
+
+    private func ensureDisplayLink() {
+        guard displayLink == nil else { return }
+        let dl = CADisplayLink(target: self, selector: #selector(handleAnimationTick))
+        dl.add(to: .main, forMode: .common)
+        displayLink = dl
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    @objc private func handleAnimationTick() {
+        let now = CACurrentMediaTime()
+        var needsMoreFrames = false
+
+        // 清理已淡出完毕的按键涟漪
+        ripples.removeAll { ripple in
+            if let rel = ripple.releaseTime, (now - rel) >= Self.rippleFadeDuration {
+                return true
+            }
+            return false
+        }
+        for ripple in ripples {
+            if ripple.releaseTime != nil || (now - ripple.startTime) < Self.rippleExpandDuration {
+                needsMoreFrames = true
+                break
+            }
+        }
+
+        // 更新 ?123 滑选连线 140ms 淡出
+        if let fadeStart = slideLineFadeStart {
+            let progress = (now - fadeStart) / Self.slideLineFadeDuration
+            if progress >= 1.0 {
+                slideLineAlpha = 0
+                slideLineFadeStart = nil
+            } else {
+                slideLineAlpha = CGFloat(1.0 - progress)
+                needsMoreFrames = true
+            }
+        }
+
+        setNeedsDisplay()
+        if !needsMoreFrames {
+            stopDisplayLink()
+        }
     }
 
     // MARK: 绘制
 
+    private func cornerRadius(for key: Key) -> CGFloat {
+        if key.isPill {
+            return key.frame.height / 2
+        }
+        return KeyStyle.keyCornerRadius(forWidth: bounds.width)
+    }
+
     override func draw(_ rect: CGRect) {
-        var pressedIndices = Set<Int>()
-        for state in activeTouches.values {
-            switch state.mode {
-            case .symbolSlide:
-                if let hit = state.symbolSlideHitIndex {
-                    pressedIndices.insert(hit)
+        let theme = KeyStyle.theme(isDark)
+        let now = CACurrentMediaTime()
+
+        for key in keys {
+            drawKey(key, theme: theme)
+        }
+
+        // 绘制按键水波纹高亮（对齐安卓 KeyView RippleDrawable，按按键圆角/药丸裁剪）
+        if !ripples.isEmpty, let ctx = UIGraphicsGetCurrentContext() {
+            for ripple in ripples {
+                let expandT = min(1.0, max(0.0, (now - ripple.startTime) / Self.rippleExpandDuration))
+                let easedExpand = 1.0 - pow(1.0 - expandT, 3.0)
+                let fadeAlpha: CGFloat
+                if let rel = ripple.releaseTime {
+                    let fadeT = min(1.0, max(0.0, (now - rel) / Self.rippleFadeDuration))
+                    fadeAlpha = CGFloat(1.0 - fadeT)
+                } else {
+                    fadeAlpha = 1.0
                 }
-            default:
-                if state.keyIndex >= 0 && state.keyIndex < keys.count {
-                    pressedIndices.insert(state.keyIndex)
-                }
+                guard fadeAlpha > 0.01 else { continue }
+
+                let kf = ripple.keyFrame
+                let dx = max(ripple.center.x - kf.minX, kf.maxX - ripple.center.x)
+                let dy = max(ripple.center.y - kf.minY, kf.maxY - ripple.center.y)
+                let maxR = hypot(dx, dy) + 2
+                let minR = min(kf.width, kf.height) * 0.25
+                let curR = minR + (maxR - minR) * CGFloat(easedExpand)
+
+                ctx.saveGState()
+                let clipPath = UIBezierPath(roundedRect: kf, cornerRadius: ripple.cornerRadius)
+                clipPath.addClip()
+                theme.keyPressHighlight.withAlphaComponent(theme.keyPressHighlight.cgColor.alpha * fadeAlpha).setFill()
+                let circleRect = CGRect(
+                    x: ripple.center.x - curR,
+                    y: ripple.center.y - curR,
+                    width: curR * 2,
+                    height: curR * 2
+                )
+                UIBezierPath(ovalIn: circleRect).fill()
+                ctx.restoreGState()
             }
         }
 
-        for (i, key) in keys.enumerated() {
-            let showPressed = pressedIndices.contains(i) && !showsCallout(key.kind)
-            drawKey(key, pressed: showPressed)
-        }
-
-        // 按住 ?123 滑动选符号时的连线提示（对齐安卓 SlideFrame）
-        if let slideTouch = symbolSlideTouch,
-           let state = activeTouches[slideTouch],
-           state.symbolSlideMoved {
+        // 按住 ?123 滑动选符号时的连线提示（对齐安卓 SlideFrame：5pt 宽、primary 色 92% 透明、松手 140ms 淡出）
+        if slideLineAlpha > 0.01 {
             let path = UIBezierPath()
-            path.move(to: state.startPoint)
-            path.addLine(to: state.currentPoint)
-            path.lineWidth = 4.5
+            path.move(to: slideLineStart)
+            path.addLine(to: slideLineEnd)
+            path.lineWidth = 5.0
             path.lineCapStyle = .round
-            UIColor.systemBlue.withAlphaComponent(0.55).setStroke()
+            theme.genericActiveBackground.withAlphaComponent((235.0 / 255.0) * slideLineAlpha).setStroke()
             path.stroke()
         }
     }
 
-    private func showsCallout(_ kind: KeyKind) -> Bool {
+    private func showsPreview(_ kind: KeyKind) -> Bool {
         guard layer_ != .numbers else { return false }
         switch kind {
         case .letter, .punct, .commit: return true
@@ -269,91 +459,138 @@ final class KeyboardView: UIView {
         }
     }
 
-    private func drawKey(_ key: Key, pressed: Bool) {
-        let r = key.frame
-        KeyStyle.keyFill(isDark, pressed: pressed).setFill()
-        UIBezierPath(roundedRect: r, cornerRadius: KeyStyle.cornerRadius).fill()
+    private func fillColor(for variant: KeyVariant, theme: IfboardTheme) -> UIColor {
+        switch variant {
+        case .normal, .altForeground: return theme.keyBackground
+        case .alternative: return theme.altKeyBackground
+        case .accent: return theme.accentKeyBackground
+        }
+    }
 
-        let fg = KeyStyle.text(isDark)
+    private func foregroundColor(for variant: KeyVariant, theme: IfboardTheme) -> UIColor {
+        switch variant {
+        case .normal: return theme.keyText
+        case .altForeground, .alternative: return theme.altKeyText
+        case .accent: return theme.accentKeyText
+        }
+    }
+
+    private func drawKey(_ key: Key, theme: IfboardTheme) {
+        let r = key.frame
+        let radius = cornerRadius(for: key)
+
+        // 浅色主题 1pt 柔和底影，深色纯平无阴影（对齐安卓 Theme.Monet + shadowedKeyBackgroundDrawable）
+        if !theme.isDark {
+            theme.keyShadow.setFill()
+            UIBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 1), cornerRadius: radius).fill()
+        }
+
+        fillColor(for: key.variant, theme: theme).setFill()
+        UIBezierPath(roundedRect: r, cornerRadius: radius).fill()
+
+        let fg = foregroundColor(for: key.variant, theme: theme)
         switch key.kind {
         case .letter(let ch, _):
             let text = displayLetter(ch)
+            let isUpper = (shift != .off)
+            let font = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
             if let hint = key.cornerHint {
-                // 对齐安卓 AltTextKeyView：第 1 行右上角显示小数字提示，字母略下移防碰撞
-                drawText(text, in: r, font: KeyStyle.letterFont, color: fg, yOffset: 1.5)
-                let hintFont = UIFont.systemFont(ofSize: 10, weight: .regular)
+                // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示，主字母略下移（verticalBias 0.57）
+                drawText(text, in: r, font: font, color: fg, yOffset: 2.5)
                 let hintAttrs: [NSAttributedString.Key: Any] = [
-                    .font: hintFont,
-                    .foregroundColor: fg.withAlphaComponent(0.48),
+                    .font: KeyStyle.topRowHintFont,
+                    .foregroundColor: theme.candidateComment,
                 ]
                 let hintSize = (hint as NSString).size(withAttributes: hintAttrs)
-                let hp = CGPoint(x: r.maxX - hintSize.width - 4, y: r.minY + 2)
+                let hp = CGPoint(x: r.maxX - hintSize.width - 4, y: r.minY + 1.5)
                 (hint as NSString).draw(at: hp, withAttributes: hintAttrs)
             } else {
-                drawText(text, in: r, font: KeyStyle.letterFont, color: fg, yOffset: -1.5)
+                drawText(text, in: r, font: font, color: fg, yOffset: 0)
             }
 
         case .punct(let raw, let isComma):
             let displayed = KeyboardPresets.displayPunctuation(raw, isAsciiMode: isAsciiMode)
             if isComma {
-                // 对齐安卓 CommaKey：上方极小笑脸提示（表示长按含表情菜单），下方主标点
-                let cfg = UIImage.SymbolConfiguration(pointSize: 9.5, weight: .regular)
-                if let img = UIImage(systemName: "face.smiling", withConfiguration: cfg)?
-                    .withTintColor(fg.withAlphaComponent(0.45), renderingMode: .alwaysOriginal) {
-                    img.draw(at: CGPoint(x: r.midX - img.size.width / 2, y: r.minY + 4))
-                }
-                drawText(displayed, in: r, font: KeyStyle.letterFont, color: fg, yOffset: 3.5)
+                // 对齐安卓 CommaKey（ImageTextKeyView）：上方 Material tag_faces 笑脸（12pt），下方主标点（26pt）
+                let iconSize: CGFloat = 12
+                let iconRect = CGRect(x: r.midX - iconSize / 2, y: r.minY + 5.5, width: iconSize, height: iconSize)
+                MaterialIcons.draw(.tagFaces, centeredIn: iconRect, size: iconSize, color: fg)
+                drawText(displayed, in: r, font: KeyStyle.symbolFont, color: fg, yOffset: 6.5)
             } else {
-                drawText(displayed, in: r, font: KeyStyle.letterFont, color: fg, yOffset: -1.0)
+                drawText(displayed, in: r, font: KeyStyle.symbolFont, color: fg, yOffset: 0)
             }
 
         case .commit(let sym):
-            let font: UIFont = (sym.count >= 2) ? KeyStyle.functionFont : KeyStyle.letterFont
-            drawText(sym, in: r, font: font, color: fg, yOffset: font == KeyStyle.letterFont ? -1.0 : 0)
+            let baseSize = key.textSize ?? 26.8
+            let font = GboardFont.font(ofSize: sym.count >= 2 ? min(baseSize, 19.5) : baseSize)
+            drawText(sym, in: r, font: font, color: fg, yOffset: 0)
 
         case .space:
-            // 保持 Apple 原生键盘外观：空格键留白
-            break
+            // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示 "雾凇拼音" / "English" + 3pt 陶土色签名圆点
+            let label = isAsciiMode ? "English" : "雾凇拼音"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: KeyStyle.spaceLabelFont,
+                .foregroundColor: fg,
+            ]
+            let size = (label as NSString).size(withAttributes: attrs)
+            let dotSize: CGFloat = 3.0
+            let dotGap: CGFloat = 5.0
+            let totalW = size.width + dotGap + dotSize
+            let startX = r.midX - totalW / 2
+            let textY = r.midY - size.height / 2
+            (label as NSString).draw(at: CGPoint(x: startX, y: textY), withAttributes: attrs)
+
+            let dotRect = CGRect(
+                x: startX + size.width + dotGap,
+                y: r.midY - dotSize / 2,
+                width: dotSize,
+                height: dotSize
+            )
+            theme.signatureDot.setFill()
+            UIBezierPath(ovalIn: dotRect).fill()
 
         case .miniSpace:
-            drawSymbol("space", in: r, color: fg, pointSize: 17)
+            MaterialIcons.draw(.spaceBar, centeredIn: r, size: 22, color: fg)
 
         case .ret:
             let dimmed = delegate?.returnKeyEnabled == false
-            let color = dimmed ? fg.withAlphaComponent(0.35) : fg
-            switch delegate?.returnKeyLabel ?? .symbol("return.left") {
-            case .symbol(let name): drawSymbol(name, in: r, color: color)
-            case .text(let t): drawText(t, in: r, font: KeyStyle.functionFont, color: color)
+            let color = dimmed ? fg.withAlphaComponent(0.38) : fg
+            switch delegate?.returnKeyLabel ?? .icon(.keyboardReturn) {
+            case .icon(let icon):
+                MaterialIcons.draw(icon, centeredIn: r, size: 29, color: color)
+            case .text(let t):
+                drawText(t, in: r, font: KeyStyle.functionFont, color: color)
             }
 
         case .layer(_, let label, let isDigitGrid):
             if isDigitGrid {
                 drawDigitGridIcon(in: r, color: fg)
             } else {
-                drawText(label, in: r, font: KeyStyle.functionFont, color: fg)
+                let font = GboardFont.font(ofSize: key.textSize ?? 19.5)
+                drawText(label, in: r, font: font, color: fg)
             }
 
         case .shift:
-            let name = shift == .locked ? "capslock.fill" : shift == .once ? "shift.fill" : "shift"
-            drawSymbol(name, in: r, color: fg)
+            let icon: MaterialIcon = shift == .locked ? .capslockLock : shift == .once ? .capslockOnce : .capslockNone
+            MaterialIcons.draw(icon, centeredIn: r, size: 27, color: fg)
 
         case .backspace:
-            drawSymbol(pressed ? "delete.left.fill" : "delete.left", in: r, color: fg)
+            MaterialIcons.draw(.backspace, centeredIn: r, size: 34, color: fg)
 
         case .langSwitch:
-            drawText(isAsciiMode ? "英" : "中", in: r, font: KeyStyle.functionFont, color: fg)
+            drawText(isAsciiMode ? "英" : "中", in: r, font: KeyStyle.langSwitchFont, color: fg)
 
         case .globe:
-            drawSymbol("globe", in: r, color: fg)
+            MaterialIcons.draw(.language, centeredIn: r, size: 24, color: fg)
         }
     }
 
-    /// 绘制 Gboard 风格的 2×2 "1 2 / 3 4" 紧凑图标
+    /// 绘制 Gboard 风格的 2×2 "1 2 / 3 4" 紧凑图标（对齐安卓 GboardSymbolKeyboard.DigitGridView）
     private func drawDigitGridIcon(in r: CGRect, color: UIColor) {
-        let font = UIFont.systemFont(ofSize: 11.5, weight: .medium)
+        let font = KeyStyle.digitGridFont
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        let cellW: CGFloat = 10
-        let cellH: CGFloat = 12
+        let cellW = font.pointSize * 0.68
+        let cellH = font.pointSize * 1.02
         let digits = ["1", "2", "3", "4"]
         let startX = r.midX - cellW
         let startY = r.midY - cellH
@@ -373,12 +610,11 @@ final class KeyboardView: UIView {
 
     private func drawText(_ s: String, in r: CGRect, font: UIFont, color: UIColor, yOffset: CGFloat = 0) {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        var drawFont = font
         var size = (s as NSString).size(withAttributes: attrs)
-        if size.width > r.width - 4 {
-            let scale = max(0.65, (r.width - 4) / size.width)
-            drawFont = UIFont.systemFont(ofSize: font.pointSize * scale, weight: .regular)
-            let scaledAttrs: [NSAttributedString.Key: Any] = [.font: drawFont, .foregroundColor: color]
+        if size.width > r.width - 5 {
+            let scale = max(0.62, (r.width - 5) / size.width)
+            let scaledFont = GboardFont.font(ofSize: font.pointSize * scale)
+            let scaledAttrs: [NSAttributedString.Key: Any] = [.font: scaledFont, .foregroundColor: color]
             size = (s as NSString).size(withAttributes: scaledAttrs)
             let p = CGPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2 + yOffset)
             (s as NSString).draw(at: p, withAttributes: scaledAttrs)
@@ -386,13 +622,6 @@ final class KeyboardView: UIView {
         }
         let p = CGPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2 + yOffset)
         (s as NSString).draw(at: p, withAttributes: attrs)
-    }
-
-    private func drawSymbol(_ name: String, in r: CGRect, color: UIColor, pointSize: CGFloat = 20) {
-        let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
-        guard let img = UIImage(systemName: name, withConfiguration: cfg)?
-            .withTintColor(color, renderingMode: .alwaysOriginal) else { return }
-        img.draw(at: CGPoint(x: r.midX - img.size.width / 2, y: r.midY - img.size.height / 2))
     }
 
     // MARK: 命中检测
@@ -431,7 +660,6 @@ final class KeyboardView: UIView {
             // 处于 ?123 按住状态下的双手和弦：如果主手指尚未滑动，允许第二根手指正常点按符号层按键
             if let slideTouch = symbolSlideTouch, let slideState = activeTouches[slideTouch] {
                 if slideState.symbolSlideMoved {
-                    // 单指已经在滑动选符号，忽略多余手指防止冲突
                     continue
                 }
                 slideState.symbolSlideChorded = true
@@ -441,6 +669,8 @@ final class KeyboardView: UIView {
                     if case .normal = otherState.mode, isFastTypable(otherState.keyKind) {
                         commitNormal(otherState)
                         otherState.invalidateTimers()
+                        releaseRipple(id: otherState.rippleId)
+                        previewPool.dismiss(id: otherState.previewId, immediate: false)
                         activeTouches[otherTouch] = nil
                     }
                 }
@@ -448,19 +678,44 @@ final class KeyboardView: UIView {
 
             guard let idx = keyIndex(at: p) else { continue }
             let key = keys[idx]
-            delegate?.keyboardViewDidPressDown(self, kind: key.kind)
 
-            // 在字母层按下 ?123：立即切到 ?123 符号层，进入 Slide/Chord 状态（对齐安卓 SlideFrame）
+            // 在字母层按下 ?123：按下的瞬间立即切换到符号层并重绘，不等待任何长按或和弦判定
             if layer_ == .letters, case .layer(.symbols1, _, _) = key.kind {
-                let state = TouchState(keyIndex: idx, key: key, point: p, time: touch.timestamp)
+                let state = TouchState(
+                    keyIndex: idx,
+                    key: key,
+                    point: p,
+                    time: touch.timestamp,
+                    previewId: allocEffectId()
+                )
                 state.mode = .symbolSlide
                 activeTouches[touch] = state
                 symbolSlideTouch = touch
+                slideLineStart = p
+                slideLineEnd = p
+                slideLineActive = false
+                slideLineFadeStart = nil
+                slideLineAlpha = 0
                 layer_ = .symbols1
+                // 在符号层左下角「返回」键上立即给一圈按下反馈，然后触发触感与按键音
+                if let bottomLeft = keys.first(where: { $0.frame.contains(p) }) {
+                    state.rippleId = spawnRipple(for: bottomLeft, at: p)
+                }
+                setNeedsDisplay()
+                delegate?.keyboardViewDidPressDown(self, kind: key.kind)
                 continue
             }
 
-            let state = TouchState(keyIndex: idx, key: key, point: p, time: touch.timestamp)
+            delegate?.keyboardViewDidPressDown(self, kind: key.kind)
+
+            let state = TouchState(
+                keyIndex: idx,
+                key: key,
+                point: p,
+                time: touch.timestamp,
+                previewId: allocEffectId()
+            )
+            state.rippleId = spawnRipple(for: key, at: p)
             activeTouches[touch] = state
             beginKeyInteraction(touch: touch, state: state)
         }
@@ -494,7 +749,6 @@ final class KeyboardView: UIView {
                 handleBackspaceSwipeMove(state, point: p, deltaX: p.x - prev.x)
 
             case .backspaceSwipeUp:
-                // 保持跟踪，松手时按整体方向决定是否清空
                 break
 
             case .normal, .swipeSymbol:
@@ -508,6 +762,7 @@ final class KeyboardView: UIView {
         for touch in touches {
             guard let state = activeTouches.removeValue(forKey: touch) else { continue }
             state.invalidateTimers()
+            releaseRipple(id: state.rippleId)
             let p = touch.location(in: self)
             state.currentPoint = p
 
@@ -518,6 +773,8 @@ final class KeyboardView: UIView {
                     if case .normal = otherState.mode, isFastTypable(otherState.keyKind) {
                         commitNormal(otherState)
                         otherState.invalidateTimers()
+                        releaseRipple(id: otherState.rippleId)
+                        previewPool.dismiss(id: otherState.previewId, immediate: false)
                         activeTouches[otherTouch] = nil
                     }
                 }
@@ -526,17 +783,17 @@ final class KeyboardView: UIView {
 
             case .popupActive(let ctx):
                 let chosen = popupView.selectedIndex
-                popupView.dismiss()
+                dismissActivePopup(animated: true)
                 if let idx = chosen {
                     commitPopupSelection(context: ctx, index: idx)
                 }
 
             case .swipeSymbol(let sym):
-                callout.isHidden = true
+                previewPool.dismiss(id: state.previewId, immediate: false)
                 delegate?.keyboardView(self, didSwipeSymbol: sym)
 
             case .longPressConsumed, .repeating, .spaceCursor:
-                callout.isHidden = true
+                previewPool.dismiss(id: state.previewId, immediate: true)
 
             case .backspaceSwipeLeft:
                 delegate?.keyboardView(self, didEndBackspaceSwipe: false, totalSteps: state.backspaceTotalSteps)
@@ -549,8 +806,7 @@ final class KeyboardView: UIView {
                 }
 
             case .normal:
-                callout.isHidden = true
-                // 检查手指是否滑离按键过远（避免误触；字母与标点键锁定本键）
+                previewPool.dismiss(id: state.previewId, immediate: false)
                 let expanded = state.keyFrame.insetBy(dx: -24, dy: -24)
                 if expanded.contains(p) || !isFastTypable(state.keyKind) {
                     commitNormal(state)
@@ -559,8 +815,10 @@ final class KeyboardView: UIView {
         }
 
         if activeTouches.isEmpty {
-            callout.isHidden = true
-            popupView.dismiss()
+            scrimFrostView.hide()
+            if !popupView.isHidden {
+                popupView.dismiss(animated: true)
+            }
         }
         setNeedsDisplay()
     }
@@ -569,12 +827,14 @@ final class KeyboardView: UIView {
         for touch in touches {
             guard let state = activeTouches.removeValue(forKey: touch) else { continue }
             state.invalidateTimers()
+            releaseRipple(id: state.rippleId)
+            previewPool.dismiss(id: state.previewId, immediate: true)
             switch state.mode {
             case .symbolSlide:
                 finishSymbolSlide(state, released: false, endTimestamp: touch.timestamp)
                 symbolSlideTouch = nil
             case .popupActive:
-                popupView.dismiss()
+                dismissActivePopup(animated: true)
             case .backspaceSwipeLeft:
                 delegate?.keyboardView(self, didEndBackspaceSwipe: true, totalSteps: state.backspaceTotalSteps)
             case .backspaceSwipeUp:
@@ -586,8 +846,8 @@ final class KeyboardView: UIView {
             }
         }
         if activeTouches.isEmpty {
-            callout.isHidden = true
-            popupView.dismiss()
+            scrimFrostView.hide()
+            popupView.dismiss(animated: false)
         }
         setNeedsDisplay()
     }
@@ -597,40 +857,40 @@ final class KeyboardView: UIView {
     private func beginKeyInteraction(touch: UITouch, state: TouchState) {
         switch state.keyKind {
         case .letter(let ch, _):
-            showCallout(text: displayLetter(ch), frame: state.keyFrame)
+            showPreview(id: state.previewId, text: displayLetter(ch), frame: state.keyFrame)
             scheduleLongPress(touch: touch, state: state) { [weak self] in
                 guard let self else { return }
                 let items = KeyboardPresets.letterLongPressItems(for: ch)
                 let content = items.map { PopupCandidatesView.ItemContent.text($0) }
-                    self.activatePopup(
-                        state: state,
-                        context: .letterItems(items),
-                        items: content,
-                        columns: nil,
-                        initialFocus: 0,
-                        minCellWidth: 40
-                    )
+                self.activatePopup(
+                    state: state,
+                    context: .letterItems(items),
+                    items: content,
+                    style: .keyboard
+                )
             }
 
         case .punct(let raw, let isComma):
-            showCallout(text: KeyboardPresets.displayPunctuation(raw, isAsciiMode: isAsciiMode), frame: state.keyFrame)
+            showPreview(
+                id: state.previewId,
+                text: KeyboardPresets.displayPunctuation(raw, isAsciiMode: isAsciiMode),
+                frame: state.keyFrame
+            )
             if isComma {
                 scheduleLongPress(touch: touch, state: state) { [weak self] in
                     guard let self else { return }
-                    // 对齐安卓 CommaKey：左剪贴板 / 中表情（默认聚焦）/ 右设置
+                    // 对齐安卓 CommaKey PopupMenuUi：左剪贴板 / 中表情（默认聚焦）/ 右设置
                     let actions: [CommaMenuAction] = [.clipboard, .emoji, .settings]
                     let items: [PopupCandidatesView.ItemContent] = [
-                        .symbol("doc.on.clipboard"),
-                        .symbol("face.smiling"),
-                        .symbol("gearshape"),
+                        .icon(.contentPaste),
+                        .icon(.sentimentSatisfied),
+                        .icon(.settings),
                     ]
                     self.activatePopup(
                         state: state,
                         context: .commaMenu(actions),
                         items: items,
-                        columns: 3,
-                        initialFocus: 1,
-                        minCellWidth: 46
+                        style: .iconMenu(initialFocus: 1)
                     )
                 }
             } else {
@@ -646,16 +906,17 @@ final class KeyboardView: UIView {
                         state: state,
                         context: .periodGrid(keys),
                         items: labels,
-                        columns: KeyboardPresets.periodGridColumns,
-                        initialFocus: KeyboardPresets.periodGridInitialFocus,
-                        minCellWidth: 42
+                        style: .grid(
+                            columns: KeyboardPresets.periodGridColumns,
+                            initialFocus: KeyboardPresets.periodGridInitialFocus
+                        )
                     )
                 }
             }
 
         case .commit(let sym):
-            if showsCallout(state.keyKind) {
-                showCallout(text: sym, frame: state.keyFrame)
+            if showsPreview(state.keyKind) {
+                showPreview(id: state.previewId, text: sym, frame: state.keyFrame)
             }
 
         case .shift:
@@ -680,9 +941,7 @@ final class KeyboardView: UIView {
                     state: state,
                     context: .inputModePicker(choices),
                     items: items,
-                    columns: choices.count,
-                    initialFocus: focusIdx,
-                    minCellWidth: 58
+                    style: .choicePill(initialFocus: focusIdx)
                 )
             }
 
@@ -718,23 +977,24 @@ final class KeyboardView: UIView {
                         state.mode = .swipeSymbol(swipe)
                         delegate?.keyboardViewDidTriggerSelectionHaptic(self)
                     }
-                    callout.updateText(KeyboardPresets.displayPunctuation(swipe, isAsciiMode: isAsciiMode))
+                    previewPool.updateText(
+                        id: state.previewId,
+                        text: KeyboardPresets.displayPunctuation(swipe, isAsciiMode: isAsciiMode)
+                    )
                     return
                 } else if case .swipeSymbol = state.mode, isRevert {
                     state.mode = .normal
-                    callout.updateText(displayLetter(ch))
+                    previewPool.updateText(id: state.previewId, text: displayLetter(ch))
                     return
                 }
             }
 
-            // 手指明显移动则取消长按（防止滑动过程中误弹长按气泡）
             if hypot(dx, dy) > 14 {
                 state.longPressTimer?.invalidate()
                 state.longPressTimer = nil
             }
 
         case .space:
-            // 左右滑动移动光标（每 10pt 一步，对齐安卓 spaceSwipeMoveCursor）
             state.swipeAccumX += (p.x - prev.x)
             if abs(dx) >= Self.spaceCursorStep && abs(dx) > abs(dy) * 0.8 {
                 state.invalidateTimers()
@@ -749,11 +1009,12 @@ final class KeyboardView: UIView {
             handleBackspaceSwipeMove(state, point: p, deltaX: p.x - prev.x)
 
         case .commit:
-            // 符号层滑到邻近符号键时跟随切换预览（保持原生手感；数字层不弹气泡）
             if layer_ != .numbers, let newIdx = keyIndex(at: p, strict: true), newIdx != state.keyIndex {
                 if case .commit(let sym) = keys[newIdx].kind {
                     state.keyIndex = newIdx
-                    showCallout(text: sym, frame: keys[newIdx].frame)
+                    releaseRipple(id: state.rippleId)
+                    state.rippleId = spawnRipple(for: keys[newIdx], at: p)
+                    showPreview(id: state.previewId, text: sym, frame: keys[newIdx].frame)
                 }
             }
 
@@ -786,7 +1047,6 @@ final class KeyboardView: UIView {
     }
 
     private func handleBackspaceSwipeMove(_ state: TouchState, point p: CGPoint, deltaX: CGFloat) {
-        // 优先判断是否在明显向上滑（清空输入框）
         if isBackspaceClearSwipe(start: state.startPoint, current: p, minUp: Self.backspaceClearPreUp) {
             state.invalidateTimers()
             state.mode = .backspaceSwipeUp
@@ -797,7 +1057,6 @@ final class KeyboardView: UIView {
         let step = Self.backspaceSwipeStep
         if abs(state.swipeAccumX) >= step {
             if !state.backspaceSwipeStarted {
-                // 首次向左滑才启动退格滑删（向右滑不触发）
                 if state.swipeAccumX > 0 {
                     state.swipeAccumX = 0
                     return
@@ -823,23 +1082,38 @@ final class KeyboardView: UIView {
             let dist = hypot(p.x - state.startPoint.x, p.y - state.startPoint.y)
             if dist > Self.symbolSlideThreshold {
                 state.symbolSlideMoved = true
+                releaseRipple(id: state.rippleId)
+                state.rippleId = nil
             }
         }
         guard state.symbolSlideMoved else { return }
 
+        slideLineStart = state.startPoint
+        slideLineEnd = p
+        slideLineActive = true
+        slideLineFadeStart = nil
+        slideLineAlpha = 1.0
+
         if let hitIdx = keyIndex(at: p, strict: true), case .commit(let sym) = keys[hitIdx].kind {
             if state.symbolSlideHitIndex != hitIdx {
+                releaseRipple(id: state.rippleId)
                 state.symbolSlideHitIndex = hitIdx
-                showCallout(text: sym, frame: keys[hitIdx].frame)
+                state.rippleId = spawnRipple(for: keys[hitIdx], at: p)
+                showPreview(id: state.previewId, text: sym, frame: keys[hitIdx].frame)
             }
         } else {
-            state.symbolSlideHitIndex = nil
-            callout.isHidden = true
+            if state.symbolSlideHitIndex != nil {
+                releaseRipple(id: state.rippleId)
+                state.rippleId = nil
+                state.symbolSlideHitIndex = nil
+                previewPool.dismiss(id: state.previewId, immediate: true)
+            }
         }
     }
 
     private func finishSymbolSlide(_ state: TouchState, released: Bool, endTimestamp: TimeInterval) {
-        callout.isHidden = true
+        previewPool.dismiss(id: state.previewId, immediate: true)
+        startSlideLineFade()
         if state.symbolSlideMoved {
             if released, let hitIdx = state.symbolSlideHitIndex,
                hitIdx >= 0, hitIdx < keys.count,
@@ -886,32 +1160,33 @@ final class KeyboardView: UIView {
         state: TouchState,
         context: PopupContext,
         items: [PopupCandidatesView.ItemContent],
-        columns: Int?,
-        initialFocus: Int,
-        minCellWidth: CGFloat
+        style: PopupCandidatesView.PresentationStyle
     ) {
-        callout.isHidden = true
+        previewPool.dismiss(id: state.previewId, immediate: true)
         state.mode = .popupActive(context)
         delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+        scrimFrostView.show(frosting: frostSourceView ?? self, in: overlayView.bounds)
         popupView.show(
             items: items,
-            columns: columns,
-            initialFocus: initialFocus,
-            minCellWidth: minCellWidth,
+            style: style,
             triggerFrame: state.keyFrame,
             dark: isDark,
-            in: bounds
+            in: overlayView.bounds
         )
     }
 
-    private func showCallout(text: String, frame: CGRect) {
-        callout.show(text: text, keyFrame: frame, dark: isDark, in: bounds)
+    private func dismissActivePopup(animated: Bool) {
+        scrimFrostView.hide()
+        popupView.dismiss(animated: animated)
+    }
+
+    private func showPreview(id: Int, text: String, frame: CGRect) {
+        previewPool.show(id: id, text: text, keyFrame: frame, dark: isDark, in: overlayView.bounds)
     }
 
     // MARK: 提交动作
 
     private func commitNormal(_ state: TouchState) {
-        // 符号层滑切换了按键时取最新 keyIndex
         let effectiveKind: KeyKind
         if state.keyIndex >= 0 && state.keyIndex < keys.count {
             effectiveKind = keys[state.keyIndex].kind
@@ -952,7 +1227,6 @@ final class KeyboardView: UIView {
         case .periodGrid(let items):
             guard index >= 0, index < items.count else { return }
             let raw = items[index]
-            // 多字符颜文字与 "……" 直接上屏；单字符标点交 Rime 转换（对齐安卓 PopupKeyboardUi.onTrigger）
             let direct = raw.count > 1
             delegate?.keyboardView(self, didSelectPopupText: raw, directCommit: direct)
 

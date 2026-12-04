@@ -14,9 +14,14 @@ final class KeyboardViewController: UIInputViewController,
     private static let expandCandidateBatch = 60
     private static let pageLoadBatch = 40
 
+    private let backdropHost = UIView()
     private let keyboard = KeyboardView()
     private let candidateBar = CandidateBarView()
     private let candidateGrid = CandidateGridView()
+
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+        [.left, .right, .bottom]
+    }
 
     private var heightConstraint: NSLayoutConstraint?
     private var lastShiftTap = Date.distantPast
@@ -47,18 +52,25 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        GboardFont.registerIfNeeded()
+
+        backdropHost.backgroundColor = .clear
+        backdropHost.isOpaque = false
+        backdropHost.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(backdropHost)
 
         keyboard.delegate = self
         keyboard.isAsciiMode = isAsciiMode
+        keyboard.frostSourceView = backdropHost
         keyboard.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(keyboard)
+        backdropHost.addSubview(keyboard)
 
         candidateBar.delegate = self
         candidateBar.isAsciiMode = isAsciiMode
         candidateBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(candidateBar)
+        backdropHost.addSubview(candidateBar)
 
-        // 把按键放大与长按候选气泡层提到候选栏上方，防止第一排（Q~P）弹出气泡被候选栏遮挡
+        // 把磨砂遮罩、按键预览气泡与长按弹窗层提到候选栏上方，防止第一排（Q~P）弹出气泡被候选栏遮挡
         keyboard.overlayView.removeFromSuperview()
         keyboard.overlayView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(keyboard.overlayView)
@@ -69,14 +81,19 @@ final class KeyboardViewController: UIInputViewController,
         view.addSubview(candidateGrid)
 
         NSLayoutConstraint.activate([
-            keyboard.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            keyboard.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            keyboard.topAnchor.constraint(equalTo: view.topAnchor),
-            keyboard.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            backdropHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            backdropHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            backdropHost.topAnchor.constraint(equalTo: view.topAnchor),
+            backdropHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            candidateBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            candidateBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            candidateBar.topAnchor.constraint(equalTo: view.topAnchor),
+            keyboard.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
+            keyboard.trailingAnchor.constraint(equalTo: backdropHost.trailingAnchor),
+            keyboard.topAnchor.constraint(equalTo: backdropHost.topAnchor),
+            keyboard.bottomAnchor.constraint(equalTo: backdropHost.bottomAnchor),
+
+            candidateBar.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
+            candidateBar.trailingAnchor.constraint(equalTo: backdropHost.trailingAnchor),
+            candidateBar.topAnchor.constraint(equalTo: backdropHost.topAnchor),
             candidateBar.heightAnchor.constraint(equalToConstant: KeyStyle.candidateBarHeight),
 
             keyboard.overlayView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -120,10 +137,21 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        disableSystemEdgeTouchDelay()
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        disableSystemEdgeTouchDelay()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         keyboard.cancelAllInteractions()
-        setGridExpanded(false)
+        setGridExpanded(false, animated: false)
         if engineReady && rime.isComposing() {
             rime.clearComposition()
             loadedCandidates = []
@@ -131,6 +159,25 @@ final class KeyboardViewController: UIInputViewController,
             candidateBar.updateCandidates([], hasMore: false, resetScroll: true)
             candidateGrid.updateCandidates([], hasMore: false, resetScroll: true)
             hasMarkedText = false
+        }
+    }
+
+    /// 消除 iOS 系统屏幕边缘手势（如 `_UISystemGestureGateGestureRecognizer`）导致的左下角 `?123` 按住延迟：
+    /// 关闭窗口与祖先视图手势识别器的 `delaysTouchesBegan`，使按住 `?123` 时 `touchesBegan` 立即送达。
+    private func disableSystemEdgeTouchDelay() {
+        var current: UIView? = view
+        while let v = current {
+            v.gestureRecognizers?.forEach { gr in
+                if gr.delaysTouchesBegan {
+                    gr.delaysTouchesBegan = false
+                }
+            }
+            current = v.superview
+        }
+        view.window?.gestureRecognizers?.forEach { gr in
+            if gr.delaysTouchesBegan {
+                gr.delaysTouchesBegan = false
+            }
         }
     }
 
@@ -287,18 +334,78 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    private func setGridExpanded(_ expanded: Bool) {
+    /// 对齐安卓 InputWindowManager 面板过渡动画：
+    /// 旧面板 90ms 淡出；新面板 260ms 上升淡入（translationY +28pt -> 0, alpha 0 -> 1, PathInterpolator(0.05, 0.7, 0.1, 1.0)）。
+    private func setGridExpanded(_ expanded: Bool, animated: Bool = true) {
         let target = expanded && !loadedCandidates.isEmpty
         guard isGridExpanded != target else { return }
         isGridExpanded = target
         candidateBar.isExpanded = target
-        candidateGrid.isHidden = !target
+
         if target {
+            keyboard.cancelAllInteractions()
             if loadedCandidates.count < Self.expandCandidateBatch && hasMoreCandidates {
                 loadMoreCandidates(batchSize: Self.expandCandidateBatch - loadedCandidates.count)
             }
             candidateGrid.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
+            transitionPanels(from: keyboard, to: candidateGrid, animated: animated)
+        } else {
+            transitionPanels(from: candidateGrid, to: keyboard, animated: animated)
         }
+    }
+
+    private func transitionPanels(from outgoing: UIView, to incoming: UIView, animated: Bool) {
+        outgoing.layer.removeAllAnimations()
+        incoming.layer.removeAllAnimations()
+        incoming.transform = .identity
+        incoming.alpha = 1
+        incoming.isHidden = false
+
+        guard animated else {
+            outgoing.transform = .identity
+            outgoing.alpha = 1
+            outgoing.isHidden = true
+            return
+        }
+
+        // 旧面板 90ms 淡出（对齐 InputWindow.exitAnimation Fade duration = 90）
+        UIView.animate(
+            withDuration: 0.09,
+            delay: 0,
+            options: [.beginFromCurrentState, .curveEaseIn]
+        ) {
+            outgoing.alpha = 0
+        } completion: { _ in
+            // 仅在仍为非激活态时隐藏，避免快速连点导致误隐藏
+            let shouldHide = (outgoing === self.keyboard && self.isGridExpanded) ||
+                             (outgoing === self.candidateGrid && !self.isGridExpanded)
+            if shouldHide {
+                outgoing.isHidden = true
+                outgoing.alpha = 1
+            }
+        }
+
+        // 新面板 260ms 上升淡入（对齐 InputWindowManager riseIn：28dp -> 0, PathInterpolator(0.05, 0.7, 0.1, 1.0)）
+        let duration: CFTimeInterval = 0.26
+        let timing = AndroidMotion.emphasizedDecelerate
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.0
+        fade.toValue = 1.0
+        fade.duration = duration
+        fade.timingFunction = timing
+
+        let slide = CABasicAnimation(keyPath: "transform.translation.y")
+        slide.fromValue = 28.0
+        slide.toValue = 0.0
+        slide.duration = duration
+        slide.timingFunction = timing
+
+        let group = CAAnimationGroup()
+        group.duration = duration
+        group.animations = [fade, slide]
+        group.isRemovedOnCompletion = true
+        incoming.layer.add(group, forKey: "panelRiseIn")
     }
 
     /// 将当前组字按首选候选中途上屏（对齐安卓 CommonKeyActionListener.commitAndReset）
@@ -403,20 +510,17 @@ final class KeyboardViewController: UIInputViewController,
     // MARK: KeyboardViewDelegate
 
     var returnKeyLabel: ReturnLabel {
+        // 对齐安卓 ReturnKeyDrawableComponent.kt：组字中与默认均显示 Material keyboard_return 图标
         if engineReady && rime.isComposing() {
-            return .text("确认")
+            return .icon(.keyboardReturn)
         }
         switch textDocumentProxy.returnKeyType ?? .default {
-        case .google, .yahoo, .search: return .symbol("magnifyingglass")
-        case .go: return .text("前往")
-        case .join: return .text("加入")
-        case .next: return .text("下一项")
-        case .route: return .text("路线")
-        case .send: return .text("发送")
-        case .done: return .text("完成")
-        case .emergencyCall: return .text("紧急呼叫")
-        case .continue: return .text("继续")
-        default: return .symbol("return.left")
+        case .google, .yahoo, .search: return .icon(.search)
+        case .go, .join, .route, .continue: return .icon(.arrowForward)
+        case .next: return .icon(.keyboardTab)
+        case .send: return .icon(.send)
+        case .done: return .icon(.done)
+        default: return .icon(.keyboardReturn)
         }
     }
 
