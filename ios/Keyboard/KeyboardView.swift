@@ -96,6 +96,12 @@ final class KeyboardView: UIView {
             setNeedsDisplay()
         }
     }
+
+    func refreshTheme() {
+        numberStrip.isDark = isDark
+        numberStrip.applyTheme()
+        setNeedsDisplay()
+    }
     var isAsciiMode = false { didSet { setNeedsDisplay() } }
     var swipeSymbolDirection: SwipeSymbolDirection = .down
     var keepLettersUppercase: Bool = false { didSet { setNeedsDisplay() } }
@@ -291,8 +297,10 @@ final class KeyboardView: UIView {
         if layer_ == .numbers {
             numberStrip.frame = KeyboardLayout.numberStripFrame(width: bounds.width, top: top)
             if numberStrip.isHidden {
-                numberStrip.resetScroll()
                 numberStrip.isHidden = false
+                numberStrip.layoutIfNeeded()
+                numberStrip.resetScroll()
+                numberStrip.flashScrollHint()
             }
         } else {
             numberStrip.isHidden = true
@@ -672,13 +680,15 @@ final class KeyboardView: UIView {
         if layer_ == .numbers && !numberStrip.isHidden && numberStrip.frame.contains(p) {
             return nil
         }
-        if let i = keys.firstIndex(where: { $0.frame.insetBy(dx: -KeyStyle.keyGap / 2, dy: -KeyStyle.rowGap / 2).contains(p) }) {
+        let activeKeyGap = (layer_ == .numbers) ? KeyStyle.numberKeyGap : KeyStyle.keyGap
+        let activeRowGap = (layer_ == .numbers) ? KeyStyle.numberRowGap : KeyStyle.rowGap
+        if let i = keys.firstIndex(where: { $0.frame.insetBy(dx: -activeKeyGap / 2, dy: -activeRowGap / 2).contains(p) }) {
             return i
         }
         if expandKeypressArea {
             // 将每行两端的空白并入该行最左或最右按键（对齐 expand_keypress_area）
             let rowCandidates = keys.enumerated().filter { _, key in
-                let band = key.frame.insetBy(dx: 0, dy: -KeyStyle.rowGap / 2)
+                let band = key.frame.insetBy(dx: 0, dy: -activeRowGap / 2)
                 return p.y >= band.minY && p.y <= band.maxY
             }
             if !rowCandidates.isEmpty {

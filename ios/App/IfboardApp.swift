@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct IfboardApp: App {
@@ -41,6 +42,54 @@ private final class SettingsStore: ObservableObject {
     @Published var soundOnKeyPress: Bool { didSet { settings.soundOnKeyPress = soundOnKeyPress } }
     @Published var disableAnimation: Bool { didSet { settings.disableAnimation = disableAnimation } }
     @Published var themeAppearance: KeyboardThemeAppearance { didSet { settings.themeAppearance = themeAppearance } }
+    @Published var themeStyle: KeyboardThemeStyle { didSet { settings.themeStyle = themeStyle } }
+    @Published var customSeedARGB: UInt32 { didSet { settings.themeCustomSeedARGB = customSeedARGB } }
+
+    var customSeedColorBinding: Binding<Color> {
+        Binding<Color>(
+            get: { Self.swiftUIColor(fromARGB: self.customSeedARGB) },
+            set: { newColor in
+                let argb = Self.argb(from: newColor)
+                if self.customSeedARGB != argb {
+                    self.customSeedARGB = argb
+                }
+                if self.themeStyle != .custom {
+                    self.themeStyle = .custom
+                }
+            }
+        )
+    }
+
+    static func swiftUIColor(fromARGB argb: UInt32) -> Color {
+        let r = Double((argb >> 16) & 0xFF) / 255.0
+        let g = Double((argb >> 8) & 0xFF) / 255.0
+        let b = Double(argb & 0xFF) / 255.0
+        return Color(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
+    }
+
+    static func argb(from color: Color) -> UInt32 {
+        let uiColor = UIColor(color)
+        if let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = uiColor.cgColor.converted(to: srgbSpace, intent: .defaultIntent, options: nil),
+           let comps = converted.components,
+           comps.count >= 3 {
+            let ri = UInt32(min(255, max(0, Int((comps[0] * 255.0).rounded()))))
+            let gi = UInt32(min(255, max(0, Int((comps[1] * 255.0).rounded()))))
+            let bi = UInt32(min(255, max(0, Int((comps[2] * 255.0).rounded()))))
+            return 0xFF000000 | (ri << 16) | (gi << 8) | bi
+        }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            let ri = UInt32(min(255, max(0, Int((r * 255.0).rounded()))))
+            let gi = UInt32(min(255, max(0, Int((g * 255.0).rounded()))))
+            let bi = UInt32(min(255, max(0, Int((b * 255.0).rounded()))))
+            return 0xFF000000 | (ri << 16) | (gi << 8) | bi
+        }
+        return 0xFFD97757
+    }
 
     init() {
         schema = settings.selectedSchema
@@ -72,6 +121,8 @@ private final class SettingsStore: ObservableObject {
         soundOnKeyPress = settings.soundOnKeyPress
         disableAnimation = settings.disableAnimation
         themeAppearance = settings.themeAppearance
+        themeStyle = settings.themeStyle
+        customSeedARGB = settings.themeCustomSeedARGB
     }
 
     func reload() {
@@ -104,6 +155,115 @@ private final class SettingsStore: ObservableObject {
         soundOnKeyPress = settings.soundOnKeyPress
         disableAnimation = settings.disableAnimation
         themeAppearance = settings.themeAppearance
+        themeStyle = settings.themeStyle
+        customSeedARGB = settings.themeCustomSeedARGB
+    }
+}
+
+private struct ThemePalettePreviewStrip: View {
+    let style: KeyboardThemeStyle
+    let seedARGB: UInt32
+
+    private struct PreviewColors {
+        let panel: Color
+        let key: Color
+        let keyText: Color
+        let altKey: Color
+        let altText: Color
+        let accentKey: Color
+        let accentText: Color
+        let active: Color
+        let activeText: Color
+    }
+
+    private func colors(dark: Bool) -> PreviewColors {
+        switch style {
+        case .nativeNeutral:
+            if dark {
+                return PreviewColors(
+                    panel: SettingsStore.swiftUIColor(fromARGB: 0xFF212121),
+                    key: SettingsStore.swiftUIColor(fromARGB: 0xFF454545),
+                    keyText: .white,
+                    altKey: SettingsStore.swiftUIColor(fromARGB: 0xFF303030),
+                    altText: SettingsStore.swiftUIColor(fromARGB: 0xFFE5E5E5),
+                    accentKey: SettingsStore.swiftUIColor(fromARGB: 0xFF5C5C5C),
+                    accentText: .white,
+                    active: SettingsStore.swiftUIColor(fromARGB: 0xFFE5E5E5),
+                    activeText: SettingsStore.swiftUIColor(fromARGB: 0xFF1C1C1C)
+                )
+            } else {
+                return PreviewColors(
+                    panel: SettingsStore.swiftUIColor(fromARGB: 0xFFE1E2E6),
+                    key: .white,
+                    keyText: .black,
+                    altKey: SettingsStore.swiftUIColor(fromARGB: 0xFFD4D4D4),
+                    altText: SettingsStore.swiftUIColor(fromARGB: 0xFF2C2C2C),
+                    accentKey: SettingsStore.swiftUIColor(fromARGB: 0xFFC8C8C8),
+                    accentText: SettingsStore.swiftUIColor(fromARGB: 0xFF1C1C1C),
+                    active: SettingsStore.swiftUIColor(fromARGB: 0xFF3A3A3A),
+                    activeText: .white
+                )
+            }
+        case .androidMonet, .custom:
+            let seed: UInt32 = (style == .androidMonet) ? 0xFF769CDF : seedARGB
+            let p = MaterialColorHct.monetPalette(seedARGB: seed, isDark: dark)
+            return PreviewColors(
+                panel: SettingsStore.swiftUIColor(fromARGB: p.surfaceContainer),
+                key: SettingsStore.swiftUIColor(fromARGB: p.surfaceBright),
+                keyText: SettingsStore.swiftUIColor(fromARGB: p.onSurface),
+                altKey: SettingsStore.swiftUIColor(fromARGB: p.secondaryContainer),
+                altText: SettingsStore.swiftUIColor(fromARGB: p.onSurfaceVariant),
+                accentKey: SettingsStore.swiftUIColor(fromARGB: p.secondaryContainer),
+                accentText: SettingsStore.swiftUIColor(fromARGB: p.onSurfaceVariant),
+                active: SettingsStore.swiftUIColor(fromARGB: p.primary),
+                activeText: SettingsStore.swiftUIColor(fromARGB: p.onPrimary)
+            )
+        }
+    }
+
+    private func card(title: String, dark: Bool) -> some View {
+        let c = colors(dark: dark)
+        return VStack(spacing: 5) {
+            HStack(spacing: 4) {
+                Text("A")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(c.keyText)
+                    .frame(maxWidth: .infinity, minHeight: 24)
+                    .background(c.key, in: RoundedRectangle(cornerRadius: 5))
+                Text("?123")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(c.altText)
+                    .frame(maxWidth: .infinity, minHeight: 24)
+                    .background(c.altKey, in: Capsule())
+                Text("↵")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(c.accentText)
+                    .frame(width: 28, height: 24)
+                    .background(c.accentKey, in: Capsule())
+                Circle()
+                    .fill(c.active)
+                    .frame(width: 22, height: 22)
+                    .overlay(
+                        Text("1")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(c.activeText)
+                    )
+            }
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(c.keyText.opacity(0.75))
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(c.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            card(title: "浅色预览", dark: false)
+            card(title: "深色预览", dark: true)
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -287,9 +447,77 @@ struct ContentView: View {
                     )
                 }
 
-                Section("反馈与外观") {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("配色方案", selection: $store.themeStyle) {
+                            ForEach(KeyboardThemeStyle.allCases) { item in
+                                Text(item.displayName).tag(item)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(SettingDescriptions.themeStyle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("预设种子色")
+                            .font(.subheadline)
+                        HStack(spacing: 0) {
+                            ForEach(ThemeColorPreset.presets) { preset in
+                                let selected = (store.themeStyle == .custom) &&
+                                    ((store.customSeedARGB & 0x00FFFFFF) == (preset.argb & 0x00FFFFFF))
+                                Button {
+                                    store.customSeedARGB = preset.argb
+                                    store.themeStyle = .custom
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        ZStack {
+                                            Circle()
+                                                .strokeBorder(
+                                                    selected ? Color.primary : Color.clear,
+                                                    lineWidth: 2
+                                                )
+                                                .frame(width: 34, height: 34)
+                                            Circle()
+                                                .fill(SettingsStore.swiftUIColor(fromARGB: preset.argb))
+                                                .frame(width: 26, height: 26)
+                                            if selected {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 12, weight: .bold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                        }
+                                        Text(preset.name)
+                                            .font(.caption2)
+                                            .foregroundStyle(selected ? .primary : .secondary)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+
+                    HStack {
+                        ColorPicker(
+                            "自定义种子色",
+                            selection: store.customSeedColorBinding,
+                            supportsOpacity: false
+                        )
+                        Text(SharedSettings.formatHexRGB(store.customSeedARGB))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ThemePalettePreviewStrip(
+                        style: store.themeStyle,
+                        seedARGB: store.customSeedARGB
+                    )
+
                     VStack(alignment: .leading, spacing: 4) {
-                        Picker("主题外观", selection: $store.themeAppearance) {
+                        Picker("深浅外观", selection: $store.themeAppearance) {
                             ForEach(KeyboardThemeAppearance.allCases) { item in
                                 Text(item.displayName).tag(item)
                             }
@@ -298,7 +526,17 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                } header: {
+                    Text("主题与配色")
+                } footer: {
+                    if appGroupAvailable {
+                        Text("已启用 App Group，修改后重新弹出键盘即可生效。")
+                    } else {
+                        Text("当前签名未启用 App Group，主 App 中的主题选择不会同步到键盘扩展；请直接在键盘内点击左上角九宫格 →「主题」切换。")
+                    }
+                }
 
+                Section("反馈与动画") {
                     SettingToggleRow(
                         title: "按键触感反馈",
                         note: SettingDescriptions.hapticOnKeyPress,

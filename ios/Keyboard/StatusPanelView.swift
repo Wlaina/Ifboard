@@ -35,6 +35,9 @@ struct StatusTileItem: Equatable {
 protocol StatusPanelViewDelegate: AnyObject {
     func statusPanel(_ panel: StatusPanelView, didSelectTile kind: StatusTileItem.Kind)
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema)
+    func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle)
+    func statusPanel(_ panel: StatusPanelView, didSelectCustomSeedARGB argb: UInt32)
+    func statusPanelDidCycleThemeAppearance(_ panel: StatusPanelView)
     func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String])
     func statusPanelDidTriggerHaptic(_ panel: StatusPanelView)
 }
@@ -64,6 +67,18 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private let schemaCardView = UIView()
     private let schemaStackView = UIStackView()
 
+    // 主题配色选择弹层（无色 / 安卓同款 / 自定义 + 预设种子色 + 深浅模式）
+    private let themeDimView = UIControl()
+    private let themeCardView = UIView()
+    private let themeScrollView = UIScrollView()
+    private let themeContentStack = UIStackView()
+    private let themeTitleLabel = UILabel()
+    private let themeAppearanceButton = UIButton(type: .system)
+    private let themeCloseButton = UIButton(type: .system)
+    private let themeModesStack = UIStackView()
+    private let themeSwatchesStack = UIStackView()
+    private let themeFooterLabel = UILabel()
+
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 0
@@ -77,6 +92,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
         setupCollectionView()
         setupSchemaPickerOverlay()
+        setupThemePickerOverlay()
         applyTheme()
     }
 
@@ -141,14 +157,125 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         ])
     }
 
+    private func setupThemePickerOverlay() {
+        themeDimView.isHidden = true
+        themeDimView.alpha = 0
+        themeDimView.translatesAutoresizingMaskIntoConstraints = false
+        themeDimView.addTarget(self, action: #selector(dismissThemePicker), for: .touchUpInside)
+        addSubview(themeDimView)
+
+        themeCardView.layer.cornerRadius = 18
+        themeCardView.layer.shadowColor = UIColor.black.cgColor
+        themeCardView.layer.shadowOpacity = 0.25
+        themeCardView.layer.shadowRadius = 12
+        themeCardView.layer.shadowOffset = CGSize(width: 0, height: 4)
+        themeCardView.translatesAutoresizingMaskIntoConstraints = false
+        themeDimView.addSubview(themeCardView)
+
+        themeScrollView.showsVerticalScrollIndicator = false
+        themeScrollView.showsHorizontalScrollIndicator = false
+        themeScrollView.alwaysBounceVertical = false
+        themeScrollView.translatesAutoresizingMaskIntoConstraints = false
+        themeCardView.addSubview(themeScrollView)
+
+        themeContentStack.axis = .vertical
+        themeContentStack.spacing = 8
+        themeContentStack.translatesAutoresizingMaskIntoConstraints = false
+        themeScrollView.addSubview(themeContentStack)
+
+        // 顶栏：标题 + 外观模式切换按钮 + 关闭按钮
+        let headerRow = UIStackView()
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.spacing = 6
+
+        themeTitleLabel.text = "主题配色"
+        themeTitleLabel.font = GboardFont.font(ofSize: 13, weight: .semibold)
+        headerRow.addArrangedSubview(themeTitleLabel)
+
+        let headerSpacer = UIView()
+        headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        headerRow.addArrangedSubview(headerSpacer)
+
+        var appearConfig = UIButton.Configuration.plain()
+        appearConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+        themeAppearanceButton.configuration = appearConfig
+        themeAppearanceButton.layer.cornerRadius = 11
+        themeAppearanceButton.clipsToBounds = true
+        themeAppearanceButton.addTarget(self, action: #selector(handleThemeAppearanceTap), for: .touchUpInside)
+        headerRow.addArrangedSubview(themeAppearanceButton)
+
+        var closeConfig = UIButton.Configuration.plain()
+        closeConfig.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)
+        themeCloseButton.configuration = closeConfig
+        themeCloseButton.accessibilityLabel = "关闭主题选择"
+        themeCloseButton.addTarget(self, action: #selector(dismissThemePicker), for: .touchUpInside)
+        headerRow.addArrangedSubview(themeCloseButton)
+
+        themeContentStack.addArrangedSubview(headerRow)
+
+        // 第一排：三套主题模式（无色 / 安卓同款 / 自定义）
+        themeModesStack.axis = .horizontal
+        themeModesStack.alignment = .fill
+        themeModesStack.distribution = .fillEqually
+        themeModesStack.spacing = 8
+        themeContentStack.addArrangedSubview(themeModesStack)
+
+        // 第二排：预设种子色色板
+        themeSwatchesStack.axis = .horizontal
+        themeSwatchesStack.alignment = .top
+        themeSwatchesStack.distribution = .fillEqually
+        themeSwatchesStack.spacing = 4
+        themeContentStack.addArrangedSubview(themeSwatchesStack)
+
+        // 底部说明
+        themeFooterLabel.font = GboardFont.font(ofSize: 11)
+        themeFooterLabel.textAlignment = .center
+        themeFooterLabel.lineBreakMode = .byTruncatingTail
+        themeContentStack.addArrangedSubview(themeFooterLabel)
+
+        NSLayoutConstraint.activate([
+            themeDimView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            themeDimView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            themeDimView.topAnchor.constraint(equalTo: topAnchor),
+            themeDimView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            themeCardView.leadingAnchor.constraint(equalTo: themeDimView.leadingAnchor, constant: 10),
+            themeCardView.trailingAnchor.constraint(equalTo: themeDimView.trailingAnchor, constant: -10),
+            themeCardView.centerYAnchor.constraint(equalTo: themeDimView.centerYAnchor),
+            themeCardView.topAnchor.constraint(greaterThanOrEqualTo: themeDimView.topAnchor, constant: 6),
+            themeCardView.bottomAnchor.constraint(lessThanOrEqualTo: themeDimView.bottomAnchor, constant: -6),
+
+            themeScrollView.leadingAnchor.constraint(equalTo: themeCardView.leadingAnchor),
+            themeScrollView.trailingAnchor.constraint(equalTo: themeCardView.trailingAnchor),
+            themeScrollView.topAnchor.constraint(equalTo: themeCardView.topAnchor),
+            themeScrollView.bottomAnchor.constraint(equalTo: themeCardView.bottomAnchor),
+
+            themeContentStack.leadingAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.leadingAnchor, constant: 12),
+            themeContentStack.trailingAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.trailingAnchor, constant: -12),
+            themeContentStack.topAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.topAnchor, constant: 10),
+            themeContentStack.bottomAnchor.constraint(equalTo: themeScrollView.contentLayoutGuide.bottomAnchor, constant: -10),
+            themeContentStack.widthAnchor.constraint(equalTo: themeScrollView.frameLayoutGuide.widthAnchor, constant: -24),
+        ])
+
+        let contentHeightConstraint = themeScrollView.heightAnchor.constraint(equalTo: themeContentStack.heightAnchor, constant: 20)
+        contentHeightConstraint.priority = .defaultHigh
+        contentHeightConstraint.isActive = true
+    }
+
     func update(items: [StatusTileItem], currentSchema: RimeSchema) {
         self.items = items
         self.currentSchema = currentSchema
         collectionView.reloadData()
     }
 
+    func refreshTheme() {
+        applyTheme()
+    }
+
     func hideOverlays() {
         dismissSchemaPicker()
+        dismissThemePicker()
     }
 
     func presentSchemaPicker() {
@@ -207,8 +334,131 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         delegate?.statusPanel(self, didSelectSchema: chosen)
     }
 
+    func presentThemePicker() {
+        dismissSchemaPicker()
+        rebuildThemePickerContents()
+
+        themeDimView.isHidden = false
+        themeCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
+            self.themeDimView.alpha = 1
+            self.themeCardView.transform = .identity
+        }
+    }
+
+    @objc private func dismissThemePicker() {
+        guard !themeDimView.isHidden else { return }
+        UIView.animate(withDuration: 0.12, animations: {
+            self.themeDimView.alpha = 0
+        }) { _ in
+            self.themeDimView.isHidden = true
+        }
+    }
+
+    private func rebuildThemePickerContents() {
+        let s = SharedSettings.shared
+        let theme = KeyStyle.theme(isDark)
+        let currentStyle = s.themeStyle
+        let currentSeed = s.themeCustomSeedARGB
+
+        themeDimView.backgroundColor = theme.scrim
+        themeCardView.backgroundColor = theme.popupBackground
+        themeCardView.layer.borderWidth = 1
+        themeCardView.layer.borderColor = theme.popupGlassStroke.cgColor
+
+        themeTitleLabel.textColor = theme.keyText
+        var appearConfig = themeAppearanceButton.configuration ?? UIButton.Configuration.plain()
+        var titleAttrs = AttributeContainer()
+        titleAttrs.uiKit.font = GboardFont.font(ofSize: 12, weight: .medium)
+        titleAttrs.uiKit.foregroundColor = theme.keyText
+        appearConfig.attributedTitle = AttributedString("外观：\(s.themeAppearance.displayName)", attributes: titleAttrs)
+        appearConfig.baseForegroundColor = theme.keyText
+        themeAppearanceButton.configuration = appearConfig
+        themeAppearanceButton.backgroundColor = theme.surfaceContainerHigh
+
+        var closeConfig = themeCloseButton.configuration ?? UIButton.Configuration.plain()
+        closeConfig.image = MaterialIcons.image(.close, size: 18, color: theme.candidateComment)
+        themeCloseButton.configuration = closeConfig
+
+        // 重建 3 个主题风格按钮
+        themeModesStack.arrangedSubviews.forEach {
+            themeModesStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        for (idx, style) in KeyboardThemeStyle.allCases.enumerated() {
+            let selected = (style == currentStyle)
+            let dotColor: UIColor
+            switch style {
+            case .nativeNeutral:
+                dotColor = isDark ? UIColor(white: 0.55, alpha: 1) : UIColor(white: 0.72, alpha: 1)
+            case .androidMonet:
+                dotColor = IfboardTheme.color(IfboardTheme.androidDefaultSeedARGB)
+            case .custom:
+                dotColor = IfboardTheme.color(currentSeed)
+            }
+            let btn = ThemeModeOptionButton(
+                title: style.shortName,
+                dotColor: dotColor,
+                selected: selected,
+                theme: theme
+            )
+            btn.tag = idx
+            btn.heightAnchor.constraint(equalToConstant: 42).isActive = true
+            btn.addTarget(self, action: #selector(handleThemeStyleTap(_:)), for: .touchUpInside)
+            themeModesStack.addArrangedSubview(btn)
+        }
+
+        // 重建 6 个预设种子色圆钮
+        themeSwatchesStack.arrangedSubviews.forEach {
+            themeSwatchesStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        for (idx, preset) in ThemeColorPreset.presets.enumerated() {
+            let selected = (currentStyle == .custom) && ((currentSeed & 0x00FFFFFF) == (preset.argb & 0x00FFFFFF))
+            let swatch = ThemeSwatchButton(
+                preset: preset,
+                selected: selected,
+                theme: theme
+            )
+            swatch.tag = idx
+            swatch.addTarget(self, action: #selector(handleThemeSwatchTap(_:)), for: .touchUpInside)
+            themeSwatchesStack.addArrangedSubview(swatch)
+        }
+
+        // 底部说明文字
+        switch currentStyle {
+        case .nativeNeutral:
+            themeFooterLabel.text = "当前：Apple 原生中性无色 · 点击下方色圆可快速切自定义色"
+        case .androidMonet:
+            themeFooterLabel.text = "当前：安卓同款 Monet #769CDF"
+        case .custom:
+            let hex = SharedSettings.formatHexRGB(currentSeed)
+            themeFooterLabel.text = "当前：自定义 \(hex) · 任意颜色可在主 App 取色器中选择"
+        }
+        themeFooterLabel.textColor = theme.candidateComment
+    }
+
+    @objc private func handleThemeStyleTap(_ sender: UIControl) {
+        let all = KeyboardThemeStyle.allCases
+        guard sender.tag >= 0 && sender.tag < all.count else { return }
+        delegate?.statusPanel(self, didSelectThemeStyle: all[sender.tag])
+    }
+
+    @objc private func handleThemeSwatchTap(_ sender: UIControl) {
+        let presets = ThemeColorPreset.presets
+        guard sender.tag >= 0 && sender.tag < presets.count else { return }
+        delegate?.statusPanel(self, didSelectCustomSeedARGB: presets[sender.tag].argb)
+    }
+
+    @objc private func handleThemeAppearanceTap() {
+        delegate?.statusPanelDidCycleThemeAppearance(self)
+    }
+
     private func applyTheme() {
         collectionView.reloadData()
+        if !themeDimView.isHidden {
+            rebuildThemePickerContents()
+        }
     }
 
     // MARK: 长按拖拽排序（对齐安卓 ItemTouchHelper）
@@ -218,6 +468,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         switch gesture.state {
         case .began:
             dismissSchemaPicker()
+            dismissThemePicker()
             guard let indexPath = collectionView.indexPathForItem(at: point) else { return }
             draggingIndexPath = indexPath
             delegate?.statusPanelDidTriggerHaptic(self)
@@ -515,5 +766,118 @@ private final class StatusTileCell: UICollectionViewCell {
             textIconLabel.text = s
             textIconLabel.textColor = fg
         }
+    }
+}
+
+/// 键盘内主题选择弹层的模式选项按钮（无色 / 安卓同款 / 自定义）
+private final class ThemeModeOptionButton: UIControl {
+    private let dotView = UIView()
+    private let titleLabel = UILabel()
+
+    init(title: String, dotColor: UIColor, selected: Bool, theme: IfboardTheme) {
+        super.init(frame: .zero)
+        layer.cornerRadius = 12
+        backgroundColor = selected ? theme.genericActiveBackground : theme.surfaceContainerHigh
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        dotView.backgroundColor = dotColor
+        dotView.layer.cornerRadius = 6
+        dotView.layer.borderWidth = 1.2
+        dotView.layer.borderColor = (selected ? theme.genericActiveForeground : theme.keyText).withAlphaComponent(0.35).cgColor
+        dotView.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(dotView)
+
+        titleLabel.text = title
+        titleLabel.font = GboardFont.font(ofSize: 13, weight: selected ? .semibold : .regular)
+        titleLabel.textColor = selected ? theme.genericActiveForeground : theme.keyText
+        titleLabel.lineBreakMode = .byTruncatingTail
+        stack.addArrangedSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            dotView.widthAnchor.constraint(equalToConstant: 12),
+            dotView.heightAnchor.constraint(equalToConstant: 12),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet { alpha = isHighlighted ? 0.72 : 1.0 }
+    }
+}
+
+/// 键盘内预设种子色圆钮
+private final class ThemeSwatchButton: UIControl {
+    init(preset: ThemeColorPreset, selected: Bool, theme: IfboardTheme) {
+        super.init(frame: .zero)
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        let ring = UIView()
+        ring.layer.cornerRadius = 17
+        ring.layer.borderWidth = selected ? 2.0 : 0
+        ring.layer.borderColor = theme.genericActiveBackground.cgColor
+        ring.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(ring)
+
+        let circle = UIView()
+        circle.backgroundColor = IfboardTheme.color(preset.argb)
+        circle.layer.cornerRadius = 13
+        circle.translatesAutoresizingMaskIntoConstraints = false
+        ring.addSubview(circle)
+
+        if selected {
+            let check = UIImageView(image: MaterialIcons.image(.done, size: 16, color: .white))
+            check.contentMode = .center
+            check.translatesAutoresizingMaskIntoConstraints = false
+            circle.addSubview(check)
+            NSLayoutConstraint.activate([
+                check.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
+                check.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
+            ])
+        }
+
+        let nameLabel = UILabel()
+        nameLabel.text = preset.name
+        nameLabel.font = GboardFont.font(ofSize: 10.5, weight: selected ? .semibold : .regular)
+        nameLabel.textColor = selected ? theme.keyText : theme.candidateComment
+        nameLabel.textAlignment = .center
+        stack.addArrangedSubview(nameLabel)
+
+        NSLayoutConstraint.activate([
+            ring.widthAnchor.constraint(equalToConstant: 34),
+            ring.heightAnchor.constraint(equalToConstant: 34),
+            circle.widthAnchor.constraint(equalToConstant: 26),
+            circle.heightAnchor.constraint(equalToConstant: 26),
+            circle.centerXAnchor.constraint(equalTo: ring.centerXAnchor),
+            circle.centerYAnchor.constraint(equalTo: ring.centerYAnchor),
+
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet { alpha = isHighlighted ? 0.72 : 1.0 }
     }
 }

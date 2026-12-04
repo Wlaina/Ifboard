@@ -68,6 +68,51 @@ enum SpaceLongPressBehavior: String, CaseIterable, Identifiable {
     }
 }
 
+/// 键盘主题配色风格（默认原生无色）
+enum KeyboardThemeStyle: String, CaseIterable, Identifiable {
+    case nativeNeutral = "native_neutral"
+    case androidMonet = "android_monet"
+    case custom = "custom"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .nativeNeutral: return "原生（无色）"
+        case .androidMonet: return "安卓同款"
+        case .custom: return "自定义颜色"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .nativeNeutral: return "无色"
+        case .androidMonet: return "安卓同款"
+        case .custom: return "自定义"
+        }
+    }
+}
+
+/// 预设自定义种子色（用于键盘内状态面板与主 App 快捷选色）
+struct ThemeColorPreset: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let argb: UInt32
+
+    var hexString: String {
+        SharedSettings.formatHexRGB(argb)
+    }
+
+    static let presets: [ThemeColorPreset] = [
+        ThemeColorPreset(id: "terracotta", name: "陶土", argb: 0xFFD97757),
+        ThemeColorPreset(id: "blue", name: "蔚蓝", argb: 0xFF769CDF),
+        ThemeColorPreset(id: "green", name: "翠绿", argb: 0xFF4F9A65),
+        ThemeColorPreset(id: "purple", name: "薰衣草", argb: 0xFF8B6FD6),
+        ThemeColorPreset(id: "pink", name: "樱粉", argb: 0xFFD86C96),
+        ThemeColorPreset(id: "amber", name: "琥珀", argb: 0xFFD4913B),
+    ]
+}
+
 /// 键盘主题外观模式（跟随系统 / 浅色 / 深色）
 enum KeyboardThemeAppearance: String, CaseIterable, Identifiable {
     case system
@@ -122,6 +167,7 @@ enum SettingDescriptions {
     static let hapticOnRepeat = "长按退格连续删除、划动空格移动光标时，每一步都振动"
     static let soundOnKeyPress = "按键时播放按键音"
     static let disableAnimation = "关闭键盘与设置里的动态过渡效果，最省电、最快"
+    static let themeStyle = "默认采用与 Apple 原生键盘一致的无色中性配色；也可切换安卓同款 Monet 蓝，或任选种子色按 MD3 算法自动生成浅/深两套色板"
     static let themeAppearance = "手机切换深色 / 浅色模式时，键盘主题自动跟着换，也可以手动固定浅色或深色"
 }
 
@@ -164,6 +210,8 @@ final class SharedSettings {
         static let soundOnKeyPress = "ifboard.kb.sound_on_keypress"
         static let disableAnimation = "ifboard.adv.disable_animation"
         static let themeAppearance = "ifboard.theme.appearance"
+        static let themeStyle = "ifboard.theme.style"
+        static let themeCustomSeed = "ifboard.theme.custom_seed"
 
         static let statusAreaOrder = "ifboard.status_area.order"
     }
@@ -393,6 +441,44 @@ final class SharedSettings {
             return mode
         }
         set { defaults.set(newValue.rawValue, forKey: Key.themeAppearance) }
+    }
+
+    /// 键盘主题配色风格（默认原生无色）
+    var themeStyle: KeyboardThemeStyle {
+        get {
+            guard let raw = defaults.string(forKey: Key.themeStyle),
+                  let style = KeyboardThemeStyle(rawValue: raw) else {
+                return .nativeNeutral
+            }
+            return style
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.themeStyle) }
+    }
+
+    /// 自定义主题种子色（ARGB，默认陶土色 #D97757）
+    var themeCustomSeedARGB: UInt32 {
+        get {
+            guard let raw = defaults.string(forKey: Key.themeCustomSeed),
+                  let parsed = Self.parseHexARGB(raw) else {
+                return 0xFFD97757
+            }
+            return parsed
+        }
+        set {
+            defaults.set(Self.formatHexRGB(newValue), forKey: Key.themeCustomSeed)
+        }
+    }
+
+    static func parseHexARGB(_ hex: String) -> UInt32? {
+        let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard trimmed.count == 6 || trimmed.count == 8, let val = UInt32(trimmed, radix: 16) else {
+            return nil
+        }
+        return trimmed.count == 6 ? (0xFF000000 | val) : val
+    }
+
+    static func formatHexRGB(_ argb: UInt32) -> String {
+        String(format: "#%06X", argb & 0x00FFFFFF)
     }
 
     /// 状态面板磁贴自定义排序（对齐安卓 ifboard_status_area/order）

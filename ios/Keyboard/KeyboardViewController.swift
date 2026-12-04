@@ -46,6 +46,13 @@ final class KeyboardViewController: UIInputViewController,
     private var isStatusPanelOpen = false
     private var passwordNumberRowCollapsed = false
 
+    private struct ThemeSignature: Equatable {
+        let isDark: Bool
+        let style: KeyboardThemeStyle
+        let seedARGB: UInt32
+    }
+    private var appliedThemeSignature: ThemeSignature?
+
     private var loadedCandidates: [RimeCandidateItem] = []
     private var hasMoreCandidates = false
     private var pendingKeyEvents: [String] = []
@@ -247,9 +254,10 @@ final class KeyboardViewController: UIInputViewController,
         refreshStatusPanelItems()
     }
 
-    private func updateAppearance() {
+    private func updateAppearance(force: Bool = false) {
+        let s = SharedSettings.shared
         let dark: Bool
-        switch SharedSettings.shared.themeAppearance {
+        switch s.themeAppearance {
         case .light:
             dark = false
         case .dark:
@@ -257,10 +265,21 @@ final class KeyboardViewController: UIInputViewController,
         case .system:
             dark = textDocumentProxy.keyboardAppearance == .dark || traitCollection.userInterfaceStyle == .dark
         }
+        let sig = ThemeSignature(isDark: dark, style: s.themeStyle, seedARGB: s.themeCustomSeedARGB)
+        let changed = force || (appliedThemeSignature != sig)
+        appliedThemeSignature = sig
+
         if keyboard.isDark != dark { keyboard.isDark = dark }
         if candidateBar.isDark != dark { candidateBar.isDark = dark }
         if candidateGrid.isDark != dark { candidateGrid.isDark = dark }
         if statusPanel.isDark != dark { statusPanel.isDark = dark }
+
+        if changed {
+            keyboard.refreshTheme()
+            candidateBar.refreshTheme()
+            candidateGrid.refreshTheme()
+            statusPanel.refreshTheme()
+        }
     }
 
     /// 对齐安卓 KeyboardWindow.onStartInput：数字/电话输入框自动进入数字层；普通框遵循 reset_keyboard_on_focus_change
@@ -1151,10 +1170,7 @@ final class KeyboardViewController: UIInputViewController,
             candidateBar.showToast(on ? "已开启：单字优先" : "已恢复：正常排序")
 
         case .theme:
-            let next = s.themeAppearance.next
-            s.themeAppearance = next
-            updateAppearance()
-            candidateBar.showToast("主题：\(next.displayName)")
+            statusPanel.presentThemePicker()
 
         case .inputMethod:
             if !openHostApp(route: "settings") {
@@ -1163,7 +1179,7 @@ final class KeyboardViewController: UIInputViewController,
 
         case .reloadConfig:
             applySharedUserSettings()
-            updateAppearance()
+            updateAppearance(force: true)
             if engineReady {
                 rime.clearComposition()
                 syncSchemaAndOptionsToEngine()
@@ -1184,6 +1200,36 @@ final class KeyboardViewController: UIInputViewController,
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema) {
         triggerKeyPressFeedback()
         applyInputModeChoice(schema == .rimeIce ? .rimeIce : .flypy)
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.themeStyle = style
+        updateAppearance(force: true)
+        candidateBar.showToast("主题配色：\(style.displayName)")
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didSelectCustomSeedARGB argb: UInt32) {
+        triggerKeyPressFeedback()
+        let s = SharedSettings.shared
+        s.themeCustomSeedARGB = argb
+        s.themeStyle = .custom
+        updateAppearance(force: true)
+        let hex = SharedSettings.formatHexRGB(argb)
+        if let preset = ThemeColorPreset.presets.first(where: { ($0.argb & 0x00FFFFFF) == (argb & 0x00FFFFFF) }) {
+            candidateBar.showToast("主题配色：自定义·\(preset.name)（\(hex)）")
+        } else {
+            candidateBar.showToast("主题配色：自定义（\(hex)）")
+        }
+    }
+
+    func statusPanelDidCycleThemeAppearance(_ panel: StatusPanelView) {
+        triggerKeyPressFeedback()
+        let s = SharedSettings.shared
+        let next = s.themeAppearance.next
+        s.themeAppearance = next
+        updateAppearance(force: true)
+        candidateBar.showToast("主题外观：\(next.displayName)")
     }
 
     func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String]) {

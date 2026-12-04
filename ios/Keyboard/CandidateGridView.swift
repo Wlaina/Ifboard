@@ -62,6 +62,10 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         }
     }
 
+    func refreshTheme() {
+        applyTheme()
+    }
+
     private func applyTheme() {
         backgroundColor = .clear
         collectionView.reloadData()

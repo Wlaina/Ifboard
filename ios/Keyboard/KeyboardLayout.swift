@@ -165,26 +165,31 @@ enum KeyboardLayout {
     ) -> [Key] {
         guard width > 0 else { return [] }
         let s = KeyStyle.self
-        let totalSlots = width - 2 * s.sideInset + s.keyGap
+        let isNumbers = (layer == .numbers)
+        let rowHeight = isNumbers ? s.numberRowHeight : s.rowHeight
+        let rowGap = isNumbers ? s.numberRowGap : s.rowGap
+        let keyGap = isNumbers ? s.numberKeyGap : s.keyGap
+        let sideInset = isNumbers ? s.numberSideInset : s.sideInset
+        let totalSlots = width - 2 * sideInset + keyGap
         var out: [Key] = []
 
         func y(_ row: Int) -> CGFloat {
-            top + CGFloat(row) * (s.rowHeight + s.rowGap)
+            top + CGFloat(row) * (rowHeight + rowGap)
         }
 
         /// 按安卓 percentWidth 排一行键；若行权重总和 < 1.0（如第 2 行 0.90），水平居中。
         func placeRow(_ specs: [Spec], row: Int, startWeight: CGFloat? = nil) {
             let sumWeight = specs.reduce(CGFloat(0)) { $0 + $1.weight }
             let leadingWeight = startWeight ?? ((1 - sumWeight) / 2)
-            var x = s.sideInset + leadingWeight * totalSlots
+            var x = sideInset + leadingWeight * totalSlots
             let rowY = y(row)
             for spec in specs {
                 let slotW = spec.weight * totalSlots
-                let keyW = max(1, slotW - s.keyGap)
+                let keyW = max(1, slotW - keyGap)
                 out.append(
                     Key(
                         kind: spec.kind,
-                        frame: CGRect(x: x, y: rowY, width: keyW, height: s.rowHeight),
+                        frame: CGRect(x: x, y: rowY, width: keyW, height: rowHeight),
                         cornerHint: spec.cornerHint,
                         variant: spec.variant,
                         isPill: spec.isPill,
@@ -318,14 +323,14 @@ enum KeyboardLayout {
         return out
     }
 
-    /// 数字层左侧跨 3 行符号滚动条的 frame
+    /// 数字层左侧跨 3 行符号滚动条的 frame（严格对齐数字层第 1~3 行外缘与紧凑间距）
     static func numberStripFrame(width: CGFloat, top: CGFloat) -> CGRect {
         guard width > 0 else { return .zero }
         let s = KeyStyle.self
-        let totalSlots = width - 2 * s.sideInset + s.keyGap
-        let stripW = max(1, 0.15 * totalSlots - s.keyGap)
-        let stripH = 3 * s.rowHeight + 2 * s.rowGap
-        return CGRect(x: s.sideInset, y: top, width: stripW, height: stripH)
+        let totalSlots = width - 2 * s.numberSideInset + s.numberKeyGap
+        let stripW = max(1, 0.15 * totalSlots - s.numberKeyGap)
+        let stripH = 3 * s.numberRowHeight + 2 * s.numberRowGap
+        return CGRect(x: s.numberSideInset, y: top, width: stripW, height: stripH)
     }
 
     static var height: CGFloat {

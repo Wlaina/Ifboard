@@ -878,6 +878,8 @@ final class PopupCandidatesView: UIView {
 // MARK: - 数字层左侧跨 3 行可滚动符号条（对齐安卓 NumberKeyboard.strip）
 
 final class NumberStripView: UIView {
+    private static let verticalPadding: CGFloat = 2.0
+
     var onSelectSymbol: ((String) -> Void)?
     var onPressDown: (() -> Void)?
 
@@ -888,24 +890,40 @@ final class NumberStripView: UIView {
         }
     }
 
+    private let clipContainer = UIView()
     private let scrollView = UIScrollView()
     private var buttons: [StripSymbolButton] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        clipsToBounds = true
-        layer.cornerRadius = KeyStyle.cornerRadius
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        clipContainer.clipsToBounds = true
+        clipContainer.layer.cornerRadius = KeyStyle.cornerRadius
+        addSubview(clipContainer)
 
         scrollView.showsVerticalScrollIndicator = true
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.alwaysBounceVertical = true
-        addSubview(scrollView)
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.contentInset = UIEdgeInsets(
+            top: Self.verticalPadding,
+            left: 0,
+            bottom: Self.verticalPadding,
+            right: 0
+        )
+        clipContainer.addSubview(scrollView)
 
         for (index, item) in KeyboardPresets.numberStripItems.enumerated() {
             let btn = StripSymbolButton()
             btn.tag = index
             btn.setTitle(item.display, for: .normal)
             btn.titleLabel?.font = KeyStyle.numberStripFont
+            btn.titleLabel?.adjustsFontSizeToFitWidth = true
+            btn.titleLabel?.minimumScaleFactor = 0.72
+            btn.contentVerticalAlignment = .center
+            btn.contentHorizontalAlignment = .center
             btn.addTarget(self, action: #selector(handleTouchDown), for: .touchDown)
             btn.addTarget(self, action: #selector(handleTap(_:)), for: .touchUpInside)
             scrollView.addSubview(btn)
@@ -919,11 +937,28 @@ final class NumberStripView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        scrollView.frame = bounds
-        layer.cornerRadius = KeyStyle.keyCornerRadius(forWidth: superview?.bounds.width ?? bounds.width)
+        let radius = KeyStyle.keyCornerRadius(forWidth: superview?.bounds.width ?? bounds.width)
+        clipContainer.frame = bounds
+        clipContainer.layer.cornerRadius = radius
+        scrollView.frame = clipContainer.bounds
+
+        // 浅色主题补上与普通按键一致的 1pt 柔和底影
+        let theme = KeyStyle.theme(isDark)
+        if !theme.isDark && bounds.width > 0 && bounds.height > 0 {
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = Float(theme.keyShadow.cgColor.alpha)
+            layer.shadowRadius = 0
+            layer.shadowOffset = CGSize(width: 0, height: 1)
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
+        } else {
+            layer.shadowOpacity = 0
+            layer.shadowPath = nil
+        }
+
         guard bounds.width > 0, bounds.height > 0 else { return }
-        // 对齐安卓 NumberKeyboard：每格高度约为总高的 1/4.4，露出半格暗示可滚动
-        let cellH = floor(bounds.height / 4.4)
+        // 精确显示 4 个完整符号，上下各留 verticalPadding 避免贴近圆角边缘被截断
+        let usableH = max(1, bounds.height - Self.verticalPadding * 2)
+        let cellH = usableH / 4.0
         for (index, btn) in buttons.enumerated() {
             btn.frame = CGRect(x: 0, y: CGFloat(index) * cellH, width: bounds.width, height: cellH)
         }
@@ -931,18 +966,23 @@ final class NumberStripView: UIView {
     }
 
     func resetScroll() {
-        scrollView.setContentOffset(.zero, animated: false)
+        scrollView.setContentOffset(CGPoint(x: 0, y: -Self.verticalPadding), animated: false)
     }
 
-    private func applyTheme() {
+    func flashScrollHint() {
+        scrollView.flashScrollIndicators()
+    }
+
+    func applyTheme() {
         let theme = KeyStyle.theme(isDark)
-        backgroundColor = theme.altKeyBackground
+        clipContainer.backgroundColor = theme.altKeyBackground
         for btn in buttons {
             btn.titleLabel?.font = KeyStyle.numberStripFont
             btn.setTitleColor(theme.altKeyText, for: .normal)
             btn.highlightFill = theme.keyPressHighlight
         }
-        scrollView.indicatorStyle = isDark ? .white : .black
+        scrollView.indicatorStyle = theme.isDark ? .white : .black
+        setNeedsLayout()
     }
 
     @objc private func handleTouchDown() {

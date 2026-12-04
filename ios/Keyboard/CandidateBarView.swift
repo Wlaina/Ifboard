@@ -407,6 +407,10 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
     }
 
+    func refreshTheme() {
+        applyTheme()
+    }
+
     private func applyTheme() {
         let theme = KeyStyle.theme(isDark)
         expandButton.configure(icon: .expandMore, iconSize: 22, theme: theme)
