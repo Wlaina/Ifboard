@@ -121,6 +121,7 @@ final class ClipSyncManager {
         pcTooOld = false
         stateLock.unlock()
         SharedSettings.shared.clipSyncLastPcAddr = nil
+        SharedSettings.shared.clipSyncCachedPeerAddrs = []
         SharedSettings.shared.clipSyncDavEtags = [:]
         refreshInitialStatus()
     }
@@ -133,6 +134,7 @@ final class ClipSyncManager {
         pcTooOld = false
         stateLock.unlock()
         SharedSettings.shared.clipSyncLastPcAddr = nil
+        SharedSettings.shared.clipSyncCachedPeerAddrs = []
         SharedSettings.shared.clipSyncDavEtags = [:]
         SharedSettings.shared.clipSyncLastPcClipId = ""
         refreshInitialStatus()
@@ -336,7 +338,7 @@ final class ClipSyncManager {
             addOutgoingHistory(HistoryRecord(id: newId, mime: snap.mime, ts: ts, data: snap.data))
         }
 
-        // 1. 先尝试局域网直连（缓存地址 / 手动地址 → Bonjour 发现 → WebDAV 里的电脑地址）
+        // 1. 先尝试局域网直连（缓存地址 / 手动地址 / 已缓存 peer → WebDAV peer-*.dat → Bonjour）
         let lanOutcome = await trySyncViaLan(keys: keys, outgoing: pendingOut, timeout: timeout)
         switch lanOutcome {
         case .pcTooOld:
@@ -347,13 +349,23 @@ final class ClipSyncManager {
             updateStatus("电脑端 Ifboard 版本太旧，请升级到 1.3.7 或更新")
             return
 
+        case .permissionDenied(let detail):
+            await MainActor.run {
+                LocalNetworkPermissionChecker.shared.markDeniedIfNeeded(detail)
+            }
+            // 本地网络权限被拒时不要白耗其余局域网重试，直接回退云端通道
+
         case .connected(let result):
             stateLock.lock()
             pcTooOld = false
             lastTransport = .lan(result.peerName)
             stateLock.unlock()
 
-            if let addr = result.resolvedAddress {
+            await MainActor.run {
+                LocalNetworkPermissionChecker.shared.markGranted()
+            }
+
+            if let addr = result.resolvedAddress, !addr.isEmpty {
                 SharedSettings.shared.clipSyncLastPcAddr = addr
             }
             if let hash = pendingHash, result.pushedAcked {
@@ -448,6 +460,7 @@ final class ClipSyncManager {
     private enum LanOutcome {
         case connected(LanSyncResult)
         case pcTooOld
+        case permissionDenied(String)
         case unreachable
     }
 
@@ -456,8 +469,10 @@ final class ClipSyncManager {
         outgoing: LanOutgoingClip?,
         timeout: TimeInterval
     ) async -> LanOutcome {
-        let connectTimeout = min(timeout, 2.0)
-        let stepTimeout = min(timeout, 2.5)
+        // 键盘和主 App 均保证单个局域网地址至少有 2.0 秒完整连接预算（主 App 给到 2.5 秒），
+        // 绝不被前面 Bonjour 或 WebDAV 拉取消耗掉。
+        let connectTimeout = max(2.0, min(timeout, 2.5))
+        let stepTimeout = max(2.0, min(timeout, 2.5))
         var tried = Set<String>()
 
         func attemptTargets(_ targets: [LanClipClient.Target]) async -> LanOutcome? {
@@ -478,6 +493,8 @@ final class ClipSyncManager {
                     return .connected(result)
                 } catch LanClipError.pcTooOld {
                     return .pcTooOld
+                } catch LanClipError.permissionDenied(let detail) {
+                    return .permissionDenied(detail)
                 } catch {
                     continue
                 }
@@ -485,7 +502,7 @@ final class ClipSyncManager {
             return nil
         }
 
-        // ① 手动填写的地址 + 上次成功连上的缓存地址（零延迟直连）
+        // ① 零延迟直连：手动填写地址 → 上次成功缓存地址 → 本地已缓存的 WebDAV peer 地址
         var directTargets: [LanClipClient.Target] = []
         if let manual = LanClipClient.parseHostPort(SharedSettings.shared.clipSyncManualPcAddr) {
             directTargets.append(.hostPort(host: manual.host, port: manual.port))
@@ -494,67 +511,103 @@ final class ClipSyncManager {
            let parsed = LanClipClient.parseHostPort(last) {
             directTargets.append(.hostPort(host: parsed.host, port: parsed.port))
         }
+        for cached in SharedSettings.shared.clipSyncCachedPeerAddrs {
+            if let parsed = LanClipClient.parseHostPort(cached) {
+                directTargets.append(.hostPort(host: parsed.host, port: parsed.port))
+            }
+        }
         if let outcome = await attemptTargets(directTargets) {
             return outcome
         }
 
-        // ② Bonjour / mDNS 发现（Windows 端广播的 _ifboard._tcp）
-        let bonjourEndpoints = await LanClipClient.browseBonjour(timeout: min(1.2, timeout * 0.45))
-        if !bonjourEndpoints.isEmpty {
-            let bonjourTargets = bonjourEndpoints.map { LanClipClient.Target.bonjour($0) }
-            if let outcome = await attemptTargets(bonjourTargets) {
-                return outcome
-            }
-        }
-
-        // ③ 若配置了 WebDAV，尝试读取电脑上传的 peer-*.dat 地址直连（跨路由器/mDNS 受阻时兜底）
+        // ② 若配置了 WebDAV，优先于 Bonjour 读取 peer-*.dat（Windows 1.3.7 持续发布 peer-*.dat 到 WebDAV）
         if let creds = webDavCredentials {
             let nowMs = ClipboardStore.nowMs()
-            if nowMs - SharedSettings.shared.clipSyncLastPeerFetchMs >= Self.peerRefreshMs {
-                SharedSettings.shared.clipSyncLastPeerFetchMs = nowMs
-                let peerTargets = await fetchPeerAddrsFromWebDav(creds: creds, keys: keys, timeout: timeout)
+            let cacheEmpty = SharedSettings.shared.clipSyncCachedPeerAddrs.isEmpty
+            if cacheEmpty || nowMs - SharedSettings.shared.clipSyncLastPeerFetchMs >= Self.peerRefreshMs {
+                let peerFetchTimeout = max(2.5, min(timeout, 4.0))
+                let fetchRes = await fetchWebDavPeerRecords(creds: creds, keys: keys, timeout: peerFetchTimeout)
+                if fetchRes.errorMessage == nil {
+                    SharedSettings.shared.clipSyncLastPeerFetchMs = nowMs
+                }
+                var peerTargets: [LanClipClient.Target] = []
+                var addrsToCache: [String] = []
+                for rec in fetchRes.records {
+                    for ip in rec.ips {
+                        let formatted = LanAddressUtils.formatHostPort(host: ip, port: rec.port)
+                        addrsToCache.append(formatted)
+                        peerTargets.append(.hostPort(host: ip, port: rec.port))
+                    }
+                }
+                if !addrsToCache.isEmpty {
+                    SharedSettings.shared.clipSyncCachedPeerAddrs = addrsToCache
+                }
                 if let outcome = await attemptTargets(peerTargets) {
                     return outcome
                 }
             }
         }
 
+        // ③ Bonjour / mDNS 发现（兜底支持广播 _ifboard._tcp 的服务端，并能检测本地网络权限）
+        let bonjourTimeout = min(1.0, max(0.6, timeout * 0.3))
+        let bonjourReport = await LanClipClient.browseBonjourDetailed(timeout: bonjourTimeout)
+        if bonjourReport.permissionDenied {
+            return .permissionDenied(bonjourReport.waitingReason ?? bonjourReport.browserStateDescription)
+        }
+        if !bonjourReport.endpoints.isEmpty {
+            let bonjourTargets = bonjourReport.endpoints.map { LanClipClient.Target.bonjour($0) }
+            if let outcome = await attemptTargets(bonjourTargets) {
+                return outcome
+            }
+        }
+
         return .unreachable
     }
 
-    private func fetchPeerAddrsFromWebDav(
+    /// 读取并解密 WebDAV `_clipboard/peer-*.dat`（同时供局域网直连和诊断页使用）
+    func fetchWebDavPeerRecords(
         creds: WebDavCredentials,
-        keys: ClipSyncKeys,
+        keys: ClipSyncKeys? = nil,
         timeout: TimeInterval
-    ) async -> [LanClipClient.Target] {
+    ) async -> (records: [WebDavPeerRecord], errorMessage: String?) {
+        guard let effectiveKeys = keys ?? self.keys() else {
+            return ([], "未设置配对码，无法解密 peer-*.dat")
+        }
         let dav = WebDavClient(creds: creds, timeout: timeout)
-        guard let files = try? await dav.list(creds.clipDir) else { return [] }
+        let files: [String]
+        do {
+            files = try await dav.list(creds.clipDir)
+        } catch {
+            return ([], error.localizedDescription)
+        }
         let peerFiles = files.filter { $0.hasPrefix("peer-") && !$0.hasSuffix("/") }
-        var messages: [ClipMessage] = []
+        var records: [WebDavPeerRecord] = []
         for name in peerFiles {
             guard let bytes = try? await dav.get("\(creds.clipDir)/\(name)"),
-                  let plain = ClipSyncCrypto.open(key: keys.enc, sealed: bytes),
+                  let plain = ClipSyncCrypto.open(key: effectiveKeys.enc, sealed: bytes),
                   let msg = ClipMessage.decode(plain),
                   msg.op == "peer" else {
                 continue
             }
-            messages.append(msg)
-        }
-        messages.sort { $0.long("ts") > $1.long("ts") }
-
-        var targets: [LanClipClient.Target] = []
-        for msg in messages {
             let portNum = msg.long("port")
             let port: UInt16 = (portNum >= 1 && portNum <= 65535) ? UInt16(portNum) : LanClipClient.defaultPort
             let ips = (msg.str("ips") ?? "")
                 .split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            for ip in ips {
-                targets.append(.hostPort(host: ip, port: port))
-            }
+            guard !ips.isEmpty else { continue }
+            records.append(WebDavPeerRecord(
+                id: name,
+                fileName: name,
+                deviceName: msg.str("name") ?? "电脑",
+                deviceId: msg.str("from") ?? "",
+                port: port,
+                ips: ips,
+                timestampMs: msg.long("ts")
+            ))
         }
-        return targets
+        records.sort { $0.timestampMs > $1.timestampMs }
+        return (records, nil)
     }
 
     // MARK: WebDAV 中转（与安卓 ClipSync.kt & Windows ClipboardSyncService.cs 逐字节兼容）

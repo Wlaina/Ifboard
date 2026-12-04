@@ -20,7 +20,9 @@ let package = Package(
                 "WebDavClient.swift",
                 "OneDriveClient.swift",
                 "LanClipClient.swift",
+                "LanDiagnostics.swift",
                 "ClipSyncManager.swift",
+                "RimeDictSyncManager.swift",
                 "MaterialColorHct.swift",
                 "KeyboardPerfMonitor.swift",
             ],
@@ -29,6 +31,9 @@ let package = Package(
                 "ClipboardStore.swift",
                 "EmojiModifier.swift",
                 "InputUndoManager.swift",
+                "LanAddressUtils.swift",
+                "RimeInstallation.swift",
+                "RimeSettingsSync.swift",
             ]
         ),
         .testTarget(

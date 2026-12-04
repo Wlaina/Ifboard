@@ -3,14 +3,49 @@ import Network
 
 /// 局域网剪贴板同步客户端（iOS 端 = 客户端，Windows IfboardWin = 服务端）：
 /// - 严格遵循 v3 协议（`IFS3` / `IFC3` / `IFK3` + P-256 ECDH + `SecureChannel` 计数器 nonce + `IFBS3` AAD）；
-/// - 发现方式：① 上次成功连上的 IP:端口直连 ② Bonjour/mDNS (`NWBrowser` 浏览 `_ifboard._tcp`) ③ 外部传入的地址（如手动 IP 或 WebDAV 里的 `peer-*.dat`）；
-/// - 每次同步均为短连接（拉取电脑补发条目 → 推送本机新内容并等 ack → 发送 `bye` 关闭），所有步骤均有严格超时，绝不阻塞键盘。
-enum LanClipError: Error {
+/// - 发现方式：① 手动地址 / 上次成功连上的 IP:端口 / 本地缓存的 WebDAV peer 地址直连 ② WebDAV `peer-*.dat` ③ Bonjour/mDNS (`_ifboard._tcp`)；
+/// - 每次同步均为短连接（拉取电脑补发条目 → 推送本机新内容并等 ack → 发送 `bye` 关闭），对 `.waiting(NWError)` 与失败错误精确分类并及时放弃，绝不白白拖死超时预算。
+enum LanClipError: Error, LocalizedError {
     case pcTooOld
     case handshakeFailed
     case timeout
+    case waitingTimeout(String)
+    case permissionDenied(String)
+    case refused(String)
+    case unreachable(String)
+    case networkError(String)
     case disconnected
     case invalidFrame
+
+    var isPermissionDenied: Bool {
+        if case .permissionDenied = self { return true }
+        return false
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .pcTooOld:
+            return "电脑端 Ifboard 版本过旧（需 ≥ 1.3.7）"
+        case .handshakeFailed:
+            return "v3 握手校验失败（请核对配对码指纹）"
+        case .timeout:
+            return "连接超时"
+        case .waitingTimeout(let detail):
+            return "连接一直处于 waiting 状态直至超时（\(detail)）"
+        case .permissionDenied(let detail):
+            return "本地网络权限被拒或受限（\(detail)）"
+        case .refused(let detail):
+            return "连接被电脑拒绝（\(detail)）"
+        case .unreachable(let detail):
+            return "目标网络/主机不可达（\(detail)）"
+        case .networkError(let detail):
+            return "网络错误（\(detail)）"
+        case .disconnected:
+            return "连接已断开"
+        case .invalidFrame:
+            return "收到非法帧"
+        }
+    }
 }
 
 struct LanOutgoingClip {
@@ -28,10 +63,60 @@ struct LanSyncResult {
     let pushedAcked: Bool
 }
 
+/// Bonjour 浏览详细结果（供权限检测与局域网诊断使用）
+struct BonjourBrowseReport {
+    let endpoints: [NWEndpoint]
+    let serviceSummaries: [String]
+    let browserStateDescription: String
+    let waitingReason: String?
+    let permissionDenied: Bool
+    let elapsedMs: Int
+}
+
+/// 单地址 TCP 探测详细结果（供局域网诊断使用）
+struct LanTcpProbeReport {
+    enum Outcome {
+        case connected(ifboardV3Detected: Bool, serverNote: String)
+        case permissionDenied(String)
+        case refused(String)
+        case unreachable(String)
+        case waitingTimeout(String)
+        case timeout
+        case failed(String)
+    }
+
+    let address: String
+    let outcome: Outcome
+    let waitingReasons: [String]
+    let elapsedMs: Int
+
+    var shortStatus: String {
+        switch outcome {
+        case .connected(let isV3, let note):
+            return isV3 ? "TCP 成功，已检测到 Ifboard v3 服务端（\(elapsedMs) ms）" : "TCP 成功（\(elapsedMs) ms，\(note)）"
+        case .permissionDenied(let detail):
+            return "本地网络权限被拒（\(elapsedMs) ms）：\(detail)"
+        case .refused(let detail):
+            return "连接被拒（\(elapsedMs) ms）：\(detail)"
+        case .unreachable(let detail):
+            return "不可达（\(elapsedMs) ms）：\(detail)"
+        case .waitingTimeout(let detail):
+            return "等待超时（.waiting，\(elapsedMs) ms）：\(detail)"
+        case .timeout:
+            return "连接超时（\(elapsedMs) ms）"
+        case .failed(let detail):
+            return "连接失败（\(elapsedMs) ms）：\(detail)"
+        }
+    }
+}
+
 enum LanClipClient {
-    static let defaultPort: UInt16 = 47321
+    static let defaultPort: UInt16 = LanAddressUtils.defaultPort
     static let bonjourServiceType = "_ifboard._tcp"
     static let maxFrameLen = 24 * 1024 * 1024
+
+    /// `kDNSServiceErr_PolicyDenied`（iOS 本地网络权限被系统策略拒绝时的 DNS 错误码）
+    static let dnsPolicyDeniedCode: Int32 = -65570
 
     enum Target {
         case hostPort(host: String, port: UInt16)
@@ -39,14 +124,78 @@ enum LanClipClient {
 
         var cacheKey: String {
             switch self {
-            case .hostPort(let h, let p): return "\(h):\(p)"
-            case .bonjour(let ep): return ep.debugDescription
+            case .hostPort(let h, let p):
+                return LanAddressUtils.formatHostPort(host: h, port: p)
+            case .bonjour(let ep):
+                return ep.debugDescription
+            }
+        }
+
+        var fallbackHostPortString: String? {
+            switch self {
+            case .hostPort(let h, let p):
+                return LanAddressUtils.formatHostPort(host: h, port: p)
+            case .bonjour:
+                return nil
             }
         }
     }
 
-    /// 使用 `NWBrowser` 在局域网内发现广播 `_ifboard._tcp` 的 Windows 电脑（有严格超时，默认 1.2 秒）
-    static func browseBonjour(timeout: TimeInterval = 1.2) async -> [NWEndpoint] {
+    /// 格式化 `NWError` 为可读中文+原始错误码说明
+    static func describeNWError(_ error: NWError) -> String {
+        switch error {
+        case .posix(let code):
+            let name = String(describing: code)
+            return "POSIX \(name) (\(code.rawValue)): \(error.localizedDescription)"
+        case .dns(let code):
+            if code == dnsPolicyDeniedCode {
+                return "DNS PolicyDenied (-65570，本地网络权限未授予)"
+            }
+            return "DNS error (\(code)): \(error.localizedDescription)"
+        case .tls(let status):
+            return "TLS OSStatus (\(status)): \(error.localizedDescription)"
+        @unknown default:
+            return "\(error) (\(error.localizedDescription))"
+        }
+    }
+
+    /// 判断 `NWConnection` 的 `.waiting(error)` 是否属于确定性错误，应立即放弃而不是干等超时
+    static func classifyWaitingError(_ error: NWError) -> LanClipError? {
+        let desc = describeNWError(error)
+        switch error {
+        case .dns(let code):
+            if code == dnsPolicyDeniedCode {
+                return .permissionDenied(desc)
+            }
+            return nil
+        case .posix(let code):
+            switch code {
+            case .EPERM, .EACCES:
+                return .permissionDenied(desc)
+            case .ECONNREFUSED:
+                return .refused(desc)
+            case .EHOSTUNREACH, .ENETUNREACH, .ENETDOWN, .EHOSTDOWN, .EADDRNOTAVAIL:
+                return .unreachable(desc)
+            default:
+                return nil
+            }
+        case .tls:
+            return .networkError(desc)
+        @unknown default:
+            return nil
+        }
+    }
+
+    static func classifyFailedError(_ error: NWError) -> LanClipError {
+        if let classified = classifyWaitingError(error) {
+            return classified
+        }
+        return .networkError(describeNWError(error))
+    }
+
+    /// 使用 `NWBrowser` 浏览 `_ifboard._tcp`（返回详细状态、错误与本地网络权限检测结论）
+    static func browseBonjourDetailed(timeout: TimeInterval = 1.2) async -> BonjourBrowseReport {
+        let start = Date()
         let queue = DispatchQueue(label: "io.github.wlaina.ifboard.bonjour")
         let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: bonjourServiceType, domain: "local.")
         let params = NWParameters.tcp
@@ -57,6 +206,9 @@ enum LanClipClient {
             let lock = NSLock()
             var finished = false
             var found: [NWEndpoint] = []
+            var stateDesc = "setup"
+            var waitingReason: String? = nil
+            var denied = false
 
             func finish() {
                 lock.lock()
@@ -65,10 +217,33 @@ enum LanClipClient {
                     return
                 }
                 finished = true
-                let result = found
+                let endpoints = found
+                let finalState = stateDesc
+                let waitStr = waitingReason
+                let isDenied = denied
                 lock.unlock()
+
+                browser.stateUpdateHandler = nil
+                browser.browseResultsChangedHandler = nil
                 browser.cancel()
-                cont.resume(returning: result)
+
+                let summaries = endpoints.map { ep -> String in
+                    switch ep {
+                    case .service(let name, let type, let domain, _):
+                        return "\(name) (\(type).\(domain))"
+                    default:
+                        return ep.debugDescription
+                    }
+                }
+                let elapsed = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                cont.resume(returning: BonjourBrowseReport(
+                    endpoints: endpoints,
+                    serviceSummaries: summaries,
+                    browserStateDescription: finalState,
+                    waitingReason: waitStr,
+                    permissionDenied: isDenied,
+                    elapsedMs: elapsed
+                ))
             }
 
             let overallTimer = DispatchSource.makeTimerSource(queue: queue)
@@ -92,7 +267,6 @@ enum LanClipClient {
                 lock.unlock()
 
                 if hasResults && earlySettleTimer == nil {
-                    // 找到第一台电脑后短等 200ms 收集同网段可能存在的其他电脑，然后立刻返回
                     let t = DispatchSource.makeTimerSource(queue: queue)
                     t.schedule(deadline: .now() + 0.2)
                     t.setEventHandler {
@@ -106,10 +280,46 @@ enum LanClipClient {
             }
 
             browser.stateUpdateHandler = { state in
-                if case .failed = state {
+                switch state {
+                case .setup:
+                    lock.lock(); stateDesc = "setup"; lock.unlock()
+                case .ready:
+                    lock.lock(); stateDesc = "ready"; lock.unlock()
+                case .waiting(let err):
+                    let desc = describeNWError(err)
+                    let isPolicyDenied: Bool
+                    if case .dns(let code) = err, code == dnsPolicyDeniedCode {
+                        isPolicyDenied = true
+                    } else if case .posix(let code) = err, code == .EPERM || code == .EACCES {
+                        isPolicyDenied = true
+                    } else {
+                        isPolicyDenied = false
+                    }
+                    lock.lock()
+                    stateDesc = "waiting(\(desc))"
+                    waitingReason = desc
+                    if isPolicyDenied { denied = true }
+                    lock.unlock()
+                    if isPolicyDenied {
+                        overallTimer.cancel()
+                        earlySettleTimer?.cancel()
+                        finish()
+                    }
+                case .failed(let err):
+                    let desc = describeNWError(err)
+                    lock.lock()
+                    stateDesc = "failed(\(desc))"
+                    if case .dns(let code) = err, code == dnsPolicyDeniedCode {
+                        denied = true
+                    }
+                    lock.unlock()
                     overallTimer.cancel()
                     earlySettleTimer?.cancel()
                     finish()
+                case .cancelled:
+                    lock.lock(); if stateDesc == "setup" { stateDesc = "cancelled" }; lock.unlock()
+                @unknown default:
+                    break
                 }
             }
 
@@ -117,26 +327,90 @@ enum LanClipClient {
         }
     }
 
+    /// 兼容旧签名：仅返回发现的端点数组
+    static func browseBonjour(timeout: TimeInterval = 1.2) async -> [NWEndpoint] {
+        await browseBonjourDetailed(timeout: timeout).endpoints
+    }
+
     /// 解析 `host:port` 或纯 `host`（默认端口 47321）
     static func parseHostPort(_ raw: String) -> (host: String, port: UInt16)? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasPrefix("["), let closeIdx = trimmed.firstIndex(of: "]") {
-            let host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeIdx])
-            let rest = trimmed[trimmed.index(after: closeIdx)...]
-            if rest.hasPrefix(":"), let port = UInt16(rest.dropFirst()), port > 0 {
-                return (host, port)
+        LanAddressUtils.parseHostPort(raw, defaultPort: defaultPort)
+    }
+
+    /// 诊断专用：向单个 `host:port` 建立 TCP 连接并探测首帧是否为 Ifboard v3 (`IFS3`)
+    static func probeTcp(host: String, port: UInt16, timeout: TimeInterval = 2.5) async -> LanTcpProbeReport {
+        let addrLabel = LanAddressUtils.formatHostPort(host: host, port: port)
+        let start = Date()
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            return LanTcpProbeReport(
+                address: addrLabel,
+                outcome: .failed("无效端口 \(port)"),
+                waitingReasons: [],
+                elapsedMs: 0
+            )
+        }
+        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: nwPort)
+        var waitingLog: [String] = []
+        do {
+            let conn = try await FramedNWConnection.connect(
+                to: endpoint,
+                timeout: timeout,
+                onWaiting: { reason in waitingLog.append(reason) }
+            )
+            defer { conn.close() }
+            let elapsed = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            // 读首帧验证是否为 IfboardWin v3（服务端 accept 后会主动发 IFS3 帧）
+            do {
+                let firstFrame = try await conn.readFrame(maxLen: 64 * 1024, timeout: 1.2)
+                if firstFrame.count == ClipHandshake.aLen && Data(firstFrame.prefix(4)) == ClipHandshake.magicS {
+                    return LanTcpProbeReport(
+                        address: addrLabel,
+                        outcome: .connected(ifboardV3Detected: true, serverNote: "收到 IFS3 握手帧"),
+                        waitingReasons: waitingLog,
+                        elapsedMs: elapsed
+                    )
+                } else {
+                    return LanTcpProbeReport(
+                        address: addrLabel,
+                        outcome: .connected(ifboardV3Detected: false, serverNote: "收到非 v3 首帧（\(firstFrame.count) 字节，可能是旧版电脑端）"),
+                        waitingReasons: waitingLog,
+                        elapsedMs: elapsed
+                    )
+                }
+            } catch {
+                return LanTcpProbeReport(
+                    address: addrLabel,
+                    outcome: .connected(ifboardV3Detected: false, serverNote: "端口连通但未收到 IFS3 帧（\(error.localizedDescription)）"),
+                    waitingReasons: waitingLog,
+                    elapsedMs: elapsed
+                )
             }
-            return (host, defaultPort)
+        } catch let err as LanClipError {
+            let elapsed = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            let outcome: LanTcpProbeReport.Outcome
+            switch err {
+            case .permissionDenied(let d): outcome = .permissionDenied(d)
+            case .refused(let d): outcome = .refused(d)
+            case .unreachable(let d): outcome = .unreachable(d)
+            case .waitingTimeout(let d): outcome = .waitingTimeout(d)
+            case .timeout: outcome = .timeout
+            default: outcome = .failed(err.localizedDescription)
+            }
+            return LanTcpProbeReport(
+                address: addrLabel,
+                outcome: outcome,
+                waitingReasons: waitingLog,
+                elapsedMs: elapsed
+            )
+        } catch {
+            let elapsed = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            return LanTcpProbeReport(
+                address: addrLabel,
+                outcome: .failed(error.localizedDescription),
+                waitingReasons: waitingLog,
+                elapsedMs: elapsed
+            )
         }
-        let colonParts = trimmed.split(separator: ":")
-        if colonParts.count == 2, let port = UInt16(colonParts[1]), port > 0 {
-            return (String(colonParts[0]), port)
-        }
-        if colonParts.count == 1 {
-            return (trimmed, defaultPort)
-        }
-        return nil
     }
 
     /// 对单个目标执行一次完整的 v3 握手 + 拉取补发 + 可选推送本机新内容 + bye
@@ -211,7 +485,6 @@ enum LanClipClient {
                     }
                     receivedClips.append(msg)
                 }
-                // peers / pong 等消息静默跳过继续等下一条
             } catch LanClipError.timeout {
                 break
             }
@@ -263,10 +536,13 @@ enum LanClipClient {
         let bye = ClipMessage.of("bye", fields: ["s": sNonce, "c": cNonce])
         try? await writeMessage(conn: conn, channel: channel, message: bye, timeout: 0.6)
 
+        // 若 currentPath 拿不到解析后的地址，回退使用目标本身的 host:port，确保成功地址必被缓存
+        let resolvedAddr = conn.resolvedRemoteAddress() ?? target.fallbackHostPortString
+
         return LanSyncResult(
             peerName: peerName,
             peerId: peerId,
-            resolvedAddress: conn.resolvedRemoteAddress(),
+            resolvedAddress: resolvedAddr,
             receivedClips: receivedClips,
             pushedAcked: pushedAcked
         )
@@ -281,7 +557,6 @@ enum LanClipClient {
     ) async throws -> SecureChannel {
         let a = try await conn.readFrame(maxLen: 64 * 1024, timeout: timeout)
         if a.count != ClipHandshake.aLen || Data(a.prefix(4)) != ClipHandshake.magicS {
-            // 旧版电脑（≤1.3.6）一上来发的是用旧钥匙加密的 hello，长度与魔数均不是 IFS3
             throw LanClipError.pcTooOld
         }
         let kp = ClipHandshake.newKeyPair()
@@ -336,7 +611,7 @@ enum LanClipClient {
     }
 }
 
-/// 带严格超时与 4 字节大端长度帧封装的 `NWConnection` 包装器
+/// 带严格超时、`.waiting(NWError)` 精确检测与 4 字节大端长度帧封装的 `NWConnection` 包装器
 private final class FramedNWConnection {
     private let connection: NWConnection
     private let queue: DispatchQueue
@@ -346,7 +621,11 @@ private final class FramedNWConnection {
         self.queue = queue
     }
 
-    static func connect(to endpoint: NWEndpoint, timeout: TimeInterval) async throws -> FramedNWConnection {
+    static func connect(
+        to endpoint: NWEndpoint,
+        timeout: TimeInterval,
+        onWaiting: ((String) -> Void)? = nil
+    ) async throws -> FramedNWConnection {
         let queue = DispatchQueue(label: "io.github.wlaina.ifboard.lan.tcp")
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
@@ -357,6 +636,7 @@ private final class FramedNWConnection {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             let lock = NSLock()
             var finished = false
+            var lastWaitingDesc: String? = nil
 
             func finish(_ result: Result<Void, Error>) {
                 lock.lock()
@@ -368,7 +648,8 @@ private final class FramedNWConnection {
                 lock.unlock()
                 conn.stateUpdateHandler = nil
                 switch result {
-                case .success: cont.resume()
+                case .success:
+                    cont.resume()
                 case .failure(let err):
                     conn.cancel()
                     cont.resume(throwing: err)
@@ -379,7 +660,14 @@ private final class FramedNWConnection {
             timer.schedule(deadline: .now() + timeout)
             timer.setEventHandler {
                 timer.cancel()
-                finish(.failure(LanClipError.timeout))
+                lock.lock()
+                let waitReason = lastWaitingDesc
+                lock.unlock()
+                if let waitReason {
+                    finish(.failure(LanClipError.waitingTimeout(waitReason)))
+                } else {
+                    finish(.failure(LanClipError.timeout))
+                }
             }
             timer.resume()
 
@@ -388,9 +676,20 @@ private final class FramedNWConnection {
                 case .ready:
                     timer.cancel()
                     finish(.success(()))
-                case .failed:
+                case .waiting(let err):
+                    let desc = LanClipClient.describeNWError(err)
+                    lock.lock()
+                    lastWaitingDesc = desc
+                    lock.unlock()
+                    onWaiting?(desc)
+                    // 遇到权限被拒、连接被拒、主机/网络不可达等确定性错误时立刻放弃，不再空等超时
+                    if let fatal = LanClipClient.classifyWaitingError(err) {
+                        timer.cancel()
+                        finish(.failure(fatal))
+                    }
+                case .failed(let err):
                     timer.cancel()
-                    finish(.failure(LanClipError.disconnected))
+                    finish(.failure(LanClipClient.classifyFailedError(err)))
                 case .cancelled:
                     timer.cancel()
                     finish(.failure(LanClipError.disconnected))
@@ -414,7 +713,6 @@ private final class FramedNWConnection {
             return "\(s):\(portVal)"
         case .ipv6(let addr):
             let raw = addr.debugDescription.split(separator: "%").first.map(String.init) ?? addr.debugDescription
-            // IPv4-mapped IPv6 (::ffff:192.168.1.x) 转回纯 IPv4 方便展示与缓存
             if raw.lowercased().hasPrefix("::ffff:") {
                 let v4 = String(raw.dropFirst(7))
                 return "\(v4):\(portVal)"
@@ -500,7 +798,11 @@ private final class FramedNWConnection {
                             return
                         }
                     }
-                    if error != nil || isComplete {
+                    if let error {
+                        finish(.failure(LanClipClient.classifyFailedError(error)))
+                        return
+                    }
+                    if isComplete {
                         finish(.failure(LanClipError.disconnected))
                         return
                     }
@@ -540,8 +842,8 @@ private final class FramedNWConnection {
             timer.resume()
 
             connection.send(content: data, completion: .contentProcessed { error in
-                if error != nil {
-                    finish(.failure(LanClipError.disconnected))
+                if let error {
+                    finish(.failure(LanClipClient.classifyFailedError(error)))
                 } else {
                     finish(.success(()))
                 }

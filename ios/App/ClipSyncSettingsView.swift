@@ -23,6 +23,9 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     // 局域网
     @Published var lastPcAddr: String = SharedSettings.shared.clipSyncLastPcAddr ?? "尚未连接"
     @Published var manualPcAddr: String = SharedSettings.shared.clipSyncManualPcAddr
+    @Published var isRunningDiagnostics: Bool = false
+    @Published var diagnosticSnapshot: LanDiagnosticSnapshot?
+    @Published var diagnosticCopiedTip: String?
 
     // WebDAV
     @Published var webDavUrl: String = SharedSettings.shared.webDavUrl
@@ -145,6 +148,31 @@ final class ClipSyncSettingsViewModel: ObservableObject {
         SharedSettings.shared.clipSyncManualPcAddr = manualPcAddr
     }
 
+    func runLanDiagnostics() {
+        guard !isRunningDiagnostics else { return }
+        saveManualPcAddr()
+        isRunningDiagnostics = true
+        diagnosticCopiedTip = nil
+        Task {
+            let snap = await LanDiagnosticsRunner.run()
+            self.diagnosticSnapshot = snap
+            self.isRunningDiagnostics = false
+            self.lastPcAddr = SharedSettings.shared.clipSyncLastPcAddr ?? "尚未连接"
+        }
+    }
+
+    func copyDiagnosticsReport() {
+        guard let snap = diagnosticSnapshot else { return }
+        UIPasteboard.general.string = snap.formattedPlainText()
+        diagnosticCopiedTip = "已复制诊断报告到剪贴板（不含账号、密码或配对码）"
+    }
+
+    func openSystemSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
     func saveWebDav() {
         let s = SharedSettings.shared
         s.webDavUrl = webDavUrl
@@ -262,6 +290,7 @@ final class ClipSyncSettingsViewModel: ObservableObject {
 
 struct ClipSyncSettingsView: View {
     @ObservedObject var vm: ClipSyncSettingsViewModel
+    @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
     private let appGroupAvailable = SharedSettings.shared.isAppGroupAvailable
 
     var body: some View {
@@ -354,6 +383,22 @@ struct ClipSyncSettingsView: View {
 
             Section {
                 HStack {
+                    Text("本地网络权限")
+                    Spacer()
+                    Text(localNetPerm.state.title)
+                        .font(.footnote)
+                        .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
+                }
+                if let guidance = localNetPerm.state.guidanceText {
+                    Text(guidance)
+                        .font(.caption)
+                        .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("前往系统设置打开本地网络权限") {
+                        vm.openSystemSettings()
+                    }
+                }
+                HStack {
                     Text("上次连上的电脑")
                     Spacer()
                     Text(vm.lastPcAddr)
@@ -366,13 +411,33 @@ struct ClipSyncSettingsView: View {
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
                     .onSubmit { vm.saveManualPcAddr() }
-                Button("保存电脑地址") {
-                    vm.saveManualPcAddr()
+                HStack(spacing: 12) {
+                    Button("保存电脑地址") {
+                        vm.saveManualPcAddr()
+                    }
+                    .buttonStyle(.bordered)
+                    Button {
+                        vm.runLanDiagnostics()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(vm.isRunningDiagnostics ? "诊断中…" : "局域网诊断")
+                            if vm.isRunningDiagnostics {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(vm.isRunningDiagnostics)
+                }
+
+                if let diag = vm.diagnosticSnapshot {
+                    lanDiagnosticsCard(diag)
                 }
             } header: {
-                Text("局域网直连（Bonjour _ifboard._tcp）")
+                Text("局域网直连（TCP 47321 / Bonjour）")
             } footer: {
-                Text("优先直连上次记住的电脑 IP，找不到时通过 Bonjour 自动发现运行新版 IfboardWin 的电脑，也支持从 WebDAV 自动获取电脑地址。")
+                Text("优先直连手动地址、上次连上的电脑 IP 与 WebDAV 里的电脑地址（peer-*.dat），也兼容 Bonjour 发现。若连不上，点「局域网诊断」可逐项排查并一键复制报告。")
             }
 
             Section {
@@ -504,6 +569,137 @@ struct ClipSyncSettingsView: View {
         .navigationTitle("剪贴板同步")
         .onAppear {
             vm.reload()
+            Task {
+                await LocalNetworkPermissionChecker.shared.probe(force: false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func lanDiagnosticsCard(_ diag: LanDiagnosticSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("局域网诊断结果")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("一键复制") {
+                    vm.copyDiagnosticsReport()
+                }
+                .font(.caption)
+                .buttonStyle(.bordered)
+            }
+
+            if let tip = vm.diagnosticCopiedTip {
+                Text(tip)
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("1. iPhone 当前网络")
+                    .font(.caption.weight(.semibold))
+                if let wifi = diag.wifiInterface {
+                    Text("Wi-Fi（\(wifi.interfaceName)）：\(wifi.summary)")
+                        .font(.system(.caption, design: .monospaced))
+                } else {
+                    Text("Wi-Fi（en0）：未检测到 IPv4 地址")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                ForEach(diag.interfaces.filter { !$0.isWiFi }, id: \.interfaceName) { iface in
+                    Text("其他（\(iface.interfaceName)）：\(iface.summary)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("2. 电脑地址列表（WebDAV / OneDrive）")
+                    .font(.caption.weight(.semibold))
+                if !diag.webDavConfigured {
+                    Text("WebDAV：未配置账号/密码")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let err = diag.webDavPeerError {
+                    Text("WebDAV peer-*.dat 读取失败：\(err)")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                } else if diag.webDavPeers.isEmpty {
+                    Text("WebDAV peer-*.dat：未发现可解密的电脑地址")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(diag.webDavPeers) { rec in
+                        let ipList = rec.ips.map { "\($0):\(rec.port)" }.joined(separator: ", ")
+                        Text("WebDAV（\(rec.deviceName)）：\(ipList)")
+                            .font(.system(.caption, design: .monospaced))
+                    }
+                }
+                Text("OneDrive：\(diag.oneDriveNote)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("3. 逐地址 TCP 连接结果")
+                    .font(.caption.weight(.semibold))
+                if diag.candidates.isEmpty {
+                    Text("无可测试的电脑局域网地址")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(diag.candidates) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(item.address)（\(item.source) · \(item.subnetRelation)）")
+                                .font(.system(.caption, design: .monospaced))
+                            Text(item.probe.shortStatus)
+                                .font(.caption2)
+                                .foregroundStyle(probeColor(item.probe.outcome))
+                            if !item.probe.waitingReasons.isEmpty {
+                                Text(".waiting 原因：\(item.probe.waitingReasons.joined(separator: " ; "))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("4. Bonjour 浏览（_ifboard._tcp）")
+                    .font(.caption.weight(.semibold))
+                Text("状态：\(diag.bonjourReport.browserStateDescription)（\(diag.bonjourReport.elapsedMs) ms）")
+                    .font(.caption2)
+                    .foregroundStyle(diag.bonjourReport.permissionDenied ? .red : .secondary)
+                if let wait = diag.bonjourReport.waitingReason {
+                    Text(".waiting 原因：\(wait)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                if diag.bonjourReport.serviceSummaries.isEmpty {
+                    Text("发现服务：0 个（Windows 1.3.7 暂未广播 Bonjour，0 个属正常）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("发现服务：\(diag.bonjourReport.serviceSummaries.joined(separator: ", "))")
+                        .font(.system(.caption2, design: .monospaced))
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func probeColor(_ outcome: LanTcpProbeReport.Outcome) -> Color {
+        switch outcome {
+        case .connected: return .green
+        case .permissionDenied, .refused, .unreachable: return .red
+        case .waitingTimeout, .timeout, .failed: return .orange
         }
     }
 

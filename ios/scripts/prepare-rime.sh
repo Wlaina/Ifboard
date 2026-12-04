@@ -165,8 +165,17 @@ if [[ -n "$MACOS_LIB" && -d "$MACOS_INC" ]]; then
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
+
+namespace fs = std::filesystem;
+
+void rime_declare_module_dependencies();
 
 static std::vector<std::string> get_candidates(RimeApi* api, RimeSessionId sid, int limit) {
   std::vector<std::string> out;
@@ -187,33 +196,67 @@ static bool contains(const std::vector<std::string>& v, const std::string& targe
   return false;
 }
 
-int main(int argc, char** argv) {
-  if (argc < 3) return 2;
-  std::string shared_dir = argv[1];
-  std::string user_dir = argv[2];
-  std::string build_dir = shared_dir + "/build";
+static int index_of(const std::vector<std::string>& v, const std::string& target) {
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (v[i] == target) return (int)i;
+  }
+  return -1;
+}
 
-  RimeApi* api = rime_get_api();
-  RIME_STRUCT(RimeTraits, traits);
+static std::string read_file_all(const fs::path& p) {
+  std::ifstream ifs(p, std::ios::binary);
+  std::ostringstream oss;
+  oss << ifs.rdbuf();
+  return oss.str();
+}
+
+static void init_traits(RimeTraits& traits, const std::string& shared_dir, const std::string& user_dir, const std::string& build_dir) {
+  RIME_STRUCT_INIT(RimeTraits, traits);
   traits.shared_data_dir = shared_dir.c_str();
   traits.user_data_dir = user_dir.c_str();
   traits.prebuilt_data_dir = build_dir.c_str();
   traits.staging_dir = build_dir.c_str();
   traits.distribution_name = "Ifboard";
   traits.distribution_code_name = "Ifboard";
-  traits.distribution_version = "0.1.0";
+  traits.distribution_version = "0.7.0";
   traits.app_name = "rime.ifboard.smoke";
   traits.log_dir = "";
   traits.min_log_level = 2;
+}
+
+int main(int argc, char** argv) {
+  if (argc < 3) return 2;
+  std::string shared_dir = argv[1];
+  std::string user_dir = argv[2];
+  std::string build_dir = shared_dir + "/build";
+  std::string sync_dir = user_dir + "/sync";
+  fs::create_directories(sync_dir);
+
+  // Write installation.yaml with unique iOS installation_id and sync_dir
+  {
+    std::ofstream inst(fs::path(user_dir) / "installation.yaml");
+    inst << "distribution_code_name: Ifboard\n";
+    inst << "distribution_name: Ifboard\n";
+    inst << "distribution_version: \"0.7.0\"\n";
+    inst << "installation_id: \"ifboard-ios-smoke01\"\n";
+    inst << "sync_dir: \"" << sync_dir << "\"\n";
+  }
+
+  rime_declare_module_dependencies();
+  RimeApi* api = rime_get_api();
+  RIME_STRUCT(RimeTraits, traits);
+  init_traits(traits, shared_dir, user_dir, build_dir);
 
   api->setup(&traits);
   api->initialize(&traits);
+  api->deployer_initialize(&traits);
 
   bool has_lua = api->find_module("lua") != nullptr;
   bool has_octagram = api->find_module("octagram") != nullptr;
-  printf("Modules: lua=%d octagram=%d\n", has_lua ? 1 : 0, has_octagram ? 1 : 0);
-  if (!has_lua) {
-    fprintf(stderr, "FAIL: lua module not registered!\n");
+  bool has_levers = api->find_module("levers") != nullptr;
+  printf("Modules: lua=%d octagram=%d levers=%d\n", has_lua ? 1 : 0, has_octagram ? 1 : 0, has_levers ? 1 : 0);
+  if (!has_lua || !has_levers) {
+    fprintf(stderr, "FAIL: required module missing (lua=%d levers=%d)!\n", has_lua ? 1 : 0, has_levers ? 1 : 0);
     return 1;
   }
 
@@ -270,10 +313,185 @@ int main(int argc, char** argv) {
     fprintf(stderr, "FAIL: expected '你好' for double_pinyin_flypy 'nihc'\n");
     return 1;
   }
+  api->clear_composition(sid);
+
+  // Test 4: User frequency learning + restart persistence (without calling setup() twice)
+  api->select_schema(sid, "rime_ice");
+  api->simulate_key_sequence(sid, "ceshi");
+  auto before_cands = get_candidates(api, sid, 8);
+  if (before_cands.size() < 3) {
+    fprintf(stderr, "FAIL: expected >= 3 candidates for 'ceshi'\n");
+    return 1;
+  }
+  std::string learned_word = before_cands[2];
+  printf("Learning non-top candidate for 'ceshi': [%s] (initial rank 2)\n", learned_word.c_str());
+  api->clear_composition(sid);
+  for (int rep = 0; rep < 3; ++rep) {
+    api->simulate_key_sequence(sid, "ceshi");
+    auto cur = get_candidates(api, sid, 8);
+    int idx = index_of(cur, learned_word);
+    if (idx < 0) {
+      fprintf(stderr, "FAIL: learned_word disappeared at rep %d\n", rep);
+      return 1;
+    }
+    api->select_candidate(sid, (size_t)idx);
+    RIME_STRUCT(RimeCommit, commit);
+    if (api->get_commit(sid, &commit)) {
+      api->free_commit(&commit);
+    }
+  }
+
+  // Test 5: sync_user_data exports sync/ifboard-ios-smoke01/rime_ice.userdb.txt
+  if (!api->sync_user_data()) {
+    fprintf(stderr, "FAIL: sync_user_data() returned false\n");
+    return 1;
+  }
+  api->join_maintenance_thread();
+
+  fs::path self_snapshot = fs::path(sync_dir) / "ifboard-ios-smoke01" / "rime_ice.userdb.txt";
+  if (!fs::exists(self_snapshot) || fs::file_size(self_snapshot) == 0) {
+    fprintf(stderr, "FAIL: expected non-empty snapshot at %s\n", self_snapshot.c_str());
+    return 1;
+  }
+  std::string snap_text = read_file_all(self_snapshot);
+  printf("Exported snapshot size: %zu bytes\n", snap_text.size());
+  if (snap_text.find(learned_word) == std::string::npos) {
+    fprintf(stderr, "FAIL: exported userdb.txt does not contain learned word [%s]\n", learned_word.c_str());
+    return 1;
+  }
+
+  // Test 6: Merge another device's snapshot from sync/Android-mock/rime_ice.userdb.txt
+  fs::path other_dir = fs::path(sync_dir) / "Android-mock";
+  fs::create_directories(other_dir);
+  {
+    std::ofstream ofs(other_dir / "rime_ice.userdb.txt");
+    ofs << "# Rime user dictionary\n";
+    ofs << "#@/db_name\trime_ice\n";
+    ofs << "#@/db_type\tuserdb\n";
+    ofs << "#@/rime_version\t1.18.0\n";
+    ofs << "#@/tick\t10\n";
+    ofs << "#@/user_id\tAndroid-mock\n";
+    ofs << "ce shi \t跨端同步词\tc=5 d=1 t=10\n";
+  }
+  if (!api->sync_user_data()) {
+    fprintf(stderr, "FAIL: second sync_user_data() for merge returned false\n");
+    return 1;
+  }
+  api->join_maintenance_thread();
+
+  // Also test custom_phrase.txt placed in user_data_dir overrides/adds phrase after engine restart
+  {
+    std::ofstream cp(fs::path(user_dir) / "custom_phrase.txt");
+    cp << "# Rime table\n";
+    cp << "自定义短语验证\tzdyyz\t999\n";
+  }
+
+  // Restart engine (finalize + initialize WITHOUT calling setup again)
+  api->destroy_session(sid);
+  api->finalize();
+
+  if (!fs::is_directory(fs::path(user_dir) / "rime_ice.userdb")) {
+    fprintf(stderr, "FAIL: rime_ice.userdb directory missing in user_data_dir!\n");
+    return 1;
+  }
+
+  init_traits(traits, shared_dir, user_dir, build_dir);
+  api->initialize(&traits);
+  api->deployer_initialize(&traits);
+  sid = api->create_session();
+  api->select_schema(sid, "rime_ice");
+
+  api->simulate_key_sequence(sid, "ceshi");
+  auto after_cands = get_candidates(api, sid, 8);
+  printf("Post-restart & merge 'ceshi' candidates:");
+  for (const auto& c : after_cands) printf(" [%s]", c.c_str());
+  printf("\n");
+  int learned_rank = index_of(after_cands, learned_word);
+  int merged_rank = index_of(after_cands, "跨端同步词");
+  if (learned_rank < 0 || learned_rank > 1) {
+    fprintf(stderr, "FAIL: learned word [%s] did not persist near top (rank=%d)\n", learned_word.c_str(), learned_rank);
+    return 1;
+  }
+  if (merged_rank < 0) {
+    fprintf(stderr, "FAIL: merged cross-device word [跨端同步词] not found after sync!\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  api->simulate_key_sequence(sid, "zdyyz");
+  auto cp_cands = get_candidates(api, sid, 5);
+  printf("Custom phrase 'zdyyz' candidates:");
+  for (const auto& c : cp_cands) printf(" [%s]", c.c_str());
+  printf("\n");
+  if (!contains(cp_cands, "自定义短语验证")) {
+    fprintf(stderr, "FAIL: user_data_dir/custom_phrase.txt entry not loaded after restart!\n");
+    return 1;
+  }
 
   api->destroy_session(sid);
   api->finalize();
-  printf("Smoke test PASSED!\n");
+
+  // Test 7: Simulate Jetsam abrupt kill (_exit without finalize) after learning a new word
+  std::string jetsam_dir = user_dir + "_jetsam";
+  fs::create_directories(jetsam_dir);
+  std::string jetsam_word;
+  {
+    pid_t pid = fork();
+    if (pid == 0) {
+      RIME_STRUCT(RimeTraits, jtraits);
+      init_traits(jtraits, shared_dir, jetsam_dir, build_dir);
+      api->initialize(&jtraits);
+      api->deployer_initialize(&jtraits);
+      RimeSessionId jsid = api->create_session();
+      api->select_schema(jsid, "rime_ice");
+      api->set_option(jsid, "emoji", False);
+      api->simulate_key_sequence(jsid, "ceshi");
+      auto jc = get_candidates(api, jsid, 6);
+      if (jc.size() >= 3) {
+        std::string target = jc[2];
+        std::ofstream marker(fs::path(jetsam_dir) / "target_word.txt");
+        marker << target;
+        marker.flush();
+        api->clear_composition(jsid);
+        for (int r = 0; r < 3; ++r) {
+          api->simulate_key_sequence(jsid, "ceshi");
+          auto cur = get_candidates(api, jsid, 6);
+          int idx = index_of(cur, target);
+          if (idx >= 0) {
+            api->select_candidate(jsid, (size_t)idx);
+            RIME_STRUCT(RimeCommit, c);
+            if (api->get_commit(jsid, &c)) api->free_commit(&c);
+          }
+        }
+      }
+      // Abrupt exit without destroy_session / finalize to mimic iOS Jetsam SIGKILL
+      _exit(0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+  }
+  jetsam_word = read_file_all(fs::path(jetsam_dir) / "target_word.txt");
+  if (!jetsam_word.empty()) {
+    RIME_STRUCT(RimeTraits, jtraits);
+    init_traits(jtraits, shared_dir, jetsam_dir, build_dir);
+    api->initialize(&jtraits);
+    api->deployer_initialize(&jtraits);
+    RimeSessionId jsid = api->create_session();
+    api->select_schema(jsid, "rime_ice");
+    api->set_option(jsid, "emoji", False);
+    api->simulate_key_sequence(jsid, "ceshi");
+    auto after_jetsam = get_candidates(api, jsid, 6);
+    int jrank = index_of(after_jetsam, jetsam_word);
+    printf("Jetsam abrupt-kill test for 'ceshi' [%s]: post-restart rank=%d\n", jetsam_word.c_str(), jrank);
+    if (jrank < 0 || jrank > 1) {
+      fprintf(stderr, "FAIL: Jetsam abrupt-kill lost learned word [%s] (rank=%d)\n", jetsam_word.c_str(), jrank);
+      return 1;
+    }
+    api->destroy_session(jsid);
+    api->finalize();
+  }
+
+  printf("Smoke test (including userdb learning, Jetsam persistence, sync_user_data merge & custom_phrase) PASSED!\n");
   return 0;
 }
 EOF

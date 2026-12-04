@@ -51,6 +51,7 @@ final class KeyboardViewController: UIInputViewController,
     private var isEngineInitializing = false
     private var engineReady = false
     private var isComposingCached = false
+    private var appliedRimeReloadToken: Int = SharedSettings.shared.rimeDataReloadToken
     private var activeSchema: RimeSchema = SharedSettings.shared.selectedSchema
     private var isAsciiMode: Bool = SharedSettings.shared.isAsciiMode
     private var hasMarkedText = false
@@ -258,8 +259,15 @@ final class KeyboardViewController: UIInputViewController,
             selectionHaptic.prepare()
         }
 
+        // 每次弹出键盘时同步主 App 通过 App Group 写入的方案、Rime 开关与最新同步词库
         if engineReady {
-            syncSchemaAndOptionsToEngine(force: false)
+            let latestToken = SharedSettings.shared.rimeDataReloadToken
+            if latestToken != appliedRimeReloadToken {
+                appliedRimeReloadToken = latestToken
+                reloadRimeEngineAfterSync()
+            } else {
+                syncSchemaAndOptionsToEngine(force: false)
+            }
         }
         updateAutoCaps()
 
@@ -314,6 +322,17 @@ final class KeyboardViewController: UIInputViewController,
             hasMarkedText = false
         }
         KeyboardPerfMonitor.shared.flushNow()
+        if engineReady {
+            let sharedPath = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path
+            let userURL = SharedSettings.shared.rimeUserDataDirectory()
+            RimeDictSyncManager.shared.onKeyboardWillDisappear(
+                rime: rime,
+                rimeQueue: Self.rimeQueue,
+                sharedDataPath: sharedPath,
+                userDataURL: userURL,
+                hasFullAccess: hasFullAccess
+            )
+        }
     }
 
     /// 消除 iOS 系统屏幕边缘手势（如 `_UISystemGestureGateGestureRecognizer`）导致的左下角 `?123` 按住延迟：
@@ -503,7 +522,9 @@ final class KeyboardViewController: UIInputViewController,
             candidateBar.showToast("未找到 Rime 词库", duration: 2.5)
             return
         }
-        let userDir = SharedSettings.shared.rimeUserDataDirectory().path
+        let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
+        let userDir = userDirURL.path
+        _ = RimeDictSyncManager.shared.ensureInstallationId()
 
         isEngineInitializing = true
         candidateBar.setPersistentStatus("词库加载中…")
@@ -526,11 +547,30 @@ final class KeyboardViewController: UIInputViewController,
                 self.candidateBar.setPersistentStatus(nil)
                 self.engineReady = ok
                 if ok {
+                    self.appliedRimeReloadToken = SharedSettings.shared.rimeDataReloadToken
                     self.syncSchemaAndOptionsToEngine(force: true)
                     self.replayPendingKeys()
                 } else {
                     self.pendingKeyEvents.removeAll()
                     self.candidateBar.showToast("词库初始化失败", duration: 2.5)
+                }
+            }
+        }
+    }
+
+    private func reloadRimeEngineAfterSync() {
+        guard !isEngineInitializing else { return }
+        guard let sharedDir = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path else { return }
+        let userDir = SharedSettings.shared.rimeUserDataDirectory().path
+        isEngineInitializing = true
+        Self.rimeQueue.async { [weak self] in
+            let ok = RimeBridge.sharedInstance().restart(withSharedDataDir: sharedDir, userDataDir: userDir)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isEngineInitializing = false
+                self.engineReady = ok
+                if ok {
+                    self.syncSchemaAndOptionsToEngine(force: true)
                 }
             }
         }

@@ -250,12 +250,21 @@ final class SharedSettings {
         static let clipSyncDeviceId = "ifboard.clip.device_id"
         static let clipSyncLastPcAddr = "ifboard.clip.last_pc_addr"
         static let clipSyncManualPcAddr = "ifboard.clip.manual_pc_addr"
+        static let clipSyncCachedPeerAddrs = "ifboard.clip.cached_peer_addrs"
         static let clipSyncLastPcClipId = "ifboard.clip.last_pc_clip_id"
         static let clipSyncLastPushedHash = "ifboard.clip.last_pushed_hash"
         static let clipSyncLastPeerFetchMs = "ifboard.clip.last_peer_fetch_ms"
         static let clipSyncLastAwayMarkMs = "ifboard.clip.last_away_mark_ms"
         static let clipSyncDavEtags = "ifboard.clip.dav_etags"
         static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
+
+        // 词库与输入习惯同步（WebDAV）
+        static let dictSyncLastTimeMs = "ifboard.dict.last_sync_ms"
+        static let dictSyncLastSummary = "ifboard.dict.last_summary"
+        static let dictSyncLastAutoAttemptMs = "ifboard.dict.last_auto_attempt_ms"
+        static let dictSyncInstallationId = "ifboard.dict.installation_id"
+        static let dictSyncPendingInKeyboard = "ifboard.dict.pending_in_keyboard"
+        static let rimeDataReloadToken = "ifboard.rime.reload_token"
 
         // WebDAV 中转配置（密码存 Keychain，不放 UserDefaults）
         static let webDavUrl = "ifboard.webdav.url"
@@ -912,6 +921,12 @@ final class SharedSettings {
         set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.clipSyncManualPcAddr) }
     }
 
+    /// 最近从 WebDAV `peer-*.dat` 读到的电脑局域网地址缓存（`host:port` 列表）
+    var clipSyncCachedPeerAddrs: [String] {
+        get { defaults.stringArray(forKey: Key.clipSyncCachedPeerAddrs) ?? [] }
+        set { defaults.set(Array(newValue.prefix(16)), forKey: Key.clipSyncCachedPeerAddrs) }
+    }
+
     /// 上次从电脑收到的剪贴板条目 id（用于断线补发）
     var clipSyncLastPcClipId: String {
         get { defaults.string(forKey: Key.clipSyncLastPcClipId) ?? "" }
@@ -990,23 +1005,63 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: Key.oneDriveAccount) }
     }
 
-    /// Rime 用户目录（存放 user.yaml 与用户词频 *.userdb）。
-    /// 优先使用扩展自身容器的 Library/Application Support/Rime；
-    /// 若不可用再尝试兜底目录，确保目录一定存在且可写。
+    // MARK: 词库与输入习惯同步状态
+
+    /// 上次词库同步成功时间戳（毫秒，0 表示尚未同步）
+    var dictSyncLastTimeMs: Int64 {
+        get { Int64(defaults.double(forKey: Key.dictSyncLastTimeMs)) }
+        set { defaults.set(Double(newValue), forKey: Key.dictSyncLastTimeMs) }
+    }
+
+    /// 上次词库同步结果摘要
+    var dictSyncLastSummary: String {
+        get { defaults.string(forKey: Key.dictSyncLastSummary) ?? "尚未同步" }
+        set { defaults.set(newValue, forKey: Key.dictSyncLastSummary) }
+    }
+
+    /// 键盘空闲自动词库同步上次尝试时间（毫秒，用于 30 分钟限频）
+    var dictSyncLastAutoAttemptMs: Int64 {
+        get { Int64(defaults.double(forKey: Key.dictSyncLastAutoAttemptMs)) }
+        set { defaults.set(Double(newValue), forKey: Key.dictSyncLastAutoAttemptMs) }
+    }
+
+    /// 缓存的本机 Rime `installation_id`
+    var dictSyncInstallationId: String? {
+        get { defaults.string(forKey: Key.dictSyncInstallationId) }
+        set { defaults.set(newValue, forKey: Key.dictSyncInstallationId) }
+    }
+
+    /// 无 App Group 退回模式下的同步待办标记
+    var dictSyncPendingInKeyboard: Bool {
+        get { bool(forKey: Key.dictSyncPendingInKeyboard, default: false) }
+        set { defaults.set(newValue, forKey: Key.dictSyncPendingInKeyboard) }
+    }
+
+    /// Rime 用户词库/短语更新代次号：主 App 同步完成后递增，键盘下次弹出时自动重载会话
+    var rimeDataReloadToken: Int {
+        get { integer(forKey: Key.rimeDataReloadToken, default: 0) }
+        set { defaults.set(newValue, forKey: Key.rimeDataReloadToken) }
+    }
+
+    /// Rime 用户目录（存放 user.yaml、installation.yaml、*.userdb、sync/ 与同步的自定义短语）。
+    /// - 有 App Group 时优先使用 App Group 共享目录（主 App 与键盘扩展共用同一份词库与学习词频）；
+    ///   若旧版本已在本进程私有 Application Support/Rime 写入过用户数据，首次切换时自动无损迁移到 App Group。
+    /// - 无 App Group（免费签名 / Sideloadly）时退回到本进程私有 Library/Application Support/Rime。
     func rimeUserDataDirectory() -> URL {
         let fm = FileManager.default
-        var candidates: [URL] = []
+        let privateDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Rime", isDirectory: true)
+        let groupDir = appGroupContainerURL?
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("Rime", isDirectory: true)
 
-        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            candidates.append(appSupport.appendingPathComponent("Rime", isDirectory: true))
+        var candidates: [URL] = []
+        if let groupDir {
+            candidates.append(groupDir)
         }
-        if let groupURL = appGroupContainerURL {
-            candidates.append(
-                groupURL
-                    .appendingPathComponent("Library", isDirectory: true)
-                    .appendingPathComponent("Application Support", isDirectory: true)
-                    .appendingPathComponent("Rime", isDirectory: true)
-            )
+        if let privateDir {
+            candidates.append(privateDir)
         }
         candidates.append(
             URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -1017,6 +1072,9 @@ final class SharedSettings {
             do {
                 try fm.createDirectory(at: url, withIntermediateDirectories: true)
                 if fm.isWritableFile(atPath: url.path) {
+                    if let groupDir, url == groupDir, let privateDir, privateDir != groupDir {
+                        migrateLegacyRimeUserDataIfNeeded(from: privateDir, to: groupDir)
+                    }
                     return url
                 }
             } catch {
@@ -1024,5 +1082,28 @@ final class SharedSettings {
             }
         }
         return candidates.last!
+    }
+
+    /// 升级迁移：若 App Group Rime 目录中尚无用户词库/配置，将旧版私有目录中的用户数据无损复制过去（不覆盖已有文件）
+    private func migrateLegacyRimeUserDataIfNeeded(from oldDir: URL, to newDir: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: oldDir.path) else { return }
+        guard let entries = try? fm.contentsOfDirectory(atPath: oldDir.path), !entries.isEmpty else { return }
+        let marker = newDir.appendingPathComponent(".migrated_from_private")
+        if fm.fileExists(atPath: marker.path) { return }
+
+        var copiedAny = false
+        for name in entries {
+            guard name != ".DS_Store" else { continue }
+            let src = oldDir.appendingPathComponent(name)
+            let dst = newDir.appendingPathComponent(name)
+            guard !fm.fileExists(atPath: dst.path) else { continue }
+            if (try? fm.copyItem(at: src, to: dst)) != nil {
+                copiedAny = true
+            }
+        }
+        if copiedAny || !entries.isEmpty {
+            try? Data("ok".utf8).write(to: marker)
+        }
     }
 }

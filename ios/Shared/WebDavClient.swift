@@ -11,9 +11,14 @@ struct WebDavCredentials: Equatable {
     let password: String
     let dir: String
 
-    var clipDir: String {
+    /// 规范化后的远程基础目录（去首尾斜杠，空则默认 `Ifboard`）
+    var baseDir: String {
         let base = dir.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        return (base.isEmpty ? "Ifboard" : base) + "/_clipboard"
+        return base.isEmpty ? "Ifboard" : base
+    }
+
+    var clipDir: String {
+        baseDir + "/_clipboard"
     }
 }
 
@@ -128,6 +133,45 @@ final class WebDavClient {
         if code == 401 { throw WebDavError.unauthorized }
         guard (200...299).contains(code) else { return nil }
         return data
+    }
+
+    /// 下载文件并解析 HTTP `Last-Modified` 头为毫秒时间戳（404 返回 nil，401 抛出 unauthorized）
+    func getWithMeta(_ path: String) async throws -> (data: Data, lastModifiedMs: Int64)? {
+        let url = try buildURL(path, trailingSlash: false)
+        let req = makeRequest(url: url, method: "GET")
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { return nil }
+        if http.statusCode == 404 { return nil }
+        if http.statusCode == 401 { throw WebDavError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            throw WebDavError.httpStatus(http.statusCode, "下载")
+        }
+        let lmMs: Int64
+        if let lmStr = http.value(forHTTPHeaderField: "Last-Modified"), !lmStr.isEmpty {
+            lmMs = Self.parseHttpDateMs(lmStr)
+        } else {
+            lmMs = 0
+        }
+        return (data, lmMs)
+    }
+
+    private static func parseHttpDateMs(_ raw: String) -> Int64 {
+        let formats = [
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd MMM yyyy HH:mm:ss 'GMT'",
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",
+            "EEE MMM d HH:mm:ss yyyy",
+        ]
+        for fmt in formats {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.timeZone = TimeZone(secondsFromGMT: 0)
+            df.dateFormat = fmt
+            if let date = df.date(from: raw) {
+                return Int64((date.timeIntervalSince1970 * 1000.0).rounded())
+            }
+        }
+        return 0
     }
 
     /// 条件下载：304 返回 `(nil, 原 etag)`，节省流量
