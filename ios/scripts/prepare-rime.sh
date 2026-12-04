@@ -441,9 +441,11 @@ int main(int argc, char** argv) {
       RIME_STRUCT(RimeTraits, jtraits);
       init_traits(jtraits, shared_dir, jetsam_dir, build_dir);
       api->initialize(&jtraits);
+      api->deployer_initialize(&jtraits);
       RimeSessionId jsid = api->create_session();
       api->select_schema(jsid, "rime_ice");
-      api->simulate_key_sequence(jsid, "pingguo");
+      api->set_option(jsid, "emoji", False);
+      api->simulate_key_sequence(jsid, "fangfa");
       auto jc = get_candidates(api, jsid, 6);
       if (jc.size() >= 3) {
         std::string target = jc[2];
@@ -452,7 +454,7 @@ int main(int argc, char** argv) {
         marker.flush();
         api->clear_composition(jsid);
         for (int r = 0; r < 3; ++r) {
-          api->simulate_key_sequence(jsid, "pingguo");
+          api->simulate_key_sequence(jsid, "fangfa");
           auto cur = get_candidates(api, jsid, 6);
           int idx = index_of(cur, target);
           if (idx >= 0) {
@@ -473,12 +475,14 @@ int main(int argc, char** argv) {
     RIME_STRUCT(RimeTraits, jtraits);
     init_traits(jtraits, shared_dir, jetsam_dir, build_dir);
     api->initialize(&jtraits);
+    api->deployer_initialize(&jtraits);
     RimeSessionId jsid = api->create_session();
     api->select_schema(jsid, "rime_ice");
-    api->simulate_key_sequence(jsid, "pingguo");
+    api->set_option(jsid, "emoji", False);
+    api->simulate_key_sequence(jsid, "fangfa");
     auto after_jetsam = get_candidates(api, jsid, 6);
     int jrank = index_of(after_jetsam, jetsam_word);
-    printf("Jetsam abrupt-kill test for 'pingguo' [%s]: post-restart rank=%d\n", jetsam_word.c_str(), jrank);
+    printf("Jetsam abrupt-kill test for 'fangfa' [%s]: post-restart rank=%d\n", jetsam_word.c_str(), jrank);
     if (jrank < 0 || jrank > 1) {
       fprintf(stderr, "FAIL: Jetsam abrupt-kill lost learned word [%s] (rank=%d)\n", jetsam_word.c_str(), jrank);
       return 1;
