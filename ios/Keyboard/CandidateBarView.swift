@@ -54,6 +54,18 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
     }
 
+    var isClipboardPanelOpen: Bool = false {
+        didSet {
+            guard oldValue != isClipboardPanelOpen else { return }
+            updateMenuIcon()
+            updateVisibility(animated: !disableAnimation)
+        }
+    }
+
+    private var isAnyOverlayPanelOpen: Bool {
+        isStatusPanelOpen || isClipboardPanelOpen
+    }
+
     var expandToolbar: Bool = true {
         didSet {
             guard oldValue != expandToolbar else { return }
@@ -329,8 +341,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     /// 对齐安卓 KawaiiBarComponent ViewAnimator：候选栏淡入 120ms、淡出 90ms
     private func updateVisibility(animated: Bool) {
-        let hasCandidates = !candidates.isEmpty && !isStatusPanelOpen
-        let showNumRow = !hasCandidates && !isStatusPanelOpen && showPasswordNumberRow
+        let hasCandidates = !candidates.isEmpty && !isAnyOverlayPanelOpen
+        let showNumRow = !hasCandidates && !isAnyOverlayPanelOpen && showPasswordNumberRow
         let changed = (hasCandidates != wasShowingCandidates)
         wasShowingCandidates = hasCandidates
 
@@ -361,7 +373,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
                     self.collectionView.alpha = 0
                     self.expandButton.alpha = 0
                 } completion: { _ in
-                    if self.candidates.isEmpty || self.isStatusPanelOpen {
+                    if self.candidates.isEmpty || self.isAnyOverlayPanelOpen {
                         self.collectionView.isHidden = true
                         self.expandButton.isHidden = true
                     }
@@ -386,9 +398,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     private func updateMenuIcon() {
         let theme = KeyStyle.theme(isDark)
-        let icon: MaterialIcon = isStatusPanelOpen ? .close : .gridView
+        let icon: MaterialIcon = isAnyOverlayPanelOpen ? .close : .gridView
         menuButton.configure(icon: icon, iconSize: 20, theme: theme)
-        menuButton.accessibilityLabel = isStatusPanelOpen ? "关闭功能面板" : "打开功能面板"
+        menuButton.accessibilityLabel = isAnyOverlayPanelOpen ? "关闭面板" : "打开功能面板"
     }
 
     private func updateModeButtonTitle() {

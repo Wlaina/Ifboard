@@ -541,6 +541,8 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
     static func buildOrderedItems(
         autoSpace: Bool,
+        clipSyncEnabled: Bool,
+        clipSyncShortState: String,
         traditionalization: Bool,
         fullShape: Bool,
         emoji: Bool,
@@ -567,10 +569,10 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             ),
             StatusTileItem(
                 kind: .clipSync,
-                label: "同步·未实现",
+                label: clipSyncEnabled ? "同步·\(clipSyncShortState)" : "剪贴板同步",
                 icon: .material(.contentPaste),
-                active: false,
-                isPlaceholder: true
+                active: clipSyncEnabled,
+                isPlaceholder: false
             ),
             StatusTileItem(
                 kind: .traditionalization,

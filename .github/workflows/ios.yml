@@ -15,6 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Run ClipSync unit tests (v3 vectors & retention rules)
+        run: |
+          cd ios
+          swift test --verbose
+
       - name: Cache librime xcframework and deployer tools
         uses: actions/cache@v4
         with:

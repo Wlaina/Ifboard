@@ -1,0 +1,33 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "IfboardClipSyncCore",
+    platforms: [
+        .macOS(.v13),
+        .iOS(.v16),
+    ],
+    products: [
+        .library(name: "ClipSyncCore", targets: ["ClipSyncCore"]),
+    ],
+    targets: [
+        .target(
+            name: "ClipSyncCore",
+            path: "Shared",
+            exclude: [
+                "SharedSettings.swift",
+                "PairingKeychain.swift",
+                "WebDavClient.swift",
+                "OneDriveClient.swift",
+                "LanClipClient.swift",
+                "ClipSyncManager.swift",
+            ],
+            sources: ["ClipSyncCrypto.swift", "ClipboardStore.swift"]
+        ),
+        .testTarget(
+            name: "ClipSyncCoreTests",
+            dependencies: ["ClipSyncCore"],
+            path: "Tests/ClipSyncCoreTests"
+        ),
+    ]
+)

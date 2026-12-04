@@ -10,7 +10,8 @@ final class KeyboardViewController: UIInputViewController,
                                     KeyboardViewDelegate,
                                     CandidateBarViewDelegate,
                                     CandidateGridViewDelegate,
-                                    StatusPanelViewDelegate {
+                                    StatusPanelViewDelegate,
+                                    ClipboardPanelViewDelegate {
     private static let rimeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.rime", qos: .userInitiated)
     private static let initialCandidateBatch = 30
     private static let expandCandidateBatch = 60
@@ -21,6 +22,7 @@ final class KeyboardViewController: UIInputViewController,
     private let candidateBar = CandidateBarView()
     private let candidateGrid = CandidateGridView()
     private let statusPanel = StatusPanelView()
+    private let clipboardPanel = ClipboardPanelView()
 
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
         [.left, .right, .bottom]
@@ -44,6 +46,7 @@ final class KeyboardViewController: UIInputViewController,
     private var isUpdatingProxy = false
     private var isGridExpanded = false
     private var isStatusPanelOpen = false
+    private var isClipboardPanelOpen = false
     private var passwordNumberRowCollapsed = false
 
     private struct ThemeSignature: Equatable {
@@ -100,6 +103,11 @@ final class KeyboardViewController: UIInputViewController,
         statusPanel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(statusPanel)
 
+        clipboardPanel.delegate = self
+        clipboardPanel.isHidden = true
+        clipboardPanel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(clipboardPanel)
+
         NSLayoutConstraint.activate([
             backdropHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             backdropHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -130,6 +138,11 @@ final class KeyboardViewController: UIInputViewController,
             statusPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             statusPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
             statusPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            clipboardPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            clipboardPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            clipboardPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
+            clipboardPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         let h = view.heightAnchor.constraint(equalToConstant: KeyboardLayout.height)
@@ -138,7 +151,22 @@ final class KeyboardViewController: UIInputViewController,
         heightConstraint = h
 
         applySharedUserSettings()
+        bindClipSyncCallbacks()
         initializeRimeIfNeeded()
+    }
+
+    private func bindClipSyncCallbacks() {
+        ClipSyncManager.shared.onStatusChanged = { [weak self] _ in
+            guard let self else { return }
+            self.refreshStatusPanelItems()
+            self.clipboardPanel.refreshSyncChip()
+        }
+        ClipSyncManager.shared.onHistoryChanged = { [weak self] in
+            guard let self else { return }
+            if self.isClipboardPanelOpen {
+                self.clipboardPanel.reloadData()
+            }
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -148,6 +176,8 @@ final class KeyboardViewController: UIInputViewController,
         englishAssist.reset()
         passwordNumberRowCollapsed = false
         setStatusPanelOpen(false, animated: false)
+        setClipboardPanelOpen(false, animated: false)
+        clipboardPanel.hasFullAccess = hasFullAccess
         applySharedUserSettings()
         updateAppearance()
         applyInitialLayerForKeyboardType()
@@ -162,6 +192,9 @@ final class KeyboardViewController: UIInputViewController,
             syncSchemaAndOptionsToEngine()
         }
         updateAutoCaps()
+
+        // 键盘弹出时读一次系统剪贴板并异步执行一次剪贴板同步（严格超时，不卡键盘）
+        ClipSyncManager.shared.onKeyboardWillAppear(hasFullAccess: hasFullAccess)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -180,6 +213,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.cancelAllInteractions()
         setGridExpanded(false, animated: false)
         setStatusPanelOpen(false, animated: false)
+        setClipboardPanelOpen(false, animated: false)
         autoSpaceEngine.reset()
         englishAssist.reset()
         if engineReady && rime.isComposing() {
@@ -273,12 +307,14 @@ final class KeyboardViewController: UIInputViewController,
         if candidateBar.isDark != dark { candidateBar.isDark = dark }
         if candidateGrid.isDark != dark { candidateGrid.isDark = dark }
         if statusPanel.isDark != dark { statusPanel.isDark = dark }
+        if clipboardPanel.isDark != dark { clipboardPanel.isDark = dark }
 
         if changed {
             keyboard.refreshTheme()
             candidateBar.refreshTheme()
             candidateGrid.refreshTheme()
             statusPanel.refreshTheme()
+            clipboardPanel.refreshTheme()
         }
     }
 
@@ -311,8 +347,11 @@ final class KeyboardViewController: UIInputViewController,
 
     private func refreshStatusPanelItems() {
         let s = SharedSettings.shared
+        let sync = ClipSyncManager.shared
         let items = StatusPanelView.buildOrderedItems(
             autoSpace: s.autoSpaceAfterPeriod,
+            clipSyncEnabled: sync.isEnabled,
+            clipSyncShortState: sync.shortState(),
             traditionalization: s.rimeTraditionalization,
             fullShape: s.rimeFullShape,
             emoji: s.rimeEmoji,
@@ -457,6 +496,9 @@ final class KeyboardViewController: UIInputViewController,
             if isStatusPanelOpen {
                 setStatusPanelOpen(false, animated: !SharedSettings.shared.disableAnimation)
             }
+            if isClipboardPanelOpen {
+                setClipboardPanelOpen(false, animated: !SharedSettings.shared.disableAnimation)
+            }
             var more: ObjCBool = false
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
             loadedCandidates = rime.candidates(from: 0, limit: UInt(batch), hasMore: &more)
@@ -501,6 +543,9 @@ final class KeyboardViewController: UIInputViewController,
         if target && isStatusPanelOpen {
             setStatusPanelOpen(false, animated: false)
         }
+        if target && isClipboardPanelOpen {
+            setClipboardPanelOpen(false, animated: false)
+        }
         isGridExpanded = target
         candidateBar.isExpanded = target
 
@@ -522,6 +567,9 @@ final class KeyboardViewController: UIInputViewController,
         if open && isGridExpanded {
             setGridExpanded(false, animated: false)
         }
+        if open && isClipboardPanelOpen {
+            setClipboardPanelOpen(false, animated: false)
+        }
         isStatusPanelOpen = open
         candidateBar.isStatusPanelOpen = open
         statusPanel.hideOverlays()
@@ -532,6 +580,30 @@ final class KeyboardViewController: UIInputViewController,
             transitionPanels(from: keyboard, to: statusPanel, animated: useAnim)
         } else {
             transitionPanels(from: statusPanel, to: keyboard, animated: useAnim)
+        }
+    }
+
+    private func setClipboardPanelOpen(_ open: Bool, animated: Bool = true) {
+        guard isClipboardPanelOpen != open else { return }
+        let useAnim = animated && !SharedSettings.shared.disableAnimation
+        if open && isGridExpanded {
+            setGridExpanded(false, animated: false)
+        }
+        if open && isStatusPanelOpen {
+            setStatusPanelOpen(false, animated: false)
+        }
+        isClipboardPanelOpen = open
+        candidateBar.isClipboardPanelOpen = open
+        clipboardPanel.hideOverlays()
+
+        if open {
+            keyboard.cancelAllInteractions()
+            clipboardPanel.hasFullAccess = hasFullAccess
+            ClipSyncManager.shared.refreshLocalClipboard(hasFullAccess: hasFullAccess)
+            clipboardPanel.reloadData()
+            transitionPanels(from: keyboard, to: clipboardPanel, animated: useAnim)
+        } else {
+            transitionPanels(from: clipboardPanel, to: keyboard, animated: useAnim)
         }
     }
 
@@ -559,11 +631,13 @@ final class KeyboardViewController: UIInputViewController,
         } completion: { _ in
             let shouldHide: Bool
             if outgoing === self.keyboard {
-                shouldHide = self.isGridExpanded || self.isStatusPanelOpen
+                shouldHide = self.isGridExpanded || self.isStatusPanelOpen || self.isClipboardPanelOpen
             } else if outgoing === self.candidateGrid {
                 shouldHide = !self.isGridExpanded
             } else if outgoing === self.statusPanel {
                 shouldHide = !self.isStatusPanelOpen
+            } else if outgoing === self.clipboardPanel {
+                shouldHide = !self.isClipboardPanelOpen
             } else {
                 shouldHide = true
             }
@@ -812,7 +886,7 @@ final class KeyboardViewController: UIInputViewController,
         case .emoji:
             candidateBar.showToast("表情面板暂未实现")
         case .clipboard:
-            candidateBar.showToast("剪贴板面板暂未实现")
+            setClipboardPanelOpen(!isClipboardPanelOpen)
         case .settings:
             if !openHostApp(route: "settings") {
                 candidateBar.showToast("请在 Ifboard 主 App 中打开设置")
@@ -1070,6 +1144,10 @@ final class KeyboardViewController: UIInputViewController,
 
     func candidateBarDidToggleStatusPanel(_ bar: CandidateBarView) {
         triggerKeyPressFeedback()
+        if isClipboardPanelOpen {
+            setClipboardPanelOpen(false)
+            return
+        }
         setStatusPanelOpen(!isStatusPanelOpen)
     }
 
@@ -1087,7 +1165,7 @@ final class KeyboardViewController: UIInputViewController,
                 candidateBar.showToast("iOS 键盘不支持向应用发送撤销快捷键")
             }
         case .clipboard:
-            candidateBar.showToast("剪贴板面板暂未实现")
+            setClipboardPanelOpen(!isClipboardPanelOpen)
         case .emoji:
             candidateBar.showToast("表情面板暂未实现")
         case .settings:
@@ -1129,7 +1207,28 @@ final class KeyboardViewController: UIInputViewController,
             candidateBar.showToast(on ? "已开启：输入「.」「,」后自动加空格" : "已关闭：输入「.」「,」后自动加空格")
 
         case .clipSync:
-            candidateBar.showToast("剪贴板同步：未实现（后续任务）")
+            let sync = ClipSyncManager.shared
+            let next = !sync.isEnabled
+            sync.setEnabled(next)
+            refreshStatusPanelItems()
+            if !next {
+                candidateBar.showToast("已关闭剪贴板同步")
+            } else if !sync.isPaired {
+                setClipboardPanelOpen(true)
+                clipboardPanel.presentPairingOverlay()
+                candidateBar.showToast("请先输入或生成 24 位配对码")
+            } else if !hasFullAccess {
+                candidateBar.showToast("请开启「允许完全访问」以使用剪贴板同步")
+            } else {
+                candidateBar.showToast("正在同步剪贴板…")
+                Task.detached(priority: .utility) { [weak self] in
+                    let result = await ClipSyncManager.shared.syncNow(readPasteboard: true, timeout: 3.0)
+                    await MainActor.run {
+                        self?.refreshStatusPanelItems()
+                        self?.candidateBar.showToast("剪贴板同步：\(result)")
+                    }
+                }
+            }
 
         case .transfer:
             candidateBar.showToast("传输文件：未实现（后续任务）")
@@ -1237,6 +1336,55 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func statusPanelDidTriggerHaptic(_ panel: StatusPanelView) {
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+            haptic.impactOccurred()
+        }
+    }
+
+    // MARK: ClipboardPanelViewDelegate
+
+    func clipboardPanel(_ panel: ClipboardPanelView, didPasteText text: String) {
+        englishAssist.onOtherKeyInput()
+        commitCurrentCompositionIfNeeded()
+        insertProcessedText(text, allowAutoSpace: false)
+        setClipboardPanelOpen(false)
+        updateAutoCaps()
+    }
+
+    func clipboardPanel(_ panel: ClipboardPanelView, didCopyImageData data: Data) {
+        guard hasFullAccess, let img = UIImage(data: data) else {
+            candidateBar.showToast("请先开启「允许完全访问」")
+            return
+        }
+        UIPasteboard.general.image = img
+        candidateBar.showToast("图片已放入剪贴板，长按输入框可粘贴")
+    }
+
+    func clipboardPanel(_ panel: ClipboardPanelView, showToast message: String) {
+        candidateBar.showToast(message)
+    }
+
+    func clipboardPanelDidRequestSync(_ panel: ClipboardPanelView) {
+        guard hasFullAccess else {
+            candidateBar.showToast("请先开启「允许完全访问」以同步")
+            return
+        }
+        candidateBar.showToast("正在同步剪贴板…")
+        Task.detached(priority: .utility) { [weak self] in
+            let result = await ClipSyncManager.shared.syncNow(readPasteboard: true, timeout: 3.0)
+            await MainActor.run {
+                self?.refreshStatusPanelItems()
+                self?.clipboardPanel.reloadData()
+                self?.candidateBar.showToast("剪贴板同步：\(result)")
+            }
+        }
+    }
+
+    func clipboardPanelDidUpdatePairing(_ panel: ClipboardPanelView) {
+        refreshStatusPanelItems()
+    }
+
+    func clipboardPanelDidTriggerHaptic(_ panel: ClipboardPanelView) {
         if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
             haptic.impactOccurred()
         }
