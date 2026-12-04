@@ -12,13 +12,6 @@ enum Layer: Equatable {
     case numbers
 }
 
-/// 字母键滑动输入副标符号的方向（对齐安卓 SwipeSymbolDirection，默认向下）
-enum SwipeSymbolDirection: String {
-    case down
-    case up
-    case disabled
-}
-
 /// 逗号键长按菜单项（对齐安卓 CommaKey 的 Popup.Menu）
 enum CommaMenuAction: Equatable {
     case clipboard
@@ -142,34 +135,12 @@ enum KeyboardPresets {
         ("!", "!"), ("×", "×"), ("÷", "÷"),
     ]
 
-    /// 中文模式下键面/气泡的半角→中文标点显示映射（对齐 rime-ice default.yaml half_shape）
-    private static let zhPunctDisplay: [String: String] = [
-        ",": "，",
-        ".": "。",
-        "<": "《",
-        ">": "》",
-        "?": "？",
-        ";": "；",
-        ":": "：",
-        "'": "‘",
-        "\"": "“",
-        "\\": "、",
-        "`": "·",
-        "!": "！",
-        "$": "¥",
-        "^": "……",
-        "(": "（",
-        ")": "）",
-        "_": "——",
-        "[": "【",
-        "]": "】",
-        "{": "「",
-        "}": "」",
-    ]
-
+    /// 键面/气泡标点显示：对齐安卓 Rime 输入法（PunctuationComponent.enabled == false），
+    /// 句号键/逗号键与下滑符号预览在中文模式下同样保持半角符号 `.` `,` 等，
+    /// 实际输出全角/半角标点由 Rime 的 `ascii_punct` / `full_shape` 开关控制。
     static func displayPunctuation(_ raw: String, isAsciiMode: Bool) -> String {
-        guard !isAsciiMode else { return raw }
-        return zhPunctDisplay[raw] ?? raw
+        _ = isAsciiMode
+        return raw
     }
 }
 
@@ -185,7 +156,13 @@ enum KeyboardLayout {
     }
 
     /// 计算给定宽度和顶部起点下的全部按键 frame
-    static func keys(for layer: Layer, width: CGFloat, top: CGFloat, showGlobe: Bool) -> [Key] {
+    static func keys(
+        for layer: Layer,
+        width: CGFloat,
+        top: CGFloat,
+        showGlobe: Bool,
+        showLangSwitchKey: Bool = true
+    ) -> [Key] {
         guard width > 0 else { return [] }
         let s = KeyStyle.self
         let totalSlots = width - 2 * s.sideInset + s.keyGap
@@ -244,15 +221,23 @@ enum KeyboardLayout {
             placeRow(row2, row: 2)
 
             // 第 4 行：?123(0.15, pill) ,(0.10, alt) 语言/地球(0.10, altFg) Space(0.40) .(0.10, alt) Return(0.15, pill+accent)
-            let langKind: KeyKind = showGlobe ? .globe : .langSwitch
-            placeRow([
+            // 当全面屏关闭 showLangSwitchKey 时隐藏中/英键，空格自动扩宽至 0.50（对齐安卓 TextKeyboard.updateLangSwitchKey）
+            var bottomRow: [Spec] = [
                 Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
                 Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .alternative, textSize: 26),
-                Spec(kind: langKind, weight: 0.10, variant: .altForeground),
-                Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13),
-                Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26),
-                Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
-            ], row: 3)
+            ]
+            if showGlobe {
+                bottomRow.append(Spec(kind: .globe, weight: 0.10, variant: .altForeground))
+                bottomRow.append(Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13))
+            } else if showLangSwitchKey {
+                bottomRow.append(Spec(kind: .langSwitch, weight: 0.10, variant: .altForeground))
+                bottomRow.append(Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13))
+            } else {
+                bottomRow.append(Spec(kind: .space, weight: 0.50, variant: .normal, textSize: 13))
+            }
+            bottomRow.append(Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26))
+            bottomRow.append(Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true))
+            placeRow(bottomRow, row: 3)
 
         case .symbols1:
             // GboardSymbolKeyboard.Page1

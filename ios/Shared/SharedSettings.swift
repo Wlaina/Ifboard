@@ -21,9 +21,108 @@ enum RimeSchema: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 状态面板里显示的方案名称（对齐安卓 Rime status area）
+    var statusLabel: String {
+        switch self {
+        case .rimeIce: return "雾凇拼音"
+        case .doublePinyinFlypy: return "小鹤双拼"
+        }
+    }
+
     var toggled: RimeSchema {
         self == .rimeIce ? .doublePinyinFlypy : .rimeIce
     }
+}
+
+/// 字母键滑动输入副标符号的方向（对齐安卓 SwipeSymbolDirection，默认向下）
+enum SwipeSymbolDirection: String, CaseIterable, Identifiable {
+    case down
+    case up
+    case disabled
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .down: return "向下划（默认）"
+        case .up: return "向上划"
+        case .disabled: return "禁用"
+        }
+    }
+}
+
+/// 长按空格键行为（对齐安卓 SpaceLongPressBehavior，默认弹出方案选择）
+enum SpaceLongPressBehavior: String, CaseIterable, Identifiable {
+    case none
+    case toggleAscii
+    case showPicker
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "无动作"
+        case .toggleAscii: return "切换中 / 英文"
+        case .showPicker: return "弹出方案选择（默认）"
+        }
+    }
+}
+
+/// 键盘主题外观模式（跟随系统 / 浅色 / 深色）
+enum KeyboardThemeAppearance: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var next: KeyboardThemeAppearance {
+        switch self {
+        case .system: return .light
+        case .light: return .dark
+        case .dark: return .system
+        }
+    }
+}
+
+/// 设置项中文说明（直接对齐安卓 SettingNotes.kt 原文）
+enum SettingDescriptions {
+    static let autoSpaceAfterPeriod = "输入半角句点「.」或逗号「,」后自动补一个空格；数字中的小数点和千分位（如 3.14、1,000）、e.g. 这类单字母缩写不受影响；邮箱、账号、密码、网址类输入框，以及正在输入邮箱或网址（含 @ / :）、单行框里还没有空格的内容（如 john.doe、example.com）都不会加；紧接着再按空格不会出现两个空格"
+    static let asciiPunct = "中文模式下输入标点时直接输出英文半角符号（如 . , ? ! ( )），对应状态面板里的「¥ → $」开关"
+    static let fullShape = "切换全角与半角字符及标点输出，对应状态面板里的「半角 → 全角」开关"
+    static let traditionalization = "中文输入时通过 OpenCC 实时将简体候选转换为繁体，对应状态面板里的「简 → 繁」开关"
+    static let emoji = "打字时在候选词里附带对应的 Emoji 表情，对应状态面板里的「😄 → 💀」开关"
+    static let searchSingleChar = "部件拆字辅码查词时优先显示单字，对应状态面板里的「正常 → 单字」开关"
+
+    static let englishAutoCorrect = "仅英文：按空格时用系统拼写检查自动改正拼错的单词，紧接着按退格可以撤销"
+    static let englishAutoCapitalize = "仅英文：在句首自动切换为大写"
+    static let englishDoubleSpacePeriod = "仅英文：连按两下空格自动输入句号和空格"
+
+    static let expandToolbarByDefault = "没在打字时，键盘上方一直显示工具栏（翻译、剪贴板、表情等），和 Gboard 一样"
+    static let toolbarNumRowOnPassword = "输入密码时在工具栏位置显示一排数字，方便输入数字密码"
+    static let resetKeyboardOnFocusChange = "切换到另一个输入框时，自动回到字母键盘（而不是停在符号或表情页）"
+    static let popupOnKeyPress = "按下按键时在上方弹出放大的字符气泡"
+    static let keepLettersUppercase = "键帽上始终显示大写字母，实际输入仍按大小写状态"
+    static let swipeSymbolDirection = "在字母键上向这个方向划一下，输入键帽角上的符号或数字"
+    static let longPressDelay = "按住多久算长按（弹出更多字符）。越小越快，太小容易误触"
+    static let spaceSwipeMoveCursor = "在空格键上左右划动来移动光标"
+    static let spaceLongPressBehavior = "长按空格键要做什么，例如弹出输入法选择"
+    static let showLangSwitchKey = "在空格左边显示地球键，用来切换中文 / 英文"
+    static let expandKeypressArea = "把每行两端的空白也算进最边上的按键，边缘更好按"
+
+    static let hapticOnKeyPress = "按下按键时手机轻微振动。「跟随系统」会使用系统设置里的触感强度"
+    static let hapticOnRepeat = "长按退格连续删除、划动空格移动光标时，每一步都振动"
+    static let soundOnKeyPress = "按键时播放按键音"
+    static let disableAnimation = "关闭键盘与设置里的动态过渡效果，最省电、最快"
+    static let themeAppearance = "手机切换深色 / 浅色模式时，键盘主题自动跟着换，也可以手动固定浅色或深色"
 }
 
 /// 主 App 与键盘扩展共用的配置与目录解析。
@@ -33,8 +132,41 @@ final class SharedSettings {
     static let shared = SharedSettings()
 
     static let appGroupID = "group.io.github.wlaina.ifboard"
-    private static let schemaKey = "ifboard.rime.schema_id"
-    private static let asciiModeKey = "ifboard.rime.ascii_mode"
+
+    private enum Key {
+        static let schema = "ifboard.rime.schema_id"
+        static let asciiMode = "ifboard.rime.ascii_mode"
+        static let asciiPunct = "ifboard.rime.ascii_punct"
+        static let fullShape = "ifboard.rime.full_shape"
+        static let traditionalization = "ifboard.rime.traditionalization"
+        static let emoji = "ifboard.rime.emoji"
+        static let searchSingleChar = "ifboard.rime.search_single_char"
+
+        static let autoSpaceAfterPeriod = "ifboard.kb.auto_space_after_period"
+        static let englishAutoCorrect = "ifboard.kb.gb_auto_correct"
+        static let englishAutoCapitalize = "ifboard.kb.gb_auto_capitalize"
+        static let englishDoubleSpacePeriod = "ifboard.kb.gb_double_space_period"
+
+        static let expandToolbarByDefault = "ifboard.kb.expand_toolbar_by_default"
+        static let toolbarNumRowOnPassword = "ifboard.kb.toolbar_num_row_on_password"
+        static let resetKeyboardOnFocusChange = "ifboard.kb.reset_keyboard_on_focus_change"
+        static let popupOnKeyPress = "ifboard.kb.popup_on_key_press"
+        static let keepLettersUppercase = "ifboard.kb.keep_keyboard_letters_uppercase"
+        static let swipeSymbolDirection = "ifboard.kb.swipe_symbol_behavior"
+        static let longPressDelayMs = "ifboard.kb.keyboard_long_press_delay"
+        static let spaceSwipeMoveCursor = "ifboard.kb.space_swipe_move_cursor"
+        static let spaceLongPressBehavior = "ifboard.kb.space_long_press_behavior"
+        static let showLangSwitchKey = "ifboard.kb.show_lang_switch_key"
+        static let expandKeypressArea = "ifboard.kb.expand_keypress_area"
+
+        static let hapticOnKeyPress = "ifboard.kb.haptic_on_keypress"
+        static let hapticOnRepeat = "ifboard.kb.haptic_on_repeat"
+        static let soundOnKeyPress = "ifboard.kb.sound_on_keypress"
+        static let disableAnimation = "ifboard.adv.disable_animation"
+        static let themeAppearance = "ifboard.theme.appearance"
+
+        static let statusAreaOrder = "ifboard.status_area.order"
+    }
 
     private init() {}
 
@@ -54,24 +186,217 @@ final class SharedSettings {
         return .standard
     }
 
+    private func bool(forKey key: String, default defaultValue: Bool) -> Bool {
+        guard defaults.object(forKey: key) != nil else { return defaultValue }
+        return defaults.bool(forKey: key)
+    }
+
+    private func integer(forKey key: String, default defaultValue: Int) -> Int {
+        guard defaults.object(forKey: key) != nil else { return defaultValue }
+        return defaults.integer(forKey: key)
+    }
+
+    // MARK: Rime 方案与开关（默认值与安卓公开版一致）
+
     /// 当前选中的 Rime 方案，默认全拼（rime_ice）
     var selectedSchema: RimeSchema {
         get {
-            guard let raw = defaults.string(forKey: Self.schemaKey),
+            guard let raw = defaults.string(forKey: Key.schema),
                   let schema = RimeSchema(rawValue: raw) else {
                 return .rimeIce
             }
             return schema
         }
+        set { defaults.set(newValue.rawValue, forKey: Key.schema) }
+    }
+
+    /// 记住中/英状态（默认中文 false）
+    var isAsciiMode: Bool {
+        get { bool(forKey: Key.asciiMode, default: false) }
+        set { defaults.set(newValue, forKey: Key.asciiMode) }
+    }
+
+    /// 中/英标点：false = 中文标点（¥ → $），true = 英文半角标点（$ → ¥）；默认 false（对齐安卓公开默认）
+    var rimeAsciiPunct: Bool {
+        get { bool(forKey: Key.asciiPunct, default: false) }
+        set { defaults.set(newValue, forKey: Key.asciiPunct) }
+    }
+
+    /// 全角/半角：false = 半角（半角 → 全角），true = 全角（全角 → 半角）；默认 false
+    var rimeFullShape: Bool {
+        get { bool(forKey: Key.fullShape, default: false) }
+        set { defaults.set(newValue, forKey: Key.fullShape) }
+    }
+
+    /// 简繁切换：false = 简体（简 → 繁），true = 繁体（繁 → 简）；默认 false
+    var rimeTraditionalization: Bool {
+        get { bool(forKey: Key.traditionalization, default: false) }
+        set { defaults.set(newValue, forKey: Key.traditionalization) }
+    }
+
+    /// Emoji 候选开关：true = 开启（😄 → 💀），false = 关闭（💀 → 😄）；默认 true（对齐 schema reset: 1）
+    var rimeEmoji: Bool {
+        get { bool(forKey: Key.emoji, default: true) }
+        set { defaults.set(newValue, forKey: Key.emoji) }
+    }
+
+    /// 辅码单字优先：false = 正常（正常 → 单字），true = 单字（单字 → 正常）；默认 false
+    var rimeSearchSingleChar: Bool {
+        get { bool(forKey: Key.searchSingleChar, default: false) }
+        set { defaults.set(newValue, forKey: Key.searchSingleChar) }
+    }
+
+    // MARK: 自动空格与英文辅助（默认值严格对齐安卓 AppPrefs.kt）
+
+    /// 「. ,」后自动加空格（默认 false）
+    var autoSpaceAfterPeriod: Bool {
+        get { bool(forKey: Key.autoSpaceAfterPeriod, default: false) }
+        set { defaults.set(newValue, forKey: Key.autoSpaceAfterPeriod) }
+    }
+
+    /// 仅英文：空格自动拼写纠错，退格撤销（默认 true）
+    var englishAutoCorrect: Bool {
+        get { bool(forKey: Key.englishAutoCorrect, default: true) }
+        set { defaults.set(newValue, forKey: Key.englishAutoCorrect) }
+    }
+
+    /// 仅英文：句首自动大写（默认 false）
+    var englishAutoCapitalize: Bool {
+        get { bool(forKey: Key.englishAutoCapitalize, default: false) }
+        set { defaults.set(newValue, forKey: Key.englishAutoCapitalize) }
+    }
+
+    /// 仅英文：连按两下空格输入句号和空格（默认 false）
+    var englishDoubleSpacePeriod: Bool {
+        get { bool(forKey: Key.englishDoubleSpacePeriod, default: false) }
+        set { defaults.set(newValue, forKey: Key.englishDoubleSpacePeriod) }
+    }
+
+    // MARK: 键盘行为与反馈（默认值严格对齐安卓 AppPrefs.kt）
+
+    /// 空闲时默认展开上方工具栏（默认 true）
+    var expandToolbarByDefault: Bool {
+        get { bool(forKey: Key.expandToolbarByDefault, default: true) }
+        set { defaults.set(newValue, forKey: Key.expandToolbarByDefault) }
+    }
+
+    /// 密码框在工具栏位置显示快捷数字行（默认 true）
+    var toolbarNumRowOnPassword: Bool {
+        get { bool(forKey: Key.toolbarNumRowOnPassword, default: true) }
+        set { defaults.set(newValue, forKey: Key.toolbarNumRowOnPassword) }
+    }
+
+    /// 切换输入框时自动回到字母键盘（默认 true）
+    var resetKeyboardOnFocusChange: Bool {
+        get { bool(forKey: Key.resetKeyboardOnFocusChange, default: true) }
+        set { defaults.set(newValue, forKey: Key.resetKeyboardOnFocusChange) }
+    }
+
+    /// 按键时弹出放大字符气泡（默认 true）
+    var popupOnKeyPress: Bool {
+        get { bool(forKey: Key.popupOnKeyPress, default: true) }
+        set { defaults.set(newValue, forKey: Key.popupOnKeyPress) }
+    }
+
+    /// 键帽始终显示大写字母（默认 false）
+    var keepLettersUppercase: Bool {
+        get { bool(forKey: Key.keepLettersUppercase, default: false) }
+        set { defaults.set(newValue, forKey: Key.keepLettersUppercase) }
+    }
+
+    /// 字母键滑动输入符号方向（默认向下）
+    var swipeSymbolDirection: SwipeSymbolDirection {
+        get {
+            guard let raw = defaults.string(forKey: Key.swipeSymbolDirection),
+                  let dir = SwipeSymbolDirection(rawValue: raw) else {
+                return .down
+            }
+            return dir
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.swipeSymbolDirection) }
+    }
+
+    /// 长按延迟（毫秒，默认 300ms，范围 100...700）
+    var longPressDelayMs: Int {
+        get {
+            let v = integer(forKey: Key.longPressDelayMs, default: 300)
+            return min(700, max(100, v))
+        }
         set {
-            defaults.set(newValue.rawValue, forKey: Self.schemaKey)
+            defaults.set(min(700, max(100, newValue)), forKey: Key.longPressDelayMs)
         }
     }
 
-    /// 记住中/英状态（仅当前进程或 App Group 可用时共享）
-    var isAsciiMode: Bool {
-        get { defaults.bool(forKey: Self.asciiModeKey) }
-        set { defaults.set(newValue, forKey: Self.asciiModeKey) }
+    /// 空格键左右滑动移动光标（默认 true）
+    var spaceSwipeMoveCursor: Bool {
+        get { bool(forKey: Key.spaceSwipeMoveCursor, default: true) }
+        set { defaults.set(newValue, forKey: Key.spaceSwipeMoveCursor) }
+    }
+
+    /// 空格键长按行为（默认弹出方案选择）
+    var spaceLongPressBehavior: SpaceLongPressBehavior {
+        get {
+            guard let raw = defaults.string(forKey: Key.spaceLongPressBehavior),
+                  let beh = SpaceLongPressBehavior(rawValue: raw) else {
+                return .showPicker
+            }
+            return beh
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.spaceLongPressBehavior) }
+    }
+
+    /// 全面屏底行显示中/英语言切换键（默认 true）
+    var showLangSwitchKey: Bool {
+        get { bool(forKey: Key.showLangSwitchKey, default: true) }
+        set { defaults.set(newValue, forKey: Key.showLangSwitchKey) }
+    }
+
+    /// 将每行两端空白并入最边缘按键（默认 false）
+    var expandKeypressArea: Bool {
+        get { bool(forKey: Key.expandKeypressArea, default: false) }
+        set { defaults.set(newValue, forKey: Key.expandKeypressArea) }
+    }
+
+    /// 按键振动反馈（默认 true）
+    var hapticOnKeyPress: Bool {
+        get { bool(forKey: Key.hapticOnKeyPress, default: true) }
+        set { defaults.set(newValue, forKey: Key.hapticOnKeyPress) }
+    }
+
+    /// 连续删字/滑移光标每步振动（默认 false）
+    var hapticOnRepeat: Bool {
+        get { bool(forKey: Key.hapticOnRepeat, default: false) }
+        set { defaults.set(newValue, forKey: Key.hapticOnRepeat) }
+    }
+
+    /// 按键音效（默认 true）
+    var soundOnKeyPress: Bool {
+        get { bool(forKey: Key.soundOnKeyPress, default: true) }
+        set { defaults.set(newValue, forKey: Key.soundOnKeyPress) }
+    }
+
+    /// 关闭过渡动画（默认 false）
+    var disableAnimation: Bool {
+        get { bool(forKey: Key.disableAnimation, default: false) }
+        set { defaults.set(newValue, forKey: Key.disableAnimation) }
+    }
+
+    /// 键盘外观模式（默认跟随系统）
+    var themeAppearance: KeyboardThemeAppearance {
+        get {
+            guard let raw = defaults.string(forKey: Key.themeAppearance),
+                  let mode = KeyboardThemeAppearance(rawValue: raw) else {
+                return .system
+            }
+            return mode
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.themeAppearance) }
+    }
+
+    /// 状态面板磁贴自定义排序（对齐安卓 ifboard_status_area/order）
+    var statusAreaOrder: [String] {
+        get { defaults.stringArray(forKey: Key.statusAreaOrder) ?? [] }
+        set { defaults.set(newValue, forKey: Key.statusAreaOrder) }
     }
 
     /// Rime 用户目录（存放 user.yaml 与用户词频 *.userdb）。

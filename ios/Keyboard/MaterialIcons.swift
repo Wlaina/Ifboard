@@ -20,6 +20,15 @@ enum MaterialIcon: String, Hashable {
     case settings
     case contentPaste
     case expandMore
+    case gridView
+    case close
+    case translate
+    case undo
+    case palette
+    case sync
+    case keyboard
+    case code
+    case arrowDropDown
 }
 
 enum MaterialIcons {
@@ -286,6 +295,132 @@ enum MaterialIcons {
             layers: [
                 PathLayer(
                     data: "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .gridView: VectorSpec(
+            viewport: 960,
+            translateY: 960,
+            layers: [
+                PathLayer(
+                    data: "M200-520q-33 0-56.5-23.5T120-600v-160q0-33 23.5-56.5T200-840h160q33 0 56.5 23.5T440-760v160q0 33-23.5 56.5T360-520H200Zm0 400q-33 0-56.5-23.5T120-200v-160q0-33 23.5-56.5T200-440h160q33 0 56.5 23.5T440-360v160q0 33-23.5 56.5T360-120H200Zm400-400q-33 0-56.5-23.5T520-600v-160q0-33 23.5-56.5T600-840h160q33 0 56.5 23.5T840-760v160q0 33-23.5 56.5T760-520H600Zm0 400q-33 0-56.5-23.5T520-200v-160q0-33 23.5-56.5T600-440h160q33 0 56.5 23.5T840-360v160q0 33-23.5 56.5T760-120H600Z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .close: VectorSpec(
+            viewport: 960,
+            translateY: 960,
+            layers: [
+                PathLayer(
+                    data: "M480-424 284-228q-11 11-28 11t-28-11q-11-11-11-28t11-28l196-196-196-196q-11-11-11-28t11-28q11-11 28-11t28 11l196 196 196-196q11-11 28-11t28 11q11 11 11 28t-11 28L536-480l196 196q11 11 11 28t-11 28q-11 11-28 11t-28-11L480-424Z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .translate: VectorSpec(
+            viewport: 960,
+            translateY: 960,
+            layers: [
+                PathLayer(
+                    data: "m480-80-40-120H160q-33 0-56.5-23.5T80-280v-520q0-33 23.5-56.5T160-880h240l35 120h365q35 0 57.5 22.5T880-680v520q0 33-22.5 56.5T800-80H480ZM286-376q69 0 113.5-44.5T444-536q0-8-.5-14.5T441-564H283v62h89q-8 28-30.5 43.5T287-443q-39 0-67-28t-28-69q0-41 28-69t67-28q18 0 34 6.5t29 19.5l49-47q-21-22-50.5-34T286-704q-67 0-114.5 47.5T124-540q0 69 47.5 116.5T286-376Zm268 20 22-21q-14-17-25.5-33T528-444l26 88Zm50-51q28-33 42.5-63t19.5-47H507l12 42h40q8 15 19 32.5t26 35.5Zm-84 287h280q18 0 29-11.5t11-28.5v-520q0-18-11-29t-29-11H447l47 162h79v-42h41v42h146v41h-51q-10 38-30 74t-47 67l109 107-29 29-108-108-36 37 32 111-80 80Z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .undo: VectorSpec(
+            viewport: 960,
+            translateY: 960,
+            layers: [
+                PathLayer(
+                    data: "M320-200q-17 0-28.5-11.5T280-240q0-17 11.5-28.5T320-280h244q63 0 109.5-40T720-420q0-60-46.5-100T564-560H312l76 76q11 11 11 28t-11 28q-11 11-28 11t-28-11L188-572q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l144-144q11-11 28-11t28 11q11 11 11 28t-11 28l-76 76h252q97 0 166.5 63T800-420q0 94-69.5 157T564-200H320Z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .palette: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M12,2C6.49,2 2,6.49 2,12s4.49,10 10,10c1.38,0 2.5,-1.12 2.5,-2.5c0,-0.61 -0.23,-1.2 -0.64,-1.67c-0.08,-0.1 -0.13,-0.21 -0.13,-0.33c0,-0.28 0.22,-0.5 0.5,-0.5H16c3.31,0 6,-2.69 6,-6C22,6.04 17.51,2 12,2zM17.5,13c-0.83,0 -1.5,-0.67 -1.5,-1.5c0,-0.83 0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5C19,12.33 18.33,13 17.5,13zM14.5,9C13.67,9 13,8.33 13,7.5C13,6.67 13.67,6 14.5,6S16,6.67 16,7.5C16,8.33 15.33,9 14.5,9zM5,11.5C5,10.67 5.67,10 6.5,10S8,10.67 8,11.5C8,12.33 7.33,13 6.5,13S5,12.33 5,11.5zM11,7.5C11,8.33 10.33,9 9.5,9S8,8.33 8,7.5C8,6.67 8.67,6 9.5,6S11,6.67 11,7.5z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .sync: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M12,4L12,1L8,5l4,4L12,6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46C19.54,15.03 20,13.57 20,12c0,-4.42 -3.58,-8 -8,-8zM12,18c-3.31,0 -6,-2.69 -6,-6 0,-1.01 0.25,-1.97 0.7,-2.8L5.24,7.74C4.46,8.97 4,10.43 4,12c0,4.42 3.58,8 8,8v3l4,-4 -4,-4v3z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .keyboard: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M20,5L4,5c-1.1,0 -1.99,0.9 -1.99,2L2,17c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2L22,7c0,-1.1 -0.9,-2 -2,-2zM11,8h2v2h-2L11,8zM11,11h2v2h-2v-2zM8,8h2v2L8,10L8,8zM8,11h2v2L8,13v-2zM7,13L5,13v-2h2v2zM7,10L5,10L5,8h2v2zM16,17L8,17v-2h8v2zM16,13h-2v-2h2v2zM16,10h-2L14,8h2v2zM19,13h-2v-2h2v2zM19,10h-2L17,8h2v2z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .code: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M9.4,16.6L4.8,12l4.6,-4.6L8,6l-6,6 6,6 1.4,-1.4zM14.6,16.6l4.6,-4.6 -4.6,-4.6L16,6l6,6 -6,6 -1.4,-1.4z",
+                    filled: true,
+                    stroked: false,
+                    strokeWidth: 0,
+                    lineCap: .butt,
+                    lineJoin: .miter
+                ),
+            ]
+        ),
+        .arrowDropDown: VectorSpec(
+            viewport: 24,
+            translateY: 0,
+            layers: [
+                PathLayer(
+                    data: "M7,10l5,5 5,-5z",
                     filled: true,
                     stroked: false,
                     strokeWidth: 0,

@@ -3,8 +3,10 @@ import UIKit
 protocol KeyboardViewDelegate: AnyObject {
     /// 任意按键按下时触发（用于触感反馈与按键音）
     func keyboardViewDidPressDown(_ view: KeyboardView, kind: KeyKind)
-    /// 长按弹窗出现、选项变化、滑移步进等辅助触感反馈
+    /// 长按弹窗出现、选项变化等辅助触感反馈
     func keyboardViewDidTriggerSelectionHaptic(_ view: KeyboardView)
+    /// 长按退格连删、空格滑移光标、退格左滑删字时每步的重复触感反馈（对齐 haptic_on_repeat）
+    func keyboardViewDidTriggerRepeatHaptic(_ view: KeyboardView)
 
     /// 字母层点按字母（已按当前 Shift 状态转大小写）
     func keyboardView(_ view: KeyboardView, didTapLetter text: String)
@@ -80,7 +82,14 @@ final class KeyboardView: UIView {
         }
     }
     var shift: ShiftState = .off { didSet { setNeedsDisplay() } }
+    private var autoCapped: Bool = false
     var showGlobe = false { didSet { relayout() } }
+    var showLangSwitchKey = true {
+        didSet {
+            guard oldValue != showLangSwitchKey else { return }
+            relayout()
+        }
+    }
     var isDark = false {
         didSet {
             numberStrip.isDark = isDark
@@ -89,6 +98,29 @@ final class KeyboardView: UIView {
     }
     var isAsciiMode = false { didSet { setNeedsDisplay() } }
     var swipeSymbolDirection: SwipeSymbolDirection = .down
+    var keepLettersUppercase: Bool = false { didSet { setNeedsDisplay() } }
+    var popupOnKeyPress: Bool = true
+    var longPressDelay: TimeInterval = 0.30
+    var spaceSwipeMoveCursor: Bool = true
+    var spaceLongPressBehavior: SpaceLongPressBehavior = .showPicker
+    var expandKeypressArea: Bool = false
+
+    /// 供英文句首自动大写使用（对齐安卓 TextKeyboard.setAutoCaps）
+    func setAutoCaps(_ on: Bool) {
+        if on && shift == .off {
+            autoCapped = true
+            shift = .once
+        } else if !on && shift == .once && autoCapped {
+            autoCapped = false
+            shift = .off
+        }
+    }
+
+    /// 手动改变 Shift 状态时清除自动大写标记
+    func setManualShift(_ state: ShiftState) {
+        autoCapped = false
+        shift = state
+    }
 
     /// 承载磨砂遮罩、浮动药丸预览气泡与长按弹窗的图层；默认在 KeyboardView 内，由 VC 移到候选栏上方
     let overlayView = KeyboardOverlayView()
@@ -122,7 +154,6 @@ final class KeyboardView: UIView {
     private var displayLink: CADisplayLink?
 
     // 手势常量（与安卓 BaseKeyboard / CustomGestureView / KeyboardWindow 对齐）
-    private static let longPressDelay: TimeInterval = 0.30
     private static let repeatInterval: TimeInterval = 0.055
     private static let swipeSymbolThreshold: CGFloat = 36
     private static let swipeSymbolRevertThreshold: CGFloat = 24
@@ -250,7 +281,13 @@ final class KeyboardView: UIView {
 
     func relayout() {
         let top = KeyStyle.candidateBarHeight + KeyStyle.topInset
-        keys = KeyboardLayout.keys(for: layer_, width: bounds.width, top: top, showGlobe: showGlobe)
+        keys = KeyboardLayout.keys(
+            for: layer_,
+            width: bounds.width,
+            top: top,
+            showGlobe: showGlobe,
+            showLangSwitchKey: showLangSwitchKey
+        )
         if layer_ == .numbers {
             numberStrip.frame = KeyboardLayout.numberStripFrame(width: bounds.width, top: top)
             if numberStrip.isHidden {
@@ -452,7 +489,7 @@ final class KeyboardView: UIView {
     }
 
     private func showsPreview(_ kind: KeyKind) -> Bool {
-        guard layer_ != .numbers else { return false }
+        guard popupOnKeyPress, layer_ != .numbers else { return false }
         switch kind {
         case .letter, .punct, .commit: return true
         default: return false
@@ -491,8 +528,8 @@ final class KeyboardView: UIView {
         let fg = foregroundColor(for: key.variant, theme: theme)
         switch key.kind {
         case .letter(let ch, _):
-            let text = displayLetter(ch)
-            let isUpper = (shift != .off)
+            let text = drawnLetter(ch)
+            let isUpper = keepLettersUppercase || (shift != .off)
             let font = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
             if let hint = key.cornerHint {
                 // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示，主字母略下移（verticalBias 0.57）
@@ -604,6 +641,10 @@ final class KeyboardView: UIView {
         }
     }
 
+    func drawnLetter(_ c: String) -> String {
+        (keepLettersUppercase || shift != .off) ? c.uppercased() : c.lowercased()
+    }
+
     func displayLetter(_ c: String) -> String {
         shift == .off ? c.lowercased() : c.uppercased()
     }
@@ -633,6 +674,23 @@ final class KeyboardView: UIView {
         }
         if let i = keys.firstIndex(where: { $0.frame.insetBy(dx: -KeyStyle.keyGap / 2, dy: -KeyStyle.rowGap / 2).contains(p) }) {
             return i
+        }
+        if expandKeypressArea {
+            // 将每行两端的空白并入该行最左或最右按键（对齐 expand_keypress_area）
+            let rowCandidates = keys.enumerated().filter { _, key in
+                let band = key.frame.insetBy(dx: 0, dy: -KeyStyle.rowGap / 2)
+                return p.y >= band.minY && p.y <= band.maxY
+            }
+            if !rowCandidates.isEmpty {
+                if let leftmost = rowCandidates.min(by: { $0.element.frame.minX < $1.element.frame.minX }),
+                   p.x < leftmost.element.frame.minX {
+                    return leftmost.offset
+                }
+                if let rightmost = rowCandidates.max(by: { $0.element.frame.maxX < $1.element.frame.maxX }),
+                   p.x > rightmost.element.frame.maxX {
+                    return rightmost.offset
+                }
+            }
         }
         if strict { return nil }
         return keys.indices.min(by: { distSquared(keys[$0].frame, p) < distSquared(keys[$1].frame, p) })
@@ -857,7 +915,9 @@ final class KeyboardView: UIView {
     private func beginKeyInteraction(touch: UITouch, state: TouchState) {
         switch state.keyKind {
         case .letter(let ch, _):
-            showPreview(id: state.previewId, text: displayLetter(ch), frame: state.keyFrame)
+            if showsPreview(state.keyKind) {
+                showPreview(id: state.previewId, text: drawnLetter(ch), frame: state.keyFrame)
+            }
             scheduleLongPress(touch: touch, state: state) { [weak self] in
                 guard let self else { return }
                 let items = KeyboardPresets.letterLongPressItems(for: ch)
@@ -871,11 +931,13 @@ final class KeyboardView: UIView {
             }
 
         case .punct(let raw, let isComma):
-            showPreview(
-                id: state.previewId,
-                text: KeyboardPresets.displayPunctuation(raw, isAsciiMode: isAsciiMode),
-                frame: state.keyFrame
-            )
+            if showsPreview(state.keyKind) {
+                showPreview(
+                    id: state.previewId,
+                    text: KeyboardPresets.displayPunctuation(raw, isAsciiMode: isAsciiMode),
+                    frame: state.keyFrame
+                )
+            }
             if isComma {
                 scheduleLongPress(touch: touch, state: state) { [weak self] in
                     guard let self else { return }
@@ -930,19 +992,28 @@ final class KeyboardView: UIView {
         case .backspace:
             scheduleBackspaceRepeat(touch: touch, state: state)
 
-        case .space, .langSwitch, .globe:
+        case .space:
+            switch spaceLongPressBehavior {
+            case .none:
+                break
+            case .toggleAscii:
+                scheduleLongPress(touch: touch, state: state) { [weak self] in
+                    guard let self else { return }
+                    state.mode = .longPressConsumed
+                    self.delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+                    self.delegate?.keyboardViewDidTapLangSwitch(self)
+                }
+            case .showPicker:
+                scheduleLongPress(touch: touch, state: state) { [weak self] in
+                    guard let self else { return }
+                    self.presentInputModePickerPopup(for: state)
+                }
+            }
+
+        case .langSwitch, .globe:
             scheduleLongPress(touch: touch, state: state) { [weak self] in
                 guard let self else { return }
-                let choices = InputModeChoice.allCases
-                let current = self.delegate?.currentInputModeChoice ?? .rimeIce
-                let focusIdx = choices.firstIndex(of: current) ?? 0
-                let items = choices.map { PopupCandidatesView.ItemContent.text($0.title) }
-                self.activatePopup(
-                    state: state,
-                    context: .inputModePicker(choices),
-                    items: items,
-                    style: .choicePill(initialFocus: focusIdx)
-                )
+                self.presentInputModePickerPopup(for: state)
             }
 
         default:
@@ -977,14 +1048,18 @@ final class KeyboardView: UIView {
                         state.mode = .swipeSymbol(swipe)
                         delegate?.keyboardViewDidTriggerSelectionHaptic(self)
                     }
-                    previewPool.updateText(
-                        id: state.previewId,
-                        text: KeyboardPresets.displayPunctuation(swipe, isAsciiMode: isAsciiMode)
-                    )
+                    if popupOnKeyPress {
+                        previewPool.updateText(
+                            id: state.previewId,
+                            text: KeyboardPresets.displayPunctuation(swipe, isAsciiMode: isAsciiMode)
+                        )
+                    }
                     return
                 } else if case .swipeSymbol = state.mode, isRevert {
                     state.mode = .normal
-                    previewPool.updateText(id: state.previewId, text: displayLetter(ch))
+                    if popupOnKeyPress {
+                        previewPool.updateText(id: state.previewId, text: drawnLetter(ch))
+                    }
                     return
                 }
             }
@@ -995,12 +1070,16 @@ final class KeyboardView: UIView {
             }
 
         case .space:
-            state.swipeAccumX += (p.x - prev.x)
-            if abs(dx) >= Self.spaceCursorStep && abs(dx) > abs(dy) * 0.8 {
-                state.invalidateTimers()
-                state.mode = .spaceCursor
-                drainSpaceCursorSteps(state)
-            } else if hypot(dx, dy) > 14 {
+            if spaceSwipeMoveCursor {
+                state.swipeAccumX += (p.x - prev.x)
+                if abs(dx) >= Self.spaceCursorStep && abs(dx) > abs(dy) * 0.8 {
+                    state.invalidateTimers()
+                    state.mode = .spaceCursor
+                    drainSpaceCursorSteps(state)
+                    return
+                }
+            }
+            if hypot(dx, dy) > 14 {
                 state.longPressTimer?.invalidate()
                 state.longPressTimer = nil
             }
@@ -1037,7 +1116,7 @@ final class KeyboardView: UIView {
             let dir = state.swipeAccumX > 0 ? 1 : -1
             state.swipeAccumX -= CGFloat(dir) * step
             delegate?.keyboardView(self, didMoveCursorBy: dir)
-            delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+            delegate?.keyboardViewDidTriggerRepeatHaptic(self)
         }
     }
 
@@ -1071,7 +1150,7 @@ final class KeyboardView: UIView {
                 state.swipeAccumX -= CGFloat(dir) * step
                 state.backspaceTotalSteps += dir
                 delegate?.keyboardView(self, didStepBackspaceSwipe: dir)
-                delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+                delegate?.keyboardViewDidTriggerRepeatHaptic(self)
             }
         }
     }
@@ -1132,9 +1211,22 @@ final class KeyboardView: UIView {
 
     // MARK: 计时器与气泡激活
 
+    private func presentInputModePickerPopup(for state: TouchState) {
+        let choices = InputModeChoice.allCases
+        let current = delegate?.currentInputModeChoice ?? .rimeIce
+        let focusIdx = choices.firstIndex(of: current) ?? 0
+        let items = choices.map { PopupCandidatesView.ItemContent.text($0.title) }
+        activatePopup(
+            state: state,
+            context: .inputModePicker(choices),
+            items: items,
+            style: .choicePill(initialFocus: focusIdx)
+        )
+    }
+
     private func scheduleLongPress(touch: UITouch, state: TouchState, action: @escaping () -> Void) {
         state.longPressTimer?.invalidate()
-        state.longPressTimer = Timer.scheduledTimer(withTimeInterval: Self.longPressDelay, repeats: false) { [weak self] _ in
+        state.longPressTimer = Timer.scheduledTimer(withTimeInterval: longPressDelay, repeats: false) { [weak self] _ in
             guard let self, self.activeTouches[touch] === state else { return }
             guard case .normal = state.mode else { return }
             action()
@@ -1144,14 +1236,16 @@ final class KeyboardView: UIView {
 
     private func scheduleBackspaceRepeat(touch: UITouch, state: TouchState) {
         state.repeatTimer?.invalidate()
-        state.repeatTimer = Timer.scheduledTimer(withTimeInterval: Self.longPressDelay, repeats: false) { [weak self] _ in
+        state.repeatTimer = Timer.scheduledTimer(withTimeInterval: longPressDelay, repeats: false) { [weak self] _ in
             guard let self, self.activeTouches[touch] === state else { return }
             guard case .normal = state.mode else { return }
             state.mode = .repeating
             self.delegate?.keyboardViewDidTapBackspace(self)
+            self.delegate?.keyboardViewDidTriggerRepeatHaptic(self)
             state.repeatTimer = Timer.scheduledTimer(withTimeInterval: Self.repeatInterval, repeats: true) { [weak self] _ in
                 guard let self, self.activeTouches[touch] === state else { return }
                 self.delegate?.keyboardViewDidTapBackspace(self)
+                self.delegate?.keyboardViewDidTriggerRepeatHaptic(self)
             }
         }
     }
@@ -1181,6 +1275,7 @@ final class KeyboardView: UIView {
     }
 
     private func showPreview(id: Int, text: String, frame: CGRect) {
+        guard popupOnKeyPress else { return }
         previewPool.show(id: id, text: text, keyFrame: frame, dark: isDark, in: overlayView.bounds)
     }
 

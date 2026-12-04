@@ -1,17 +1,30 @@
 import UIKit
 
+enum ToolbarAction: Equatable {
+    case translate
+    case undo
+    case clipboard
+    case emoji
+    case settings
+}
+
 protocol CandidateBarViewDelegate: AnyObject {
     func candidateBar(_ bar: CandidateBarView, didSelectCandidateAt index: UInt)
     func candidateBarDidToggleExpand(_ bar: CandidateBarView)
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView)
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView)
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView)
+    func candidateBarDidToggleStatusPanel(_ bar: CandidateBarView)
+    func candidateBar(_ bar: CandidateBarView, didTapToolbarAction action: ToolbarAction)
+    func candidateBarDidTapDismissKeyboard(_ bar: CandidateBarView)
+    func candidateBar(_ bar: CandidateBarView, didTapPasswordDigit digit: String)
+    func candidateBarDidCollapsePasswordNumberRow(_ bar: CandidateBarView)
 }
 
-/// 键盘顶部的候选栏（32pt 高度保持不变，外观与交互对齐安卓 CandidateUi / CandidateItemUi / KawaiiBarComponent）：
-/// - 候选为空时：只显示短暂状态提示（中/英切换放在键盘底排）；
-/// - 候选非空时：横向滚动候选词（Google Sans 20pt + 右侧 1pt 竖分隔线 + keyPressHighlightColor 按下高亮），
-///   右侧为 Material Symbols `expand_more` 按钮，展开/收起时 150ms 旋转 0°↔180°。
+/// 键盘顶部栏（保持 32pt 高度不变，对齐安卓 KawaiiBarComponent / IdleUi / ButtonsBarUi / NumberRow）：
+/// - 候选非空时：横向滚动候选词 + 右侧 Material Symbols `expand_more` 按钮（150ms 旋转 0°↔180°）；
+/// - 候选为空且处于密码框（开启快捷数字行）时：显示 `1`~`0` 快捷数字行 + 右侧收起按钮；
+/// - 候选为空时：最左九宫格菜单（打开状态面板时变为 `×`）、中间 5 个工具按钮（翻译/撤销/剪贴板/表情/设置，受 `expandToolbar` 控制；有 Toast 时临时替换为居中提示文字）、最右收起键盘按钮。
 final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     weak var delegate: CandidateBarViewDelegate?
 
@@ -29,9 +42,33 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     var isExpanded: Bool = false {
         didSet {
             guard oldValue != isExpanded else { return }
-            updateExpandButtonRotation(animated: !expandButton.isHidden)
+            updateExpandButtonRotation(animated: !expandButton.isHidden && !disableAnimation)
         }
     }
+
+    var isStatusPanelOpen: Bool = false {
+        didSet {
+            guard oldValue != isStatusPanelOpen else { return }
+            updateMenuIcon()
+            updateVisibility(animated: !disableAnimation)
+        }
+    }
+
+    var expandToolbar: Bool = true {
+        didSet {
+            guard oldValue != expandToolbar else { return }
+            updateIdleCenterVisibility()
+        }
+    }
+
+    var showPasswordNumberRow: Bool = false {
+        didSet {
+            guard oldValue != showPasswordNumberRow else { return }
+            updateVisibility(animated: !disableAnimation)
+        }
+    }
+
+    var disableAnimation: Bool = false
 
     private var candidates: [RimeCandidateItem] = []
     private var hasMoreCandidates: Bool = false
@@ -39,10 +76,28 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private var toastTimer: Timer?
     private var persistentStatusText: String?
 
+    // 候选态视图
     private let collectionView: UICollectionView
     private let expandButton = ToolCircleButton()
     private let modeButton = UIButton(type: .system)
+
+    // 空闲工具栏视图（对齐 IdleUi + ButtonsBarUi）
+    private let idleBarView = UIView()
+    private let menuButton = ToolCircleButton()
+    private let dismissButton = ToolCircleButton()
+    private let buttonsStack = UIStackView()
+    private let translateButton = ToolCircleButton()
+    private let undoButton = ToolCircleButton()
+    private let clipboardButton = ToolCircleButton()
+    private let emojiButton = ToolCircleButton()
+    private let settingsButton = ToolCircleButton()
     private let statusLabel = UILabel()
+
+    // 密码框快捷数字行视图（对齐 IdleUi.NumberRow）
+    private let passwordNumberRow = UIView()
+    private let passwordDigitsStack = UIStackView()
+    private let passwordCollapseButton = ToolCircleButton()
+    private var passwordDigitButtons: [UIButton] = []
 
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
@@ -55,14 +110,16 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         super.init(frame: frame)
         backgroundColor = .clear
 
-        setupViews()
+        setupCandidateViews()
+        setupIdleBarViews()
+        setupPasswordNumberRow()
         applyTheme()
         updateVisibility(animated: false)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func setupViews() {
+    private func setupCandidateViews() {
         collectionView.backgroundColor = .clear
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.alwaysBounceHorizontal = true
@@ -76,7 +133,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
         addSubview(expandButton)
 
-        // 保留隐藏的 modeButton 与代理方法签名兼容，中/英切换已对齐安卓放在底排
+        // 保留隐藏的 modeButton 兼容旧代理签名
         modeButton.translatesAutoresizingMaskIntoConstraints = false
         modeButton.isHidden = true
         modeButton.addTarget(self, action: #selector(handleModeTap), for: .touchUpInside)
@@ -84,12 +141,6 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         longPress.minimumPressDuration = 0.45
         modeButton.addGestureRecognizer(longPress)
         addSubview(modeButton)
-
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = GboardFont.font(ofSize: 13)
-        statusLabel.textAlignment = .center
-        statusLabel.isHidden = true
-        addSubview(statusLabel)
 
         NSLayoutConstraint.activate([
             expandButton.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -106,21 +157,132 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             modeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             modeButton.heightAnchor.constraint(equalToConstant: 24),
             modeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
-
-            statusLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
 
         updateModeButtonTitle()
         updateExpandButtonRotation(animated: false)
     }
 
+    private func setupIdleBarViews() {
+        idleBarView.backgroundColor = .clear
+        idleBarView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(idleBarView)
+
+        menuButton.translatesAutoresizingMaskIntoConstraints = false
+        menuButton.accessibilityLabel = "功能面板"
+        menuButton.addTarget(self, action: #selector(handleMenuTap), for: .touchUpInside)
+        idleBarView.addSubview(menuButton)
+
+        dismissButton.translatesAutoresizingMaskIntoConstraints = false
+        dismissButton.accessibilityLabel = "收起键盘"
+        dismissButton.addTarget(self, action: #selector(handleDismissTap), for: .touchUpInside)
+        idleBarView.addSubview(dismissButton)
+
+        buttonsStack.axis = .horizontal
+        buttonsStack.alignment = .fill
+        buttonsStack.distribution = .fillEqually
+        buttonsStack.translatesAutoresizingMaskIntoConstraints = false
+        idleBarView.addSubview(buttonsStack)
+
+        let toolPairs: [(ToolCircleButton, String, Selector)] = [
+            (translateButton, "翻译", #selector(handleTranslateTap)),
+            (undoButton, "撤销", #selector(handleUndoTap)),
+            (clipboardButton, "剪贴板", #selector(handleClipboardTap)),
+            (emojiButton, "表情", #selector(handleEmojiTap)),
+            (settingsButton, "设置", #selector(handleSettingsTap)),
+        ]
+        for (btn, label, action) in toolPairs {
+            btn.accessibilityLabel = label
+            btn.addTarget(self, action: action, for: .touchUpInside)
+            buttonsStack.addArrangedSubview(btn)
+        }
+
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = GboardFont.font(ofSize: 13)
+        statusLabel.textAlignment = .center
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.isHidden = true
+        idleBarView.addSubview(statusLabel)
+
+        NSLayoutConstraint.activate([
+            idleBarView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            idleBarView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            idleBarView.topAnchor.constraint(equalTo: topAnchor),
+            idleBarView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            menuButton.leadingAnchor.constraint(equalTo: idleBarView.leadingAnchor, constant: 4),
+            menuButton.topAnchor.constraint(equalTo: idleBarView.topAnchor),
+            menuButton.bottomAnchor.constraint(equalTo: idleBarView.bottomAnchor),
+            menuButton.widthAnchor.constraint(equalToConstant: 38),
+
+            dismissButton.trailingAnchor.constraint(equalTo: idleBarView.trailingAnchor, constant: -4),
+            dismissButton.topAnchor.constraint(equalTo: idleBarView.topAnchor),
+            dismissButton.bottomAnchor.constraint(equalTo: idleBarView.bottomAnchor),
+            dismissButton.widthAnchor.constraint(equalToConstant: 38),
+
+            buttonsStack.leadingAnchor.constraint(equalTo: menuButton.trailingAnchor, constant: 4),
+            buttonsStack.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -4),
+            buttonsStack.topAnchor.constraint(equalTo: idleBarView.topAnchor),
+            buttonsStack.bottomAnchor.constraint(equalTo: idleBarView.bottomAnchor),
+
+            statusLabel.leadingAnchor.constraint(equalTo: menuButton.trailingAnchor, constant: 6),
+            statusLabel.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -6),
+            statusLabel.centerYAnchor.constraint(equalTo: idleBarView.centerYAnchor),
+        ])
+    }
+
+    private func setupPasswordNumberRow() {
+        passwordNumberRow.backgroundColor = .clear
+        passwordNumberRow.isHidden = true
+        passwordNumberRow.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(passwordNumberRow)
+
+        passwordDigitsStack.axis = .horizontal
+        passwordDigitsStack.alignment = .fill
+        passwordDigitsStack.distribution = .fillEqually
+        passwordDigitsStack.spacing = 2
+        passwordDigitsStack.translatesAutoresizingMaskIntoConstraints = false
+        passwordNumberRow.addSubview(passwordDigitsStack)
+
+        let digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+        for (idx, d) in digits.enumerated() {
+            let btn = UIButton(type: .system)
+            btn.setTitle(d, for: .normal)
+            btn.titleLabel?.font = GboardFont.font(ofSize: 17)
+            btn.layer.cornerRadius = 6
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(handlePasswordDigitTap(_:)), for: .touchUpInside)
+            passwordDigitButtons.append(btn)
+            passwordDigitsStack.addArrangedSubview(btn)
+        }
+
+        passwordCollapseButton.translatesAutoresizingMaskIntoConstraints = false
+        passwordCollapseButton.accessibilityLabel = "收起数字行"
+        passwordCollapseButton.addTarget(self, action: #selector(handlePasswordCollapseTap), for: .touchUpInside)
+        passwordNumberRow.addSubview(passwordCollapseButton)
+
+        NSLayoutConstraint.activate([
+            passwordNumberRow.leadingAnchor.constraint(equalTo: leadingAnchor),
+            passwordNumberRow.trailingAnchor.constraint(equalTo: trailingAnchor),
+            passwordNumberRow.topAnchor.constraint(equalTo: topAnchor),
+            passwordNumberRow.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            passwordCollapseButton.trailingAnchor.constraint(equalTo: passwordNumberRow.trailingAnchor, constant: -2),
+            passwordCollapseButton.topAnchor.constraint(equalTo: passwordNumberRow.topAnchor),
+            passwordCollapseButton.bottomAnchor.constraint(equalTo: passwordNumberRow.bottomAnchor),
+            passwordCollapseButton.widthAnchor.constraint(equalToConstant: 34),
+
+            passwordDigitsStack.leadingAnchor.constraint(equalTo: passwordNumberRow.leadingAnchor, constant: 6),
+            passwordDigitsStack.trailingAnchor.constraint(equalTo: passwordCollapseButton.leadingAnchor, constant: -2),
+            passwordDigitsStack.topAnchor.constraint(equalTo: passwordNumberRow.topAnchor, constant: 2),
+            passwordDigitsStack.bottomAnchor.constraint(equalTo: passwordNumberRow.bottomAnchor, constant: -2),
+        ])
+    }
+
     func updateCandidates(_ items: [RimeCandidateItem], hasMore: Bool, resetScroll: Bool) {
         candidates = items
         hasMoreCandidates = hasMore
-        updateVisibility(animated: true)
+        updateVisibility(animated: !disableAnimation)
         collectionView.reloadData()
         if resetScroll && !items.isEmpty {
             collectionView.setContentOffset(.zero, animated: false)
@@ -131,42 +293,51 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     func setPersistentStatus(_ text: String?) {
         persistentStatusText = text
         if toastTimer == nil {
-            refreshStatusLabel()
+            updateIdleCenterVisibility()
         }
     }
 
-    /// 短暂 toast 提示（例如长按切换全拼/小鹤双拼）
+    /// 短暂 toast 提示（例如切换方案或状态面板开关提示）
     func showToast(_ text: String, duration: TimeInterval = 1.6) {
         toastTimer?.invalidate()
         statusLabel.text = text
-        statusLabel.isHidden = !candidates.isEmpty
         toastTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.toastTimer?.invalidate()
             self.toastTimer = nil
-            self.refreshStatusLabel()
+            self.updateIdleCenterVisibility()
         }
+        updateIdleCenterVisibility()
     }
 
-    private func refreshStatusLabel() {
-        if let text = persistentStatusText, !text.isEmpty, candidates.isEmpty {
-            statusLabel.text = text
+    private func updateIdleCenterVisibility() {
+        let showingToast = (toastTimer != nil && !(statusLabel.text?.isEmpty ?? true))
+        let showingPersistent = (!showingToast && !(persistentStatusText?.isEmpty ?? true))
+        if showingToast {
             statusLabel.isHidden = false
+            buttonsStack.isHidden = true
+        } else if showingPersistent {
+            statusLabel.text = persistentStatusText
+            statusLabel.isHidden = false
+            buttonsStack.isHidden = true
         } else {
             statusLabel.text = nil
             statusLabel.isHidden = true
+            buttonsStack.isHidden = !expandToolbar
         }
     }
 
     /// 对齐安卓 KawaiiBarComponent ViewAnimator：候选栏淡入 120ms、淡出 90ms
     private func updateVisibility(animated: Bool) {
-        let hasCandidates = !candidates.isEmpty
+        let hasCandidates = !candidates.isEmpty && !isStatusPanelOpen
+        let showNumRow = !hasCandidates && !isStatusPanelOpen && showPasswordNumberRow
         let changed = (hasCandidates != wasShowingCandidates)
         wasShowingCandidates = hasCandidates
 
         modeButton.isHidden = true
         if hasCandidates {
-            statusLabel.isHidden = true
+            passwordNumberRow.isHidden = true
+            idleBarView.isHidden = true
             if animated && changed {
                 collectionView.layer.removeAllAnimations()
                 expandButton.layer.removeAllAnimations()
@@ -190,7 +361,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
                     self.collectionView.alpha = 0
                     self.expandButton.alpha = 0
                 } completion: { _ in
-                    if self.candidates.isEmpty {
+                    if self.candidates.isEmpty || self.isStatusPanelOpen {
                         self.collectionView.isHidden = true
                         self.expandButton.isHidden = true
                     }
@@ -201,12 +372,23 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
                 collectionView.alpha = 0
                 expandButton.alpha = 0
             }
-            if toastTimer == nil {
-                refreshStatusLabel()
+
+            if showNumRow {
+                passwordNumberRow.isHidden = false
+                idleBarView.isHidden = true
             } else {
-                statusLabel.isHidden = false
+                passwordNumberRow.isHidden = true
+                idleBarView.isHidden = false
+                updateIdleCenterVisibility()
             }
         }
+    }
+
+    private func updateMenuIcon() {
+        let theme = KeyStyle.theme(isDark)
+        let icon: MaterialIcon = isStatusPanelOpen ? .close : .gridView
+        menuButton.configure(icon: icon, iconSize: 20, theme: theme)
+        menuButton.accessibilityLabel = isStatusPanelOpen ? "关闭功能面板" : "打开功能面板"
     }
 
     private func updateModeButtonTitle() {
@@ -228,6 +410,18 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private func applyTheme() {
         let theme = KeyStyle.theme(isDark)
         expandButton.configure(icon: .expandMore, iconSize: 22, theme: theme)
+        updateMenuIcon()
+        dismissButton.configure(icon: .arrowDropDown, iconSize: 22, theme: theme)
+        translateButton.configure(icon: .translate, iconSize: 19, theme: theme)
+        undoButton.configure(icon: .undo, iconSize: 19, theme: theme)
+        clipboardButton.configure(icon: .contentPaste, iconSize: 19, theme: theme)
+        emojiButton.configure(icon: .sentimentSatisfied, iconSize: 19, theme: theme)
+        settingsButton.configure(icon: .settings, iconSize: 19, theme: theme)
+        passwordCollapseButton.configure(icon: .close, iconSize: 17, theme: theme)
+        for btn in passwordDigitButtons {
+            btn.setTitleColor(theme.keyText, for: .normal)
+            btn.backgroundColor = theme.keyBackground.withAlphaComponent(isDark ? 0.65 : 0.8)
+        }
         statusLabel.textColor = theme.candidateComment
         collectionView.reloadData()
     }
@@ -244,6 +438,43 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         if gesture.state == .began {
             delegate?.candidateBarDidLongPressModeSwitch(self)
         }
+    }
+
+    @objc private func handleMenuTap() {
+        delegate?.candidateBarDidToggleStatusPanel(self)
+    }
+
+    @objc private func handleDismissTap() {
+        delegate?.candidateBarDidTapDismissKeyboard(self)
+    }
+
+    @objc private func handleTranslateTap() {
+        delegate?.candidateBar(self, didTapToolbarAction: .translate)
+    }
+
+    @objc private func handleUndoTap() {
+        delegate?.candidateBar(self, didTapToolbarAction: .undo)
+    }
+
+    @objc private func handleClipboardTap() {
+        delegate?.candidateBar(self, didTapToolbarAction: .clipboard)
+    }
+
+    @objc private func handleEmojiTap() {
+        delegate?.candidateBar(self, didTapToolbarAction: .emoji)
+    }
+
+    @objc private func handleSettingsTap() {
+        delegate?.candidateBar(self, didTapToolbarAction: .settings)
+    }
+
+    @objc private func handlePasswordDigitTap(_ sender: UIButton) {
+        guard let title = sender.title(for: .normal), !title.isEmpty else { return }
+        delegate?.candidateBar(self, didTapPasswordDigit: title)
+    }
+
+    @objc private func handlePasswordCollapseTap() {
+        delegate?.candidateBarDidCollapsePasswordNumberRow(self)
     }
 
     // MARK: UICollectionViewDataSource & Delegate

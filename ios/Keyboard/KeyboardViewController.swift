@@ -1,3 +1,4 @@
+import ObjectiveC
 import UIKit
 
 /// 让 UIDevice.playInputClick() 生效：输入视图必须遵守 UIInputViewAudioFeedback
@@ -8,7 +9,8 @@ final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
 final class KeyboardViewController: UIInputViewController,
                                     KeyboardViewDelegate,
                                     CandidateBarViewDelegate,
-                                    CandidateGridViewDelegate {
+                                    CandidateGridViewDelegate,
+                                    StatusPanelViewDelegate {
     private static let rimeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.rime", qos: .userInitiated)
     private static let initialCandidateBatch = 30
     private static let expandCandidateBatch = 60
@@ -18,6 +20,7 @@ final class KeyboardViewController: UIInputViewController,
     private let keyboard = KeyboardView()
     private let candidateBar = CandidateBarView()
     private let candidateGrid = CandidateGridView()
+    private let statusPanel = StatusPanelView()
 
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
         [.left, .right, .bottom]
@@ -30,6 +33,9 @@ final class KeyboardViewController: UIInputViewController,
     private lazy var selectionHaptic = UISelectionFeedbackGenerator()
 
     private let rime = RimeBridge.sharedInstance()
+    private let autoSpaceEngine = AutoSpaceEngine()
+    private let englishAssist = EnglishAssist()
+
     private var isEngineInitializing = false
     private var engineReady = false
     private var activeSchema: RimeSchema = SharedSettings.shared.selectedSchema
@@ -37,6 +43,8 @@ final class KeyboardViewController: UIInputViewController,
     private var hasMarkedText = false
     private var isUpdatingProxy = false
     private var isGridExpanded = false
+    private var isStatusPanelOpen = false
+    private var passwordNumberRowCollapsed = false
 
     private var loadedCandidates: [RimeCandidateItem] = []
     private var hasMoreCandidates = false
@@ -80,6 +88,11 @@ final class KeyboardViewController: UIInputViewController,
         candidateGrid.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(candidateGrid)
 
+        statusPanel.delegate = self
+        statusPanel.isHidden = true
+        statusPanel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(statusPanel)
+
         NSLayoutConstraint.activate([
             backdropHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             backdropHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -105,6 +118,11 @@ final class KeyboardViewController: UIInputViewController,
             candidateGrid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             candidateGrid.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
             candidateGrid.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            statusPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            statusPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            statusPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
+            statusPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         let h = view.heightAnchor.constraint(equalToConstant: KeyboardLayout.height)
@@ -112,29 +130,31 @@ final class KeyboardViewController: UIInputViewController,
         h.isActive = true
         heightConstraint = h
 
+        applySharedUserSettings()
         initializeRimeIfNeeded()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         keyboard.showGlobe = needsInputModeSwitchKey
+        autoSpaceEngine.reset()
+        englishAssist.reset()
+        passwordNumberRowCollapsed = false
+        setStatusPanelOpen(false, animated: false)
+        applySharedUserSettings()
         updateAppearance()
         applyInitialLayerForKeyboardType()
-        if hasFullAccess {
+        refreshPasswordNumberRow()
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
             haptic.prepare()
             selectionHaptic.prepare()
         }
 
-        // 每次弹出键盘时同步主 App 通过 App Group 写入的方案选择
-        let latestSchema = SharedSettings.shared.selectedSchema
-        if latestSchema != activeSchema {
-            activeSchema = latestSchema
-            if engineReady {
-                rime.clearComposition()
-                rime.selectSchema(latestSchema.rawValue)
-                syncRimeState()
-            }
+        // 每次弹出键盘时同步主 App 通过 App Group 写入的方案与 Rime 开关
+        if engineReady {
+            syncSchemaAndOptionsToEngine()
         }
+        updateAutoCaps()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -152,6 +172,9 @@ final class KeyboardViewController: UIInputViewController,
         super.viewWillDisappear(animated)
         keyboard.cancelAllInteractions()
         setGridExpanded(false, animated: false)
+        setStatusPanelOpen(false, animated: false)
+        autoSpaceEngine.reset()
+        englishAssist.reset()
         if engineReady && rime.isComposing() {
             rime.clearComposition()
             loadedCandidates = []
@@ -189,6 +212,13 @@ final class KeyboardViewController: UIInputViewController,
     override func textDidChange(_ textInput: UITextInput?) {
         updateAppearance()
         keyboard.refreshReturnKey()
+        refreshPasswordNumberRow()
+        if !isUpdatingProxy {
+            // 宿主主动移动光标或切换输入框：安全清除自动空格与自动更正撤销上下文
+            autoSpaceEngine.reset()
+            englishAssist.reset()
+            updateAutoCaps()
+        }
     }
 
     override func didReceiveMemoryWarning() {
@@ -199,21 +229,80 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
+    // MARK: 设置同步与外观刷新
+
+    private func applySharedUserSettings() {
+        let s = SharedSettings.shared
+        keyboard.keepLettersUppercase = s.keepLettersUppercase
+        keyboard.popupOnKeyPress = s.popupOnKeyPress
+        keyboard.swipeSymbolDirection = s.swipeSymbolDirection
+        keyboard.longPressDelay = TimeInterval(s.longPressDelayMs) / 1000.0
+        keyboard.spaceSwipeMoveCursor = s.spaceSwipeMoveCursor
+        keyboard.spaceLongPressBehavior = s.spaceLongPressBehavior
+        keyboard.showLangSwitchKey = s.showLangSwitchKey
+        keyboard.expandKeypressArea = s.expandKeypressArea
+
+        candidateBar.expandToolbar = s.expandToolbarByDefault
+        candidateBar.disableAnimation = s.disableAnimation
+        refreshStatusPanelItems()
+    }
+
     private func updateAppearance() {
-        let dark = textDocumentProxy.keyboardAppearance == .dark || traitCollection.userInterfaceStyle == .dark
+        let dark: Bool
+        switch SharedSettings.shared.themeAppearance {
+        case .light:
+            dark = false
+        case .dark:
+            dark = true
+        case .system:
+            dark = textDocumentProxy.keyboardAppearance == .dark || traitCollection.userInterfaceStyle == .dark
+        }
         if keyboard.isDark != dark { keyboard.isDark = dark }
         if candidateBar.isDark != dark { candidateBar.isDark = dark }
         if candidateGrid.isDark != dark { candidateGrid.isDark = dark }
+        if statusPanel.isDark != dark { statusPanel.isDark = dark }
     }
 
-    /// 对齐安卓 KeyboardWindow.onStartInput：数字/电话输入框自动进入数字层
+    /// 对齐安卓 KeyboardWindow.onStartInput：数字/电话输入框自动进入数字层；普通框遵循 reset_keyboard_on_focus_change
     private func applyInitialLayerForKeyboardType() {
         switch textDocumentProxy.keyboardType ?? .default {
         case .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad:
             if keyboard.layer_ != .numbers { keyboard.layer_ = .numbers }
         default:
-            if keyboard.layer_ != .letters { keyboard.layer_ = .letters }
+            if SharedSettings.shared.resetKeyboardOnFocusChange, keyboard.layer_ != .letters {
+                keyboard.layer_ = .letters
+            }
         }
+    }
+
+    private func refreshPasswordNumberRow() {
+        let isPassword = (textDocumentProxy.isSecureTextEntry == true)
+        let shouldShow = SharedSettings.shared.toolbarNumRowOnPassword &&
+            isPassword &&
+            !passwordNumberRowCollapsed &&
+            keyboard.layer_ != .numbers
+        candidateBar.showPasswordNumberRow = shouldShow
+    }
+
+    private func updateAutoCaps() {
+        guard keyboard.layer_ == .letters else { return }
+        let shouldCap = englishAssist.shouldAutoCap(proxy: textDocumentProxy, isAsciiMode: isAsciiMode)
+        keyboard.setAutoCaps(shouldCap)
+    }
+
+    private func refreshStatusPanelItems() {
+        let s = SharedSettings.shared
+        let items = StatusPanelView.buildOrderedItems(
+            autoSpace: s.autoSpaceAfterPeriod,
+            traditionalization: s.rimeTraditionalization,
+            fullShape: s.rimeFullShape,
+            emoji: s.rimeEmoji,
+            asciiPunct: s.rimeAsciiPunct,
+            searchSingleChar: s.rimeSearchSingleChar,
+            schema: activeSchema,
+            savedOrder: s.statusAreaOrder
+        )
+        statusPanel.update(items: items, currentSchema: activeSchema)
     }
 
     // MARK: Rime 初始化与状态同步
@@ -221,7 +310,7 @@ final class KeyboardViewController: UIInputViewController,
     private func initializeRimeIfNeeded() {
         if rime.isReady {
             engineReady = true
-            applyCurrentEngineSettings()
+            syncSchemaAndOptionsToEngine()
             return
         }
         guard !isEngineInitializing else { return }
@@ -242,7 +331,7 @@ final class KeyboardViewController: UIInputViewController,
                 self.candidateBar.setPersistentStatus(nil)
                 self.engineReady = ok
                 if ok {
-                    self.applyCurrentEngineSettings()
+                    self.syncSchemaAndOptionsToEngine()
                     self.replayPendingKeys()
                 } else {
                     self.pendingKeyEvents.removeAll()
@@ -252,15 +341,32 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    private func applyCurrentEngineSettings() {
-        let desired = SharedSettings.shared.selectedSchema
+    private func syncSchemaAndOptionsToEngine() {
+        let s = SharedSettings.shared
+        let desired = s.selectedSchema
+        let schemaChanged = (activeSchema != desired)
         activeSchema = desired
         if rime.currentSchemaId() != desired.rawValue {
-            rime.selectSchema(desired.rawValue)
+            rime.clearComposition()
+            _ = rime.selectSchema(desired.rawValue)
         }
-        rime.setOption("ascii_mode", value: isAsciiMode)
+        applyAllRimeOptions()
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
+        refreshStatusPanelItems()
+        if schemaChanged {
+            syncRimeState()
+        }
+    }
+
+    private func applyAllRimeOptions() {
+        let s = SharedSettings.shared
+        rime.setOption("ascii_mode", value: isAsciiMode)
+        rime.setOption("ascii_punct", value: s.rimeAsciiPunct)
+        rime.setOption("full_shape", value: s.rimeFullShape)
+        rime.setOption("traditionalization", value: s.rimeTraditionalization)
+        rime.setOption("emoji", value: s.rimeEmoji)
+        rime.setOption("search_single_char", value: s.rimeSearchSingleChar)
     }
 
     private func replayPendingKeys() {
@@ -269,7 +375,7 @@ final class KeyboardViewController: UIInputViewController,
         pendingKeyEvents.removeAll()
         for ch in queued {
             if isAsciiMode {
-                textDocumentProxy.insertText(ch)
+                insertProcessedText(ch, allowAutoSpace: true)
             } else if let scalar = ch.unicodeScalars.first, scalar.isASCII {
                 _ = rime.processKey(Int32(scalar.value), mask: 0)
             }
@@ -277,14 +383,42 @@ final class KeyboardViewController: UIInputViewController,
         syncRimeState()
     }
 
+    /// 统一文本上屏入口：经过「. ,」后自动加空格引擎处理后再写入 `textDocumentProxy`
+    private func insertProcessedText(_ raw: String, allowAutoSpace: Bool) {
+        guard !raw.isEmpty else { return }
+        let proxy = textDocumentProxy
+        let prevUpdating = isUpdatingProxy
+        isUpdatingProxy = true
+        defer { isUpdatingProxy = prevUpdating }
+
+        if allowAutoSpace {
+            let final = autoSpaceEngine.processCommit(
+                raw,
+                proxy: proxy,
+                enabled: SharedSettings.shared.autoSpaceAfterPeriod,
+                isAsciiMode: isAsciiMode
+            )
+            if let textToInsert = final, !textToInsert.isEmpty {
+                proxy.insertText(textToInsert)
+            }
+        } else {
+            autoSpaceEngine.reset()
+            proxy.insertText(raw)
+        }
+    }
+
     private func syncRimeState() {
         let proxy = textDocumentProxy
         isUpdatingProxy = true
-        defer { isUpdatingProxy = false }
+        defer {
+            isUpdatingProxy = false
+            updateAutoCaps()
+        }
 
         if let commit = rime.consumeCommitText(), !commit.isEmpty {
-            proxy.insertText(commit)
             hasMarkedText = false
+            // Rime 上屏同样经过自动空格处理（如英文标点模式下的「你好.」或直接放行的半角「.」「,」）
+            insertProcessedText(commit, allowAutoSpace: true)
         }
 
         let composing = rime.isComposing()
@@ -301,6 +435,9 @@ final class KeyboardViewController: UIInputViewController,
         }
 
         if composing {
+            if isStatusPanelOpen {
+                setStatusPanelOpen(false, animated: !SharedSettings.shared.disableAnimation)
+            }
             var more: ObjCBool = false
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
             loadedCandidates = rime.candidates(from: 0, limit: UInt(batch), hasMore: &more)
@@ -334,11 +471,17 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
+    // MARK: 面板切换（展开候选网格 / 状态面板）
+
     /// 对齐安卓 InputWindowManager 面板过渡动画：
     /// 旧面板 90ms 淡出；新面板 260ms 上升淡入（translationY +28pt -> 0, alpha 0 -> 1, PathInterpolator(0.05, 0.7, 0.1, 1.0)）。
     private func setGridExpanded(_ expanded: Bool, animated: Bool = true) {
         let target = expanded && !loadedCandidates.isEmpty
         guard isGridExpanded != target else { return }
+        let useAnim = animated && !SharedSettings.shared.disableAnimation
+        if target && isStatusPanelOpen {
+            setStatusPanelOpen(false, animated: false)
+        }
         isGridExpanded = target
         candidateBar.isExpanded = target
 
@@ -348,9 +491,28 @@ final class KeyboardViewController: UIInputViewController,
                 loadMoreCandidates(batchSize: Self.expandCandidateBatch - loadedCandidates.count)
             }
             candidateGrid.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
-            transitionPanels(from: keyboard, to: candidateGrid, animated: animated)
+            transitionPanels(from: keyboard, to: candidateGrid, animated: useAnim)
         } else {
-            transitionPanels(from: candidateGrid, to: keyboard, animated: animated)
+            transitionPanels(from: candidateGrid, to: keyboard, animated: useAnim)
+        }
+    }
+
+    private func setStatusPanelOpen(_ open: Bool, animated: Bool = true) {
+        guard isStatusPanelOpen != open else { return }
+        let useAnim = animated && !SharedSettings.shared.disableAnimation
+        if open && isGridExpanded {
+            setGridExpanded(false, animated: false)
+        }
+        isStatusPanelOpen = open
+        candidateBar.isStatusPanelOpen = open
+        statusPanel.hideOverlays()
+
+        if open {
+            keyboard.cancelAllInteractions()
+            refreshStatusPanelItems()
+            transitionPanels(from: keyboard, to: statusPanel, animated: useAnim)
+        } else {
+            transitionPanels(from: statusPanel, to: keyboard, animated: useAnim)
         }
     }
 
@@ -376,9 +538,16 @@ final class KeyboardViewController: UIInputViewController,
         ) {
             outgoing.alpha = 0
         } completion: { _ in
-            // 仅在仍为非激活态时隐藏，避免快速连点导致误隐藏
-            let shouldHide = (outgoing === self.keyboard && self.isGridExpanded) ||
-                             (outgoing === self.candidateGrid && !self.isGridExpanded)
+            let shouldHide: Bool
+            if outgoing === self.keyboard {
+                shouldHide = self.isGridExpanded || self.isStatusPanelOpen
+            } else if outgoing === self.candidateGrid {
+                shouldHide = !self.isGridExpanded
+            } else if outgoing === self.statusPanel {
+                shouldHide = !self.isStatusPanelOpen
+            } else {
+                shouldHide = true
+            }
             if shouldHide {
                 outgoing.isHidden = true
                 outgoing.alpha = 1
@@ -425,14 +594,14 @@ final class KeyboardViewController: UIInputViewController,
 
     /// 经由 Rime 处理单字符输入（对齐安卓 KeyAction.FcitxKeyAction）
     private func sendCharacterThroughRime(_ text: String, resetSingleShift: Bool) {
-        let proxy = textDocumentProxy
+        englishAssist.onOtherKeyInput()
         if isAsciiMode {
-            proxy.insertText(text)
+            insertProcessedText(text, allowAutoSpace: true)
         } else if !engineReady {
             if isEngineInitializing, text.unicodeScalars.count == 1, let s = text.unicodeScalars.first, s.isASCII {
                 pendingKeyEvents.append(text)
             } else {
-                proxy.insertText(text)
+                insertProcessedText(text, allowAutoSpace: true)
             }
         } else if text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first, scalar.isASCII {
             let handled = rime.processKey(Int32(scalar.value), mask: 0)
@@ -441,16 +610,17 @@ final class KeyboardViewController: UIInputViewController,
                 if rime.isComposing() {
                     commitCurrentCompositionIfNeeded()
                 }
-                proxy.insertText(text)
+                insertProcessedText(text, allowAutoSpace: true)
             }
         } else {
             commitCurrentCompositionIfNeeded()
-            proxy.insertText(text)
+            insertProcessedText(text, allowAutoSpace: true)
         }
 
         if resetSingleShift && keyboard.shift == .once {
-            keyboard.shift = .off
+            keyboard.setManualShift(.off)
         }
+        updateAutoCaps()
     }
 
     /// 切换中/英（对齐安卓 LangSwitchBehavior.Enumerate 在雾凇拼音与英文间轮切）
@@ -466,17 +636,19 @@ final class KeyboardViewController: UIInputViewController,
             }
         }
         isAsciiMode.toggle()
+        englishAssist.reset()
         SharedSettings.shared.isAsciiMode = isAsciiMode
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
-        if keyboard.shift != .off { keyboard.shift = .off }
+        if keyboard.shift != .off { keyboard.setManualShift(.off) }
         if engineReady {
             rime.setOption("ascii_mode", value: isAsciiMode)
             syncRimeState()
         }
+        updateAutoCaps()
     }
 
-    /// 切换到指定输入模式/方案（空格或语言键长按气泡）
+    /// 切换到指定输入模式/方案（空格或语言键长按气泡 / 状态面板方案切换）
     private func applyInputModeChoice(_ choice: InputModeChoice) {
         switch choice {
         case .rimeIce, .flypy:
@@ -484,19 +656,21 @@ final class KeyboardViewController: UIInputViewController,
             let schemaChanged = (activeSchema != targetSchema)
             activeSchema = targetSchema
             isAsciiMode = false
+            englishAssist.reset()
             SharedSettings.shared.selectedSchema = targetSchema
             SharedSettings.shared.isAsciiMode = false
             candidateBar.isAsciiMode = false
             keyboard.isAsciiMode = false
-            if keyboard.shift != .off { keyboard.shift = .off }
+            if keyboard.shift != .off { keyboard.setManualShift(.off) }
             if engineReady {
                 if schemaChanged {
                     rime.clearComposition()
                     _ = rime.selectSchema(targetSchema.rawValue)
                 }
-                rime.setOption("ascii_mode", value: false)
+                applyAllRimeOptions()
                 syncRimeState()
             }
+            refreshStatusPanelItems()
             candidateBar.showToast("已切换：\(targetSchema.shortName)")
 
         case .english:
@@ -504,6 +678,40 @@ final class KeyboardViewController: UIInputViewController,
                 toggleAsciiMode()
             }
             candidateBar.showToast("已切换：英文")
+        }
+    }
+
+    /// 通过 Responder Chain 尝试打开主 App（严格遵守 `APPLICATION_EXTENSION_API_ONLY: YES`，不引用 UIApplication.shared）
+    @discardableResult
+    private func openHostApp(route: String) -> Bool {
+        guard hasFullAccess, let url = URL(string: "ifboard://\(route)") else { return false }
+        let openOptionsSelector = NSSelectorFromString("openURL:options:completionHandler:")
+        let openSelector = NSSelectorFromString("openURL:")
+        var responder: UIResponder? = self
+        while let current = responder {
+            if current.responds(to: openOptionsSelector),
+               let method = class_getInstanceMethod(type(of: current), openOptionsSelector) {
+                typealias OpenWithOptionsIMP = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Any?) -> Void
+                let fn = unsafeBitCast(method_getImplementation(method), to: OpenWithOptionsIMP.self)
+                fn(current, openOptionsSelector, url as NSURL, [:], nil)
+                return true
+            }
+            if current.responds(to: openSelector) {
+                _ = current.perform(openSelector, with: url)
+                return true
+            }
+            responder = current.next
+        }
+        return false
+    }
+
+    private func triggerKeyPressFeedback() {
+        let s = SharedSettings.shared
+        if hasFullAccess && s.hapticOnKeyPress {
+            haptic.impactOccurred()
+        }
+        if s.soundOnKeyPress {
+            UIDevice.current.playInputClick()
         }
     }
 
@@ -536,12 +744,24 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardViewDidPressDown(_ view: KeyboardView, kind: KeyKind) {
-        if hasFullAccess { haptic.impactOccurred() }
-        UIDevice.current.playInputClick()
+        triggerKeyPressFeedback()
+        if case .layer = kind {
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshPasswordNumberRow()
+            }
+        }
     }
 
     func keyboardViewDidTriggerSelectionHaptic(_ view: KeyboardView) {
-        if hasFullAccess { selectionHaptic.selectionChanged() }
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+            selectionHaptic.selectionChanged()
+        }
+    }
+
+    func keyboardViewDidTriggerRepeatHaptic(_ view: KeyboardView) {
+        if hasFullAccess && SharedSettings.shared.hapticOnRepeat {
+            selectionHaptic.selectionChanged()
+        }
     }
 
     func keyboardView(_ view: KeyboardView, didTapLetter text: String) {
@@ -558,9 +778,11 @@ final class KeyboardViewController: UIInputViewController,
 
     func keyboardView(_ view: KeyboardView, didSelectPopupText text: String, directCommit: Bool) {
         if directCommit {
+            englishAssist.onOtherKeyInput()
             commitCurrentCompositionIfNeeded()
-            textDocumentProxy.insertText(text)
-            if keyboard.shift == .once { keyboard.shift = .off }
+            insertProcessedText(text, allowAutoSpace: true)
+            if keyboard.shift == .once { keyboard.setManualShift(.off) }
+            updateAutoCaps()
         } else {
             sendCharacterThroughRime(text, resetSingleShift: true)
         }
@@ -573,13 +795,17 @@ final class KeyboardViewController: UIInputViewController,
         case .clipboard:
             candidateBar.showToast("剪贴板面板暂未实现")
         case .settings:
-            candidateBar.showToast("请在 Ifboard 主 App 中打开设置")
+            if !openHostApp(route: "settings") {
+                candidateBar.showToast("请在 Ifboard 主 App 中打开设置")
+            }
         }
     }
 
     func keyboardView(_ view: KeyboardView, didCommitDirect text: String) {
+        englishAssist.onOtherKeyInput()
         commitCurrentCompositionIfNeeded()
-        textDocumentProxy.insertText(text)
+        insertProcessedText(text, allowAutoSpace: true)
+        updateAutoCaps()
     }
 
     func keyboardViewDidTapShift(_ view: KeyboardView) {
@@ -587,11 +813,11 @@ final class KeyboardViewController: UIInputViewController,
         let isDoubleTap = now.timeIntervalSince(lastShiftTap) <= 0.30
         if isDoubleTap {
             // 对齐安卓 CapsKey DoubleTap -> switchCapsState(lock = true)
-            view.shift = (shiftStateBeforeLastTap == .locked) ? .off : .locked
+            view.setManualShift((shiftStateBeforeLastTap == .locked) ? .off : .locked)
             lastShiftTap = .distantPast
         } else {
             shiftStateBeforeLastTap = view.shift
-            view.shift = (view.shift == .off) ? .once : .off
+            view.setManualShift((view.shift == .off) ? .once : .off)
             lastShiftTap = now
         }
     }
@@ -599,16 +825,26 @@ final class KeyboardViewController: UIInputViewController,
     func keyboardViewDidLongPressShift(_ view: KeyboardView) {
         // 对齐安卓 CapsKey LongPress -> switchCapsState(lock = true)
         lastShiftTap = .distantPast
-        view.shift = (view.shift == .locked) ? .off : .locked
+        view.setManualShift((view.shift == .locked) ? .off : .locked)
     }
 
     func keyboardViewDidTapBackspace(_ view: KeyboardView) {
         if engineReady && rime.isComposing() {
             _ = rime.processKey(0xff08, mask: 0)
             syncRimeState()
-        } else {
-            textDocumentProxy.deleteBackward()
+            return
         }
+
+        autoSpaceEngine.onBackspaceOrCursorMove()
+        isUpdatingProxy = true
+        defer {
+            isUpdatingProxy = false
+            updateAutoCaps()
+        }
+        if englishAssist.handleBackspace(proxy: textDocumentProxy, isAsciiMode: isAsciiMode) {
+            return
+        }
+        textDocumentProxy.deleteBackward()
     }
 
     func keyboardViewDidTapSpace(_ view: KeyboardView) {
@@ -618,12 +854,46 @@ final class KeyboardViewController: UIInputViewController,
                 _ = rime.selectCandidate(at: 0)
             }
             syncRimeState()
-        } else {
-            textDocumentProxy.insertText(" ")
+            return
         }
+
+        // 紧跟自动空格后再按空格：直接吞掉，不产生双空格也不触发双击空格转句号
+        if autoSpaceEngine.shouldSwallowFollowingSpace(
+            proxy: textDocumentProxy,
+            enabled: SharedSettings.shared.autoSpaceAfterPeriod
+        ) {
+            englishAssist.onOtherKeyInput()
+            updateAutoCaps()
+            return
+        }
+
+        if isAsciiMode {
+            isUpdatingProxy = true
+            let result = englishAssist.handleSpace(proxy: textDocumentProxy, isAsciiMode: true)
+            isUpdatingProxy = false
+            switch result {
+            case .handledDoubleSpacePeriod:
+                autoSpaceEngine.resetDomainTracking()
+                updateAutoCaps()
+                return
+            case .handledAutoCorrect:
+                autoSpaceEngine.reset()
+                updateAutoCaps()
+                return
+            case .passThrough:
+                break
+            }
+        } else {
+            englishAssist.onOtherKeyInput()
+        }
+
+        insertProcessedText(" ", allowAutoSpace: true)
+        updateAutoCaps()
     }
 
     func keyboardViewDidTapReturn(_ view: KeyboardView) {
+        autoSpaceEngine.reset()
+        englishAssist.onOtherKeyInput()
         if engineReady && rime.isComposing() {
             let raw = rime.rawInput() ?? rime.preedit() ?? ""
             _ = rime.processKey(0xff0d, mask: 0)
@@ -640,7 +910,10 @@ final class KeyboardViewController: UIInputViewController,
             isUpdatingProxy = false
             syncRimeState()
         } else {
+            isUpdatingProxy = true
             textDocumentProxy.insertText("\n")
+            isUpdatingProxy = false
+            updateAutoCaps()
         }
     }
 
@@ -658,6 +931,8 @@ final class KeyboardViewController: UIInputViewController,
 
     func keyboardView(_ view: KeyboardView, didMoveCursorBy delta: Int) {
         guard delta != 0 else { return }
+        autoSpaceEngine.onBackspaceOrCursorMove()
+        englishAssist.reset()
         if engineReady && rime.isComposing() {
             let sym: Int32 = delta < 0 ? 0xff51 : 0xff53 // Left / Right
             for _ in 0..<abs(delta) {
@@ -665,13 +940,18 @@ final class KeyboardViewController: UIInputViewController,
             }
             syncRimeState()
         } else {
+            isUpdatingProxy = true
             textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
+            isUpdatingProxy = false
+            updateAutoCaps()
         }
     }
 
     func keyboardViewDidBeginBackspaceSwipe(_ view: KeyboardView) {
         backspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = engineReady && rime.isComposing()
+        autoSpaceEngine.reset()
+        englishAssist.reset()
     }
 
     func keyboardView(_ view: KeyboardView, didStepBackspaceSwipe delta: Int) {
@@ -679,6 +959,8 @@ final class KeyboardViewController: UIInputViewController,
         if backspaceSwipeComposingOnly { return }
 
         let proxy = textDocumentProxy
+        isUpdatingProxy = true
+        defer { isUpdatingProxy = false }
         if delta < 0 {
             for _ in 0..<abs(delta) {
                 guard let before = proxy.documentContextBeforeInput, let last = before.last else { break }
@@ -701,19 +983,24 @@ final class KeyboardViewController: UIInputViewController,
                 syncRimeState()
             }
         } else if cancelled {
+            isUpdatingProxy = true
             while let restored = backspaceDeletedStack.popLast() {
                 textDocumentProxy.insertText(restored)
             }
+            isUpdatingProxy = false
         }
         backspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = false
+        updateAutoCaps()
     }
 
     func keyboardViewDidSwipeUpBackspaceToClearAll(_ view: KeyboardView) {
-        if hasFullAccess { haptic.impactOccurred() }
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress { haptic.impactOccurred() }
         // 若此前误触发过左滑，先丢弃暂存栈
         backspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = false
+        autoSpaceEngine.reset()
+        englishAssist.reset()
 
         if engineReady && rime.isComposing() {
             rime.clearComposition()
@@ -721,6 +1008,11 @@ final class KeyboardViewController: UIInputViewController,
         }
 
         let proxy = textDocumentProxy
+        isUpdatingProxy = true
+        defer {
+            isUpdatingProxy = false
+            updateAutoCaps()
+        }
         // 若光标后还有可见文本，先移到末尾再统一退格删除
         if let after = proxy.documentContextAfterInput, !after.isEmpty {
             proxy.adjustTextPosition(byCharacterOffset: after.count)
@@ -743,18 +1035,165 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView) {
-        if hasFullAccess { haptic.impactOccurred() }
+        triggerKeyPressFeedback()
         toggleAsciiMode()
     }
 
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView) {
-        if hasFullAccess { haptic.impactOccurred() }
+        triggerKeyPressFeedback()
         let next = activeSchema.toggled
         applyInputModeChoice(next == .rimeIce ? .rimeIce : .flypy)
     }
 
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView) {
         loadMoreCandidates(batchSize: Self.pageLoadBatch)
+    }
+
+    func candidateBarDidToggleStatusPanel(_ bar: CandidateBarView) {
+        triggerKeyPressFeedback()
+        setStatusPanelOpen(!isStatusPanelOpen)
+    }
+
+    func candidateBar(_ bar: CandidateBarView, didTapToolbarAction action: ToolbarAction) {
+        triggerKeyPressFeedback()
+        switch action {
+        case .translate:
+            candidateBar.showToast("翻译面板暂未实现")
+        case .undo:
+            // iOS 键盘扩展不支持向宿主 App 发送 Ctrl+Z；若刚触发过英文自动纠错则顺手撤销它
+            if englishAssist.handleBackspace(proxy: textDocumentProxy, isAsciiMode: isAsciiMode) {
+                candidateBar.showToast("已撤销刚才的自动更正")
+                updateAutoCaps()
+            } else {
+                candidateBar.showToast("iOS 键盘不支持向应用发送撤销快捷键")
+            }
+        case .clipboard:
+            candidateBar.showToast("剪贴板面板暂未实现")
+        case .emoji:
+            candidateBar.showToast("表情面板暂未实现")
+        case .settings:
+            if !openHostApp(route: "settings") {
+                candidateBar.showToast("请在 Ifboard 主 App 中打开设置")
+            }
+        }
+    }
+
+    func candidateBarDidTapDismissKeyboard(_ bar: CandidateBarView) {
+        triggerKeyPressFeedback()
+        dismissKeyboard()
+    }
+
+    func candidateBar(_ bar: CandidateBarView, didTapPasswordDigit digit: String) {
+        triggerKeyPressFeedback()
+        isUpdatingProxy = true
+        textDocumentProxy.insertText(digit)
+        isUpdatingProxy = false
+    }
+
+    func candidateBarDidCollapsePasswordNumberRow(_ bar: CandidateBarView) {
+        triggerKeyPressFeedback()
+        passwordNumberRowCollapsed = true
+        refreshPasswordNumberRow()
+    }
+
+    // MARK: StatusPanelViewDelegate
+
+    func statusPanel(_ panel: StatusPanelView, didSelectTile kind: StatusTileItem.Kind) {
+        triggerKeyPressFeedback()
+        let s = SharedSettings.shared
+        switch kind {
+        case .autoSpace:
+            let on = !s.autoSpaceAfterPeriod
+            s.autoSpaceAfterPeriod = on
+            if !on { autoSpaceEngine.reset() }
+            refreshStatusPanelItems()
+            candidateBar.showToast(on ? "已开启：输入「.」「,」后自动加空格" : "已关闭：输入「.」「,」后自动加空格")
+
+        case .clipSync:
+            candidateBar.showToast("剪贴板同步：未实现（后续任务）")
+
+        case .transfer:
+            candidateBar.showToast("传输文件：未实现（后续任务）")
+
+        case .traditionalization:
+            let on = !s.rimeTraditionalization
+            s.rimeTraditionalization = on
+            if engineReady { rime.setOption("traditionalization", value: on) }
+            refreshStatusPanelItems()
+            candidateBar.showToast(on ? "已切换为繁体" : "已切换为简体")
+
+        case .fullShape:
+            let on = !s.rimeFullShape
+            s.rimeFullShape = on
+            if engineReady { rime.setOption("full_shape", value: on) }
+            refreshStatusPanelItems()
+            candidateBar.showToast(on ? "已切换为全角" : "已切换为半角")
+
+        case .emoji:
+            let on = !s.rimeEmoji
+            s.rimeEmoji = on
+            if engineReady { rime.setOption("emoji", value: on) }
+            refreshStatusPanelItems()
+            candidateBar.showToast(on ? "已开启 Emoji 候选" : "已关闭 Emoji 候选")
+
+        case .asciiPunct:
+            let on = !s.rimeAsciiPunct
+            s.rimeAsciiPunct = on
+            if engineReady { rime.setOption("ascii_punct", value: on) }
+            refreshStatusPanelItems()
+            candidateBar.showToast(on ? "已切换为英文半角标点（$）" : "已切换为中文标点（¥）")
+
+        case .searchSingleChar:
+            let on = !s.rimeSearchSingleChar
+            s.rimeSearchSingleChar = on
+            if engineReady { rime.setOption("search_single_char", value: on) }
+            refreshStatusPanelItems()
+            candidateBar.showToast(on ? "已开启：单字优先" : "已恢复：正常排序")
+
+        case .theme:
+            let next = s.themeAppearance.next
+            s.themeAppearance = next
+            updateAppearance()
+            candidateBar.showToast("主题：\(next.displayName)")
+
+        case .inputMethod:
+            if !openHostApp(route: "settings") {
+                candidateBar.showToast("请在 Ifboard 主 App 中打开输入法设置")
+            }
+
+        case .reloadConfig:
+            applySharedUserSettings()
+            updateAppearance()
+            if engineReady {
+                rime.clearComposition()
+                syncSchemaAndOptionsToEngine()
+                syncRimeState()
+            }
+            candidateBar.showToast("配置已重载")
+
+        case .virtualKeyboard:
+            if !openHostApp(route: "keyboard") {
+                candidateBar.showToast("请在 Ifboard 主 App 中打开虚拟键盘设置")
+            }
+
+        case .schema:
+            statusPanel.presentSchemaPicker()
+        }
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema) {
+        triggerKeyPressFeedback()
+        applyInputModeChoice(schema == .rimeIce ? .rimeIce : .flypy)
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String]) {
+        SharedSettings.shared.statusAreaOrder = keys
+    }
+
+    func statusPanelDidTriggerHaptic(_ panel: StatusPanelView) {
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+            haptic.impactOccurred()
+        }
     }
 
     // MARK: CandidateGridViewDelegate
@@ -769,7 +1208,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private func selectCandidate(at index: UInt) {
         guard engineReady else { return }
-        if hasFullAccess { haptic.impactOccurred() }
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress { haptic.impactOccurred() }
         if rime.selectCandidate(at: index) {
             syncRimeState()
         }
