@@ -3,9 +3,11 @@ import UIKit
 protocol KeyboardViewDelegate: AnyObject {
     func keyboardView(_ view: KeyboardView, didTap kind: KeyKind)
     func keyboardViewDidPressDown(_ view: KeyboardView, kind: KeyKind)
-    var returnKeyTitle: String { get }
-    var returnKeyIsPrimary: Bool { get }
+    var returnKeyLabel: ReturnLabel { get }
+    var returnKeyEnabled: Bool { get }
 }
+
+enum ReturnLabel { case symbol(String), text(String) }
 
 enum ShiftState { case off, once, locked }
 
@@ -17,7 +19,7 @@ final class KeyboardView: UIView {
     var layer_: Layer = .letters { didSet { relayout() } }
     var shift: ShiftState = .off { didSet { setNeedsDisplay() } }
     var showGlobe = false { didSet { relayout() } }
-    var isDark = false { didSet { backgroundColor = KeyStyle.background(isDark); setNeedsDisplay() } }
+    var isDark = false { didSet { setNeedsDisplay() } }
 
     private var keys: [Key] = []
     private var active: [UITouch: Int] = [:]     // 每根手指当前按在哪个键
@@ -28,7 +30,8 @@ final class KeyboardView: UIView {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         contentMode = .redraw
-        backgroundColor = KeyStyle.background(false)
+        backgroundColor = .clear   // 透出系统键盘的玻璃底板
+        isOpaque = false
         callout.isHidden = true
         addSubview(callout)
     }
@@ -61,28 +64,22 @@ final class KeyboardView: UIView {
 
     private func drawKey(_ key: Key, pressed: Bool) {
         let r = key.frame
-        let radius = KeyStyle.cornerRadius
-        KeyStyle.keyShadow(isDark).setFill()
-        UIBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 1), cornerRadius: radius).fill()
+        KeyStyle.keyFill(isDark, pressed: pressed).setFill()
+        UIBezierPath(roundedRect: r, cornerRadius: KeyStyle.cornerRadius).fill()
 
-        var fill = KeyStyle.keyFill(isDark, function: key.isFunction, pressed: pressed)
-        if key.kind == .ret, delegate?.returnKeyIsPrimary == true {
-            fill = pressed ? KeyStyle.keyFill(isDark, function: true, pressed: false) : .systemBlue
-        }
-        if key.kind == .shift, shift != .off {
-            fill = KeyStyle.keyFill(isDark, function: false, pressed: false)
-        }
-        fill.setFill()
-        UIBezierPath(roundedRect: r, cornerRadius: radius).fill()
-
-        let fg = (key.kind == .ret && delegate?.returnKeyIsPrimary == true) ? UIColor.white : KeyStyle.text(isDark)
+        let fg = KeyStyle.text(isDark)
         switch key.kind {
         case .char(let c):
             drawText(displayText(c), in: r, font: KeyStyle.letterFont, color: fg)
         case .space:
-            drawText("空格", in: r, font: KeyStyle.functionFont, color: fg)
+            break   // iOS 27 空格键不写字
         case .ret:
-            drawText(delegate?.returnKeyTitle ?? "换行", in: r, font: KeyStyle.functionFont, color: fg)
+            let dimmed = delegate?.returnKeyEnabled == false
+            let color = dimmed ? fg.withAlphaComponent(0.35) : fg
+            switch delegate?.returnKeyLabel ?? .symbol("return.left") {
+            case .symbol(let name): drawSymbol(name, in: r, color: color)
+            case .text(let t): drawText(t, in: r, font: KeyStyle.functionFont, color: color)
+            }
         case .layer(let l):
             drawText(l == .letters ? "拼音" : l == .numbers ? "123" : "#+=", in: r, font: KeyStyle.functionFont, color: fg)
         case .shift:
@@ -92,6 +89,8 @@ final class KeyboardView: UIView {
             drawSymbol(pressed ? "delete.left.fill" : "delete.left", in: r, color: fg)
         case .globe:
             drawSymbol("globe", in: r, color: fg)
+        case .emoji:
+            drawSymbol("face.smiling", in: r, color: fg)
         }
     }
 
@@ -108,7 +107,7 @@ final class KeyboardView: UIView {
     }
 
     private func drawSymbol(_ name: String, in r: CGRect, color: UIColor) {
-        let cfg = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
         guard let img = UIImage(systemName: name, withConfiguration: cfg)?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
         img.draw(at: CGPoint(x: r.midX - img.size.width / 2, y: r.midY - img.size.height / 2))
     }
@@ -224,8 +223,8 @@ final class CalloutView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(text: String, keyFrame k: CGRect, dark: Bool, in bounds: CGRect) {
-        let extra: CGFloat = 11
-        let topH: CGFloat = 54
+        let extra: CGFloat = 12
+        let topH: CGFloat = 56
         var w = k.width + extra * 2
         var x = k.minX - extra
         x = min(max(x, 0), bounds.width - w)
@@ -251,7 +250,7 @@ final class CalloutView: UIView {
         p.addQuadCurve(to: CGPoint(x: r, y: 0), controlPoint: CGPoint(x: 0, y: 0))
         p.close()
         shape.path = p.cgPath
-        shape.fillColor = KeyStyle.keyFill(dark, function: false, pressed: false).cgColor
+        shape.fillColor = KeyStyle.keyFill(dark, pressed: false).cgColor
         label.textColor = KeyStyle.text(dark)
         label.text = text
         label.frame = CGRect(x: 0, y: 4, width: w, height: topH - 8)

@@ -56,26 +56,24 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     // MARK: KeyboardViewDelegate
 
-    var returnKeyTitle: String {
+    var returnKeyLabel: ReturnLabel {
         switch textDocumentProxy.returnKeyType ?? .default {
-        case .go: return "前往"
-        case .google, .yahoo, .search: return "搜索"
-        case .join: return "加入"
-        case .next: return "下一项"
-        case .route: return "路线"
-        case .send: return "发送"
-        case .done: return "完成"
-        case .emergencyCall: return "紧急呼叫"
-        case .continue: return "继续"
-        default: return "换行"
+        case .google, .yahoo, .search: return .symbol("magnifyingglass")
+        case .go: return .text("前往")
+        case .join: return .text("加入")
+        case .next: return .text("下一项")
+        case .route: return .text("路线")
+        case .send: return .text("发送")
+        case .done: return .text("完成")
+        case .emergencyCall: return .text("紧急呼叫")
+        case .continue: return .text("继续")
+        default: return .symbol("return.left")
         }
     }
 
-    var returnKeyIsPrimary: Bool {
-        switch textDocumentProxy.returnKeyType ?? .default {
-        case .default, .next, .continue: return false
-        default: return textDocumentProxy.hasText || textDocumentProxy.enablesReturnKeyAutomatically != true
-        }
+    /// 输入框要求"有内容才能回车"而当前为空时，回车键显示为灰色（和原生搜索框一致）
+    var returnKeyEnabled: Bool {
+        textDocumentProxy.enablesReturnKeyAutomatically != true || textDocumentProxy.hasText
     }
 
     func keyboardViewDidPressDown(_ view: KeyboardView, kind: KeyKind) {
@@ -108,6 +106,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
             view.layer_ = l
         case .globe:
             advanceToNextInputMode()
+        case .emoji:
+            break   // TODO: 表情面板
         }
     }
 }

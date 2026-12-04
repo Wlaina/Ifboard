@@ -8,6 +8,7 @@ enum KeyKind: Equatable {
     case backspace
     case layer(Layer)          // 切换到某个键盘层
     case globe
+    case emoji                 // 原生键盘这个位置是表情键；表情面板稍后实现
     case space
     case ret
 }
@@ -66,7 +67,8 @@ enum KeyboardLayout {
         charRow(rows[1], row: 1)
 
         // 第三行：左功能键 + 字符 + 退格
-        let fnW = unit * 1.32
+        let scale = width / 375   // 量自 375pt 宽的 iPhone 12 mini
+        let fnW = 41 * scale
         out.append(Key(kind: row3Left, frame: CGRect(x: s.sideInset, y: y(2), width: fnW, height: s.rowHeight)))
         out.append(Key(kind: .backspace, frame: CGRect(x: width - s.sideInset - fnW, y: y(2), width: fnW, height: s.rowHeight)))
         let innerL = s.sideInset + fnW + s.keyGap * 2
@@ -80,17 +82,16 @@ enum KeyboardLayout {
         }
 
         // 第四行：123/ABC、(地球)、空格、换行
-        let modeW = unit * 1.32
-        let globeW = unit * 1.32
-        let retW = unit * 2.6
+        let modeW = 39.4 * scale
+        let globeW = 39.4 * scale
+        let retW = 85 * scale
         var x = s.sideInset
         let modeKind: KeyKind = layer == .letters ? .layer(.numbers) : .layer(.letters)
         out.append(Key(kind: modeKind, frame: CGRect(x: x, y: y(3), width: modeW, height: s.rowHeight)))
         x += modeW + s.keyGap
-        if showGlobe {
-            out.append(Key(kind: .globe, frame: CGRect(x: x, y: y(3), width: globeW, height: s.rowHeight)))
-            x += globeW + s.keyGap
-        }
+        // 全面屏机型由系统在键盘下方画地球键，这个位置放表情键（和原生一致）
+        out.append(Key(kind: showGlobe ? .globe : .emoji, frame: CGRect(x: x, y: y(3), width: globeW, height: s.rowHeight)))
+        x += globeW + s.keyGap
         let retX = width - s.sideInset - retW
         out.append(Key(kind: .space, frame: CGRect(x: x, y: y(3), width: retX - s.keyGap - x, height: s.rowHeight)))
         out.append(Key(kind: .ret, frame: CGRect(x: retX, y: y(3), width: retW, height: s.rowHeight)))
