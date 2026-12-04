@@ -3,26 +3,13 @@
 #include <rime_api.h>
 #include <string>
 
-// 静态链接 librime-static.xcframework 时，显式引用各内置与合并插件模块的入口符号，
-// 防止 Release 模式下 ld64 的 DEAD_CODE_STRIPPING 裁掉模块静态构造函数。
-extern "C" {
-void rime_require_module_core(void);
-void rime_require_module_dict(void);
-void rime_require_module_gears(void);
-void rime_require_module_levers(void);
-void rime_require_module_lua(void);
-void rime_require_module_octagram(void);
-void rime_require_module_predict(void);
-}
+// 静态链接 librime-static.xcframework 时，显式调用 librime 1.18.0 提供的模块依赖声明函数
+// （C++ linkage，定义于 rime_api.cc），防止 Release 模式下 ld64 的 -dead_strip
+// 裁掉 core/dict/gears/levers 以及 lua/octagram/predict 等插件的静态构造函数。
+void rime_declare_module_dependencies();
 
 static void IfboardForceLinkRimeModules(void) {
-    rime_require_module_core();
-    rime_require_module_dict();
-    rime_require_module_gears();
-    rime_require_module_levers();
-    rime_require_module_lua();
-    rime_require_module_octagram();
-    rime_require_module_predict();
+    rime_declare_module_dependencies();
 }
 
 @interface RimeCandidateItem ()

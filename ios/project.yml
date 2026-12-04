@@ -54,6 +54,3 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Keyboard/IfboardKeyboard-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: c++17
         CLANG_CXX_LIBRARY: libc++
-        OTHER_LDFLAGS:
-          - "$(inherited)"
-          - "-lc++"
