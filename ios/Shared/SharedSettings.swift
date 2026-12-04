@@ -216,9 +216,10 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: Key.asciiMode) }
     }
 
-    /// 中/英标点：false = 中文标点（¥ → $），true = 英文半角标点（$ → ¥）；默认 false（对齐安卓公开默认）
+    /// 中/英标点：false = 中文标点（¥ → $），true = 英文半角标点（$ → ¥）；默认 true
     var rimeAsciiPunct: Bool {
-        get { bool(forKey: Key.asciiPunct, default: false) }
+        // 用户个人方案 ascii_punct reset: 1：标点默认英文半角（用户确认）
+        get { bool(forKey: Key.asciiPunct, default: true) }
         set { defaults.set(newValue, forKey: Key.asciiPunct) }
     }
 
@@ -250,7 +251,8 @@ final class SharedSettings {
 
     /// 「. ,」后自动加空格（默认 false）
     var autoSpaceAfterPeriod: Bool {
-        get { bool(forKey: Key.autoSpaceAfterPeriod, default: false) }
+        // 用户在安卓上开着这个功能（状态面板截图里是高亮的），iOS 默认开启
+        get { bool(forKey: Key.autoSpaceAfterPeriod, default: true) }
         set { defaults.set(newValue, forKey: Key.autoSpaceAfterPeriod) }
     }
 
