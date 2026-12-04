@@ -2,7 +2,7 @@ name: iOS (unsigned ipa)
 
 on:
   push:
-    branches: [ios-port]
+    branches: [ios-port, "ios-*"]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
