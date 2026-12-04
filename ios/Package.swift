@@ -20,9 +20,18 @@ let package = Package(
                 "WebDavClient.swift",
                 "OneDriveClient.swift",
                 "LanClipClient.swift",
+                "LanDiagnostics.swift",
                 "ClipSyncManager.swift",
+                "RimeDictSyncManager.swift",
+                "MaterialColorHct.swift",
             ],
-            sources: ["ClipSyncCrypto.swift", "ClipboardStore.swift"]
+            sources: [
+                "ClipSyncCrypto.swift",
+                "ClipboardStore.swift",
+                "LanAddressUtils.swift",
+                "RimeInstallation.swift",
+                "RimeSettingsSync.swift",
+            ]
         ),
         .testTarget(
             name: "ClipSyncCoreTests",

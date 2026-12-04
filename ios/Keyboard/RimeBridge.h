@@ -31,6 +31,19 @@ NS_ASSUME_NONNULL_BEGIN
 /// 引擎和会话是否已就绪
 @property (nonatomic, readonly) BOOL isReady;
 
+/// 自上次同步/落盘以来是否有用户选词或上屏写入（用于收起键盘时按需刷新）
+@property (nonatomic, readonly) BOOL hasPendingUserDictChanges;
+
+/// 重新启动 Rime 引擎并建立会话（同步合并词库或更新自定义短语后生效）
+- (BOOL)restartWithSharedDataDir:(NSString *)sharedDataDir
+                     userDataDir:(NSString *)userDataDir;
+
+/// 执行 librime 用户词库同步（导出本机 .userdb.txt 并合并 sync/ 下其他设备快照），同步等待维护线程结束
+- (BOOL)syncUserData;
+
+/// 键盘收起时调用：确保用户词频安全落盘（按需执行同步快照，避免 Jetsam 强杀丢数据）
+- (BOOL)flushUserDataOnDismissWithMinInterval:(NSTimeInterval)minInterval;
+
 /// 处理按键（X11 keysym + modifier mask），返回 Rime 是否消费了该按键
 - (BOOL)processKey:(int)keycode mask:(int)mask;
 

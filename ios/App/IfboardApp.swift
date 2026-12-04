@@ -285,10 +285,62 @@ private struct SettingToggleRow: View {
     }
 }
 
+@MainActor
+private final class DictSyncViewModel: ObservableObject {
+    @Published var lastSyncTimeText: String = "尚未同步"
+    @Published var lastSyncSummary: String = SharedSettings.shared.dictSyncLastSummary
+    @Published var installationId: String = "未生成"
+    @Published var isSyncing: Bool = false
+    @Published var webDavConfigured: Bool = false
+
+    init() {
+        reload()
+    }
+
+    func reload() {
+        let s = SharedSettings.shared
+        let id = RimeDictSyncManager.shared.ensureInstallationId() ?? s.dictSyncInstallationId ?? "未生成"
+        installationId = id
+        lastSyncSummary = s.dictSyncLastSummary
+        webDavConfigured = (ClipSyncManager.shared.webDavCredentials != nil)
+        if s.dictSyncLastTimeMs > 0 {
+            let date = Date(timeIntervalSince1970: TimeInterval(s.dictSyncLastTimeMs) / 1000.0)
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            lastSyncTimeText = df.string(from: date)
+        } else {
+            lastSyncTimeText = "尚未同步"
+        }
+    }
+
+    func syncNow() {
+        guard !isSyncing else { return }
+        isSyncing = true
+        lastSyncSummary = "正在同步词库、个人设置与自定义短语…"
+        Task {
+            defer { self.isSyncing = false }
+            do {
+                let res = try await RimeDictSyncManager.shared.syncFromMainApp()
+                self.lastSyncSummary = "同步成功：\(res.summaryText)"
+                self.reload()
+            } catch {
+                self.lastSyncSummary = error.localizedDescription
+                self.reload()
+                // 若捕获到错误且未覆盖用户可见提示，保留本次错误文案
+                if !error.localizedDescription.isEmpty {
+                    self.lastSyncSummary = error.localizedDescription
+                }
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = SettingsStore()
     @StateObject private var clipSyncVM = ClipSyncSettingsViewModel()
+    @StateObject private var dictSyncVM = DictSyncViewModel()
+    @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
     @State private var sample = ""
     @State private var samplePassword = ""
     private let appGroupAvailable = SharedSettings.shared.isAppGroupAvailable
@@ -321,6 +373,71 @@ struct ContentView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    }
+
+                    HStack {
+                        Text("本地网络权限")
+                        Spacer()
+                        Text(localNetPerm.state.title)
+                            .font(.caption)
+                            .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
+                    }
+
+                    if localNetPerm.state.isDenied, let guide = localNetPerm.state.guidanceText {
+                        Text(guide)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("打开系统设置授权本地网络") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    HStack {
+                        Text("上次同步时间")
+                        Spacer()
+                        Text(dictSyncVM.lastSyncTimeText)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("本机 Rime 设备号")
+                        Spacer()
+                        Text(dictSyncVM.installationId)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("同步结果")
+                            .font(.subheadline)
+                        Text(dictSyncVM.lastSyncSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button {
+                        dictSyncVM.syncNow()
+                    } label: {
+                        HStack {
+                            Text(dictSyncVM.isSyncing ? "正在同步词库…" : "立即同步")
+                            if dictSyncVM.isSyncing {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(dictSyncVM.isSyncing || !dictSyncVM.webDavConfigured)
+                } header: {
+                    Text("词库同步")
+                } footer: {
+                    if dictSyncVM.webDavConfigured {
+                        Text("复用已保存的 WebDAV 账号同步用户词频（*.userdb.txt）、iOS 个人设置（_settings/ios/）与跨端共享自定义短语（_settings/shared/）。当前模式：\(RimeDictSyncManager.shared.currentMode.displayName)。")
+                    } else {
+                        Text("请先在上方「剪贴板同步与配对 → 云端中转 · WebDAV」中填写并保存 WebDAV 账号与密码，即可与安卓、电脑小狼毫双向合并词库与自定义短语。")
                     }
                 }
 
@@ -605,15 +722,24 @@ struct ContentView: View {
             .onAppear {
                 store.reload()
                 clipSyncVM.reload()
+                dictSyncVM.reload()
+                Task {
+                    await LocalNetworkPermissionChecker.shared.probe(force: false)
+                }
             }
             .onOpenURL { _ in
                 store.reload()
                 clipSyncVM.reload()
+                dictSyncVM.reload()
             }
             .onChange(of: scenePhase) { newPhase in
                 if newPhase == .active {
                     store.reload()
                     clipSyncVM.reload()
+                    dictSyncVM.reload()
+                    Task {
+                        await LocalNetworkPermissionChecker.shared.probe(force: false)
+                    }
                     if ClipSyncManager.shared.isEnabled && ClipSyncManager.shared.isPaired {
                         clipSyncVM.syncNow(readPasteboard: true)
                     }

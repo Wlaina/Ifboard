@@ -73,7 +73,10 @@ static void IfboardRimeNotificationHandler(void *context_object,
     NSRecursiveLock *_lock;
     RimeApi *_api;
     RimeSessionId _sessionId;
+    BOOL _setupCompleted;
     BOOL _engineInitialized;
+    BOOL _hasPendingUserDictChanges;
+    CFAbsoluteTime _lastFlushTime;
     std::string _sharedDir;
     std::string _userDir;
     std::string _prebuiltDir;
@@ -94,9 +97,19 @@ static void IfboardRimeNotificationHandler(void *context_object,
         _lock = [[NSRecursiveLock alloc] init];
         _api = rime_get_api();
         _sessionId = 0;
+        _setupCompleted = NO;
         _engineInitialized = NO;
+        _hasPendingUserDictChanges = NO;
+        _lastFlushTime = 0;
     }
     return self;
+}
+
+- (BOOL)hasPendingUserDictChanges {
+    [_lock lock];
+    BOOL dirty = _hasPendingUserDictChanges;
+    [_lock unlock];
+    return dirty;
 }
 
 - (BOOL)isReady {
@@ -126,8 +139,6 @@ static void IfboardRimeNotificationHandler(void *context_object,
         }
 
         if (!_engineInitialized) {
-            IfboardForceLinkRimeModules();
-
             // 确保用户目录存在
             [[NSFileManager defaultManager] createDirectoryAtPath:userDataDir
                                       withIntermediateDirectories:YES
@@ -154,12 +165,17 @@ static void IfboardRimeNotificationHandler(void *context_object,
             traits.staging_dir = _prebuiltDir.c_str();
             traits.distribution_name = "Ifboard";
             traits.distribution_code_name = "Ifboard";
-            traits.distribution_version = "0.1.0";
+            traits.distribution_version = "0.7.0";
             traits.app_name = "rime.ifboard";
             traits.log_dir = "";
             traits.min_log_level = 2; // ERROR
 
-            _api->setup(&traits);
+            // RimeSetup 在同一进程生命周期内只能调用一次，防止 finalize 后重启触发重复初始化崩溃
+            if (!_setupCompleted) {
+                IfboardForceLinkRimeModules();
+                _api->setup(&traits);
+                _setupCompleted = YES;
+            }
             _api->set_notification_handler(IfboardRimeNotificationHandler, NULL);
             _api->initialize(&traits);
 
@@ -173,6 +189,91 @@ static void IfboardRimeNotificationHandler(void *context_object,
         }
 
         return [self ensureSessionLocked];
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)restartWithSharedDataDir:(NSString *)sharedDataDir
+                     userDataDir:(NSString *)userDataDir {
+    [_lock lock];
+    @try {
+        [self shutdown];
+        return [self startWithSharedDataDir:sharedDataDir userDataDir:userDataDir];
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (void)removeStaleTempUserDbLocked {
+    if (_userDir.empty()) { return; }
+    NSString *userDirPath = [NSString stringWithUTF8String:_userDir.c_str()];
+    if (userDirPath.length == 0) { return; }
+    NSString *tempDb = [userDirPath stringByAppendingPathComponent:@".temp.userdb"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:tempDb]) {
+        [fm removeItemAtPath:tempDb error:nil];
+    }
+}
+
+- (BOOL)syncUserData {
+    [_lock lock];
+    @try {
+        if (!_api || !_engineInitialized) {
+            return NO;
+        }
+        [self removeStaleTempUserDbLocked];
+
+        // 记住当前方案，清理组字，避免同步时会话状态干扰
+        NSString *savedSchema = nil;
+        if (_sessionId != 0 && _api->find_session(_sessionId)) {
+            char buffer[128] = {0};
+            if (_api->get_current_schema(_sessionId, buffer, sizeof(buffer)) && buffer[0] != '\0') {
+                savedSchema = [NSString stringWithUTF8String:buffer];
+            }
+            _api->clear_composition(_sessionId);
+        }
+
+        BOOL ok = _api->sync_user_data() ? YES : NO;
+        // librime 的 sync_user_data 在维护线程执行，必须等待维护线程完成后快照文件才落盘完整
+        if (RIME_API_AVAILABLE(_api, join_maintenance_thread)) {
+            _api->join_maintenance_thread();
+        }
+        [self removeStaleTempUserDbLocked];
+
+        if (ok) {
+            _hasPendingUserDictChanges = NO;
+            _lastFlushTime = CFAbsoluteTimeGetCurrent();
+        }
+
+        // 确保会话可用并恢复同步前的输入方案
+        if ([self ensureSessionLocked] && savedSchema.length > 0) {
+            _api->select_schema(_sessionId, savedSchema.UTF8String);
+        }
+        return ok;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)flushUserDataOnDismissWithMinInterval:(NSTimeInterval)minInterval {
+    [_lock lock];
+    @try {
+        if (!_api || !_engineInitialized) {
+            return NO;
+        }
+        if (!_hasPendingUserDictChanges) {
+            return YES;
+        }
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (minInterval > 0 && _lastFlushTime > 0 && (now - _lastFlushTime) < minInterval) {
+            // 距上次快照时间尚短：LevelDB WAL 已实时写入，此处清理过期会话避免冗余 IO
+            if (RIME_API_AVAILABLE(_api, cleanup_stale_sessions)) {
+                _api->cleanup_stale_sessions();
+            }
+            return YES;
+        }
+        return [self syncUserData];
     } @finally {
         [_lock unlock];
     }
@@ -374,10 +475,16 @@ static void IfboardRimeNotificationHandler(void *context_object,
         if (![self ensureSessionLocked]) {
             return NO;
         }
+        BOOL ok = NO;
         if (RIME_API_AVAILABLE(_api, select_candidate)) {
-            return _api->select_candidate(_sessionId, (size_t)index) ? YES : NO;
+            ok = _api->select_candidate(_sessionId, (size_t)index) ? YES : NO;
+        } else {
+            ok = _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
         }
-        return _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+        if (ok) {
+            _hasPendingUserDictChanges = YES;
+        }
+        return ok;
     } @finally {
         [_lock unlock];
     }
@@ -389,7 +496,11 @@ static void IfboardRimeNotificationHandler(void *context_object,
         if (![self ensureSessionLocked]) {
             return NO;
         }
-        return _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+        BOOL ok = _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+        if (ok) {
+            _hasPendingUserDictChanges = YES;
+        }
+        return ok;
     } @finally {
         [_lock unlock];
     }
@@ -406,6 +517,7 @@ static void IfboardRimeNotificationHandler(void *context_object,
         if (_api->get_commit(_sessionId, &commit)) {
             if (commit.text != NULL && commit.text[0] != '\0') {
                 result = [NSString stringWithUTF8String:commit.text];
+                _hasPendingUserDictChanges = YES;
             }
             _api->free_commit(&commit);
         }
