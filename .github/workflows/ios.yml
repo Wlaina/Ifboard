@@ -1,0 +1,52 @@
+name: iOS (unsigned ipa)
+
+on:
+  push:
+    branches: [ios-port]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Build (no code signing)
+        run: |
+          cd ios
+          xcodebuild -project Ifboard.xcodeproj -scheme Ifboard \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee xcodebuild.log | grep -E 'error:|warning: .*Keyboard|BUILD' || true
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Package ipa
+        run: |
+          cd ios
+          APP=build/Build/Products/Release-iphoneos/Ifboard.app
+          test -d "$APP/PlugIns/IfboardKeyboard.appex"
+          mkdir -p Payload && cp -R "$APP" Payload/
+          VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")
+          zip -qry "Ifboard-iOS-$VER-unsigned.ipa" Payload
+          ls -la *.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ifboard-iOS-unsigned
+          path: ios/*.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcodebuild-log
+          path: ios/xcodebuild.log
