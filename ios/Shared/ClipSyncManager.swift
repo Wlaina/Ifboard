@@ -259,8 +259,13 @@ final class ClipSyncManager {
 
     // MARK: 系统剪贴板读取（需在主线程调用）
 
+    /// 仅刷新本机系统剪贴板到历史列表（供打开剪贴板面板时调用）
+    func refreshLocalClipboard(hasFullAccess: Bool) {
+        _ = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
+    }
+
     /// 读取 `UIPasteboard.general`：仅在 `changeCount` 变化时读取，减少重复访问
-    func captureSystemPasteboardIfChanged(allowed: Bool) -> LocalSnapshot? {
+    private func captureSystemPasteboardIfChanged(allowed: Bool) -> LocalSnapshot? {
         guard allowed else { return nil }
         #if canImport(UIKit)
         let pb = UIPasteboard.general

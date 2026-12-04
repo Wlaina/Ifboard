@@ -579,7 +579,7 @@ final class KeyboardViewController: UIInputViewController,
         if open {
             keyboard.cancelAllInteractions()
             clipboardPanel.hasFullAccess = hasFullAccess
-            _ = ClipSyncManager.shared.captureSystemPasteboardIfChanged(allowed: hasFullAccess)
+            ClipSyncManager.shared.refreshLocalClipboard(hasFullAccess: hasFullAccess)
             clipboardPanel.reloadData()
             transitionPanels(from: keyboard, to: clipboardPanel, animated: useAnim)
         } else {
