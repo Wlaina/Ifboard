@@ -56,6 +56,7 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private TcpListener? _tcp;
     private UdpClient? _udp;
+    private MdnsAdvertiser? _mdns;
     private ClipWindow? _clipWindow;
     private DispatcherTimer? _debounce;
     private Timer? _pollTimer;
@@ -252,6 +253,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         _cts.Cancel();
         try { _tcp?.Stop(); } catch { }
         try { _udp?.Dispose(); } catch { }
+        try { _mdns?.Dispose(); } catch { }
         foreach (var s in _sessions.Keys) { try { s.Client.Dispose(); } catch { } }
         _pollTimer?.Dispose();
         _peerTimer?.Dispose();
@@ -792,6 +794,9 @@ public sealed partial class ClipboardSyncService : IDisposable
         {
             // 发现服务失败不影响直连与网盘地址发布
         }
+
+        // 新增 Windows 原生 DNS-SD (mDNS) 广播，供 iOS 端 NWBrowser 发现（原有 UDP 广播保持不变）
+        _mdns = MdnsAdvertiser.TryStart(DeviceName, _deviceId, (ushort)TcpPort, protocolVersion: 3);
 
         if (_davReady)
         {

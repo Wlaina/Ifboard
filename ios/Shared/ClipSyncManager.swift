@@ -1,0 +1,925 @@
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// 剪贴板同步统一协调器（主 App 与键盘扩展共用）：
+/// - 遵循 v3 协议，与安卓、Windows 完全互通；
+/// - iOS 限制：不做后台常驻，在键盘 `viewWillAppear` 或主 App 回到前台时执行一次短连接同步（先拉取电脑/云端，再推送本机新内容）；
+/// - 所有网络步骤均设严格超时（键盘默认 3 秒），失败静默跳过，绝不卡住键盘。
+final class ClipSyncManager {
+    static let shared = ClipSyncManager()
+
+    private static let maxLanItemBytes = 16 * 1024 * 1024
+    private static let maxDavItemBytes = 20 * 1024 * 1024
+    private static let freshWindowMs: Int64 = 30 * 60 * 1000
+    private static let peerRefreshMs: Int64 = 60 * 1000
+    private static let awayMarkIntervalMs: Int64 = 10 * 60 * 1000
+    private static let keyboardSyncMinGapSec: TimeInterval = 1.5
+    private static let cloudCleanupIntervalMs: Int64 = 3_600_000
+
+    enum Transport: Equatable {
+        case none
+        case lan(String)
+        case oneDrive
+        case webDav
+    }
+
+    private struct LocalSnapshot {
+        let mime: String
+        let data: Data
+        let hash: String
+        let text: String?
+    }
+
+    private struct HistoryRecord {
+        let id: String
+        let mime: String
+        let ts: Int64
+        let data: Data
+    }
+
+    private let stateLock = NSLock()
+    private var cachedKeys: ClipSyncKeys?
+    private var seenIds: [String: Int64] = [:]
+    private var recentOutgoing: [HistoryRecord] = []
+    private var lastSyncStartDate: Date = .distantPast
+    private var lastCloudCleanupMs: Int64 = 0
+    private var lastPasteboardChangeCount: Int = -1
+    private var isSyncing: Bool = false
+
+    private(set) var lastTransport: Transport = .none
+    private(set) var pcTooOld: Bool = false
+    private(set) var statusText: String = "未开启"
+
+    /// 状态或剪贴板历史变更回调（始终在主线程派发）
+    var onStatusChanged: ((String) -> UnitVoid)?
+    var onHistoryChanged: (() -> Void)?
+
+    typealias UnitVoid = Void
+
+    private init() {
+        refreshInitialStatus()
+    }
+
+    // MARK: 公开状态与配对 API
+
+    var isEnabled: Bool {
+        SharedSettings.shared.clipSyncEnabled
+    }
+
+    func setEnabled(_ on: Bool) {
+        SharedSettings.shared.clipSyncEnabled = on
+        if !on {
+            stateLock.lock()
+            lastTransport = .none
+            pcTooOld = false
+            stateLock.unlock()
+            updateStatus("未开启")
+        } else {
+            refreshInitialStatus()
+        }
+    }
+
+    var isPaired: Bool {
+        keys() != nil
+    }
+
+    func fingerprint() -> String? {
+        keys()?.fingerprint
+    }
+
+    func pairingCode() -> String? {
+        guard let secret = PairingKeychain.shared.loadPairingSecret() else { return nil }
+        return PairingCode.format(secret)
+    }
+
+    @discardableResult
+    func generatePairing() -> String {
+        var secret = PairingCode.generate()
+        let formatted = PairingCode.format(secret)
+        applyPairingSecret(secret)
+        secret.resetBytes(in: 0..<secret.count)
+        return formatted
+    }
+
+    /// 输入另一台设备上的配对码；成功返回钥匙指纹，格式不对返回 nil
+    @discardableResult
+    func setPairingCode(_ input: String) -> String? {
+        guard var secret = PairingCode.parse(input) else { return nil }
+        applyPairingSecret(secret)
+        let fp = keys()?.fingerprint
+        secret.resetBytes(in: 0..<secret.count)
+        return fp
+    }
+
+    func clearPairing() {
+        PairingKeychain.shared.deletePairingSecret()
+        stateLock.lock()
+        cachedKeys = nil
+        lastTransport = .none
+        pcTooOld = false
+        stateLock.unlock()
+        SharedSettings.shared.clipSyncLastPcAddr = nil
+        SharedSettings.shared.clipSyncDavEtags = [:]
+        refreshInitialStatus()
+    }
+
+    private func applyPairingSecret(_ secret: Data) {
+        _ = PairingKeychain.shared.savePairingSecret(secret)
+        stateLock.lock()
+        cachedKeys = nil
+        lastTransport = .none
+        pcTooOld = false
+        stateLock.unlock()
+        SharedSettings.shared.clipSyncLastPcAddr = nil
+        SharedSettings.shared.clipSyncDavEtags = [:]
+        SharedSettings.shared.clipSyncLastPcClipId = ""
+        refreshInitialStatus()
+    }
+
+    /// 状态面板磁贴显示的简短状态（严格对齐安卓 `ClipSync.shortState()` 文案）
+    func shortState() -> String {
+        guard isEnabled else { return "未开启" }
+        guard keys() != nil else { return "未配对" }
+        stateLock.lock()
+        let tooOld = pcTooOld
+        let transport = lastTransport
+        stateLock.unlock()
+        if tooOld { return "电脑需升级" }
+        switch transport {
+        case .lan: return "已连电脑"
+        case .oneDrive: return "OneDrive"
+        case .webDav: return "云端"
+        case .none: return "待机"
+        }
+    }
+
+    var webDavCredentials: WebDavCredentials? {
+        let s = SharedSettings.shared
+        let user = s.webDavUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = PairingKeychain.shared.loadString(for: .webDavPassword) ?? ""
+        guard !user.isEmpty, !pass.isEmpty else { return nil }
+        return WebDavCredentials(url: s.webDavUrl, user: user, password: pass, dir: s.webDavDir)
+    }
+
+    var deviceId: String {
+        SharedSettings.shared.clipSyncDeviceId
+    }
+
+    var deviceName: String {
+        #if canImport(UIKit)
+        let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "iPhone" : name
+        #else
+        return "iPhone"
+        #endif
+    }
+
+    // MARK: 触发入口（键盘弹出 / 主 App 前台 / 手动同步）
+
+    /// 键盘 `viewWillAppear` 时调用：
+    /// 1. 有完全访问且开启本地剪贴板记录时，先读一次 `UIPasteboard.general` 收入本地历史；
+    /// 2. 若开启同步且已配对，异步执行一次带超时的双向同步（先拉取电脑/云端，再推送本机新内容）。
+    func onKeyboardWillAppear(hasFullAccess: Bool) {
+        let snapshot = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
+        guard hasFullAccess, isEnabled else { return }
+        guard keys() != nil else {
+            updateStatus("未配对（请在主 App 或剪贴板面板输入配对码）")
+            return
+        }
+        stateLock.lock()
+        let now = Date()
+        if isSyncing || now.timeIntervalSince(lastSyncStartDate) < Self.keyboardSyncMinGapSec {
+            stateLock.unlock()
+            return
+        }
+        isSyncing = true
+        lastSyncStartDate = now
+        stateLock.unlock()
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            await self.performSync(
+                localSnapshot: snapshot,
+                allowWritePasteboard: hasFullAccess,
+                timeout: 3.0,
+                force: false
+            )
+            self.finishSyncFlag()
+        }
+    }
+
+    /// 主 App 进入前台或用户点「立即同步」时调用
+    @discardableResult
+    func syncNow(readPasteboard: Bool = true, timeout: TimeInterval = 5.0) async -> String {
+        let snapshot: LocalSnapshot?
+        if readPasteboard {
+            snapshot = await MainActor.run {
+                self.captureSystemPasteboard(forceRead: true)
+            }
+        } else {
+            snapshot = nil
+        }
+
+        guard isEnabled else {
+            updateStatus("未开启")
+            return "剪贴板同步未开启"
+        }
+        guard keys() != nil else {
+            updateStatus("需要先设置配对码")
+            return "请先生成或输入配对码"
+        }
+
+        stateLock.lock()
+        if isSyncing {
+            stateLock.unlock()
+            return statusText
+        }
+        isSyncing = true
+        lastSyncStartDate = Date()
+        stateLock.unlock()
+
+        defer { finishSyncFlag() }
+
+        await performSync(
+            localSnapshot: snapshot,
+            allowWritePasteboard: true,
+            timeout: timeout,
+            force: true
+        )
+        return statusText
+    }
+
+    private func finishSyncFlag() {
+        stateLock.lock()
+        isSyncing = false
+        stateLock.unlock()
+    }
+
+    // MARK: 系统剪贴板读取（需在主线程调用）
+
+    /// 读取 `UIPasteboard.general`：仅在 `changeCount` 变化时读取，减少重复访问
+    func captureSystemPasteboardIfChanged(allowed: Bool) -> LocalSnapshot? {
+        guard allowed else { return nil }
+        #if canImport(UIKit)
+        let pb = UIPasteboard.general
+        let cc = pb.changeCount
+        stateLock.lock()
+        let unchanged = (cc == lastPasteboardChangeCount)
+        stateLock.unlock()
+        if unchanged { return nil }
+        return captureSystemPasteboard(forceRead: false)
+        #else
+        return nil
+        #endif
+    }
+
+    private func captureSystemPasteboard(forceRead: Bool) -> LocalSnapshot? {
+        #if canImport(UIKit)
+        let pb = UIPasteboard.general
+        let cc = pb.changeCount
+        stateLock.lock()
+        let changed = forceRead || (cc != lastPasteboardChangeCount)
+        lastPasteboardChangeCount = cc
+        stateLock.unlock()
+        guard changed else { return nil }
+
+        if pb.hasStrings, let text = pb.string, !text.isEmpty {
+            let data = Data(text.utf8)
+            guard data.count <= Self.maxLanItemBytes else { return nil }
+            let hash = ClipSyncCrypto.contentHash(mime: "text/plain", data: data)
+            if SharedSettings.shared.clipboardListening {
+                ClipboardStore.shared.addText(text)
+                notifyHistoryChanged()
+            }
+            return LocalSnapshot(mime: "text/plain", data: data, hash: hash, text: text)
+        }
+        if pb.hasImages, let image = pb.image, let png = image.pngData(), !png.isEmpty {
+            guard png.count <= Self.maxLanItemBytes else { return nil }
+            let hash = ClipSyncCrypto.contentHash(mime: "image/png", data: png)
+            return LocalSnapshot(mime: "image/png", data: png, hash: hash, text: nil)
+        }
+        return nil
+        #else
+        return nil
+        #endif
+    }
+
+    // MARK: 核心单次同步流程（先拉取电脑与云端，再推送本机新内容）
+
+    private func performSync(
+        localSnapshot: LocalSnapshot?,
+        allowWritePasteboard: Bool,
+        timeout: TimeInterval,
+        force: Bool
+    ) async {
+        guard let keys = keys() else {
+            updateStatus("未配对")
+            return
+        }
+
+        // 判断本机剪贴板是否有尚未推出去的新内容
+        var pendingOut: LanOutgoingClip? = nil
+        var pendingHash: String? = nil
+        if let snap = localSnapshot, snap.hash != SharedSettings.shared.clipSyncLastPushedHash {
+            let newId = ClipSyncCrypto.hexLower(ClipSyncCrypto.randomBytes(8))
+            let ts = ClipboardStore.nowMs()
+            pendingOut = LanOutgoingClip(id: newId, mime: snap.mime, timestampMs: ts, data: snap.data)
+            pendingHash = snap.hash
+            rememberSeen(newId)
+            addOutgoingHistory(HistoryRecord(id: newId, mime: snap.mime, ts: ts, data: snap.data))
+        }
+
+        // 1. 先尝试局域网直连（缓存地址 / 手动地址 → Bonjour 发现 → WebDAV 里的电脑地址）
+        let lanOutcome = await trySyncViaLan(keys: keys, outgoing: pendingOut, timeout: timeout)
+        switch lanOutcome {
+        case .pcTooOld:
+            stateLock.lock()
+            pcTooOld = true
+            lastTransport = .none
+            stateLock.unlock()
+            updateStatus("电脑端 Ifboard 版本太旧，请升级到 1.3.7 或更新")
+            return
+
+        case .connected(let result):
+            stateLock.lock()
+            pcTooOld = false
+            lastTransport = .lan(result.peerName)
+            stateLock.unlock()
+
+            if let addr = result.resolvedAddress {
+                SharedSettings.shared.clipSyncLastPcAddr = addr
+            }
+            if let hash = pendingHash, result.pushedAcked {
+                SharedSettings.shared.clipSyncLastPushedHash = hash
+            }
+
+            let appliedCount = await applyRemoteClips(
+                result.receivedClips,
+                via: "局域网",
+                defaultPeerName: result.peerName,
+                allowWritePasteboard: allowWritePasteboard && !result.pushedAcked
+            )
+
+            if result.pushedAcked && appliedCount > 0 {
+                updateStatus("已与 \(result.peerName) 双向同步（局域网）")
+            } else if result.pushedAcked {
+                updateStatus("已同步到 \(result.peerName)（局域网）")
+            } else if appliedCount > 0 {
+                updateStatus("已收到 \(result.peerName) 的内容（局域网）")
+            } else {
+                updateStatus("已连接 \(result.peerName)（局域网）")
+            }
+
+            // 如果同时登录了 OneDrive 且是主动同步，也顺手拉一眼跨网设备发来的新条目
+            if force && OneDriveClient.shared.isLoggedIn {
+                _ = await pullFromOneDrive(keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
+            }
+            return
+
+        case .unreachable:
+            break
+        }
+
+        // 2. 局域网连不上：走 OneDrive（已登录时）或 WebDAV（已配置时）
+        if OneDriveClient.shared.isLoggedIn {
+            let pulled = await pullFromOneDrive(keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
+            var pushed = false
+            if let out = pendingOut, let hash = pendingHash {
+                pushed = await pushToOneDrive(keys: keys, outgoing: out, timeout: timeout)
+                if pushed {
+                    SharedSettings.shared.clipSyncLastPushedHash = hash
+                }
+            }
+            stateLock.lock()
+            lastTransport = .oneDrive
+            stateLock.unlock()
+            if pushed && pulled > 0 {
+                updateStatus("已通过 OneDrive 双向同步")
+            } else if pushed {
+                updateStatus("已通过 OneDrive 同步")
+            } else if pulled > 0 {
+                updateStatus("已从 OneDrive 收到新内容")
+            } else {
+                updateStatus("不在电脑的局域网，经 OneDrive 同步")
+            }
+            return
+        }
+
+        if let creds = webDavCredentials {
+            await markAwayOnWebDavIfNeeded(creds: creds, keys: keys, timeout: timeout)
+            let pulled = await pullFromWebDav(creds: creds, keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
+            var pushed = false
+            if let out = pendingOut, let hash = pendingHash {
+                pushed = await pushToWebDav(creds: creds, keys: keys, outgoing: out, timeout: timeout)
+                if pushed {
+                    SharedSettings.shared.clipSyncLastPushedHash = hash
+                }
+            }
+            stateLock.lock()
+            lastTransport = .webDav
+            stateLock.unlock()
+            if pushed && pulled > 0 {
+                updateStatus("已通过网盘双向同步")
+            } else if pushed {
+                updateStatus("已通过网盘同步（未找到电脑）")
+            } else if pulled > 0 {
+                updateStatus("已从网盘收到新内容")
+            } else {
+                updateStatus("不在电脑的局域网，经网盘中转")
+            }
+            return
+        }
+
+        stateLock.lock()
+        lastTransport = .none
+        stateLock.unlock()
+        updateStatus("未找到电脑（请确认同一网络或配置云端中转）")
+    }
+
+    // MARK: 局域网发现与直连
+
+    private enum LanOutcome {
+        case connected(LanSyncResult)
+        case pcTooOld
+        case unreachable
+    }
+
+    private func trySyncViaLan(
+        keys: ClipSyncKeys,
+        outgoing: LanOutgoingClip?,
+        timeout: TimeInterval
+    ) async -> LanOutcome {
+        let connectTimeout = min(timeout, 2.0)
+        let stepTimeout = min(timeout, 2.5)
+        var tried = Set<String>()
+
+        func attemptTargets(_ targets: [LanClipClient.Target]) async -> LanOutcome? {
+            for target in targets {
+                let key = target.cacheKey
+                guard tried.insert(key).inserted else { continue }
+                do {
+                    let result = try await LanClipClient.syncOnce(
+                        target: target,
+                        keys: keys,
+                        deviceId: deviceId,
+                        deviceName: deviceName,
+                        lastPcClipId: SharedSettings.shared.clipSyncLastPcClipId,
+                        outgoing: outgoing,
+                        connectTimeout: connectTimeout,
+                        stepTimeout: stepTimeout
+                    )
+                    return .connected(result)
+                } catch LanClipError.pcTooOld {
+                    return .pcTooOld
+                } catch {
+                    continue
+                }
+            }
+            return nil
+        }
+
+        // ① 手动填写的地址 + 上次成功连上的缓存地址（零延迟直连）
+        var directTargets: [LanClipClient.Target] = []
+        if let manual = LanClipClient.parseHostPort(SharedSettings.shared.clipSyncManualPcAddr) {
+            directTargets.append(.hostPort(host: manual.host, port: manual.port))
+        }
+        if let last = SharedSettings.shared.clipSyncLastPcAddr,
+           let parsed = LanClipClient.parseHostPort(last) {
+            directTargets.append(.hostPort(host: parsed.host, port: parsed.port))
+        }
+        if let outcome = await attemptTargets(directTargets) {
+            return outcome
+        }
+
+        // ② Bonjour / mDNS 发现（Windows 端广播的 _ifboard._tcp）
+        let bonjourEndpoints = await LanClipClient.browseBonjour(timeout: min(1.2, timeout * 0.45))
+        if !bonjourEndpoints.isEmpty {
+            let bonjourTargets = bonjourEndpoints.map { LanClipClient.Target.bonjour($0) }
+            if let outcome = await attemptTargets(bonjourTargets) {
+                return outcome
+            }
+        }
+
+        // ③ 若配置了 WebDAV，尝试读取电脑上传的 peer-*.dat 地址直连（跨路由器/mDNS 受阻时兜底）
+        if let creds = webDavCredentials {
+            let nowMs = ClipboardStore.nowMs()
+            if nowMs - SharedSettings.shared.clipSyncLastPeerFetchMs >= Self.peerRefreshMs {
+                SharedSettings.shared.clipSyncLastPeerFetchMs = nowMs
+                let peerTargets = await fetchPeerAddrsFromWebDav(creds: creds, keys: keys, timeout: timeout)
+                if let outcome = await attemptTargets(peerTargets) {
+                    return outcome
+                }
+            }
+        }
+
+        return .unreachable
+    }
+
+    private func fetchPeerAddrsFromWebDav(
+        creds: WebDavCredentials,
+        keys: ClipSyncKeys,
+        timeout: TimeInterval
+    ) async -> [LanClipClient.Target] {
+        let dav = WebDavClient(creds: creds, timeout: timeout)
+        guard let files = try? await dav.list(creds.clipDir) else { return [] }
+        let peerFiles = files.filter { $0.hasPrefix("peer-") && !$0.hasSuffix("/") }
+        var messages: [ClipMessage] = []
+        for name in peerFiles {
+            guard let bytes = try? await dav.get("\(creds.clipDir)/\(name)"),
+                  let plain = ClipSyncCrypto.open(key: keys.enc, sealed: bytes),
+                  let msg = ClipMessage.decode(plain),
+                  msg.op == "peer" else {
+                continue
+            }
+            messages.append(msg)
+        }
+        messages.sort { $0.long("ts") > $1.long("ts") }
+
+        var targets: [LanClipClient.Target] = []
+        for msg in messages {
+            let portNum = msg.long("port")
+            let port: UInt16 = (portNum >= 1 && portNum <= 65535) ? UInt16(portNum) : LanClipClient.defaultPort
+            let ips = (msg.str("ips") ?? "")
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            for ip in ips {
+                targets.append(.hostPort(host: ip, port: port))
+            }
+        }
+        return targets
+    }
+
+    // MARK: WebDAV 中转（与安卓 ClipSync.kt & Windows ClipboardSyncService.cs 逐字节兼容）
+
+    private func markAwayOnWebDavIfNeeded(creds: WebDavCredentials, keys: ClipSyncKeys, timeout: TimeInterval) async {
+        let nowMs = ClipboardStore.nowMs()
+        guard nowMs - SharedSettings.shared.clipSyncLastAwayMarkMs >= Self.awayMarkIntervalMs else { return }
+        SharedSettings.shared.clipSyncLastAwayMarkMs = nowMs
+
+        let msg = ClipMessage.of("away", fields: ["ts": nowMs, "from": deviceId])
+        guard let sealed = try? ClipSyncCrypto.seal(key: keys.enc, plain: msg.encode()) else { return }
+        let dav = WebDavClient(creds: creds, timeout: timeout)
+        do {
+            try await dav.putClipWithFallback(fileName: "away-\(deviceId).dat", data: sealed)
+        } catch {
+            SharedSettings.shared.clipSyncLastAwayMarkMs = 0
+        }
+    }
+
+    private func pullFromWebDav(
+        creds: WebDavCredentials,
+        keys: ClipSyncKeys,
+        allowWritePasteboard: Bool,
+        timeout: TimeInterval
+    ) async -> Int {
+        let dav = WebDavClient(creds: creds, timeout: timeout)
+        guard let names = try? await dav.list(creds.clipDir) else { return 0 }
+        let minePrefix = "clip-\(deviceId)"
+        let nowMs = ClipboardStore.nowMs()
+        var etags = SharedSettings.shared.clipSyncDavEtags
+        var etagsChanged = false
+        var collected: [ClipMessage] = []
+
+        for name in names {
+            guard name.hasPrefix("clip-"), !name.hasSuffix("/"), !name.hasPrefix(minePrefix) else { continue }
+            let knownEtag = etags[name]
+            guard let (bytes, newEtag) = try? await dav.getIfChanged("\(creds.clipDir)/\(name)", etag: knownEtag) else {
+                continue
+            }
+            if let newEtag, newEtag != knownEtag {
+                etags[name] = newEtag
+                etagsChanged = true
+            }
+            guard let bytes,
+                  let plain = ClipSyncCrypto.open(key: keys.enc, sealed: bytes),
+                  let msg = ClipMessage.decode(plain) else {
+                continue
+            }
+            let items: [ClipMessage]
+            switch msg.op {
+            case "batch":
+                items = ClipMessage.decodeBatch(msg.body)
+            case "clip":
+                items = [msg]
+            default:
+                items = []
+            }
+            for item in items {
+                guard item.op == "clip" else { continue }
+                if nowMs - item.long("ts") > Self.freshWindowMs { continue }
+                collected.append(item)
+            }
+        }
+
+        if etagsChanged {
+            SharedSettings.shared.clipSyncDavEtags = etags
+        }
+        return await applyRemoteClips(collected, via: "网盘", defaultPeerName: "电脑", allowWritePasteboard: allowWritePasteboard)
+    }
+
+    private func pushToWebDav(
+        creds: WebDavCredentials,
+        keys: ClipSyncKeys,
+        outgoing: LanOutgoingClip,
+        timeout: TimeInterval
+    ) async -> Bool {
+        guard outgoing.data.count <= Self.maxDavItemBytes else { return false }
+        let nowMs = ClipboardStore.nowMs()
+        let cutoff = nowMs - Self.freshWindowMs
+
+        stateLock.lock()
+        var recent = recentOutgoing.filter { $0.id != outgoing.id && $0.ts >= cutoff && $0.data.count <= Self.maxDavItemBytes }
+        stateLock.unlock()
+        recent.append(HistoryRecord(id: outgoing.id, mime: outgoing.mime, ts: outgoing.timestampMs, data: outgoing.data))
+        while recent.count > 1 && recent.reduce(0, { $0 + $1.data.count }) > Self.maxDavItemBytes {
+            recent.removeFirst()
+        }
+
+        let clipMessages = recent.map { rec in
+            ClipMessage.of(
+                "clip",
+                fields: [
+                    "id": rec.id,
+                    "mime": rec.mime,
+                    "ts": rec.ts,
+                    "from": deviceId,
+                    "name": deviceName,
+                ],
+                body: rec.data
+            )
+        }
+        let batchMsg = ClipMessage.of(
+            "batch",
+            fields: ["ts": nowMs, "from": deviceId, "n": recent.count],
+            body: ClipMessage.encodeBatch(clipMessages)
+        )
+        guard let sealed = try? ClipSyncCrypto.seal(key: keys.enc, plain: batchMsg.encode()) else { return false }
+
+        let dav = WebDavClient(creds: creds, timeout: timeout)
+        do {
+            try await dav.putClipWithFallback(fileName: "clip-\(deviceId).dat", data: sealed)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: OneDrive 中转（与安卓 CloudDrive.kt & Windows Cloud.cs 逐字节兼容）
+
+    private static func oneDriveEventName(ts: Int64, from: String, id: String) -> String {
+        String(format: "%014lld_%@_%@.ifb", ts, from, id)
+    }
+
+    private func pullFromOneDrive(
+        keys: ClipSyncKeys,
+        allowWritePasteboard: Bool,
+        timeout: TimeInterval
+    ) async -> Int {
+        guard let events = try? await OneDriveClient.shared.list(folder: "ev", timeout: timeout) else {
+            return 0
+        }
+        let me = deviceId
+        let nowMs = ClipboardStore.nowMs()
+        var seenSet = Set(SharedSettings.shared.clipSyncCloudSeen)
+        var seenChanged = false
+        var collected: [ClipMessage] = []
+
+        for ev in events.sorted(by: { $0.name < $1.name }) {
+            guard !seenSet.contains(ev.name) else { continue }
+            guard ev.name.hasSuffix(".ifb") else { continue }
+            let stem = String(ev.name.dropLast(4))
+            let parts = stem.split(separator: "_")
+            guard parts.count == 3, let ts = Int64(parts[0]) else { continue }
+            let from = String(parts[1])
+            let clipId = String(parts[2])
+            if from == me {
+                seenSet.insert(ev.name)
+                seenChanged = true
+                continue
+            }
+            if isAlreadySeen(clipId) {
+                seenSet.insert(ev.name)
+                seenChanged = true
+                continue
+            }
+            guard nowMs - ts <= Self.freshWindowMs else {
+                seenSet.insert(ev.name)
+                seenChanged = true
+                continue
+            }
+            guard ev.size <= Int64(Self.maxLanItemBytes) else { continue }
+            guard let bytes = try? await OneDriveClient.shared.download(itemId: ev.id, timeout: timeout) else {
+                continue
+            }
+            seenSet.insert(ev.name)
+            seenChanged = true
+            guard let plain = ClipSyncCrypto.open(key: keys.enc, sealed: bytes),
+                  let msg = ClipMessage.decode(plain),
+                  msg.op == "clip" else {
+                continue
+            }
+            collected.append(msg)
+        }
+
+        // 只保留云端仍存在的事件名
+        let liveNames = Set(events.map { $0.name })
+        let prunedSeen = seenSet.intersection(liveNames)
+        if seenChanged || prunedSeen.count != seenSet.count {
+            SharedSettings.shared.clipSyncCloudSeen = Array(prunedSeen)
+        }
+
+        // 每小时顺手清理自己 48 小时前的旧事件
+        if nowMs - lastCloudCleanupMs > Self.cloudCleanupIntervalMs {
+            lastCloudCleanupMs = nowMs
+            let cutoff = nowMs - 48 * 3_600_000
+            for ev in events {
+                guard ev.name.hasSuffix(".ifb") else { continue }
+                let parts = String(ev.name.dropLast(4)).split(separator: "_")
+                if parts.count == 3, String(parts[1]) == me, let ts = Int64(parts[0]), ts < cutoff {
+                    try? await OneDriveClient.shared.delete(itemId: ev.id, timeout: timeout)
+                }
+            }
+        }
+
+        return await applyRemoteClips(collected, via: "OneDrive", defaultPeerName: "电脑", allowWritePasteboard: allowWritePasteboard)
+    }
+
+    private func pushToOneDrive(
+        keys: ClipSyncKeys,
+        outgoing: LanOutgoingClip,
+        timeout: TimeInterval
+    ) async -> Bool {
+        // 小文件直传上限 4 MB（对齐安卓 CloudDrive.upload）
+        guard outgoing.data.count <= 3_900_000 else { return false }
+        let nowMs = ClipboardStore.nowMs()
+        let msg = ClipMessage.of(
+            "clip",
+            fields: [
+                "id": outgoing.id,
+                "mime": outgoing.mime,
+                "ts": outgoing.timestampMs,
+                "from": deviceId,
+                "name": deviceName,
+            ],
+            body: outgoing.data
+        )
+        guard let sealed = try? ClipSyncCrypto.seal(key: keys.enc, plain: msg.encode()) else { return false }
+        let path = "ev/" + Self.oneDriveEventName(ts: nowMs, from: deviceId, id: outgoing.id)
+        do {
+            try await OneDriveClient.shared.upload(path: path, data: sealed, timeout: timeout)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: 应用远端收到的剪贴板内容
+
+    private func applyRemoteClips(
+        _ messages: [ClipMessage],
+        via: String,
+        defaultPeerName: String,
+        allowWritePasteboard: Bool
+    ) async -> Int {
+        var appliedCount = 0
+        var latestTextToPasteboard: (text: String, hash: String)? = nil
+        var latestImageToPasteboard: (data: Data, hash: String)? = nil
+
+        for msg in messages {
+            guard let id = msg.str("id"), !id.isEmpty else { continue }
+            let body = msg.body
+            guard !body.isEmpty, body.count <= Self.maxLanItemBytes else { continue }
+            guard rememberSeen(id) else { continue }
+
+            let from = msg.str("from")
+            if let from, from != deviceId {
+                SharedSettings.shared.clipSyncLastPcClipId = id
+            }
+            // 暂跳过文件类型消息（传输文件本阶段占位）
+            if msg.str("file") != nil { continue }
+
+            let mime = msg.str("mime") ?? "text/plain"
+            let ts = msg.long("ts") > 0 ? msg.long("ts") : ClipboardStore.nowMs()
+            let peerName = msg.str("name") ?? defaultPeerName
+            let hash = ClipSyncCrypto.contentHash(mime: mime, data: body)
+
+            if mime.hasPrefix("image/") {
+                ClipboardStore.shared.addImage(data: body, mime: mime, id: id, timestampMs: ts, sourceName: peerName)
+                latestImageToPasteboard = (body, hash)
+                latestTextToPasteboard = nil
+                appliedCount += 1
+            } else if let text = String(data: body, encoding: .utf8), !text.isEmpty {
+                ClipboardStore.shared.addText(text, id: id, timestampMs: ts, sourceName: peerName)
+                latestTextToPasteboard = (text, hash)
+                latestImageToPasteboard = nil
+                appliedCount += 1
+            }
+        }
+
+        if appliedCount > 0 {
+            notifyHistoryChanged()
+        }
+
+        // 将最新一条远端内容同步写入系统剪贴板，方便直接粘贴，同时记录 hash 避免回环推送
+        if allowWritePasteboard {
+            #if canImport(UIKit)
+            if let latestText = latestTextToPasteboard {
+                await MainActor.run {
+                    SharedSettings.shared.clipSyncLastPushedHash = latestText.hash
+                    UIPasteboard.general.string = latestText.text
+                    self.stateLock.lock()
+                    self.lastPasteboardChangeCount = UIPasteboard.general.changeCount
+                    self.stateLock.unlock()
+                }
+            } else if let latestImage = latestImageToPasteboard, let img = UIImage(data: latestImage.data) {
+                await MainActor.run {
+                    SharedSettings.shared.clipSyncLastPushedHash = latestImage.hash
+                    UIPasteboard.general.image = img
+                    self.stateLock.lock()
+                    self.lastPasteboardChangeCount = UIPasteboard.general.changeCount
+                    self.stateLock.unlock()
+                }
+            }
+            #endif
+        }
+
+        return appliedCount
+    }
+
+    // MARK: 内部辅助
+
+    private func keys() -> ClipSyncKeys? {
+        stateLock.lock()
+        if let cached = cachedKeys {
+            stateLock.unlock()
+            return cached
+        }
+        stateLock.unlock()
+
+        guard var secret = PairingKeychain.shared.loadPairingSecret() else { return nil }
+        defer { secret.resetBytes(in: 0..<secret.count) }
+        guard let derived = try? ClipSyncKeys.fromSecret(secret) else { return nil }
+        stateLock.lock()
+        cachedKeys = derived
+        stateLock.unlock()
+        return derived
+    }
+
+    private func rememberSeen(_ id: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if seenIds[id] != nil { return false }
+        seenIds[id] = ClipboardStore.nowMs()
+        if seenIds.count > 256 {
+            let sorted = seenIds.sorted { $0.value < $1.value }
+            for (k, _) in sorted.prefix(64) {
+                seenIds.removeValue(forKey: k)
+            }
+        }
+        return true
+    }
+
+    private func isAlreadySeen(_ id: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return seenIds[id] != nil
+    }
+
+    private func addOutgoingHistory(_ rec: HistoryRecord) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        recentOutgoing.removeAll { $0.id == rec.id }
+        recentOutgoing.append(rec)
+        if recentOutgoing.count > 5 {
+            recentOutgoing.removeFirst(recentOutgoing.count - 5)
+        }
+    }
+
+    private func refreshInitialStatus() {
+        if !isEnabled {
+            updateStatus("未开启")
+        } else if keys() == nil {
+            updateStatus("未配对")
+        } else {
+            updateStatus("待机（弹出键盘或进入主 App 时同步）")
+        }
+    }
+
+    private func updateStatus(_ text: String) {
+        stateLock.lock()
+        statusText = text
+        stateLock.unlock()
+        DispatchQueue.main.async { [weak self] in
+            self?.onStatusChanged?(text)
+        }
+    }
+
+    private func notifyHistoryChanged() {
+        DispatchQueue.main.async { [weak self] in
+            self?.onHistoryChanged?()
+        }
+    }
+}

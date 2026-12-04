@@ -1,0 +1,342 @@
+import Foundation
+
+/// 单条剪贴板历史条目（支持文字及同步过来的图片引用）
+public struct ClipboardItem: Codable, Equatable, Identifiable {
+    public let id: String
+    public var text: String
+    public var timestampMs: Int64
+    public var pinned: Bool
+    public var mime: String
+    public var sourceName: String?
+    public var imageFileName: String?
+
+    public var isImage: Bool {
+        mime.hasPrefix("image/") && imageFileName != nil
+    }
+
+    public init(
+        id: String,
+        text: String,
+        timestampMs: Int64,
+        pinned: Bool = false,
+        mime: String = "text/plain",
+        sourceName: String? = nil,
+        imageFileName: String? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.timestampMs = timestampMs
+        self.pinned = pinned
+        self.mime = mime
+        self.sourceName = sourceName
+        self.imageFileName = imageFileName
+    }
+}
+
+/// 剪贴板历史存储（纯 Foundation，支持 App Group 跨进程共享与单元测试）。
+/// 保留规则严格对齐安卓：未固定条目最多保留 20 条且最长保留 1 天（24 小时）；已固定条目不受限制。
+public final class ClipboardStore {
+    public static let maxUnpinnedCount = 20
+    public static let maxUnpinnedAgeMs: Int64 = 24 * 60 * 60 * 1000
+
+    public static let shared = ClipboardStore(storageDirectory: Self.defaultStorageDirectory())
+
+    private let lock = NSLock()
+    private let storageDir: URL
+    private let fileURL: URL
+    private let imagesDir: URL
+    private var items: [ClipboardItem] = []
+    private var lastLoadedModDate: Date?
+
+    public init(storageDirectory: URL) {
+        self.storageDir = storageDirectory
+        self.fileURL = storageDirectory.appendingPathComponent("clipboard_history.json")
+        self.imagesDir = storageDirectory.appendingPathComponent("clip_images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        reloadFromDiskLocked(nowMs: Self.nowMs())
+    }
+
+    public static func defaultStorageDirectory() -> URL {
+        let fm = FileManager.default
+        if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.io.github.wlaina.ifboard") {
+            let dir = groupURL
+                .appendingPathComponent("Library", isDirectory: true)
+                .appendingPathComponent("Application Support", isDirectory: true)
+                .appendingPathComponent("Ifboard", isDirectory: true)
+            if (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil {
+                return dir
+            }
+        }
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let dir = appSupport.appendingPathComponent("Ifboard", isDirectory: true)
+            if (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil {
+                return dir
+            }
+        }
+        return URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("Ifboard", isDirectory: true)
+    }
+
+    public static func nowMs() -> Int64 {
+        Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    /// 跨进程同步：若磁盘文件被另一进程修改过，自动重新载入
+    public func reloadIfChanged(nowMs: Int64 = ClipboardStore.nowMs()) {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: nowMs)
+    }
+
+    public func recentItems(nowMs: Int64 = ClipboardStore.nowMs()) -> [ClipboardItem] {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: nowMs)
+        if pruneLocked(nowMs: nowMs) {
+            saveLocked()
+        }
+        return items
+            .filter { !$0.pinned }
+            .sorted { $0.timestampMs > $1.timestampMs }
+    }
+
+    public func pinnedItems(nowMs: Int64 = ClipboardStore.nowMs()) -> [ClipboardItem] {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: nowMs)
+        return items
+            .filter { $0.pinned }
+            .sorted { $0.timestampMs > $1.timestampMs }
+    }
+
+    public func allItems(nowMs: Int64 = ClipboardStore.nowMs()) -> [ClipboardItem] {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: nowMs)
+        if pruneLocked(nowMs: nowMs) {
+            saveLocked()
+        }
+        return items.sorted { $0.timestampMs > $1.timestampMs }
+    }
+
+    public var hasUnpinned: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: Self.nowMs())
+        return items.contains { !$0.pinned }
+    }
+
+    @discardableResult
+    public func addText(
+        _ text: String,
+        id: String? = nil,
+        timestampMs: Int64 = ClipboardStore.nowMs(),
+        sourceName: String? = nil
+    ) -> ClipboardItem? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: timestampMs)
+
+        if let existingIdx = items.firstIndex(where: { !$0.isImage && $0.text == text }) {
+            var existing = items[existingIdx]
+            if timestampMs > existing.timestampMs {
+                existing.timestampMs = timestampMs
+            }
+            if let sourceName, !sourceName.isEmpty {
+                existing.sourceName = sourceName
+            }
+            items[existingIdx] = existing
+            _ = pruneLocked(nowMs: max(timestampMs, Self.nowMs()))
+            saveLocked()
+            return existing
+        }
+
+        let item = ClipboardItem(
+            id: id ?? ClipSyncCrypto.hexLower(ClipSyncCrypto.randomBytes(8)),
+            text: text,
+            timestampMs: timestampMs,
+            pinned: false,
+            mime: "text/plain",
+            sourceName: sourceName,
+            imageFileName: nil
+        )
+        items.append(item)
+        _ = pruneLocked(nowMs: max(timestampMs, Self.nowMs()))
+        saveLocked()
+        return item
+    }
+
+    @discardableResult
+    public func addImage(
+        data: Data,
+        mime: String,
+        id: String,
+        timestampMs: Int64 = ClipboardStore.nowMs(),
+        sourceName: String? = nil
+    ) -> ClipboardItem? {
+        guard !data.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: timestampMs)
+
+        if let existing = items.first(where: { $0.id == id }) {
+            return existing
+        }
+
+        let ext: String
+        switch mime.lowercased() {
+        case "image/jpeg", "image/jpg": ext = "jpg"
+        case "image/gif": ext = "gif"
+        case "image/webp": ext = "webp"
+        default: ext = "png"
+        }
+        let fileName = "img_\(id).\(ext)"
+        let target = imagesDir.appendingPathComponent(fileName)
+        do {
+            try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+            try data.write(to: target, options: .atomic)
+        } catch {
+            return nil
+        }
+
+        let label = sourceName.map { "[图片 · 来自 \($0)]" } ?? "[图片]"
+        let item = ClipboardItem(
+            id: id,
+            text: label,
+            timestampMs: timestampMs,
+            pinned: false,
+            mime: mime,
+            sourceName: sourceName,
+            imageFileName: fileName
+        )
+        items.append(item)
+        _ = pruneLocked(nowMs: max(timestampMs, Self.nowMs()))
+        saveLocked()
+        return item
+    }
+
+    public func imageData(for item: ClipboardItem) -> Data? {
+        guard let fileName = item.imageFileName else { return nil }
+        let url = imagesDir.appendingPathComponent(fileName)
+        return try? Data(contentsOf: url)
+    }
+
+    public func setPinned(id: String, pinned: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: Self.nowMs())
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].pinned = pinned
+        if !pinned {
+            _ = pruneLocked(nowMs: Self.nowMs())
+        }
+        saveLocked()
+    }
+
+    public func delete(id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: Self.nowMs())
+        if let idx = items.firstIndex(where: { $0.id == id }) {
+            let removed = items.remove(at: idx)
+            deleteImageFileIfNeeded(removed)
+            saveLocked()
+        }
+    }
+
+    /// 一键清空未固定条目，返回删除数量
+    @discardableResult
+    public func clearUnpinned() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: Self.nowMs())
+        let removed = items.filter { !$0.pinned }
+        guard !removed.isEmpty else { return 0 }
+        items.removeAll { !$0.pinned }
+        for item in removed {
+            deleteImageFileIfNeeded(item)
+        }
+        saveLocked()
+        return removed.count
+    }
+
+    @discardableResult
+    public func prune(nowMs: Int64 = ClipboardStore.nowMs()) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: nowMs)
+        let before = items.count
+        if pruneLocked(nowMs: nowMs) {
+            saveLocked()
+        }
+        return before - items.count
+    }
+
+    // MARK: 内部工具（调用方持有 lock）
+
+    private func pruneLocked(nowMs: Int64) -> Bool {
+        let cutoff = nowMs - Self.maxUnpinnedAgeMs
+        let pinned = items.filter { $0.pinned }
+        let unpinned = items
+            .filter { !$0.pinned }
+            .sorted { $0.timestampMs > $1.timestampMs }
+
+        var keptUnpinned: [ClipboardItem] = []
+        var dropped: [ClipboardItem] = []
+        for item in unpinned {
+            if item.timestampMs >= cutoff && keptUnpinned.count < Self.maxUnpinnedCount {
+                keptUnpinned.append(item)
+            } else {
+                dropped.append(item)
+            }
+        }
+        guard !dropped.isEmpty else { return false }
+        for item in dropped {
+            deleteImageFileIfNeeded(item)
+        }
+        items = pinned + keptUnpinned
+        return true
+    }
+
+    private func deleteImageFileIfNeeded(_ item: ClipboardItem) {
+        guard let fileName = item.imageFileName else { return }
+        let url = imagesDir.appendingPathComponent(fileName)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func reloadIfChangedLocked(nowMs: Int64) {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              let mod = attrs[.modificationDate] as? Date else {
+            return
+        }
+        if lastLoadedModDate == nil || mod > lastLoadedModDate! {
+            reloadFromDiskLocked(nowMs: nowMs)
+        }
+    }
+
+    private func reloadFromDiskLocked(nowMs: Int64) {
+        guard let data = try? Data(contentsOf: fileURL) else {
+            return
+        }
+        if let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) {
+            items = decoded
+            _ = pruneLocked(nowMs: nowMs)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+               let mod = attrs[.modificationDate] as? Date {
+                lastLoadedModDate = mod
+            }
+        }
+    }
+
+    private func saveLocked() {
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        try? FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: .atomic)
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+           let mod = attrs[.modificationDate] as? Date {
+            lastLoadedModDate = mod
+        }
+    }
+}

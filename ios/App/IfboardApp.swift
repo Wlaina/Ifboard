@@ -126,7 +126,9 @@ private struct SettingToggleRow: View {
 }
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = SettingsStore()
+    @StateObject private var clipSyncVM = ClipSyncSettingsViewModel()
     @State private var sample = ""
     @State private var samplePassword = ""
     private let appGroupAvailable = SharedSettings.shared.isAppGroupAvailable
@@ -139,6 +141,26 @@ struct ContentView: View {
                         Text("当前签名未启用 App Group，主 App 的改动无法跨进程同步到键盘扩展。键盘扩展会自动退回自身默认配置，可在键盘顶部工具栏最左侧九宫格状态面板中实时切换常用开关。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("剪贴板与跨设备同步") {
+                    NavigationLink {
+                        ClipSyncSettingsView(vm: clipSyncVM)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("剪贴板同步与配对")
+                                Text(clipSyncVM.syncEnabled ? clipSyncVM.statusText : "与电脑（Windows）/ 安卓端加密互通")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text(clipSyncVM.shortState)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
@@ -344,9 +366,20 @@ struct ContentView: View {
             .navigationTitle("Ifboard")
             .onAppear {
                 store.reload()
+                clipSyncVM.reload()
             }
             .onOpenURL { _ in
                 store.reload()
+                clipSyncVM.reload()
+            }
+            .onChange(of: scenePhase) { newPhase in
+                if newPhase == .active {
+                    store.reload()
+                    clipSyncVM.reload()
+                    if ClipSyncManager.shared.isEnabled && ClipSyncManager.shared.isPaired {
+                        clipSyncVM.syncNow(readPasteboard: true)
+                    }
+                }
             }
         }
     }

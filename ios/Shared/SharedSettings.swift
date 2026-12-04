@@ -166,6 +166,29 @@ final class SharedSettings {
         static let themeAppearance = "ifboard.theme.appearance"
 
         static let statusAreaOrder = "ifboard.status_area.order"
+
+        // 剪贴板与剪贴板同步
+        static let clipboardListening = "ifboard.clip.listening"
+        static let clipSyncEnabled = "ifboard.clip.sync_enabled"
+        static let clipSyncDeviceId = "ifboard.clip.device_id"
+        static let clipSyncLastPcAddr = "ifboard.clip.last_pc_addr"
+        static let clipSyncManualPcAddr = "ifboard.clip.manual_pc_addr"
+        static let clipSyncLastPcClipId = "ifboard.clip.last_pc_clip_id"
+        static let clipSyncLastPushedHash = "ifboard.clip.last_pushed_hash"
+        static let clipSyncLastPeerFetchMs = "ifboard.clip.last_peer_fetch_ms"
+        static let clipSyncLastAwayMarkMs = "ifboard.clip.last_away_mark_ms"
+        static let clipSyncDavEtags = "ifboard.clip.dav_etags"
+        static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
+
+        // WebDAV 中转配置（密码存 Keychain，不放 UserDefaults）
+        static let webDavUrl = "ifboard.webdav.url"
+        static let webDavUser = "ifboard.webdav.user"
+        static let webDavDir = "ifboard.webdav.dir"
+
+        // OneDrive 中转配置（refresh token 存 Keychain，不放 UserDefaults）
+        static let oneDriveClientId = "ifboard.od.client_id"
+        static let oneDriveClientIdUsed = "ifboard.od.cid_used"
+        static let oneDriveAccount = "ifboard.od.account"
     }
 
     private init() {}
@@ -399,6 +422,120 @@ final class SharedSettings {
     var statusAreaOrder: [String] {
         get { defaults.stringArray(forKey: Key.statusAreaOrder) ?? [] }
         set { defaults.set(newValue, forKey: Key.statusAreaOrder) }
+    }
+
+    // MARK: 剪贴板与同步配置
+
+    /// 本地剪贴板历史记录开关（默认开启）
+    var clipboardListening: Bool {
+        get { bool(forKey: Key.clipboardListening, default: true) }
+        set { defaults.set(newValue, forKey: Key.clipboardListening) }
+    }
+
+    /// 剪贴板跨设备同步总开关（默认关闭，对齐安卓）
+    var clipSyncEnabled: Bool {
+        get { bool(forKey: Key.clipSyncEnabled, default: false) }
+        set { defaults.set(newValue, forKey: Key.clipSyncEnabled) }
+    }
+
+    /// 本机唯一设备号（形如 `is` + 10 位十六进制）
+    var clipSyncDeviceId: String {
+        if let existing = defaults.string(forKey: Key.clipSyncDeviceId), !existing.isEmpty {
+            return existing
+        }
+        let generated = "is" + ClipSyncCrypto.hexLower(ClipSyncCrypto.randomBytes(5))
+        defaults.set(generated, forKey: Key.clipSyncDeviceId)
+        return generated
+    }
+
+    /// 上次局域网连上的电脑地址（host:port）
+    var clipSyncLastPcAddr: String? {
+        get { defaults.string(forKey: Key.clipSyncLastPcAddr) }
+        set { defaults.set(newValue, forKey: Key.clipSyncLastPcAddr) }
+    }
+
+    /// 用户手动填写的电脑局域网地址（可选，host 或 host:port）
+    var clipSyncManualPcAddr: String {
+        get { defaults.string(forKey: Key.clipSyncManualPcAddr) ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.clipSyncManualPcAddr) }
+    }
+
+    /// 上次从电脑收到的剪贴板条目 id（用于断线补发）
+    var clipSyncLastPcClipId: String {
+        get { defaults.string(forKey: Key.clipSyncLastPcClipId) ?? "" }
+        set { defaults.set(newValue, forKey: Key.clipSyncLastPcClipId) }
+    }
+
+    /// 最近一次已同步或已应用的内容哈希，防止同一条剪贴板内容重复推送
+    var clipSyncLastPushedHash: String {
+        get { defaults.string(forKey: Key.clipSyncLastPushedHash) ?? "" }
+        set { defaults.set(newValue, forKey: Key.clipSyncLastPushedHash) }
+    }
+
+    var clipSyncLastPeerFetchMs: Int64 {
+        get { Int64(defaults.double(forKey: Key.clipSyncLastPeerFetchMs)) }
+        set { defaults.set(Double(newValue), forKey: Key.clipSyncLastPeerFetchMs) }
+    }
+
+    var clipSyncLastAwayMarkMs: Int64 {
+        get { Int64(defaults.double(forKey: Key.clipSyncLastAwayMarkMs)) }
+        set { defaults.set(Double(newValue), forKey: Key.clipSyncLastAwayMarkMs) }
+    }
+
+    var clipSyncDavEtags: [String: String] {
+        get { (defaults.dictionary(forKey: Key.clipSyncDavEtags) as? [String: String]) ?? [:] }
+        set { defaults.set(newValue, forKey: Key.clipSyncDavEtags) }
+    }
+
+    var clipSyncCloudSeen: [String] {
+        get { defaults.stringArray(forKey: Key.clipSyncCloudSeen) ?? [] }
+        set { defaults.set(Array(newValue.suffix(256)), forKey: Key.clipSyncCloudSeen) }
+    }
+
+    /// WebDAV 服务器地址（默认 Koofr，对齐安卓 IfboardSync.DEFAULT_WEBDAV_URL）
+    static let defaultWebDavURL = "https://app.koofr.net/dav/Koofr"
+    static let jianguoyunWebDavURL = "https://dav.jianguoyun.com/dav/"
+
+    var webDavUrl: String {
+        get {
+            let s = defaults.string(forKey: Key.webDavUrl)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return s.isEmpty ? Self.defaultWebDavURL : s
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaults.set(trimmed.isEmpty ? Self.defaultWebDavURL : trimmed, forKey: Key.webDavUrl)
+        }
+    }
+
+    var webDavUser: String {
+        get { defaults.string(forKey: Key.webDavUser) ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.webDavUser) }
+    }
+
+    var webDavDir: String {
+        get {
+            let raw = defaults.string(forKey: Key.webDavDir)?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) ?? ""
+            return raw.isEmpty ? "Ifboard" : raw
+        }
+        set {
+            let clean = newValue.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            defaults.set(clean.isEmpty ? "Ifboard" : clean, forKey: Key.webDavDir)
+        }
+    }
+
+    var oneDriveClientId: String {
+        get { defaults.string(forKey: Key.oneDriveClientId) ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.oneDriveClientId) }
+    }
+
+    var oneDriveClientIdUsed: String? {
+        get { defaults.string(forKey: Key.oneDriveClientIdUsed) }
+        set { defaults.set(newValue, forKey: Key.oneDriveClientIdUsed) }
+    }
+
+    var oneDriveAccount: String? {
+        get { defaults.string(forKey: Key.oneDriveAccount) }
+        set { defaults.set(newValue, forKey: Key.oneDriveAccount) }
     }
 
     /// Rime 用户目录（存放 user.yaml 与用户词频 *.userdb）。
