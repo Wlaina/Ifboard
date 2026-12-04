@@ -85,8 +85,9 @@ class PickerListAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val ui = PickerPageUi(parent.context, theme, density, bordered)
         val h = ((parent.height - parent.paddingTop - parent.paddingBottom) / visibleRows).toInt()
-        ui.root.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h.coerceAtLeast(1))
-        ui.fitTextToRowHeight(h)
+        // 横屏面板矮：行高不低于表情原尺寸所需高度，多出来的行靠滚动查看
+        val rowHeight = maxOf(h, ui.naturalRowHeight())
+        ui.root.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight.coerceAtLeast(1))
         return ViewHolder(ui)
     }
 

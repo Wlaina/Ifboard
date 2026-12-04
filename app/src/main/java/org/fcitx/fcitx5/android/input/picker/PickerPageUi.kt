@@ -183,19 +183,16 @@ class PickerPageUi(
     }
 
     /**
-     * Ifboard: 竖向列表里每行高度 = 面板高度 / 可见行数。横屏时面板很矮，固定字号的 emoji
-     * 会比行还高、底部被裁掉，所以把字号限制在行高放得下的范围内（竖屏行高足够时保持原字号）。
+     * Ifboard: 一行 emoji 按原字号完整显示所需的最小行高。横屏时面板很矮，
+     * 行高不够就按这个高度排、让列表多滚一点，而不是把表情缩小。
      */
-    fun fitTextToRowHeight(rowHeight: Int) {
-        if (density.autoScale || rowHeight <= 0) return
-        val defaultPx = TypedValue.applyDimension(
+    fun naturalRowHeight(): Int {
+        if (density.autoScale) return 0
+        val textPx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, density.textSize, ctx.resources.displayMetrics
         )
-        keyViews.forEach { kv ->
-            // emoji 字形的实际绘制高度约为字号的 1.2~1.3 倍，留出余量
-            val maxPx = (rowHeight - 2 * kv.vMargin) / 1.35f
-            kv.mainText.setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(defaultPx, maxPx).coerceAtLeast(1f))
-        }
+        // emoji 字形的实际绘制高度约为字号的 1.2~1.3 倍，留出余量
+        return (textPx * 1.35f).toInt() + 2 * keyViews[0].vMargin
     }
 
     fun setItems(items: List<String>) {

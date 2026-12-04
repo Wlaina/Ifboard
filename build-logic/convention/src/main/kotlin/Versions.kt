@@ -17,8 +17,8 @@ object Versions {
     const val defaultBuildTools = "36.1.0"
 
     // NOTE: increase this value to bump version code
-    // Ifboard 1.3.7
-    const val baseVersionCode = 137
+    // Ifboard 1.3.8
+    const val baseVersionCode = 138
     const val baseVersionName = "0.1.3"
 
     val supportedABIs = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
