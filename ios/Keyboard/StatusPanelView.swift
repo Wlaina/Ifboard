@@ -872,10 +872,10 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             ),
             StatusTileItem(
                 kind: .transfer,
-                label: "传输文件·未实现",
+                label: "传输文件",
                 icon: .material(.send),
                 active: false,
-                isPlaceholder: true
+                isPlaceholder: false
             ),
             StatusTileItem(
                 kind: .clipSync,

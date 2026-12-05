@@ -34,6 +34,7 @@ final class OneDriveClient {
         case loginExpired
         case loginDeclined
         case authInvalidated
+        case cancelled
         case server(String)
 
         var errorDescription: String? {
@@ -42,6 +43,7 @@ final class OneDriveClient {
             case .loginExpired: return "验证码已过期，请重新登录"
             case .loginDeclined: return "登录被取消"
             case .authInvalidated: return "OneDrive 登录已失效，请重新登录"
+            case .cancelled: return "已取消"
             case .server(let msg): return msg
             }
         }
@@ -209,8 +211,62 @@ final class OneDriveClient {
         return data
     }
 
+    /// 流式下载大文件到本地路径：基于 `URLSessionDataDelegate` 分块写盘，不整文件载入内存，支持实时进度与取消。
+    func downloadToFile(
+        itemId: String,
+        destinationURL: URL,
+        requestTimeout: TimeInterval = 60.0,
+        onProgress: ((Int64, Int64) -> Void)? = nil,
+        isCancelled: (() -> Bool)? = nil
+    ) async throws {
+        guard let url = URL(string: "\(Self.graph)/items/\(itemId)/content") else {
+            throw OneDriveError.server("无效下载链接")
+        }
+        let tokenSession = makeSession(timeout: 20.0)
+        defer { tokenSession.invalidateAndCancel() }
+
+        var attempt = 0
+        while true {
+            if isCancelled?() == true || Task.isCancelled {
+                throw OneDriveError.cancelled
+            }
+            let token = try await accessToken(session: tokenSession)
+            let status = try await streamDownloadOnce(
+                url: url,
+                bearerToken: token,
+                destinationURL: destinationURL,
+                requestTimeout: requestTimeout,
+                onProgress: onProgress,
+                isCancelled: isCancelled
+            )
+            if status.code == 401 && attempt == 0 {
+                invalidateCachedAccessToken()
+                attempt += 1
+                continue
+            }
+            if (status.code == 429 || status.code == 503) && attempt < 3 {
+                let waitSec = min(60, max(1, status.retryAfterSeconds ?? (5 * (attempt + 1))))
+                try await Task.sleep(nanoseconds: UInt64(waitSec) * 1_000_000_000)
+                attempt += 1
+                continue
+            }
+            guard (200...299).contains(status.code) else {
+                throw OneDriveError.server("OneDrive 下载失败（\(status.code)）")
+            }
+            return
+        }
+    }
+
     /// 剪贴板事件小文件直接 PUT（≤ 4 MB）
     func upload(path: String, data: Data, timeout: TimeInterval = 3.0) async throws {
+        if data.count > FileTransferProtocol.cloudSimpleUploadMaxBytes {
+            let tmp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ifb-up-\(UUID().uuidString).bin")
+            try data.write(to: tmp, options: .atomic)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            try await uploadFile(path: path, fileURL: tmp)
+            return
+        }
         let session = makeSession(timeout: timeout)
         defer { session.invalidateAndCancel() }
         guard let url = URL(string: "\(Self.appRoot):/\(escapePath(path)):/content") else {
@@ -228,6 +284,110 @@ final class OneDriveClient {
         }
     }
 
+    /// 流式上传文件到 OneDrive：
+    /// - ≤ 4 MB（含 0 字节文件）直接 PUT `/content`；
+    /// - > 4 MB 通过 `createUploadSession` 分片上传（每片默认 2.5 MiB，320 KiB 整数倍，单片失败重试 3 次，不向 `uploadUrl` 附带 Bearer 头）。
+    func uploadFile(
+        path: String,
+        fileURL: URL,
+        uploadChunkSize: Int = FileTransferProtocol.cloudUploadChunkSize,
+        requestTimeout: TimeInterval = 60.0,
+        onProgress: ((Int64, Int64) -> Void)? = nil,
+        isCancelled: (() -> Bool)? = nil
+    ) async throws {
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let totalSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+
+        if totalSize <= Int64(FileTransferProtocol.cloudSimpleUploadMaxBytes) {
+            if isCancelled?() == true || Task.isCancelled {
+                throw OneDriveError.cancelled
+            }
+            let data = try Data(contentsOf: fileURL)
+            try await upload(path: path, data: data, timeout: max(requestTimeout, 30.0))
+            onProgress?(totalSize, totalSize)
+            return
+        }
+
+        // 确保分片大小为 320 KiB 的整数倍
+        let unit = 327_680
+        let alignedChunk = max(unit, (uploadChunkSize / unit) * unit)
+
+        let session = makeSession(timeout: requestTimeout)
+        defer { session.invalidateAndCancel() }
+
+        guard let createURL = URL(string: "\(Self.appRoot):/\(escapePath(path)):/createUploadSession") else {
+            throw OneDriveError.server("无效上传路径")
+        }
+        let createBody = Data("{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}".utf8)
+        let (createData, createCode) = try await authedRequest(
+            session: session,
+            url: createURL,
+            method: "POST",
+            body: createBody,
+            contentType: "application/json"
+        )
+        guard (200...299).contains(createCode),
+              let uploadUrlStr = parseJSONObject(createData)["uploadUrl"] as? String,
+              let uploadURL = URL(string: uploadUrlStr) else {
+            let msg = ((parseJSONObject(createData)["error"] as? [String: Any])?["message"] as? String) ?? ""
+            throw OneDriveError.server("OneDrive 创建上传失败（\(createCode)）\(msg)")
+        }
+
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+
+        var offset: Int64 = 0
+        while offset < totalSize {
+            if isCancelled?() == true || Task.isCancelled {
+                throw OneDriveError.cancelled
+            }
+            let want = Int(min(Int64(alignedChunk), totalSize - offset))
+            try handle.seek(toOffset: UInt64(offset))
+            var chunk = Data()
+            chunk.reserveCapacity(want)
+            while chunk.count < want {
+                guard let piece = try handle.read(upToCount: want - chunk.count), !piece.isEmpty else {
+                    break
+                }
+                chunk.append(piece)
+            }
+            guard !chunk.isEmpty else {
+                throw OneDriveError.server("读取待上传文件失败")
+            }
+
+            let rangeEnd = offset + Int64(chunk.count) - 1
+            var attempt = 1
+            while true {
+                if isCancelled?() == true || Task.isCancelled {
+                    throw OneDriveError.cancelled
+                }
+                do {
+                    // 上传会话地址自带授权，不能再带 Authorization: Bearer 头
+                    var req = URLRequest(url: uploadURL)
+                    req.httpMethod = "PUT"
+                    req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                    req.setValue("bytes \(offset)-\(rangeEnd)/\(totalSize)", forHTTPHeaderField: "Content-Range")
+                    req.httpBody = chunk
+                    let (_, resp) = try await session.data(for: req)
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if (200...299).contains(code) {
+                        break
+                    }
+                    throw OneDriveError.server("分片上传失败（\(code)）")
+                } catch {
+                    if attempt >= 3 || isCancelled?() == true || Task.isCancelled {
+                        throw (isCancelled?() == true || Task.isCancelled) ? OneDriveError.cancelled : error
+                    }
+                    try await Task.sleep(nanoseconds: UInt64(2 * attempt) * 1_000_000_000)
+                    attempt += 1
+                }
+            }
+
+            offset += Int64(chunk.count)
+            onProgress?(offset, totalSize)
+        }
+    }
+
     func delete(itemId: String, timeout: TimeInterval = 3.0) async throws {
         let session = makeSession(timeout: timeout)
         defer { session.invalidateAndCancel() }
@@ -240,6 +400,13 @@ final class OneDriveClient {
 
     // MARK: Token 刷新与认证请求
 
+    private func invalidateCachedAccessToken() {
+        tokenLock.lock()
+        cachedAccessToken = nil
+        cachedAccessExpiry = .distantPast
+        tokenLock.unlock()
+    }
+
     private func authedRequest(
         session: URLSession,
         url: URL,
@@ -247,7 +414,8 @@ final class OneDriveClient {
         body: Data?,
         contentType: String? = nil
     ) async throws -> (Data, Int) {
-        for attempt in 0..<2 {
+        var attempt = 0
+        while true {
             let token = try await accessToken(session: session)
             var req = URLRequest(url: url)
             req.httpMethod = method
@@ -257,17 +425,206 @@ final class OneDriveClient {
             }
             req.httpBody = body
             let (data, resp) = try await session.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let http = resp as? HTTPURLResponse
+            let code = http?.statusCode ?? 0
             if code == 401 && attempt == 0 {
-                tokenLock.lock()
-                cachedAccessToken = nil
-                cachedAccessExpiry = .distantPast
-                tokenLock.unlock()
+                invalidateCachedAccessToken()
+                attempt += 1
+                continue
+            }
+            if (code == 429 || code == 503) && attempt < 3 {
+                let retryAfter = http?.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+                let waitSec = min(60, max(1, retryAfter ?? (5 * (attempt + 1))))
+                try await Task.sleep(nanoseconds: UInt64(waitSec) * 1_000_000_000)
+                attempt += 1
                 continue
             }
             return (data, code)
         }
-        throw OneDriveError.authInvalidated
+    }
+
+    private struct StreamDownloadStatus {
+        let code: Int
+        let retryAfterSeconds: Int?
+    }
+
+    private func streamDownloadOnce(
+        url: URL,
+        bearerToken: String,
+        destinationURL: URL,
+        requestTimeout: TimeInterval,
+        onProgress: ((Int64, Int64) -> Void)?,
+        isCancelled: (() -> Bool)?
+    ) async throws -> StreamDownloadStatus {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationURL.path) {
+            try fm.removeItem(at: destinationURL)
+        }
+        fm.createFile(atPath: destinationURL.path, contents: nil)
+        let writer = try FileHandle(forWritingTo: destinationURL)
+
+        let delegate = StreamDownloadDelegate(
+            writer: writer,
+            onProgress: onProgress,
+            isCancelled: isCancelled
+        )
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = requestTimeout
+        cfg.timeoutIntervalForResource = max(600.0, requestTimeout * 10)
+        cfg.waitsForConnectivity = false
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                delegate.onComplete = { result in
+                    try? writer.close()
+                    session.finishTasksAndInvalidate()
+                    cont.resume(with: result)
+                }
+                var req = URLRequest(url: url)
+                req.httpMethod = "GET"
+                req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+                let task = session.dataTask(with: req)
+                delegate.bind(task: task)
+                task.resume()
+            }
+        } onCancel: {
+            delegate.cancel()
+        }
+    }
+
+    private final class StreamDownloadDelegate: NSObject, URLSessionDataDelegate {
+        private let writer: FileHandle
+        private let onProgress: ((Int64, Int64) -> Void)?
+        private let isCancelled: (() -> Bool)?
+        private let lock = NSLock()
+        private weak var task: URLSessionDataTask?
+        private var finished = false
+        private var statusCode: Int = 0
+        private var retryAfter: Int? = nil
+        private var expectedBytes: Int64 = 0
+        private var receivedBytes: Int64 = 0
+        private var lastProgressDate: Date = .distantPast
+        private var writeError: Error? = nil
+
+        var onComplete: ((Result<StreamDownloadStatus, Error>) -> Void)?
+
+        init(
+            writer: FileHandle,
+            onProgress: ((Int64, Int64) -> Void)?,
+            isCancelled: (() -> Bool)?
+        ) {
+            self.writer = writer
+            self.onProgress = onProgress
+            self.isCancelled = isCancelled
+        }
+
+        func bind(task: URLSessionDataTask) {
+            lock.lock()
+            self.task = task
+            lock.unlock()
+        }
+
+        func cancel() {
+            lock.lock()
+            let t = task
+            lock.unlock()
+            t?.cancel()
+        }
+
+        private func finish(_ result: Result<StreamDownloadStatus, Error>) {
+            lock.lock()
+            guard !finished else {
+                lock.unlock()
+                return
+            }
+            finished = true
+            let cb = onComplete
+            onComplete = nil
+            lock.unlock()
+            cb?(result)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            var next = request
+            if let host = next.url?.host?.lowercased(), host != "graph.microsoft.com" {
+                next.setValue(nil, forHTTPHeaderField: "Authorization")
+            }
+            completionHandler(next)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            if let http = response as? HTTPURLResponse {
+                statusCode = http.statusCode
+                retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+                expectedBytes = max(0, http.expectedContentLength)
+            }
+            if isCancelled?() == true {
+                completionHandler(.cancel)
+                return
+            }
+            if (200...299).contains(statusCode) {
+                completionHandler(.allow)
+            } else {
+                completionHandler(.cancel)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            if isCancelled?() == true {
+                dataTask.cancel()
+                return
+            }
+            do {
+                try writer.write(contentsOf: data)
+                receivedBytes += Int64(data.count)
+                let now = Date()
+                if now.timeIntervalSince(lastProgressDate) >= 0.35 {
+                    lastProgressDate = now
+                    onProgress?(receivedBytes, expectedBytes)
+                }
+            } catch {
+                writeError = error
+                dataTask.cancel()
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let writeError {
+                finish(.failure(writeError))
+                return
+            }
+            if isCancelled?() == true {
+                finish(.failure(OneDriveError.cancelled))
+                return
+            }
+            if let error {
+                let nsErr = error as NSError
+                if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                    if statusCode > 0 && !(200...299).contains(statusCode) {
+                        finish(.success(StreamDownloadStatus(code: statusCode, retryAfterSeconds: retryAfter)))
+                        return
+                    }
+                    finish(.failure(OneDriveError.cancelled))
+                    return
+                }
+                finish(.failure(error))
+                return
+            }
+            onProgress?(receivedBytes, max(expectedBytes, receivedBytes))
+            finish(.success(StreamDownloadStatus(code: statusCode, retryAfterSeconds: retryAfter)))
+        }
     }
 
     private func accessToken(session: URLSession) async throws -> String {

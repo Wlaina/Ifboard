@@ -170,12 +170,163 @@ final class ClipSyncManager {
     }
 
     var deviceName: String {
+        if let raw = SharedSettings.shared.clipSyncPeersJSON,
+           let data = raw.data(using: .utf8),
+           let selfPeer = FileTransferProtocol.parsePeersJSON(data).first(where: { $0.id == deviceId }),
+           !selfPeer.name.isEmpty {
+            return selfPeer.name
+        }
+        return rawSystemDeviceName
+    }
+
+    var rawSystemDeviceName: String {
         #if canImport(UIKit)
         let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "iPhone" : name
         #else
         return "iPhone"
         #endif
+    }
+
+    /// 供文件互传模块复用已派生的 v3 密钥
+    func currentKeys() -> ClipSyncKeys? {
+        keys()
+    }
+
+    /// 供主 App 文件传输长连接收到 `clip` 时复用剪贴板去重与应用逻辑
+    func applyIncomingLanClips(
+        _ messages: [ClipMessage],
+        defaultPeerName: String,
+        allowWritePasteboard: Bool
+    ) async -> Int {
+        await applyRemoteClips(
+            messages,
+            via: "局域网",
+            defaultPeerName: defaultPeerName,
+            allowWritePasteboard: allowWritePasteboard
+        )
+    }
+
+    /// 供文件传输模块复用局域网目标地址收集（手动地址 → 上次成功地址 → 缓存 peer → WebDAV peer-*.dat → Bonjour）
+    func collectLanTargets(
+        keys: ClipSyncKeys,
+        refreshWebDavPeers: Bool = true,
+        timeout: TimeInterval = 3.0
+    ) async -> (targets: [LanClipClient.Target], permissionDeniedDetail: String?) {
+        var targets: [LanClipClient.Target] = []
+        var seenKeys = Set<String>()
+
+        func appendUnique(_ t: LanClipClient.Target) {
+            if seenKeys.insert(t.cacheKey).inserted {
+                targets.append(t)
+            }
+        }
+
+        if let manual = LanClipClient.parseHostPort(SharedSettings.shared.clipSyncManualPcAddr) {
+            appendUnique(.hostPort(host: manual.host, port: manual.port))
+        }
+        if let last = SharedSettings.shared.clipSyncLastPcAddr,
+           let parsed = LanClipClient.parseHostPort(last) {
+            appendUnique(.hostPort(host: parsed.host, port: parsed.port))
+        }
+        for cached in SharedSettings.shared.clipSyncCachedPeerAddrs {
+            if let parsed = LanClipClient.parseHostPort(cached) {
+                appendUnique(.hostPort(host: parsed.host, port: parsed.port))
+            }
+        }
+
+        if refreshWebDavPeers, let creds = webDavCredentials {
+            let fetchRes = await fetchWebDavPeerRecords(creds: creds, keys: keys, timeout: max(2.5, min(timeout, 4.0)))
+            if fetchRes.errorMessage == nil {
+                SharedSettings.shared.clipSyncLastPeerFetchMs = ClipboardStore.nowMs()
+            }
+            var addrsToCache: [String] = []
+            for rec in fetchRes.records {
+                for ip in rec.ips {
+                    let formatted = LanAddressUtils.formatHostPort(host: ip, port: rec.port)
+                    addrsToCache.append(formatted)
+                    appendUnique(.hostPort(host: ip, port: rec.port))
+                }
+            }
+            if !addrsToCache.isEmpty {
+                SharedSettings.shared.clipSyncCachedPeerAddrs = addrsToCache
+            }
+        }
+
+        let bonjourReport = await LanClipClient.browseBonjourDetailed(timeout: min(1.2, max(0.6, timeout * 0.35)))
+        if bonjourReport.permissionDenied {
+            return (targets, bonjourReport.waitingReason ?? bonjourReport.browserStateDescription)
+        }
+        for ep in bonjourReport.endpoints {
+            appendUnique(.bonjour(ep))
+        }
+        return (targets, nil)
+    }
+
+    /// 兜底：连不上电脑且未登录 OneDrive 时，若已配置 WebDAV 且文件总大小 ≤ 20 MiB，按安卓 `fallbackDav` 以带 `file` 字段的 `clip` 打包上传
+    func sendFilesViaWebDavFallback(
+        files: [(url: URL, name: String, mime: String)],
+        timeout: TimeInterval = 30.0
+    ) async -> (ok: Int, message: String) {
+        guard let keys = keys() else {
+            return (0, "需要先设置配对码")
+        }
+        guard let creds = webDavCredentials else {
+            return (0, "没找到电脑：请确认手机和电脑在同一局域网，或登录 OneDrive 跨网络发送")
+        }
+
+        var loaded: [(name: String, mime: String, data: Data)] = []
+        var total: Int64 = 0
+        for item in files {
+            do {
+                let attrs = try FileManager.default.attributesOfItem(atPath: item.url.path)
+                let fsize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                if total + fsize > FileTransferProtocol.davFallbackMaxTotalBytes {
+                    return (0, "没找到电脑，文件合计超过 20 MB，无法经 WebDAV 中转：请连同一局域网或登录 OneDrive")
+                }
+                let data = try Data(contentsOf: item.url)
+                if total + Int64(data.count) > FileTransferProtocol.davFallbackMaxTotalBytes {
+                    return (0, "没找到电脑，文件合计超过 20 MB，无法经 WebDAV 中转：请连同一局域网或登录 OneDrive")
+                }
+                total += Int64(data.count)
+                loaded.append((FileTransferProtocol.safeFileName(item.name), item.mime, data))
+            } catch {
+                return (0, "无法读取文件：\(item.name)")
+            }
+        }
+
+        let nowMs = ClipboardStore.nowMs()
+        let clipMessages: [ClipMessage] = loaded.map { rec in
+            let id = ClipSyncCrypto.hexLower(ClipSyncCrypto.randomBytes(8))
+            rememberSeen(id)
+            return ClipMessage.of(
+                "clip",
+                fields: [
+                    "id": id,
+                    "mime": rec.mime,
+                    "ts": nowMs,
+                    "from": deviceId,
+                    "name": deviceName,
+                    "file": rec.name,
+                ],
+                body: rec.data
+            )
+        }
+        let batchMsg = ClipMessage.of(
+            "batch",
+            fields: ["ts": nowMs, "from": deviceId, "n": clipMessages.count],
+            body: ClipMessage.encodeBatch(clipMessages)
+        )
+        guard let sealed = try? ClipSyncCrypto.seal(key: keys.enc, plain: batchMsg.encode()) else {
+            return (0, "加密失败")
+        }
+        let dav = WebDavClient(creds: creds, timeout: timeout)
+        do {
+            try await dav.putClipWithFallback(fileName: "clip-\(deviceId).dat", data: sealed)
+            return (loaded.count, "没找到电脑，已经 WebDAV 中转 \(loaded.count) 个文件（电脑会存到「下载\\Ifboard」）")
+        } catch {
+            return (0, "WebDAV 上传失败：\(error.localizedDescription)")
+        }
     }
 
     // MARK: 触发入口（键盘弹出 / 主 App 前台 / 手动同步）
@@ -772,11 +923,19 @@ final class ClipSyncManager {
             guard let bytes = try? await OneDriveClient.shared.download(itemId: ev.id, timeout: timeout) else {
                 continue
             }
+            guard let plain = ClipSyncCrypto.open(key: keys.enc, sealed: bytes),
+                  let msg = ClipMessage.decode(plain) else {
+                seenSet.insert(ev.name)
+                seenChanged = true
+                continue
+            }
+            // 文件事件留给 FileTransferManager 下载与删除，不在此处吞掉
+            if msg.op == "file" {
+                continue
+            }
             seenSet.insert(ev.name)
             seenChanged = true
-            guard let plain = ClipSyncCrypto.open(key: keys.enc, sealed: bytes),
-                  let msg = ClipMessage.decode(plain),
-                  msg.op == "clip" else {
+            guard msg.op == "clip" else {
                 continue
             }
             collected.append(msg)

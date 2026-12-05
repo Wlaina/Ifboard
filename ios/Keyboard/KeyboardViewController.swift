@@ -2430,7 +2430,13 @@ final class KeyboardViewController: UIInputViewController,
             }
 
         case .transfer:
-            candidateBar.showToast("传输文件：未实现（后续任务）")
+            if !hasFullAccess {
+                candidateBar.showToast("请开启「允许完全访问」以打开传输文件")
+            } else if openHostApp(route: "transfer") {
+                candidateBar.showToast("正在打开 Ifboard 传输文件…")
+            } else {
+                candidateBar.showToast("无法直接跳转，请手动打开 Ifboard 主 App → 传输文件")
+            }
 
         case .traditionalization:
             let on = !s.rimeTraditionalization
