@@ -5,12 +5,15 @@ import Security
 #endif
 
 /// v3 配对码派生钥匙（与安卓 `ClipSyncCrypto.kt`、Windows `ClipSyncCrypto.cs` 逐字节兼容）：
-///   P    = 15 字节随机数（120 位），界面上显示为 24 位 Crockford Base32 配对码
-///   root = HMAC-SHA256(key = "ifboard-pair-v3", P)
-///   enc  = HMAC-SHA256(root, "cloud")  网盘 / OneDrive 中转内容的 AES-256-GCM 密钥
-///   disc = HMAC-SHA256(root, "disc")   局域网发现的请求 / 回应校验
-///   auth = HMAC-SHA256(root, "auth")   局域网握手认证
-///   fp   = HMAC-SHA256(root, "fp") 前 4 字节小写十六进制，仅用于界面核对两端是否同一把钥匙
+///   P     = 15 字节随机数（120 位），界面上显示为 24 位 Crockford Base32 配对码
+///   root  = HMAC-SHA256(key = "ifboard-pair-v3", P)
+///   enc   = HMAC-SHA256(root, "cloud")  网盘 / OneDrive 中转内容的 AES-256-GCM 密钥
+///   disc  = HMAC-SHA256(root, "disc")   局域网发现的请求 / 回应校验
+///   auth  = HMAC-SHA256(root, "auth")   局域网握手认证
+///   room  = HMAC-SHA256(root, "room")   Cloudflare 中转的房间号（64 位小写十六进制）
+///   fp    = HMAC-SHA256(root, "fp") 前 4 字节小写十六进制，仅用于界面核对两端是否同一把钥匙
+///   store = HMAC-SHA256(root, "store")  Cloudflare 文件存储（词库 / 设置）的内容与文件名密钥
+///   token = HMAC-SHA256(root, "token")  Cloudflare 文件存储的访问口令（64 位小写十六进制）
 public struct ClipSyncKeys: Equatable {
     public static let secretLen = 15
     private static let rootLabel = Data("ifboard-pair-v3".utf8)
@@ -21,6 +24,10 @@ public struct ClipSyncKeys: Equatable {
     /// Cloudflare 中转的房间号 = hex(HMAC(root, "room"))；中转只看得到它，反推不出其他钥匙
     public let room: String
     public let fingerprint: String
+    /// Cloudflare 文件存储（词库 / 设置）的内容与文件名密钥 = HMAC(root, "store")（32 字节）
+    public let store: Data
+    /// Cloudflare 文件存储的访问口令 = hex(HMAC(root, "token"))（64 位小写十六进制）
+    public let token: String
 
     public enum KeyError: Error, LocalizedError {
         case badSecretLength
@@ -43,7 +50,17 @@ public struct ClipSyncKeys: Equatable {
         let room = hmac(key: root, data: Data("room".utf8)).map { String(format: "%02x", $0) }.joined()
         let fpBytes = hmac(key: root, data: Data("fp".utf8)).prefix(4)
         let fp = fpBytes.map { String(format: "%02x", $0) }.joined()
-        return ClipSyncKeys(enc: enc, disc: disc, auth: auth, room: room, fingerprint: fp)
+        let store = hmac(key: root, data: Data("store".utf8))
+        let token = hmac(key: root, data: Data("token".utf8)).map { String(format: "%02x", $0) }.joined()
+        return ClipSyncKeys(
+            enc: enc,
+            disc: disc,
+            auth: auth,
+            room: room,
+            fingerprint: fp,
+            store: store,
+            token: token
+        )
     }
 
     public static func hmac(key: Data, data: Data) -> Data {

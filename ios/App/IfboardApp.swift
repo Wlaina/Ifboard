@@ -407,18 +407,28 @@ private final class DictSyncViewModel: ObservableObject {
     @Published var lastSyncSummary: String = SharedSettings.shared.dictSyncLastSummary
     @Published var installationId: String = "未生成"
     @Published var isSyncing: Bool = false
-    @Published var webDavConfigured: Bool = false
+    @Published var syncConfigured: Bool = false
+    @Published var usesCloudStore: Bool = false
+    @Published var syncChannelHint: String = "未配置"
 
     init() {
+        RimeDictSyncManager.shared.onSyncStateChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.reload()
+            }
+        }
         reload()
     }
 
     func reload() {
         let s = SharedSettings.shared
-        let id = RimeDictSyncManager.shared.ensureInstallationId() ?? s.dictSyncInstallationId ?? "未生成"
+        let mgr = RimeDictSyncManager.shared
+        let id = mgr.ensureInstallationId() ?? s.dictSyncInstallationId ?? "未生成"
         installationId = id
         lastSyncSummary = s.dictSyncLastSummary
-        webDavConfigured = (ClipSyncManager.shared.webDavCredentials != nil)
+        usesCloudStore = mgr.usesCloudStore
+        syncConfigured = mgr.isSyncConfigured
+        syncChannelHint = mgr.syncChannelHint
         if s.dictSyncLastTimeMs > 0 {
             let date = Date(timeIntervalSince1970: TimeInterval(s.dictSyncLastTimeMs) / 1000.0)
             let df = DateFormatter()
@@ -567,6 +577,13 @@ struct ContentView: View {
 
                 Section {
                     HStack {
+                        Text("同步通道")
+                        Spacer()
+                        Text(dictSyncVM.syncChannelHint)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
                         Text("上次同步时间")
                         Spacer()
                         Text(dictSyncVM.lastSyncTimeText)
@@ -599,14 +616,16 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .disabled(dictSyncVM.isSyncing || !dictSyncVM.webDavConfigured)
+                    .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
                 } header: {
                     Text("词库同步")
                 } footer: {
-                    if dictSyncVM.webDavConfigured {
-                        Text("复用已保存的 WebDAV 账号同步用户词频（*.userdb.txt）、iOS 个人设置（_settings/ios/）与跨端共享自定义短语（_settings/shared/）。当前模式：\(RimeDictSyncManager.shared.currentMode.displayName)。")
+                    if dictSyncVM.usesCloudStore {
+                        Text("将经云中转端到端加密同步用户词频（*.userdb.txt）、iOS 个人设置（_settings/ios/）与跨端共享自定义短语（_settings/shared/）。当前模式：\(RimeDictSyncManager.shared.currentMode.displayName)。")
+                    } else if dictSyncVM.syncConfigured {
+                        Text("将经 WebDAV 同步用户词频（*.userdb.txt）、iOS 个人设置（_settings/ios/）与跨端共享自定义短语（_settings/shared/）。当前模式：\(RimeDictSyncManager.shared.currentMode.displayName)。")
                     } else {
-                        Text("请先在上方「剪贴板同步与配对 → 云端中转 · WebDAV」中填写并保存 WebDAV 账号与密码，即可与安卓、电脑小狼毫双向合并词库与自定义短语。")
+                        Text("请先在上方「剪贴板同步与配对」中填写云中转地址并完成配对，或配置 WebDAV 账号与密码，即可与安卓、电脑小狼毫双向合并词库与自定义短语。")
                     }
                 }
 
@@ -1076,6 +1095,9 @@ struct ContentView: View {
                 TransferView()
             }
             .onAppear {
+                ClipSyncManager.shared.onCloudFilesChanged = {
+                    RimeDictSyncManager.shared.onCloudFilesChanged()
+                }
                 store.reload()
                 clipSyncVM.reload()
                 dictSyncVM.reload()
@@ -1170,6 +1192,7 @@ struct ContentView: View {
                     }
                 case .background:
                     SettingsBridge.shared.sync()
+                    RimeDictSyncManager.shared.onAppEnteredBackground()
                     FileTransferManager.shared.onAppEnteredBackground()
                     ClipSyncManager.shared.onAppEnteredBackground()
                 case .inactive:

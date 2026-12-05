@@ -294,12 +294,13 @@ final class SharedSettings {
         static let clipSyncPeersJSON = "ifboard.clip.peers_json"
         static let clipSyncCloudFileSeen = "ifboard.clip.cloud_file_seen"
 
-        // 词库与输入习惯同步（WebDAV）
+        // 词库与输入习惯同步（Cloudflare 文件存储 / WebDAV）
         static let dictSyncLastTimeMs = "ifboard.dict.last_sync_ms"
         static let dictSyncLastSummary = "ifboard.dict.last_summary"
         static let dictSyncLastAutoAttemptMs = "ifboard.dict.last_auto_attempt_ms"
         static let dictSyncInstallationId = "ifboard.dict.installation_id"
         static let dictSyncPendingInKeyboard = "ifboard.dict.pending_in_keyboard"
+        static let dictSyncCfMigrated = "ifboard.dict.cf_migrated"
         static let rimeDataReloadToken = "ifboard.rime.reload_token"
 
         // WebDAV 中转配置（密码存 Keychain，不放 UserDefaults）
@@ -1226,6 +1227,12 @@ final class SharedSettings {
     var dictSyncPendingInKeyboard: Bool {
         get { bool(forKey: Key.dictSyncPendingInKeyboard, default: false) }
         set { defaults.set(newValue, forKey: Key.dictSyncPendingInKeyboard) }
+    }
+
+    /// 首次改走 Cloudflare 文件存储时是否已把旧 WebDAV 数据合并迁移
+    var dictSyncCfMigrated: Bool {
+        get { bool(forKey: Key.dictSyncCfMigrated, default: false) }
+        set { defaults.set(newValue, forKey: Key.dictSyncCfMigrated) }
     }
 
     /// Rime 用户词库/短语更新代次号：主 App 同步完成后递增，键盘下次弹出时自动重载会话

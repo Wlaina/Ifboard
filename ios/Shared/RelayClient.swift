@@ -37,6 +37,9 @@ final class RelayClient {
     /// 收到一条密文；第二个参数 = 是否为刚连上 / sync 时的补发（调用方据此判断是否比本机剪贴板更新）
     var onMessage: ((Data, Bool) -> Void)?
 
+    /// 收到中转文本帧 `"files"`：别的设备刚写入了 Cloudflare 文件存储（词库 / 设置）
+    var onFilesChanged: (() -> Void)?
+
     private let lock = NSLock()
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
@@ -138,6 +141,8 @@ final class RelayClient {
                         self.replaying = false
                         self.replayDone = true
                         self.lock.unlock()
+                    } else if text == "files" {
+                        self.onFilesChanged?()
                     }
                 case .data(let data):
                     self.lock.lock()

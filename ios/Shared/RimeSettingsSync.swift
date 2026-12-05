@@ -22,6 +22,12 @@ public protocol RemoteSettingsStore {
     func list(_ path: String) async throws -> [String]
 }
 
+public extension RemoteSettingsStore {
+    func get(_ path: String) async throws -> Data? {
+        try await getWithMeta(path)?.data
+    }
+}
+
 public enum RimeSettingsSync {
     public static let settingsRootDir = "_settings"
     public static let metaFile = "meta.json"

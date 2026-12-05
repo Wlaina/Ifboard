@@ -233,6 +233,20 @@ public enum RimeSyncLayout {
 /// 键盘退回模式（无 App Group）下的词库自动同步调度与状态格式化（纯 Foundation，供单元测试验证）
 public enum RimeSyncSchedule {
     public static let defaultMinIntervalMs: Int64 = 30 * 60 * 1000
+    public static let defaultNotifyDelayMs: Int64 = 15 * 1000
+    public static let defaultNotifyCooldownMs: Int64 = 30 * 60 * 1000
+
+    /// 收到云中转 `"files"` 通知后应等待的毫秒数：先等 `delayMs`（默认 15 秒），且距上次通知同步至少间隔 `cooldownMs`（默认 30 分钟）
+    public static func notifySyncWaitMs(
+        lastNotifySyncMs: Int64,
+        nowMs: Int64,
+        delayMs: Int64 = defaultNotifyDelayMs,
+        cooldownMs: Int64 = defaultNotifyCooldownMs
+    ) -> Int64 {
+        guard lastNotifySyncMs > 0 else { return delayMs }
+        let remainCooldown = (lastNotifySyncMs + cooldownMs) - nowMs
+        return max(delayMs, remainCooldown)
+    }
 
     /// 判断键盘收起时是否应触发一次空闲自动同步：
     /// - 仅在无 App Group、已开启「允许完全访问」且已配置 WebDAV 时启用；

@@ -60,6 +60,8 @@ final class ClipSyncManager {
     /// 状态或剪贴板历史变更回调（始终在主线程派发）
     var onStatusChanged: ((String) -> UnitVoid)?
     var onHistoryChanged: (() -> Void)?
+    /// 中转收到文本帧 `"files"` 时触发（仅主 App 在前台时回调；键盘扩展绝不触发）
+    var onCloudFilesChanged: (() -> Void)?
 
     typealias UnitVoid = Void
 
@@ -82,6 +84,14 @@ final class ClipSyncManager {
         SharedSettings.shared.registerClipProcessDeviceId(isExtension: Self.isExtension)
         relay.onDisconnected = { [weak self] in
             self?.scheduleForegroundRelayReconnect()
+        }
+        relay.onFilesChanged = { [weak self] in
+            guard let self, !Self.isExtension else { return }
+            self.stateLock.lock()
+            let inForeground = self.foregroundRelayWanted
+            self.stateLock.unlock()
+            guard inForeground else { return }
+            self.onCloudFilesChanged?()
         }
         relay.onMessage = { [weak self] sealed, replay in
             guard let self else { return }

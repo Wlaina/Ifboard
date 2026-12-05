@@ -23,6 +23,7 @@ let package = Package(
                 "LanClipClient.swift",
                 "LanDiagnostics.swift",
                 "ClipSyncManager.swift",
+                "CloudStoreAccess.swift",
                 "RimeDictSyncManager.swift",
                 "MaterialColorHct.swift",
                 "KeyboardPerfMonitor.swift",
@@ -33,6 +34,7 @@ let package = Package(
             sources: [
                 "ClipSyncCrypto.swift",
                 "ClipboardStore.swift",
+                "CloudStore.swift",
                 "EmojiModifier.swift",
                 "FileTransferProtocol.swift",
                 "InputUndoManager.swift",
