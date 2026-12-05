@@ -139,6 +139,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private var hasMoreCandidates: Bool = false
     private var wasShowingCandidates: Bool = false
     private var currentTheme: IfboardTheme = KeyStyle.theme(false)
+    private var lastLayoutWidth: CGFloat = 0
     private var toastTimer: Timer?
     private var persistentStatusText: String?
 
@@ -216,6 +217,14 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if abs(bounds.width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = bounds.width
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+    }
 
     private func setupCandidateViews() {
         collectionView.backgroundColor = .clear
@@ -1043,14 +1052,18 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView,
                         layout collectionViewLayout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
-        let width: CGFloat
+        let rawWidth: CGFloat
         if indexPath.item < cachedCandidateWidths.count {
-            width = cachedCandidateWidths[indexPath.item]
+            rawWidth = cachedCandidateWidths[indexPath.item]
         } else {
             let item = candidates[indexPath.item]
-            width = CandidateBarCell.preferredWidth(text: item.text, comment: item.comment)
+            rawWidth = CandidateBarCell.preferredWidth(text: item.text, comment: item.comment)
         }
-        return CGSize(width: width, height: KeyStyle.candidateBarHeight)
+        let clamped = KeyboardLayoutMetrics.candidateBarItemWidth(
+            rawWidth: rawWidth,
+            containerWidth: collectionView.bounds.width
+        )
+        return CGSize(width: clamped, height: KeyStyle.candidateBarHeight)
     }
 }
 
@@ -1208,8 +1221,10 @@ private final class CandidateBarCell: UICollectionViewCell {
         textLabel.lineBreakMode = .byTruncatingTail
         textLabel.adjustsFontSizeToFitWidth = true
         textLabel.minimumScaleFactor = 0.78
+        textLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         commentLabel.font = KeyStyle.candidateCommentFont
         commentLabel.lineBreakMode = .byTruncatingTail
+        commentLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         stack.addArrangedSubview(textLabel)
         stack.addArrangedSubview(commentLabel)
 

@@ -36,6 +36,7 @@ let package = Package(
                 "EmojiModifier.swift",
                 "FileTransferProtocol.swift",
                 "InputUndoManager.swift",
+                "KeyboardLayoutMetrics.swift",
                 "LanAddressUtils.swift",
                 "RimeInstallation.swift",
                 "RimeSchemaVariant.swift",

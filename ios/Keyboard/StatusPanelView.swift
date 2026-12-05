@@ -1143,7 +1143,8 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                         layout collectionViewLayout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
         let available = max(120, collectionView.bounds.width - 22)
-        let width = floor(available / 2)
+        let cols = CGFloat(KeyboardLayoutMetrics.statusPanelColumns(forWidth: collectionView.bounds.width))
+        let width = floor(available / cols)
         return CGSize(width: width, height: 62)
     }
 
@@ -1355,6 +1356,8 @@ private final class StatusTileCell: UICollectionViewCell {
 
         titleLabel.font = GboardFont.font(ofSize: 14)
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.80
         titleLabel.numberOfLines = 1
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         pillView.addSubview(titleLabel)
@@ -1370,23 +1373,23 @@ private final class StatusTileCell: UICollectionViewCell {
             highlightOverlay.topAnchor.constraint(equalTo: pillView.topAnchor),
             highlightOverlay.bottomAnchor.constraint(equalTo: pillView.bottomAnchor),
 
-            iconBox.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: 18),
+            iconBox.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: 14),
             iconBox.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
-            iconBox.widthAnchor.constraint(equalToConstant: 28),
-            iconBox.heightAnchor.constraint(equalToConstant: 28),
+            iconBox.widthAnchor.constraint(equalToConstant: 26),
+            iconBox.heightAnchor.constraint(equalToConstant: 26),
 
             iconImageView.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor),
             iconImageView.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor),
-            iconImageView.widthAnchor.constraint(equalToConstant: 22),
-            iconImageView.heightAnchor.constraint(equalToConstant: 22),
+            iconImageView.widthAnchor.constraint(equalToConstant: 21),
+            iconImageView.heightAnchor.constraint(equalToConstant: 21),
 
             textIconLabel.leadingAnchor.constraint(equalTo: iconBox.leadingAnchor),
             textIconLabel.trailingAnchor.constraint(equalTo: iconBox.trailingAnchor),
             textIconLabel.topAnchor.constraint(equalTo: iconBox.topAnchor),
             textIconLabel.bottomAnchor.constraint(equalTo: iconBox.bottomAnchor),
 
-            titleLabel.leadingAnchor.constraint(equalTo: iconBox.trailingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -14),
+            titleLabel.leadingAnchor.constraint(equalTo: iconBox.trailingAnchor, constant: 10),
+            titleLabel.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -10),
             titleLabel.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
         ])
     }

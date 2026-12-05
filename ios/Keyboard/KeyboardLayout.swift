@@ -161,15 +161,15 @@ enum KeyboardLayout {
         width: CGFloat,
         top: CGFloat,
         showGlobe: Bool,
-        showLangSwitchKey: Bool = true
+        showLangSwitchKey: Bool = true,
+        metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
-        let s = KeyStyle.self
         let isNumbers = (layer == .numbers)
-        let rowHeight = isNumbers ? s.numberRowHeight : s.rowHeight
-        let rowGap = isNumbers ? s.numberRowGap : s.rowGap
-        let keyGap = isNumbers ? s.numberKeyGap : s.keyGap
-        let sideInset = isNumbers ? s.numberSideInset : s.sideInset
+        let rowHeight = isNumbers ? metrics.numberRowHeight : metrics.rowHeight
+        let rowGap = isNumbers ? metrics.numberRowGap : metrics.rowGap
+        let keyGap = isNumbers ? metrics.numberKeyGap : metrics.keyGap
+        let sideInset = isNumbers ? metrics.numberSideInset : metrics.sideInset
         let totalSlots = width - 2 * sideInset + keyGap
         var out: [Key] = []
 
@@ -324,17 +324,23 @@ enum KeyboardLayout {
     }
 
     /// 数字层左侧跨 3 行符号滚动条的 frame（严格对齐数字层第 1~3 行外缘与紧凑间距）
-    static func numberStripFrame(width: CGFloat, top: CGFloat) -> CGRect {
+    static func numberStripFrame(
+        width: CGFloat,
+        top: CGFloat,
+        metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
+    ) -> CGRect {
         guard width > 0 else { return .zero }
-        let s = KeyStyle.self
-        let totalSlots = width - 2 * s.numberSideInset + s.numberKeyGap
-        let stripW = max(1, 0.15 * totalSlots - s.numberKeyGap)
-        let stripH = 3 * s.numberRowHeight + 2 * s.numberRowGap
-        return CGRect(x: s.numberSideInset, y: top, width: stripW, height: stripH)
+        let totalSlots = width - 2 * metrics.numberSideInset + metrics.numberKeyGap
+        let stripW = max(1, 0.15 * totalSlots - metrics.numberKeyGap)
+        let stripH = 3 * metrics.numberRowHeight + 2 * metrics.numberRowGap
+        return CGRect(x: metrics.numberSideInset, y: top, width: stripW, height: stripH)
     }
 
     static var height: CGFloat {
-        let s = KeyStyle.self
-        return s.candidateBarHeight + s.topInset + 4 * s.rowHeight + 3 * s.rowGap + s.bottomInset
+        KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100).totalHeight
+    }
+
+    static func height(isLandscape: Bool, heightScalePercent: Int) -> CGFloat {
+        KeyboardLayoutMetrics.metrics(isLandscape: isLandscape, heightScalePercent: heightScalePercent).totalHeight
     }
 }

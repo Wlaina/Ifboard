@@ -127,6 +127,30 @@ final class KeyboardView: UIView {
             invalidateStaticKeys()
         }
     }
+    var activeSchema: RimeSchema = .rimeIce {
+        didSet {
+            guard oldValue != activeSchema else { return }
+            invalidateStaticKeys()
+        }
+    }
+    var layoutMetrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100) {
+        didSet {
+            guard oldValue != layoutMetrics else { return }
+            relayout()
+        }
+    }
+    var punctuationPosition: PunctuationPosition = .topRight {
+        didSet {
+            guard oldValue != punctuationPosition else { return }
+            invalidateStaticKeys()
+        }
+    }
+    var keyCornerRadiusOverride: Int = 0 {
+        didSet {
+            guard oldValue != keyCornerRadiusOverride else { return }
+            invalidateStaticKeys()
+        }
+    }
     var swipeSymbolDirection: SwipeSymbolDirection = .down
     var keepLettersUppercase: Bool = false {
         didSet {
@@ -367,16 +391,21 @@ final class KeyboardView: UIView {
     }
 
     func relayout() {
-        let top = KeyStyle.candidateBarHeight + KeyStyle.topInset
+        let top = layoutMetrics.candidateBarHeight + layoutMetrics.topInset
         keys = KeyboardLayout.keys(
             for: layer_,
             width: bounds.width,
             top: top,
             showGlobe: showGlobe,
-            showLangSwitchKey: showLangSwitchKey
+            showLangSwitchKey: showLangSwitchKey,
+            metrics: layoutMetrics
         )
         if layer_ == .numbers {
-            numberStrip.frame = KeyboardLayout.numberStripFrame(width: bounds.width, top: top)
+            numberStrip.frame = KeyboardLayout.numberStripFrame(
+                width: bounds.width,
+                top: top,
+                metrics: layoutMetrics
+            )
             if numberStrip.isHidden {
                 numberStrip.isHidden = false
                 numberStrip.layoutIfNeeded()
@@ -642,6 +671,9 @@ final class KeyboardView: UIView {
         if key.isPill {
             return key.frame.height / 2
         }
+        if keyCornerRadiusOverride > 0 {
+            return min(CGFloat(keyCornerRadiusOverride), key.frame.height / 2)
+        }
         return KeyStyle.keyCornerRadius(forWidth: bounds.width)
     }
 
@@ -688,7 +720,7 @@ final class KeyboardView: UIView {
             let text = drawnLetter(ch)
             let isUpper = keepLettersUppercase || (shift != .off)
             let font = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
-            if let hint = key.cornerHint {
+            if let hint = key.cornerHint, punctuationPosition != .none {
                 // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示，主字母略下移（verticalBias 0.57）
                 drawText(text, in: r, font: font, color: fg, yOffset: 2.5)
                 let hintAttrs: [NSAttributedString.Key: Any] = [
@@ -720,8 +752,8 @@ final class KeyboardView: UIView {
             drawText(sym, in: r, font: font, color: fg, yOffset: 0)
 
         case .space:
-            // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示 "雾凇拼音" / "English" + 3pt 陶土色签名圆点
-            let label = isAsciiMode ? "English" : "雾凇拼音"
+            // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示当前方案名（雾凇拼音 / 小鹤双拼）或 "English" + 3pt 签名圆点
+            let label = isAsciiMode ? "English" : activeSchema.displayName
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: KeyStyle.spaceLabelFont,
                 .foregroundColor: fg,
@@ -829,8 +861,8 @@ final class KeyboardView: UIView {
         if layer_ == .numbers && !numberStrip.isHidden && numberStrip.frame.contains(p) {
             return nil
         }
-        let activeKeyGap = (layer_ == .numbers) ? KeyStyle.numberKeyGap : KeyStyle.keyGap
-        let activeRowGap = (layer_ == .numbers) ? KeyStyle.numberRowGap : KeyStyle.rowGap
+        let activeKeyGap = (layer_ == .numbers) ? layoutMetrics.numberKeyGap : layoutMetrics.keyGap
+        let activeRowGap = (layer_ == .numbers) ? layoutMetrics.numberRowGap : layoutMetrics.rowGap
         if let i = keys.firstIndex(where: { $0.frame.insetBy(dx: -activeKeyGap / 2, dy: -activeRowGap / 2).contains(p) }) {
             return i
         }
