@@ -468,6 +468,33 @@ class IfboardFragment : PaddingPreferenceFragment() {
                     true
                 }
             })
+            pairCat.addPreference(EditTextPreference(ctx).apply {
+                key = org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.PREF_RELAY_URL
+                title = "云中转地址（Cloudflare）"
+                dialogTitle = "云中转地址"
+                dialogMessage = "填自己部署的 Ifboard 中转（仓库 cloudflare/relay），例如 https://xxx.workers.dev。" +
+                    "不在同一局域网时也能实时同步；内容端到端加密，中转看不到。留空则不用。"
+                isIconSpaceReserved = false
+                summaryProvider = Preference.SummaryProvider<EditTextPreference> {
+                    when {
+                        it.text.isNullOrBlank() -> "未设置（不在局域网时经网盘同步）"
+                        org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.relayUrl() == null -> "地址格式不对：${it.text}"
+                        org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.isRelayConnected() -> "已连接 · ${it.text}"
+                        else -> it.text
+                    }
+                }
+                setOnBindEditTextListener {
+                    it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                    it.setSingleLine()
+                }
+                setOnPreferenceChangeListener { _, _ ->
+                    // 回调时新值还没写入：等写入后再重连
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onRelayConfigChanged()
+                    }
+                    true
+                }
+            })
 
             val smart = PreferenceCategory(ctx).apply { title = "输入方案与智能增强"; isIconSpaceReserved = false }
             addPreference(smart)

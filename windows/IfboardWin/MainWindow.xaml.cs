@@ -1202,11 +1202,15 @@ public partial class MainWindow : Window
         UpdateClipStatus(on ? ClipboardSyncService.Status : "未开启", on);
         RefreshOneDriveUi();
         RefreshPairingUi();
+        RefreshRelayUi();
         if (!_clipStatusHooked)
         {
             _clipStatusHooked = true;
             ClipboardSyncService.StatusChanged += s => Dispatcher.BeginInvoke(() =>
-                UpdateClipStatus(s, ClipboardSyncCheck.IsChecked == true));
+            {
+                UpdateClipStatus(s, ClipboardSyncCheck.IsChecked == true);
+                RefreshRelayUi();
+            });
         }
     }
 
@@ -1250,6 +1254,28 @@ public partial class MainWindow : Window
     }
 
     private void OneDriveClientIdBox_LostFocus(object sender, RoutedEventArgs e) => SaveOneDriveClientId();
+
+    private void RefreshRelayUi()
+    {
+        var url = AppSettingsService.Load().RelayUrl ?? "";
+        if (!RelayUrlBox.IsKeyboardFocused) RelayUrlBox.Text = url;
+        RelayStatusText.Text = url.Length == 0 ? "未设置"
+            : ClipboardSyncService.NormalizeRelayUrl(url) == null ? "地址格式不对"
+            : ClipboardSyncService.RelayConnected ? "已连接"
+            : "未连接";
+    }
+
+    private async void RelayUrlBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        var settings = AppSettingsService.Load();
+        var v = RelayUrlBox.Text.Trim();
+        if ((settings.RelayUrl ?? "") == v) return;
+        settings.RelayUrl = v.Length == 0 ? null : v;
+        AppSettingsService.Save(settings);
+        // 地址变了：重启同步，用新地址重连
+        if (settings.ClipboardSyncEnabled) await ClipboardSyncService.StartAsync(Dispatcher);
+        RefreshClipboardSyncUi();
+    }
 
     private void UpdateClipStatus(string text, bool on)
     {

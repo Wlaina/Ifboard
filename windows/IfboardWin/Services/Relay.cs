@@ -1,0 +1,209 @@
+using System.IO;
+using System.Net.WebSockets;
+using System.Text;
+
+namespace IfboardWin.Services;
+
+/// <summary>
+/// Cloudflare 中转（仓库 cloudflare/relay）：电脑常驻一条 WebSocket，按配对码派生的房间号与其他设备互通。
+/// 只收发密文（ClipSyncCrypto.Seal(Enc, …)，与 WebDAV 中转同一个信封），中转看不到内容。
+///   wss://&lt;中转地址&gt;/v1/&lt;room&gt;?dev=&lt;设备号&gt;
+///   二进制帧 = 一条加密消息；连上后先补发各设备的最后一条，然后发文本 "replayed"；文本 "ping" → "pong" 保活。
+/// 与局域网同时发送，各设备按 id 去重。
+/// </summary>
+public sealed partial class ClipboardSyncService
+{
+    private const int RelayMaxMsg = 1024 * 1024;
+    private static readonly TimeSpan RelayPing = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan RelayDead = TimeSpan.FromSeconds(120);
+
+    private ClientWebSocket? _relayWs;
+    private readonly SemaphoreSlim _relaySendLock = new(1, 1);
+    /// <summary>本机剪贴板上最新一条的时间：中转补发的旧内容不能盖掉它</summary>
+    private long _lastClipTs = LoadLastClipTs();
+
+    private static string LastClipTsPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ifboard", "clip-last-ts.txt");
+
+    private static long LoadLastClipTs()
+    {
+        try { return long.TryParse(File.ReadAllText(LastClipTsPath).Trim(), out var v) ? v : 0; }
+        catch { return 0; }
+    }
+
+    public static bool RelayConnected => Current?._relayWs?.State == WebSocketState.Open;
+
+    /// <summary>用户填的地址（https://… 或 wss://…，可省略协议）→ 规范化的 wss 基址；不合法返回 null</summary>
+    public static string? NormalizeRelayUrl(string? raw)
+    {
+        var s = raw?.Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(s)) return null;
+        if (s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) s = "wss://" + s[8..];
+        else if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) s = "ws://" + s[7..];
+        else if (!s.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) && !s.StartsWith("ws://", StringComparison.OrdinalIgnoreCase)) s = "wss://" + s;
+        return Uri.TryCreate(s, UriKind.Absolute, out var u) && !string.IsNullOrEmpty(u.Host) ? s : null;
+    }
+
+    private void StartRelay()
+    {
+        var b = NormalizeRelayUrl(AppSettingsService.Load().RelayUrl);
+        if (b == null) return;
+        _ = Task.Run(() => RelayLoopAsync(b));
+    }
+
+    private async Task RelayLoopAsync(string baseUrl)
+    {
+        var backoff = TimeSpan.FromSeconds(2);
+        var uri = new Uri($"{baseUrl}/v1/{_keys.Room}?dev={Uri.EscapeDataString(_deviceId)}");
+        while (!_cts.IsCancellationRequested)
+        {
+            using var ws = new ClientWebSocket();
+            ws.Options.KeepAliveInterval = TimeSpan.Zero; // 用文本 ping 保活：由中转运行时应答，不唤醒房间
+            using var life = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            try
+            {
+                using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+                {
+                    connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    await ws.ConnectAsync(uri, connectCts.Token);
+                }
+                _relayWs = ws;
+                backoff = TimeSpan.FromSeconds(2);
+                Log("relay connected");
+                if (_sessions.IsEmpty) SetStatus($"已连接云中转（钥匙 {_keys.Fingerprint}）");
+                var lastRecv = DateTime.UtcNow;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (!life.IsCancellationRequested)
+                        {
+                            await Task.Delay(RelayPing, life.Token);
+                            if (DateTime.UtcNow - lastRecv > RelayDead)
+                            {
+                                Log("relay: no pong, reconnect");
+                                ws.Abort();
+                                return;
+                            }
+                            await RelaySendRawAsync(ws, "ping"u8.ToArray(), WebSocketMessageType.Text, life.Token);
+                        }
+                    }
+                    catch
+                    {
+                        // 连接结束
+                    }
+                });
+                var replaying = true;
+                var buf = new byte[64 * 1024];
+                using var msg = new MemoryStream();
+                while (ws.State == WebSocketState.Open && !life.IsCancellationRequested)
+                {
+                    var r = await ws.ReceiveAsync(buf, life.Token);
+                    if (r.MessageType == WebSocketMessageType.Close) break;
+                    lastRecv = DateTime.UtcNow;
+                    msg.Write(buf, 0, r.Count);
+                    if (msg.Length > RelayMaxMsg + 1024) throw new InvalidDataException("relay message too big");
+                    if (!r.EndOfMessage) continue;
+                    var data = msg.ToArray();
+                    msg.SetLength(0);
+                    if (r.MessageType == WebSocketMessageType.Text)
+                    {
+                        if (Encoding.UTF8.GetString(data) == "replayed") replaying = false;
+                        continue;
+                    }
+                    try { OnRelayMessage(data, replaying); }
+                    catch (Exception e) { Log("relay message failed " + Err(e)); }
+                }
+                Log($"relay closed {ws.CloseStatus}");
+            }
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception e)
+            {
+                Log("relay " + Err(e));
+            }
+            finally
+            {
+                life.Cancel();
+                if (ReferenceEquals(_relayWs, ws)) _relayWs = null;
+            }
+            if (!_disposed && _sessions.IsEmpty) UpdateIdleStatus();
+            try { await Task.Delay(backoff, _cts.Token); }
+            catch { break; }
+            backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 60));
+        }
+    }
+
+    private async Task<bool> RelaySendRawAsync(ClientWebSocket ws, byte[] data, WebSocketMessageType type, CancellationToken ct)
+    {
+        await _relaySendLock.WaitAsync(ct);
+        try
+        {
+            if (ws.State != WebSocketState.Open) return false;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await ws.SendAsync(data, type, true, timeout.Token);
+            return true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Log("relay send failed " + Err(e));
+            ws.Abort();
+            return false;
+        }
+        finally
+        {
+            _relaySendLock.Release();
+        }
+    }
+
+    /// <summary>经中转发出一条（保留原编号、时间、来源与设备名）；没连上或超过上限返回 false</summary>
+    private async Task<bool> RelaySendAsync(ClipItem item)
+    {
+        var ws = _relayWs;
+        if (ws == null || item.Data.Length > RelayMaxMsg - 4096) return false;
+        var m = ClipMessage.Of("clip",
+            [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
+            item.Data);
+        var ok = await RelaySendRawAsync(ws, ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), WebSocketMessageType.Binary, _cts.Token);
+        if (ok) Log($"sent via relay {item.Mime} {item.Data.Length}B");
+        return ok;
+    }
+
+    private void OnRelayMessage(byte[] sealedData, bool replay)
+    {
+        var plain = ClipSyncCrypto.Open(_keys.Enc, sealedData);
+        var m = plain == null ? null : ClipMessage.Decode(plain);
+        if (m == null || m.Op != "clip" || m.Str("from") == _deviceId) return;
+        var ts = m.Long("ts");
+        if (NowMs() - ts > (long)CatchUpWindow.TotalMilliseconds) return;
+        // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉
+        if (replay && ts <= Interlocked.Read(ref _lastClipTs))
+        {
+            if (m.Str("id") is { } id) _seenIds.TryAdd(id, NowMs());
+            return;
+        }
+        ApplyRemoteClip(m, (m.Str("name") ?? "手机") + "（云中转）", viaRelay: true);
+    }
+
+    private void NoteClipTs(long ts)
+    {
+        long cur;
+        do
+        {
+            cur = Interlocked.Read(ref _lastClipTs);
+            if (ts <= cur) return;
+        } while (Interlocked.CompareExchange(ref _lastClipTs, ts, cur) != cur);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LastClipTsPath)!);
+            File.WriteAllText(LastClipTsPath, ts.ToString());
+        }
+        catch
+        {
+            // 只影响补发判断
+        }
+    }
+}

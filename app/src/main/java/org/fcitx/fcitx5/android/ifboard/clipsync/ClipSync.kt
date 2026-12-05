@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -51,6 +52,7 @@ import java.util.Base64
  * · 找电脑：上次成功的地址 → 局域网广播 / 组播（带 HMAC，只有同账号设备回应）→ 网盘里电脑发布的地址。
  * · 键盘弹出时连上、取回电脑最新复制的内容；键盘开着时保持连接（电脑一复制立刻收到）；收起 30 秒后断开，不常驻后台。
  * · 复制后立即发给电脑；连不上时加密写入 WebDAV，电脑轮询取回。
+ * · 设置了 Cloudflare 中转（[ClipRelay]）时，局域网和中转同时发送，各设备按 id 去重；中转送达后不再写网盘。
  * · 内容全部端到端加密（见 [ClipSyncCrypto]），网盘与局域网里只有密文。
  */
 object ClipSync {
@@ -95,8 +97,28 @@ object ClipSync {
     private const val PREF_KEYS = "ifb_clip_sync_keys"
     /** 电脑发来的设备表（JSON），离线时传输页也能列出设备 */
     private const val PREF_PEERS = "ifb_clip_sync_peers"
+    /** Cloudflare 中转地址（留空 = 不用）；见 cloudflare/relay */
+    const val PREF_RELAY_URL = "ifb_relay_url"
+    /** 本机剪贴板上最新一条的时间（本机复制或收到的）：中转补发的旧内容不能盖掉它 */
+    private const val PREF_LAST_CLIP_TS = "ifb_clip_last_ts"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val relay by lazy {
+        ClipRelay(scope, ::onRelayMessage) { connected ->
+            if (connected) {
+                if (session == null) setStatus("已连接云中转")
+            } else if (isEnabled() && relayWanted()) {
+                // 中转意外断开（切网等）：稍后重连
+                scope.launch {
+                    delay(3000)
+                    if (relayWanted()) ensureRelay()
+                }
+            }
+            main.post { onPeersChanged?.invoke() }
+        }
+    }
+    private var relayCloseJob: Job? = null
     private val connectMutex = Mutex()
     private val davMutex = Mutex()
     private val main = Handler(Looper.getMainLooper())
@@ -175,6 +197,7 @@ object ClipSync {
         if (on) startBackgroundLoop() else stopBackgroundLoop()
         if (on) {
             setStatus("正在连接…")
+            ensureRelay()
             lastLanFailMs = 0L
             scope.launch {
                 if (ensureSession() == null) {
@@ -187,6 +210,7 @@ object ClipSync {
             }
         } else {
             closeSession()
+            relay.close()
             setStatus("未开启")
         }
     }
@@ -221,7 +245,11 @@ object ClipSync {
         davEtags.clear()
         lastLanFailMs = 0L
         sp.edit().remove(PREF_PC_ADDRS).apply()
-        if (isEnabled()) scope.launch { ensureSession() }
+        relay.close() // 房间号随配对码变化
+        if (isEnabled()) {
+            ensureRelay()
+            scope.launch { ensureSession() }
+        }
     }
 
     fun onKeyboardShown() {
@@ -231,6 +259,9 @@ object ClipSync {
         // 用户刚开始打字：局域网退避清零，马上重试
         bgLanFails = 0
         startBackgroundLoop()
+        relayCloseJob?.cancel()
+        // 已连着就请中转重新补发（顺带检验连接是否还活着，死连接会自动重连）；没连着就连上，连上时中转会补发
+        if (relay.isConnected) relay.syncOrReconnect() else ensureRelay()
         scope.launch {
             if (ensureSession() == null) pullDav(force = false)
             else if (CloudDrive.isLoggedIn() && System.currentTimeMillis() - lastCloudPoll > 30_000L) cloudPoll(force = false)
@@ -240,6 +271,7 @@ object ClipSync {
     fun onKeyboardHidden() {
         keyboardVisible = false
         if (session != null) scheduleIdleClose()
+        scheduleRelayClose()
     }
 
     /** 本机复制了文字（由剪贴板监听调用） */
@@ -335,12 +367,18 @@ object ClipSync {
         val ts = System.currentTimeMillis()
         rememberSeen(id)
         addHistory(HistItem(id, mime, ts, data, file))
+        noteClipTs(ts)
         scope.launch {
+            // 局域网和云中转同时发，接收方按 id 去重
+            val viaRelay = async { relaySend(id, mime, ts, data, file) }
             val s = ensureSession()
             if (s != null && sendWithAck(s, clipMessage(s, id, mime, ts, data, file), id)) {
                 Timber.i("clip sync: sent via lan %s %dB", mime, data.size)
                 setStatus("已同步到 ${s.peerName}（局域网）")
                 if (!keyboardVisible) scheduleIdleClose()
+            } else if (viaRelay.await()) {
+                Timber.i("clip sync: sent via relay %s %dB", mime, data.size)
+                setStatus("已通过云中转同步")
             } else if (CloudDrive.isLoggedIn()) {
                 Timber.i("clip sync: lan unavailable, cloud put %s %dB", mime, data.size)
                 cloudPutClip(id, mime, ts, data, file)
@@ -372,6 +410,7 @@ object ClipSync {
         val body = m.body
         if (body.isEmpty() || body.size > MAX_LAN_ITEM) return
         if (!rememberSeen(id)) return
+        noteClipTs(m.long("ts"))
         val from = m.str("from")
         if (from != null && from != deviceId()) sp.edit().putString(PREF_LAST_PC, id).apply()
         val name = m.str("name") ?: "电脑"
@@ -447,6 +486,68 @@ object ClipSync {
         return FileProvider.getUriForFile(app, "${app.packageName}.clipimage", file)
     }
 
+    // ------------------------------------------------------------------ Cloudflare 中转
+
+    fun relayUrl(): String? = ClipRelay.normalize(sp.getString(PREF_RELAY_URL, null))
+
+    fun isRelayConnected(): Boolean = relay.isConnected
+
+    /** 设置里改了中转地址 */
+    fun onRelayConfigChanged() {
+        relay.close()
+        if (isEnabled() && relayWanted()) ensureRelay()
+    }
+
+    /** 需要保持中转连接：键盘开着、正在传文件，或后台同步开着且亮屏（熄屏时断开省电，亮屏后补收） */
+    private fun relayWanted(): Boolean =
+        isEnabled() && (keyboardVisible || activeTransfers.get() > 0 || System.currentTimeMillis() < holdUntilMs || (bgActive && screenOn()))
+
+    /** 连上中转（地址或房间变了会重连）；没设置地址或未配对返回 false */
+    private fun ensureRelay(): Boolean {
+        if (!isEnabled()) return false
+        val base = relayUrl() ?: run { relay.close(); return false }
+        val k = keys() ?: return false
+        relay.ensure(base, k.room, deviceId())
+        return true
+    }
+
+    private fun scheduleRelayClose() {
+        relayCloseJob?.cancel()
+        relayCloseJob = scope.launch {
+            delay(IDLE_CLOSE_MS)
+            if (!relayWanted()) relay.close()
+        }
+    }
+
+    private suspend fun relaySend(id: String, mime: String, ts: Long, data: ByteArray, file: String?): Boolean {
+        if (data.size > ClipRelay.MAX_MSG - 4096) return false // 留出信封开销；大内容走局域网或网盘
+        if (!ensureRelay() || !relay.awaitOpen()) return false
+        val k = keys() ?: return false
+        val m = ClipMessage.of(
+            "clip", "id" to id, "mime" to mime, "ts" to ts, "from" to deviceId(), "name" to deviceLabel(),
+            "file" to file, body = data
+        )
+        return relay.send(ClipSyncCrypto.seal(k.enc, m.encode()))
+    }
+
+    private fun onRelayMessage(bytes: ByteArray, replay: Boolean) {
+        val k = keys() ?: return
+        val m = ClipSyncCrypto.open(k.enc, bytes)?.let { ClipMessage.decode(it) } ?: return
+        if (m.op != "clip" || m.str("from") == deviceId()) return
+        val ts = m.long("ts")
+        if (System.currentTimeMillis() - ts > FRESH_MS) return
+        // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉
+        if (replay && ts <= sp.getLong(PREF_LAST_CLIP_TS, 0L)) {
+            m.str("id")?.let { rememberSeen(it) }
+            return
+        }
+        applyRemote(m, "云中转")
+    }
+
+    private fun noteClipTs(ts: Long) {
+        if (ts > sp.getLong(PREF_LAST_CLIP_TS, 0L)) sp.edit().putLong(PREF_LAST_CLIP_TS, ts).apply()
+    }
+
     // ------------------------------------------------------------------ LAN session
 
     private suspend fun ensureSession(): Session? = connectMutex.withLock {
@@ -516,6 +617,9 @@ object ClipSync {
         bgLanFails = 0
         lastAwayMark = 0L // 换了网络：若找不到电脑，立刻重新告诉电脑「我不在局域网」
         session?.let { dropSession(it) }
+        // 中转连接绑在旧网络上，切网后多半已死：直接重连（中转会补发错过的内容）
+        relay.close()
+        if (relayWanted()) ensureRelay()
         if (keyboardVisible && isEnabled()) scope.launch {
             if (ensureSession() == null) pullDav(force = true)
         }
@@ -713,6 +817,7 @@ object ClipSync {
         !isEnabled() -> "未开启"
         session?.alive == true -> "已连电脑"
         keys() == null -> "未配对"
+        relay.isConnected -> "云中转"
         pcTooOld -> "电脑需升级"
         lastLanFailMs > 0 && CloudDrive.isLoggedIn() -> "OneDrive"
         lastLanFailMs > 0 -> "网盘中转"
@@ -1115,6 +1220,7 @@ object ClipSync {
     /** 后台循环每轮调用：保持 / 重连局域网；连不上电脑时经 OneDrive（或网盘）取内容 */
     suspend fun backgroundTick() {
         if (!isEnabled()) return
+        if (relayWanted()) ensureRelay() else if (relay.isConnected && !keyboardVisible) relay.close()
         val now = System.currentTimeMillis()
         val cloudGap = if (screenOn()) 60_000L else 300_000L
         if (session?.alive == true) {

@@ -526,6 +526,12 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
+                                    <theme:SettingRow Title="云中转地址（Cloudflare）" Hint="填自己部署的 Ifboard 中转（仓库 cloudflare/relay），例如 https://xxx.workers.dev。不在同一网络时也能实时同步，内容端到端加密，中转看不到。留空则不用。" Keywords="中转 cloudflare workers relay 实时 跨网络 外网">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="RelayStatusText" Text="" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
+                                            <TextBox x:Name="RelayUrlBox" Width="300" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12" LostFocus="RelayUrlBox_LostFocus" />
+                                        </StackPanel>
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="跨网络同步（OneDrive）" Hint="手机不在同一网络时，剪贴板和文件经你的 OneDrive「应用/Ifboard」文件夹加密中转。电脑和每台手机登录同一个微软账号。" Keywords="onedrive 云 跨网络 外网 中转">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock x:Name="OneDriveStatusText" Text="未登录" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />

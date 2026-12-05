@@ -82,6 +82,8 @@ public sealed class AppSettings
     public string? ClipSyncDeviceId { get; set; }
     /// <summary>剪贴板同步配对码（DPAPI 加密，仅当前 Windows 用户可解开）；未配对为空</summary>
     public string? ClipPairProtected { get; set; }
+    /// <summary>Cloudflare 中转地址（自己部署的 cloudflare/relay），留空不用</summary>
+    public string? RelayUrl { get; set; }
     /// <summary>自己注册的 OneDrive 应用 ID（留空用内置的）</summary>
     public string? OneDriveClientId { get; set; }
 

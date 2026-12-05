@@ -305,7 +305,9 @@ public sealed partial class ClipboardSyncService : IDisposable
         var names = _sessions.Keys.Select(x => x.PeerName).Distinct().ToList();
         SetStatus(names.Count > 0
             ? $"已连接：{string.Join("、", names)}（局域网）"
-            : $"等待手机连接（钥匙 {_keys.Fingerprint}）");
+            : _relayWs?.State == System.Net.WebSockets.WebSocketState.Open
+                ? $"已连接云中转（钥匙 {_keys.Fingerprint}）"
+                : $"等待手机连接（钥匙 {_keys.Fingerprint}）");
     }
 
     // ---------------------------------------------------------------- clipboard (UI thread)
@@ -459,7 +461,11 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private async Task PublishLocalAsync(ClipItem item)
     {
+        NoteClipTs(item.Ts);
+        // 局域网和云中转同时发，各设备按 id 去重
+        var viaRelay = RelaySendAsync(item);
         var sent = await SendToSessionsAsync(item, excludeDevice: null);
+        var relayed = await viaRelay;
         // 有设备不在局域网：经 OneDrive（已登录时）送过去；旧版手机写了「不在局域网」标记的仍走 WebDAV
         var cloud = CloudReady && AnyDeviceOffline;
         if (cloud)
@@ -468,6 +474,8 @@ public sealed partial class ClipboardSyncService : IDisposable
             ScheduleDavPut(item);
         if (sent > 0)
             SetStatus(cloud ? $"已同步到 {sent} 台手机（局域网），其余经 OneDrive" : $"已同步到 {sent} 台手机（局域网）");
+        else if (relayed)
+            SetStatus("已通过云中转同步");
         else if (!PhoneAway && !cloud)
             SetStatus("已复制；手机弹出键盘时会通过局域网取回");
     }
@@ -621,7 +629,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         throw new IOException("too many files with the same name");
     }
 
-    private void ApplyRemoteClip(ClipMessage m, string peer, bool viaDav = false)
+    private void ApplyRemoteClip(ClipMessage m, string peer, bool viaDav = false, bool viaRelay = false)
     {
         var id = m.Str("id");
         var mime = m.Str("mime") ?? "text/plain";
@@ -629,6 +637,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (string.IsNullOrEmpty(id) || body.Length == 0 || body.Length > MaxLanItem) return;
         if (!_seenIds.TryAdd(id, NowMs())) return;
         TrimSeen();
+        NoteClipTs(m.Long("ts"));
         _lastRemoteChangeUtc = DateTime.UtcNow;
 
         // 多设备：电脑当中转站，把这台手机的内容转给其他在线手机（保留原编号、来源与设备名，各设备按编号去重）
@@ -654,8 +663,10 @@ public sealed partial class ClipboardSyncService : IDisposable
             var n = await SendToSessionsAsync(relay, excludeDevice: from);
             if (n > 0) Log($"relayed {mime} {body.Length}B to {n} device(s)");
             // 有手机在外面：经网盘中转。内容本来就来自网盘时，其他手机可直接读原文件，不再重复上传
-            if (!viaDav && PhoneAway) ScheduleDavPut(relay);
-            if (!viaDav && CloudReady && DeviceRegistry.All().Any(d => d.Id != from && d.Id != _deviceId && !IsOnline(d.Id)))
+            // 经局域网或网盘收到的也转进云中转（没设中转的手机发来的内容，iPhone 等也能收到）；已在中转里的不再转
+            if (!viaRelay) await RelaySendAsync(relay);
+            if (!viaDav && !viaRelay && PhoneAway) ScheduleDavPut(relay);
+            if (!viaDav && !viaRelay && CloudReady && DeviceRegistry.All().Any(d => d.Id != from && d.Id != _deviceId && !IsOnline(d.Id)))
                 await CloudPutClipAsync(relay);
         });
 
@@ -800,6 +811,7 @@ public sealed partial class ClipboardSyncService : IDisposable
             _peerTimer = new Timer(_ => _ = PublishPeerAsync(), null, TimeSpan.FromSeconds(2), TimeSpan.FromHours(6));
             _pollTimer = new Timer(_ => _ = PollDavAsync(), null, TimeSpan.FromSeconds(8), Timeout.InfiniteTimeSpan);
         }
+        StartRelay();
     }
 
     private async Task AcceptLoopAsync()

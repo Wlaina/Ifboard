@@ -17,11 +17,13 @@ public sealed class ClipSyncKeys
     public byte[] Enc { get; }
     public byte[] Disc { get; }
     public byte[] Auth { get; }
+    /// <summary>Cloudflare 中转的房间号 = hex(HMAC(root, "room"))；中转只看得到它，反推不出其他钥匙</summary>
+    public string Room { get; }
     public string Fingerprint { get; }
 
-    private ClipSyncKeys(byte[] enc, byte[] disc, byte[] auth, string fp)
+    private ClipSyncKeys(byte[] enc, byte[] disc, byte[] auth, string room, string fp)
     {
-        Enc = enc; Disc = disc; Auth = auth; Fingerprint = fp;
+        Enc = enc; Disc = disc; Auth = auth; Room = room; Fingerprint = fp;
     }
 
     public static ClipSyncKeys FromSecret(byte[] secret)
@@ -31,9 +33,10 @@ public sealed class ClipSyncKeys
         var enc = Hmac(root, "cloud"u8.ToArray());
         var disc = Hmac(root, "disc"u8.ToArray());
         var auth = Hmac(root, "auth"u8.ToArray());
+        var room = Convert.ToHexString(Hmac(root, "room"u8.ToArray())).ToLowerInvariant();
         var fp = Convert.ToHexString(Hmac(root, "fp"u8.ToArray()), 0, 4).ToLowerInvariant();
         CryptographicOperations.ZeroMemory(root);
-        return new ClipSyncKeys(enc, disc, auth, fp);
+        return new ClipSyncKeys(enc, disc, auth, room, fp);
     }
 
     public static byte[] Hmac(byte[] key, byte[] data) => HMACSHA256.HashData(key, data);
