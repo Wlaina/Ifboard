@@ -3,6 +3,8 @@ import UIKit
 protocol KeyboardViewDelegate: AnyObject {
     /// 任意按键按下时触发（用于触感反馈与按键音）
     func keyboardViewDidPressDown(_ view: KeyboardView, kind: KeyKind)
+    /// 正常点按抬手时触发（用于可选的松手二次轻振 hapticOnKeyUp）
+    func keyboardViewDidReleaseKey(_ view: KeyboardView)
     /// 长按弹窗出现、选项变化等辅助触感反馈
     func keyboardViewDidTriggerSelectionHaptic(_ view: KeyboardView)
     /// 长按退格连删、空格滑移光标、退格左滑删字时每步的重复触感反馈（对齐 haptic_on_repeat）
@@ -1246,6 +1248,7 @@ final class KeyboardView: UIView {
                 let expanded = state.keyFrame.insetBy(dx: -24, dy: -24)
                 if expanded.contains(p) || !isFastTypable(state.keyKind) {
                     commitNormal(state)
+                    delegate?.keyboardViewDidReleaseKey(self)
                 }
             }
             if touch === glideTouch && glideState != .gliding {

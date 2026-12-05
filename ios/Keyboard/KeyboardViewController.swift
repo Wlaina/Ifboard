@@ -509,10 +509,18 @@ final class KeyboardViewController: UIInputViewController,
         }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         let ageMs = nowMs - latest.timestampMs
-        guard ageMs >= 0, ageMs < 60_000 else { return }
+        let timeoutSec = SharedSettings.shared.clipboardItemTimeoutSec
+        if timeoutSec < 0 {
+            // 永不自动隐藏
+            SharedSettings.shared.clipLastSuggestedClipId = latest.id
+            candidateBar.showClipboardSuggestion(latest.text, timeout: 0)
+            return
+        }
+        let timeoutMs = Int64(timeoutSec) * 1000
+        guard ageMs >= 0, ageMs < timeoutMs else { return }
         // 同一条只提示一次（跨键盘进程记住），倒计时从复制时刻算起，对齐安卓 ClipboardSuggestion
         SharedSettings.shared.clipLastSuggestedClipId = latest.id
-        candidateBar.showClipboardSuggestion(latest.text, timeout: max(1.0, Double(60_000 - ageMs) / 1000.0))
+        candidateBar.showClipboardSuggestion(latest.text, timeout: max(1.0, Double(timeoutMs - ageMs) / 1000.0))
     }
 
     // MARK: 设置同步与外观刷新
@@ -1590,11 +1598,20 @@ final class KeyboardViewController: UIInputViewController,
     private func triggerKeyPressFeedback() {
         let s = SharedSettings.shared
         if hasFullAccess && s.hapticOnKeyPress {
-            haptic.impactOccurred()
+            haptic.impactOccurred(intensity: CGFloat(s.hapticIntensity))
             haptic.prepare()
         }
         if s.soundOnKeyPress {
             UIDevice.current.playInputClick()
+        }
+    }
+
+    private func triggerKeyReleaseFeedback() {
+        let s = SharedSettings.shared
+        if hasFullAccess && s.hapticOnKeyPress && s.hapticOnKeyUp {
+            let releaseIntensity = CGFloat(max(0.18, s.hapticIntensity * 0.65))
+            haptic.impactOccurred(intensity: releaseIntensity)
+            haptic.prepare()
         }
     }
 
@@ -1632,6 +1649,10 @@ final class KeyboardViewController: UIInputViewController,
                 self?.refreshPasswordNumberRow()
             }
         }
+    }
+
+    func keyboardViewDidReleaseKey(_ view: KeyboardView) {
+        triggerKeyReleaseFeedback()
     }
 
     func keyboardViewDidTriggerSelectionHaptic(_ view: KeyboardView) {
@@ -2036,7 +2057,15 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardViewDidTapLangSwitch(_ view: KeyboardView) {
-        toggleAsciiMode()
+        switch SharedSettings.shared.langSwitchKeyBehavior {
+        case .toggleAscii:
+            toggleAsciiMode()
+        case .toggleSchema:
+            let next: InputModeChoice = (activeSchema == .rimeIce) ? .flypy : .rimeIce
+            applyInputModeChoice(next)
+        case .nextInputMethod:
+            advanceToNextInputMode()
+        }
     }
 
     func keyboardViewDidTapGlobe(_ view: KeyboardView) {
@@ -2869,7 +2898,9 @@ final class KeyboardViewController: UIInputViewController,
         englishAssist.onOtherKeyInput()
         commitCurrentCompositionIfNeeded()
         insertProcessedText(text, allowAutoSpace: false)
-        setClipboardPanelOpen(false)
+        if SharedSettings.shared.clipboardReturnAfterPaste {
+            setClipboardPanelOpen(false)
+        }
         updateAutoCaps()
     }
 

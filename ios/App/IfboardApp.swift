@@ -53,7 +53,16 @@ private final class SettingsStore: ObservableObject {
     @Published var themeStyle: KeyboardThemeStyle { didSet { settings.themeStyle = themeStyle } }
     @Published var customSeedARGB: UInt32 { didSet { settings.themeCustomSeedARGB = customSeedARGB } }
     @Published var clipboardSuggestionEnabled: Bool { didSet { settings.clipboardSuggestionEnabled = clipboardSuggestionEnabled } }
+    @Published var clipboardItemTimeoutSec: Int { didSet { settings.clipboardItemTimeoutSec = clipboardItemTimeoutSec } }
+    @Published var clipboardReturnAfterPaste: Bool { didSet { settings.clipboardReturnAfterPaste = clipboardReturnAfterPaste } }
     @Published var defaultEmojiSkinTone: EmojiSkinTone { didSet { settings.defaultEmojiSkinTone = defaultEmojiSkinTone } }
+    @Published var hideUnsupportedEmojis: Bool { didSet { settings.hideUnsupportedEmojis = hideUnsupportedEmojis } }
+    @Published var hapticOnKeyUp: Bool { didSet { settings.hapticOnKeyUp = hapticOnKeyUp } }
+    @Published var hapticIntensity: Double { didSet { settings.hapticIntensity = hapticIntensity } }
+    @Published var langSwitchKeyBehavior: LangSwitchKeyBehavior { didSet { settings.langSwitchKeyBehavior = langSwitchKeyBehavior } }
+    @Published var punctuationPosition: PunctuationPosition { didSet { settings.punctuationPosition = punctuationPosition } }
+    @Published var keyCornerRadiusOverride: Int { didSet { settings.keyCornerRadiusOverride = keyCornerRadiusOverride } }
+    @Published var keyboardHeightScalePercent: Double { didSet { settings.keyboardHeightScalePercent = Int(keyboardHeightScalePercent.rounded()) } }
     @Published var perfLoggingEnabled: Bool { didSet { settings.perfLoggingEnabled = perfLoggingEnabled } }
     @Published var appGroupAvailable: Bool
 
@@ -146,7 +155,16 @@ private final class SettingsStore: ObservableObject {
         themeStyle = settings.themeStyle
         customSeedARGB = settings.themeCustomSeedARGB
         clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
+        clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
+        hideUnsupportedEmojis = settings.hideUnsupportedEmojis
+        hapticOnKeyUp = settings.hapticOnKeyUp
+        hapticIntensity = settings.hapticIntensity
+        langSwitchKeyBehavior = settings.langSwitchKeyBehavior
+        punctuationPosition = settings.punctuationPosition
+        keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
         perfLoggingEnabled = settings.perfLoggingEnabled
         appGroupAvailable = settings.isAppGroupAvailable
     }
@@ -196,7 +214,16 @@ private final class SettingsStore: ObservableObject {
         themeStyle = settings.themeStyle
         customSeedARGB = settings.themeCustomSeedARGB
         clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
+        clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
+        hideUnsupportedEmojis = settings.hideUnsupportedEmojis
+        hapticOnKeyUp = settings.hapticOnKeyUp
+        hapticIntensity = settings.hapticIntensity
+        langSwitchKeyBehavior = settings.langSwitchKeyBehavior
+        punctuationPosition = settings.punctuationPosition
+        keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
         perfLoggingEnabled = settings.perfLoggingEnabled
     }
 
@@ -742,10 +769,61 @@ struct ContentView: View {
                         note: SettingDescriptions.showLangSwitchKey,
                         isOn: $store.showLangSwitchKey
                     )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("语言切换键点击行为", selection: $store.langSwitchKeyBehavior) {
+                            ForEach(LangSwitchKeyBehavior.allCases) { item in
+                                Text(item.displayName).tag(item)
+                            }
+                        }
+                        Text(SettingDescriptions.langSwitchKeyBehavior)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("第 1 行数字副标显示", selection: $store.punctuationPosition) {
+                            ForEach(PunctuationPosition.allCases) { item in
+                                Text(item.displayName).tag(item)
+                            }
+                        }
+                        Text(SettingDescriptions.punctuationPosition)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("键盘高度缩放")
+                            Spacer()
+                            Text("\(Int(store.keyboardHeightScalePercent.rounded()))%")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $store.keyboardHeightScalePercent, in: 85...115, step: 5)
+                        Text(SettingDescriptions.keyboardHeightScale)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     SettingToggleRow(
                         title: "工具栏显示剪贴板快捷粘贴",
                         note: SettingDescriptions.clipboardSuggestion,
                         isOn: $store.clipboardSuggestionEnabled
+                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("快捷粘贴提示保留时间", selection: $store.clipboardItemTimeoutSec) {
+                            Text("15 秒").tag(15)
+                            Text("30 秒").tag(30)
+                            Text("60 秒（默认）").tag(60)
+                            Text("120 秒").tag(120)
+                            Text("300 秒").tag(300)
+                            Text("永不自动隐藏").tag(-1)
+                        }
+                        Text(SettingDescriptions.clipboardItemTimeout)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    SettingToggleRow(
+                        title: "剪贴板粘贴后自动返回键盘",
+                        note: SettingDescriptions.clipboardReturnAfterPaste,
+                        isOn: $store.clipboardReturnAfterPaste
                     )
                     VStack(alignment: .leading, spacing: 4) {
                         Picker("表情默认肤色", selection: $store.defaultEmojiSkinTone) {
@@ -757,6 +835,11 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    SettingToggleRow(
+                        title: "隐藏系统不支持的表情",
+                        note: SettingDescriptions.hideUnsupportedEmojis,
+                        isOn: $store.hideUnsupportedEmojis
+                    )
                     SettingToggleRow(
                         title: "边缘空白并入边缘按键",
                         note: SettingDescriptions.expandKeypressArea,
@@ -897,6 +980,19 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("按键圆角大小", selection: $store.keyCornerRadiusOverride) {
+                            Text("自动（6~7pt）").tag(0)
+                            Text("4 pt（偏方）").tag(4)
+                            Text("6 pt（紧凑）").tag(6)
+                            Text("8 pt（圆润）").tag(8)
+                            Text("12 pt（大圆角）").tag(12)
+                            Text("22 pt（药丸）").tag(22)
+                        }
+                        Text(SettingDescriptions.keyCornerRadius)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 } header: {
                     Text("主题与配色")
                 } footer: {
@@ -913,6 +1009,28 @@ struct ContentView: View {
                         note: SettingDescriptions.hapticOnKeyPress,
                         isOn: $store.hapticOnKeyPress
                     )
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("按键触感强度")
+                            Spacer()
+                            Text("\(Int((store.hapticIntensity * 100.0).rounded()))%")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $store.hapticIntensity, in: 0.2...1.0, step: 0.05)
+                        Text(SettingDescriptions.hapticIntensity)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .disabled(!store.hapticOnKeyPress)
+                    .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
+                    SettingToggleRow(
+                        title: "松手时二次轻振",
+                        note: SettingDescriptions.hapticOnKeyUp,
+                        isOn: $store.hapticOnKeyUp
+                    )
+                    .disabled(!store.hapticOnKeyPress)
+                    .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
                     SettingToggleRow(
                         title: "连续操作步进振动",
                         note: SettingDescriptions.hapticOnRepeat,
