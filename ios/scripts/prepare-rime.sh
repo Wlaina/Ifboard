@@ -106,20 +106,172 @@ done
 # Ensure no .gram file ever enters staging
 find "$STAGING_DIR" -name '*.gram' -delete
 
+echo "=== 4a. Generate fuzzy-pinyin & raw/expanded flypy schema variants ==="
+python3 - "$STAGING_DIR" <<'PYEOF'
+import os
+import re
+import sys
+
+staging = sys.argv[1]
+
+def read_text(name):
+    with open(os.path.join(staging, name), "r", encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+def write_text(name, content):
+    with open(os.path.join(staging, name), "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+
+def fuzzy_rules(zh, en, inn):
+    rules = []
+    if zh:
+        rules.append("    - derive/^([zcs])h/$1/")
+        rules.append("    - derive/^([zcs])([^h])/$1h$2/")
+    if en:
+        rules.append("    - derive/eng$/en/")
+        rules.append("    - derive/en$/eng/")
+    if inn:
+        rules.append("    - derive/ing$/in/")
+        rules.append("    - derive/in$/ing/")
+    return rules
+
+def replace_flypy_preedit_to_raw(text):
+    pattern = re.compile(
+        r"(  preedit_format:[^\n]*\n)(?:    - [^\n]*\n)+",
+        re.MULTILINE,
+    )
+    replacement = (
+        "  preedit_format:\n"
+        "    - xform/(?<=[A-Z])\\s(?=[A-Z])//\n"
+    )
+    new_text, count = pattern.subn(lambda _: replacement, text, count=1)
+    if count != 1:
+        raise RuntimeError(f"Expected 1 preedit_format block in double_pinyin_flypy, matched {count}")
+    return new_text
+
+def patch_rime_ice(base_text, schema_id, rules):
+    text = base_text.replace("  schema_id: rime_ice\n", f"  schema_id: {schema_id}\n", 1)
+    # Explicitly set prism so each fuzzy variant compiles its own tiny .prism.bin
+    # while still sharing rime_ice.table.bin and rime_ice.userdb.
+    marker = "  dictionary: rime_ice"
+    idx = text.find(marker)
+    if idx < 0:
+        raise RuntimeError("Missing 'dictionary: rime_ice' in rime_ice.schema.yaml")
+    line_end = text.find("\n", idx)
+    text = text[:line_end + 1] + f"  prism: {schema_id}\n" + text[line_end + 1:]
+    if rules:
+        if not text.endswith("\n"):
+            text += "\n"
+        text += "    # Generated fuzzy pinyin rules\n" + "\n".join(rules) + "\n"
+    return text
+
+def patch_flypy(base_text, schema_id, prism_name, raw_preedit, rules):
+    text = base_text.replace("  schema_id: double_pinyin_flypy\n", f"  schema_id: {schema_id}\n", 1)
+    text = re.sub(
+        r"^  prism:\s*double_pinyin_flypy\b.*$",
+        f"  prism: {prism_name}",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if raw_preedit:
+        text = replace_flypy_preedit_to_raw(text)
+    if rules:
+        anchor = "    - erase/^xx$/\n"
+        if anchor not in text:
+            raise RuntimeError("Missing '- erase/^xx$/' in double_pinyin_flypy.schema.yaml")
+        text = text.replace(anchor, anchor + "\n".join(rules) + "\n", 1)
+    return text
+
+rime_ice_base = read_text("rime_ice.schema.yaml")
+flypy_base = read_text("double_pinyin_flypy.schema.yaml")
+default_yaml = read_text("default.yaml")
+
+combos = [
+    (0, 0, 0),
+    (0, 0, 1),
+    (0, 1, 0),
+    (0, 1, 1),
+    (1, 0, 0),
+    (1, 0, 1),
+    (1, 1, 0),
+    (1, 1, 1),
+]
+
+all_schema_ids = []
+
+# 1. rime_ice variants (8 total)
+for zh, en, inn in combos:
+    suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
+    sid = f"rime_ice{suffix}"
+    all_schema_ids.append(sid)
+    if suffix:
+        write_text(f"{sid}.schema.yaml", patch_rime_ice(rime_ice_base, sid, fuzzy_rules(zh, en, inn)))
+
+# 2. double_pinyin_flypy raw preedit variants (8 total; default double_pinyin_flypy itself is patched to raw)
+for zh, en, inn in combos:
+    suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
+    prism = f"double_pinyin_flypy{suffix}"
+    all_schema_ids.append(prism)
+    write_text(
+        f"{prism}.schema.yaml",
+        patch_flypy(flypy_base, prism, prism, raw_preedit=True, rules=fuzzy_rules(zh, en, inn)),
+    )
+
+# 3. double_pinyin_flypy expanded full-pinyin preedit variants (8 total; share identical .prism.bin!)
+for zh, en, inn in combos:
+    suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
+    prism = f"double_pinyin_flypy{suffix}"
+    sid = f"double_pinyin_flypy_exp{suffix}"
+    all_schema_ids.append(sid)
+    write_text(
+        f"{sid}.schema.yaml",
+        patch_flypy(flypy_base, sid, prism, raw_preedit=False, rules=fuzzy_rules(zh, en, inn)),
+    )
+
+# Put default cold-start variant (rime_ice_f011: en/eng + in/ing ON, zh/z OFF) first in schema_list
+# so first-ever cold boot only loads 1 schema instead of loading rime_ice then switching.
+ordered_ids = ["rime_ice_f011"] + [s for s in all_schema_ids if s != "rime_ice_f011"]
+schema_list_block = "schema_list:\n" + "".join(f"  - schema: {s}\n" for s in ordered_ids)
+new_default, cnt = re.subn(
+    r"schema_list:\n(?:  (?:#[^\n]*|- schema:[^\n]*)\n)+",
+    schema_list_block,
+    default_yaml,
+    count=1,
+)
+if cnt != 1:
+    raise RuntimeError(f"Failed to update schema_list in default.yaml (matched {cnt})")
+write_text("default.yaml", new_default)
+print(f"Generated {len(ordered_ids)} schema entries in staging/default.yaml")
+PYEOF
+
 mkdir -p "${STAGING_DIR}/build"
 DYLD_LIBRARY_PATH="${DEPLOYER_LIB_DIR}:${DYLD_LIBRARY_PATH:-}" \
   "$DEPLOYER_BIN" --build "$STAGING_DIR" "$STAGING_DIR" "${STAGING_DIR}/build"
 
 echo "Compiled build/ artifacts:"
 ls -lh "${STAGING_DIR}/build"
+echo "Variant prism total size:"
+du -ch "${STAGING_DIR}/build"/rime_ice*.prism.bin "${STAGING_DIR}/build"/double_pinyin_flypy*.prism.bin | tail -n 1
+echo "Variant compiled schema total size:"
+du -ch "${STAGING_DIR}/build"/rime_ice*.schema.yaml "${STAGING_DIR}/build"/double_pinyin_flypy*.schema.yaml | tail -n 1
 
-for req in default.yaml rime_ice.schema.yaml double_pinyin_flypy.schema.yaml \
-           rime_ice.table.bin rime_ice.prism.bin double_pinyin_flypy.prism.bin; do
+for req in default.yaml rime_ice.schema.yaml rime_ice_f011.schema.yaml \
+           double_pinyin_flypy.schema.yaml double_pinyin_flypy_f011.schema.yaml \
+           double_pinyin_flypy_exp.schema.yaml double_pinyin_flypy_exp_f011.schema.yaml \
+           rime_ice.table.bin rime_ice.prism.bin rime_ice_f011.prism.bin \
+           double_pinyin_flypy.prism.bin double_pinyin_flypy_f011.prism.bin; do
   if [[ ! -f "${STAGING_DIR}/build/${req}" ]]; then
     echo "Missing expected prebuilt artifact: build/${req}" >&2
     exit 1
   fi
 done
+
+# Ensure expanded flypy variants did NOT generate duplicate prism files
+if find "${STAGING_DIR}/build" -name 'double_pinyin_flypy_exp*.prism.bin' | grep -q .; then
+  echo "Unexpected duplicate prism for double_pinyin_flypy_exp!" >&2
+  exit 1
+fi
 
 echo "=== 5. Assemble appex RimeSharedData (without raw *.dict.yaml or *.gram) ==="
 rm -rf "$SHARED_DATA_OUT"
@@ -133,7 +285,9 @@ cp "${STAGING_DIR}/en_dicts/cn_en_flypy.txt" "$SHARED_DATA_OUT/en_dicts/"
 cp "${STAGING_DIR}/custom_phrase.txt" "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}/custom_phrase_double.txt" "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}/default.yaml" "$SHARED_DATA_OUT/"
-cp "${STAGING_DIR}"/*.schema.yaml "$SHARED_DATA_OUT/"
+for base_schema in rime_ice.schema.yaml double_pinyin_flypy.schema.yaml melt_eng.schema.yaml radical_pinyin.schema.yaml; do
+  cp "${STAGING_DIR}/${base_schema}" "$SHARED_DATA_OUT/"
+done
 cp "${STAGING_DIR}"/symbols_*.yaml "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}/LICENSE" "$SHARED_DATA_OUT/RIME_ICE_LICENSE"
 cp "${CACHE_DIR}/LIBRIME_LICENSE.txt" "$SHARED_DATA_OUT/"
@@ -176,6 +330,7 @@ if [[ -n "$MACOS_LIB" && -d "$MACOS_INC" ]]; then
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mach/mach.h>
 #include <sstream>
 #include <string>
 #include <sys/wait.h>
@@ -185,6 +340,27 @@ if [[ -n "$MACOS_LIB" && -d "$MACOS_INC" ]]; then
 namespace fs = std::filesystem;
 
 void rime_declare_module_dependencies();
+
+static double current_rss_mb() {
+  mach_task_basic_info_data_t info;
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+  if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+    return (double)info.resident_size / (1024.0 * 1024.0);
+  }
+  return -1.0;
+}
+
+static std::string get_preedit(RimeApi* api, RimeSessionId sid) {
+  RIME_STRUCT(RimeContext, ctx);
+  std::string out;
+  if (api->get_context(sid, &ctx)) {
+    if (ctx.composition.length > 0 && ctx.composition.preedit != nullptr) {
+      out = ctx.composition.preedit;
+    }
+    api->free_context(&ctx);
+  }
+  return out;
+}
 
 static std::vector<std::string> get_candidates(RimeApi* api, RimeSessionId sid, int limit) {
   std::vector<std::string> out;
@@ -277,7 +453,7 @@ int main(int argc, char** argv) {
 
   char schema_id[128] = {0};
   api->get_current_schema(sid, schema_id, sizeof(schema_id));
-  printf("Default schema: %s\n", schema_id);
+  printf("Default schema: %s (RSS after cold init: %.2f MB)\n", schema_id, current_rss_mb());
 
   // Test 1: rime_ice full pinyin "nihao" -> "你好"
   api->select_schema(sid, "rime_ice");
@@ -292,7 +468,51 @@ int main(int argc, char** argv) {
   }
   api->clear_composition(sid);
 
+  // Test 1b: Fuzzy pinyin on rime_ice_f011 (en=eng, in=ing ON; z=zh OFF)
+  if (!api->select_schema(sid, "rime_ice_f011")) {
+    fprintf(stderr, "FAIL: select_schema(rime_ice_f011) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "rengzheng");
+  auto fuzzy_en = get_candidates(api, sid, 8);
+  printf("Fuzzy rime_ice_f011 'rengzheng' candidates:");
+  for (const auto& c : fuzzy_en) printf(" [%s]", c.c_str());
+  printf("\n");
+  if (!contains(fuzzy_en, "认真")) {
+    fprintf(stderr, "FAIL: expected '认真' for rime_ice_f011 'rengzheng'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  api->simulate_key_sequence(sid, "jinsheng");
+  auto fuzzy_in = get_candidates(api, sid, 8);
+  printf("Fuzzy rime_ice_f011 'jinsheng' candidates:");
+  for (const auto& c : fuzzy_in) printf(" [%s]", c.c_str());
+  printf("\n");
+  if (!contains(fuzzy_in, "精神")) {
+    fprintf(stderr, "FAIL: expected '精神' for rime_ice_f011 'jinsheng'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  // Test 1c: Fuzzy z=zh on rime_ice_f100
+  if (!api->select_schema(sid, "rime_ice_f100")) {
+    fprintf(stderr, "FAIL: select_schema(rime_ice_f100) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "zongguo");
+  auto fuzzy_zh = get_candidates(api, sid, 8);
+  printf("Fuzzy rime_ice_f100 'zongguo' candidates:");
+  for (const auto& c : fuzzy_zh) printf(" [%s]", c.c_str());
+  printf("\n");
+  if (!contains(fuzzy_zh, "中国")) {
+    fprintf(stderr, "FAIL: expected '中国' for rime_ice_f100 'zongguo'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
   // Test 2: Lua date_translator "rq"
+  api->select_schema(sid, "rime_ice");
   api->simulate_key_sequence(sid, "rq");
   auto cands_lua = get_candidates(api, sid, 8);
   printf("Lua 'rq' candidates:");
@@ -308,21 +528,84 @@ int main(int argc, char** argv) {
   }
   api->clear_composition(sid);
 
-  // Test 3: double_pinyin_flypy "nihc" -> "你好"
+  // Test 3: double_pinyin_flypy raw preedit ("ksjm" -> preedit "ks jm" & candidate "空间")
   if (!api->select_schema(sid, "double_pinyin_flypy")) {
     fprintf(stderr, "FAIL: select_schema(double_pinyin_flypy) failed\n");
     return 1;
   }
-  api->simulate_key_sequence(sid, "nihc");
+  api->simulate_key_sequence(sid, "ksjm");
+  auto raw_preedit = get_preedit(api, sid);
   auto cands2 = get_candidates(api, sid, 8);
-  printf("Flypy 'nihc' candidates:");
+  printf("Flypy raw 'ksjm' preedit=[%s] candidates:", raw_preedit.c_str());
   for (const auto& c : cands2) printf(" [%s]", c.c_str());
   printf("\n");
-  if (!contains(cands2, "你好")) {
-    fprintf(stderr, "FAIL: expected '你好' for double_pinyin_flypy 'nihc'\n");
+  if (raw_preedit != "ks jm") {
+    fprintf(stderr, "FAIL: expected raw preedit 'ks jm', got '%s'\n", raw_preedit.c_str());
+    return 1;
+  }
+  if (!contains(cands2, "空间")) {
+    fprintf(stderr, "FAIL: expected '空间' for double_pinyin_flypy 'ksjm'\n");
     return 1;
   }
   api->clear_composition(sid);
+
+  // Test 3b: double_pinyin_flypy_exp expanded full-pinyin preedit ("ksjm" -> preedit "kong jian")
+  if (!api->select_schema(sid, "double_pinyin_flypy_exp")) {
+    fprintf(stderr, "FAIL: select_schema(double_pinyin_flypy_exp) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "ksjm");
+  auto exp_preedit = get_preedit(api, sid);
+  auto cands_exp = get_candidates(api, sid, 8);
+  printf("Flypy exp 'ksjm' preedit=[%s] candidates:", exp_preedit.c_str());
+  for (const auto& c : cands_exp) printf(" [%s]", c.c_str());
+  printf("\n");
+  if (exp_preedit != "kong jian") {
+    fprintf(stderr, "FAIL: expected expanded preedit 'kong jian', got '%s'\n", exp_preedit.c_str());
+    return 1;
+  }
+  if (!contains(cands_exp, "空间")) {
+    fprintf(stderr, "FAIL: expected '空间' for double_pinyin_flypy_exp 'ksjm'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  // Test 3c: Fuzzy double_pinyin_flypy_f011 ("rgvg" -> "认真", "jbug" -> "精神") & f100 ("zsgo" -> "中国")
+  if (!api->select_schema(sid, "double_pinyin_flypy_f011")) {
+    fprintf(stderr, "FAIL: select_schema(double_pinyin_flypy_f011) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "rgvg");
+  auto flypy_fuzzy_en = get_candidates(api, sid, 8);
+  printf("Flypy fuzzy f011 'rgvg' preedit=[%s] candidates:", get_preedit(api, sid).c_str());
+  for (const auto& c : flypy_fuzzy_en) printf(" [%s]", c.c_str());
+  printf("\n");
+  if (!contains(flypy_fuzzy_en, "认真")) {
+    fprintf(stderr, "FAIL: expected '认真' for double_pinyin_flypy_f011 'rgvg'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  api->simulate_key_sequence(sid, "jbug");
+  auto flypy_fuzzy_in = get_candidates(api, sid, 8);
+  if (!contains(flypy_fuzzy_in, "精神")) {
+    fprintf(stderr, "FAIL: expected '精神' for double_pinyin_flypy_f011 'jbug'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  if (!api->select_schema(sid, "double_pinyin_flypy_f100")) {
+    fprintf(stderr, "FAIL: select_schema(double_pinyin_flypy_f100) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "zsgo");
+  auto flypy_fuzzy_zh = get_candidates(api, sid, 8);
+  if (!contains(flypy_fuzzy_zh, "中国")) {
+    fprintf(stderr, "FAIL: expected '中国' for double_pinyin_flypy_f100 'zsgo'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+  printf("RSS after testing fuzzy & flypy variants: %.2f MB\n", current_rss_mb());
 
   // Test 4: User frequency learning + restart persistence (without calling setup() twice)
   api->select_schema(sid, "rime_ice");

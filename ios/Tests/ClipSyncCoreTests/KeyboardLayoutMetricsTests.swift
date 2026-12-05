@@ -1,0 +1,97 @@
+import CoreGraphics
+import Foundation
+import XCTest
+@testable import ClipSyncCore
+
+/// 校验键盘横竖屏/缩放几何度量、长按气泡四边防裁切、超长候选宽度上限及状态面板列数适配
+final class KeyboardLayoutMetricsTests: XCTestCase {
+    func testPortraitAndLandscapeMetricsAndHeightScale() {
+        // 竖屏 100% 保持原真机校准尺寸
+        let p100 = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
+        XCTAssertEqual(p100.rowHeight, 45)
+        XCTAssertEqual(p100.rowGap, 11)
+        XCTAssertEqual(p100.totalHeight, 249)
+        XCTAssertEqual(4 * p100.numberRowHeight + 3 * p100.numberRowGap, p100.keyAreaTotalHeight, accuracy: 0.01)
+
+        // 横屏收敛高度，避免挤占宿主输入框
+        let l100 = KeyboardLayoutMetrics.metrics(isLandscape: true, heightScalePercent: 100)
+        XCTAssertEqual(l100.rowHeight, 36)
+        XCTAssertEqual(l100.rowGap, 7)
+        XCTAssertEqual(l100.totalHeight, 201)
+        XCTAssertLessThan(l100.totalHeight, p100.totalHeight)
+        XCTAssertEqual(4 * l100.numberRowHeight + 3 * l100.numberRowGap, l100.keyAreaTotalHeight, accuracy: 0.01)
+
+        // 高度缩放范围 85% ~ 115% 与边界夹紧
+        let p85 = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 50)
+        XCTAssertEqual(p85.heightScalePercent, 85)
+        XCTAssertLessThan(p85.totalHeight, p100.totalHeight)
+
+        let p115 = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 150)
+        XCTAssertEqual(p115.heightScalePercent, 115)
+        XCTAssertGreaterThan(p115.totalHeight, p100.totalHeight)
+    }
+
+    func testPopupPlacementNeverClipsAcrossScreenSizesAndEdges() {
+        // iPhone mini 375pt, 普通 393pt, Pro Max 430pt, 单手模式 mini 307pt, 横屏 844x201
+        let canvases: [CGRect] = [
+            CGRect(x: 0, y: 0, width: 375, height: 249),
+            CGRect(x: 0, y: 0, width: 393, height: 249),
+            CGRect(x: 0, y: 0, width: 430, height: 249),
+            CGRect(x: 0, y: 0, width: 307, height: 249),
+            CGRect(x: 0, y: 0, width: 844, height: 201),
+        ]
+
+        for bounds in canvases {
+            let triggers: [CGRect] = [
+                // 左上角 Q 键
+                CGRect(x: 6.7, y: 36, width: 31, height: 45),
+                // 右上角 P 键
+                CGRect(x: bounds.width - 37.7, y: 36, width: 31, height: 45),
+                // 底行句号键（右侧）
+                CGRect(x: bounds.width - 96, y: bounds.height - 45, width: 31, height: 45),
+                // 顶栏撤销键（minY < 16 触发下方弹出）
+                CGRect(x: 90, y: 0, width: 36, height: 32),
+            ]
+            for trigger in triggers {
+                // 模拟 2 行声调气泡（宽 202, 高 96）与 8×2 句号面板（宽 316, 高 92）
+                for (bw, bh) in [(CGFloat(202), CGFloat(96)), (CGFloat(316), CGFloat(92))] {
+                    let placement = KeyboardLayoutMetrics.popupPlacement(
+                        bubbleWidth: bw,
+                        bubbleHeight: bh,
+                        focusCenterX: bw / 2,
+                        triggerFrame: trigger,
+                        in: bounds
+                    )
+                    let f = placement.frame
+                    XCTAssertGreaterThanOrEqual(f.minX, 4, "left clipped in \(bounds)")
+                    XCTAssertLessThanOrEqual(f.maxX, bounds.width - 4 + 0.5, "right clipped in \(bounds)")
+                    XCTAssertGreaterThanOrEqual(f.minY, 2, "top clipped in \(bounds)")
+                    XCTAssertLessThanOrEqual(f.maxY, bounds.height - 2 + 0.5, "bottom clipped in \(bounds)")
+                }
+
+                let preview = KeyboardLayoutMetrics.previewBubbleFrame(keyFrame: trigger, in: bounds)
+                XCTAssertGreaterThanOrEqual(preview.minX, 2)
+                XCTAssertLessThanOrEqual(preview.maxX, bounds.width - 2 + 0.5)
+                XCTAssertGreaterThanOrEqual(preview.minY, 2)
+                XCTAssertLessThanOrEqual(preview.maxY, bounds.height - 2 + 0.5)
+            }
+        }
+    }
+
+    func testLongCandidateWidthClampingAndStatusColumns() {
+        // 普通短词保持最小 40pt
+        XCTAssertEqual(KeyboardLayoutMetrics.candidateBarItemWidth(rawWidth: 24, containerWidth: 350), 40)
+        // 中等词原样展示
+        XCTAssertEqual(KeyboardLayoutMetrics.candidateBarItemWidth(rawWidth: 120, containerWidth: 350), 120)
+        // 超长候选（如长句或 URL）限制在候选栏宽度 72% 内，不独占整栏
+        XCTAssertEqual(KeyboardLayoutMetrics.candidateBarItemWidth(rawWidth: 680, containerWidth: 350), 252)
+        // 窄单手模式下至少保留 160pt 可读宽度
+        XCTAssertEqual(KeyboardLayoutMetrics.candidateBarItemWidth(rawWidth: 500, containerWidth: 200), 160)
+
+        // 状态面板列数：竖屏 2 列，横屏 >= 540pt 为 3 列
+        XCTAssertEqual(KeyboardLayoutMetrics.statusPanelColumns(forWidth: 307), 2)
+        XCTAssertEqual(KeyboardLayoutMetrics.statusPanelColumns(forWidth: 430), 2)
+        XCTAssertEqual(KeyboardLayoutMetrics.statusPanelColumns(forWidth: 667), 3)
+        XCTAssertEqual(KeyboardLayoutMetrics.statusPanelColumns(forWidth: 844), 3)
+    }
+}

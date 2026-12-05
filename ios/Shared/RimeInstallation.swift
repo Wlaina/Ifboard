@@ -229,3 +229,59 @@ public enum RimeSyncLayout {
         return true
     }
 }
+
+/// 键盘退回模式（无 App Group）下的词库自动同步调度与状态格式化（纯 Foundation，供单元测试验证）
+public enum RimeSyncSchedule {
+    public static let defaultMinIntervalMs: Int64 = 30 * 60 * 1000
+
+    /// 判断键盘收起时是否应触发一次空闲自动同步：
+    /// - 仅在无 App Group、已开启「允许完全访问」且已配置 WebDAV 时启用；
+    /// - 若有待执行标记（`pending == true`）则放行；否则距上次尝试需间隔至少 `minIntervalMs`（默认 30 分钟）。
+    public static func shouldTriggerKeyboardIdleSync(
+        appGroupAvailable: Bool,
+        hasFullAccess: Bool,
+        hasWebDav: Bool,
+        pending: Bool,
+        lastAttemptMs: Int64,
+        nowMs: Int64,
+        minIntervalMs: Int64 = defaultMinIntervalMs
+    ) -> Bool {
+        guard !appGroupAvailable, hasFullAccess, hasWebDav else {
+            return false
+        }
+        if pending {
+            return true
+        }
+        if lastAttemptMs <= 0 {
+            return true
+        }
+        return (nowMs - lastAttemptMs) >= minIntervalMs
+    }
+
+    /// 距离下一次键盘空闲自动同步允许执行的剩余秒数（0 表示随时可触发）
+    public static func nextAutoSyncRemainingSeconds(
+        lastAttemptMs: Int64,
+        nowMs: Int64,
+        minIntervalMs: Int64 = defaultMinIntervalMs
+    ) -> Int {
+        guard lastAttemptMs > 0 else { return 0 }
+        let elapsed = nowMs - lastAttemptMs
+        if elapsed >= minIntervalMs { return 0 }
+        let remainMs = max(0, minIntervalMs - elapsed)
+        return Int((remainMs + 999) / 1000)
+    }
+
+    /// 格式化毫秒时间戳供键盘内状态卡片展示
+    public static func formatSyncTimestamp(
+        ms: Int64,
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard ms > 0 else { return "尚未同步" }
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = timeZone
+        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return df.string(from: date)
+    }
+}

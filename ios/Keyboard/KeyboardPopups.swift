@@ -81,13 +81,12 @@ final class KeyPreviewBubbleView: UIView {
         let theme = KeyStyle.theme(dark)
         let bubbleH: CGFloat = 48
         let bubbleGap: CGFloat = 4
-        let bubbleW = max(keyFrame.width, 38)
-
-        var x = keyFrame.midX - bubbleW / 2
-        x = min(max(x, 2), max(2, bounds.width - bubbleW - 2))
-        let y = max(2, keyFrame.minY - bubbleGap - bubbleH)
-
-        frame = CGRect(x: round(x), y: round(y), width: round(bubbleW), height: bubbleH)
+        frame = KeyboardLayoutMetrics.previewBubbleFrame(
+            keyFrame: keyFrame,
+            in: bounds,
+            bubbleHeight: bubbleH,
+            bubbleGap: bubbleGap
+        )
         backgroundColor = theme.popupBackground
         layer.cornerRadius = bubbleH / 2
 
@@ -609,7 +608,8 @@ final class PopupCandidatesView: UIView {
             padV = 0
             columns = items.count
             rows = 1
-            cellWidth = 48
+            let maxBubbleW = max(120, bounds.width - 12)
+            cellWidth = min(48, floor((maxBubbleW - padH * 2) / CGFloat(max(1, columns))))
             cellHeight = 48
             currentFont = KeyStyle.popupKeyFont
 
@@ -638,23 +638,17 @@ final class PopupCandidatesView: UIView {
         let bubbleH = CGFloat(rows) * cellHeight + padV * 2
         let cornerRadius = cellHeight / 2
 
-        // 水平定位：尽量让默认聚焦列正对触发键中心，同时不越出屏幕
+        // 水平与垂直四边防裁切定位（兼容屏幕边缘、单手模式与横屏小高度）
         let focusCenterX = padH + (CGFloat(focusColumnForAnchor) + 0.5) * cellWidth
-        var x = triggerFrame.midX - focusCenterX
-        x = min(max(x, 4), max(4, bounds.width - bubbleW - 4))
-
-        // 垂直定位：默认放在触发键上方 4pt；若触发源位于最顶栏（如工具栏撤销键），则自动开在按钮正下方避免遮挡手指
-        var y = triggerFrame.minY - bubbleH - 4
-        var belowTrigger = false
-        if triggerFrame.minY < 16 && triggerFrame.maxY + 4 + bubbleH <= bounds.height {
-            y = triggerFrame.maxY + 4
-            belowTrigger = true
-        } else if y < 2 {
-            y = 2
-            belowTrigger = false
-        }
-
-        let targetFrame = CGRect(x: round(x), y: round(y), width: round(bubbleW), height: round(bubbleH))
+        let placement = KeyboardLayoutMetrics.popupPlacement(
+            bubbleWidth: bubbleW,
+            bubbleHeight: bubbleH,
+            focusCenterX: focusCenterX,
+            triggerFrame: triggerFrame,
+            in: bounds
+        )
+        let targetFrame = placement.frame
+        let belowTrigger = placement.belowTrigger
 
         // 玻璃胶囊底板 + 细亮描边 + 阴影（对齐安卓 PopupKeyboardUi / PopupMenuUi）
         contentContainer.frame = CGRect(origin: .zero, size: targetFrame.size)

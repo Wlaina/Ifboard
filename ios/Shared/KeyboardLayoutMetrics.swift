@@ -1,0 +1,149 @@
+import CoreGraphics
+import Foundation
+
+/// 键盘几何度量、长按气泡防裁切定位与候选宽度上限计算（纯 Foundation + CoreGraphics，供键盘与单元测试共用）
+public struct KeyboardMetrics: Equatable {
+    public let candidateBarHeight: CGFloat
+    public let topInset: CGFloat
+    public let bottomInset: CGFloat
+    public let rowHeight: CGFloat
+    public let rowGap: CGFloat
+    public let keyGap: CGFloat
+    public let sideInset: CGFloat
+    public let numberRowGap: CGFloat
+    public let numberKeyGap: CGFloat
+    public let numberSideInset: CGFloat
+    public let numberRowHeight: CGFloat
+    public let isLandscape: Bool
+    public let heightScalePercent: Int
+
+    /// 4 行键区总高度
+    public var keyAreaTotalHeight: CGFloat {
+        4 * rowHeight + 3 * rowGap
+    }
+
+    /// 键盘总高度（含 32pt 候选栏）
+    public var totalHeight: CGFloat {
+        candidateBarHeight + topInset + keyAreaTotalHeight + bottomInset
+    }
+}
+
+public enum KeyboardLayoutMetrics {
+    public static let candidateBarHeight: CGFloat = 32
+    public static let portraitRowHeight: CGFloat = 45
+    public static let portraitRowGap: CGFloat = 11
+    public static let landscapeRowHeight: CGFloat = 36
+    public static let landscapeRowGap: CGFloat = 7
+    public static let keyGap: CGFloat = 6.3
+    public static let sideInset: CGFloat = 6.7
+    public static let topInset: CGFloat = 4
+    public static let bottomInset: CGFloat = 0
+    public static let numberRowGap: CGFloat = 4.8
+    public static let numberKeyGap: CGFloat = 4.8
+    public static let numberSideInset: CGFloat = 4.8
+
+    /// 根据横竖屏与用户高度缩放百分比（85 ~ 115）计算键盘几何度量：
+    /// - 竖屏 100% 时严格保持 45pt 行高 / 11pt 行距 / 249pt 总高，与真机校准完全一致；
+    /// - 横屏时自动收敛为 36pt 行高 / 7pt 行距 / 201pt 总高，避免遮挡宿主输入框。
+    public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100) -> KeyboardMetrics {
+        let clampedScale = min(115, max(85, heightScalePercent))
+        let scale = CGFloat(clampedScale) / 100.0
+        let baseRowH = isLandscape ? landscapeRowHeight : portraitRowHeight
+        let baseRowGap = isLandscape ? landscapeRowGap : portraitRowGap
+        let rowH = (clampedScale == 100) ? baseRowH : round(baseRowH * scale * 2) / 2
+        let rowG = (clampedScale == 100) ? baseRowGap : round(baseRowGap * scale * 2) / 2
+        let numRowGap = isLandscape ? 4.0 : numberRowGap
+        let totalKeyH = 4 * rowH + 3 * rowG
+        let numRowH = (totalKeyH - 3 * numRowGap) / 4
+
+        return KeyboardMetrics(
+            candidateBarHeight: candidateBarHeight,
+            topInset: topInset,
+            bottomInset: bottomInset,
+            rowHeight: rowH,
+            rowGap: rowG,
+            keyGap: keyGap,
+            sideInset: sideInset,
+            numberRowGap: numRowGap,
+            numberKeyGap: numberKeyGap,
+            numberSideInset: numberSideInset,
+            numberRowHeight: numRowH,
+            isLandscape: isLandscape,
+            heightScalePercent: clampedScale
+        )
+    }
+
+    /// 气泡定位结果（保证完全落在容器边界内，四边绝不裁切）
+    public struct PopupPlacement: Equatable {
+        public let frame: CGRect
+        public let belowTrigger: Bool
+    }
+
+    /// 计算长按候选气泡在 overlay 坐标系下的不越界 frame
+    public static func popupPlacement(
+        bubbleWidth: CGFloat,
+        bubbleHeight: CGFloat,
+        focusCenterX: CGFloat,
+        triggerFrame: CGRect,
+        in bounds: CGRect,
+        edgeMarginX: CGFloat = 4,
+        edgeMarginY: CGFloat = 2
+    ) -> PopupPlacement {
+        let safeW = min(bubbleWidth, max(1, bounds.width - edgeMarginX * 2))
+        let safeH = min(bubbleHeight, max(1, bounds.height - edgeMarginY * 2))
+
+        var x = triggerFrame.midX - focusCenterX
+        let maxX = max(edgeMarginX, bounds.width - safeW - edgeMarginX)
+        x = min(max(x, edgeMarginX), maxX)
+
+        var y = triggerFrame.minY - safeH - 4
+        var belowTrigger = false
+        if triggerFrame.minY < 16 && triggerFrame.maxY + 4 + safeH <= bounds.height - edgeMarginY {
+            y = triggerFrame.maxY + 4
+            belowTrigger = true
+        } else if y < edgeMarginY {
+            y = edgeMarginY
+            belowTrigger = false
+        }
+        let maxY = max(edgeMarginY, bounds.height - safeH - edgeMarginY)
+        y = min(max(y, edgeMarginY), maxY)
+
+        return PopupPlacement(
+            frame: CGRect(x: round(x), y: round(y), width: round(safeW), height: round(safeH)),
+            belowTrigger: belowTrigger
+        )
+    }
+
+    /// 按键预览气泡在 overlay 坐标系下的不越界 frame
+    public static func previewBubbleFrame(
+        keyFrame: CGRect,
+        in bounds: CGRect,
+        bubbleHeight: CGFloat = 48,
+        bubbleGap: CGFloat = 4
+    ) -> CGRect {
+        let bubbleW = min(max(keyFrame.width, 38), max(1, bounds.width - 4))
+        var x = keyFrame.midX - bubbleW / 2
+        x = min(max(x, 2), max(2, bounds.width - bubbleW - 2))
+        var y = keyFrame.minY - bubbleGap - bubbleHeight
+        let maxY = max(2, bounds.height - bubbleHeight - 2)
+        y = min(max(y, 2), maxY)
+        return CGRect(x: round(x), y: round(y), width: round(bubbleW), height: bubbleHeight)
+    }
+
+    /// 候选栏单条候选词宽度约束（防止超长句子/URL 霸占整条候选栏）
+    public static func candidateBarItemWidth(
+        rawWidth: CGFloat,
+        containerWidth: CGFloat,
+        minWidth: CGFloat = 40
+    ) -> CGFloat {
+        let base = max(minWidth, rawWidth)
+        guard containerWidth > 0 else { return base }
+        let maxAllowed = max(160, floor(containerWidth * 0.72))
+        return min(base, maxAllowed)
+    }
+
+    /// 状态面板自适应列数（横屏宽屏 3 列，竖屏 2 列）
+    public static func statusPanelColumns(forWidth width: CGFloat) -> Int {
+        width >= 540 ? 3 : 2
+    }
+}

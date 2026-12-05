@@ -43,6 +43,7 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
     }
 
     private var sections: [SectionModel] = []
+    private static var emojiSupportCache: [String: Bool] = [:]
     private var activeTabIndex: Int = 0
     private var isProgrammaticScroll: Bool = false
 
@@ -79,7 +80,7 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
         setupCollectionView()
         setupBottomBar()
         setupSkinTonePopup()
-        rebuildData(resetScroll: true)
+        // 首次冷启动跳过全量 Emoji/符号表构建，推迟至首次打开表情面板（prepareForDisplay）时按需初始化
         applyTheme()
     }
 
@@ -265,13 +266,29 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
             )
         }
         let defaultTone = s.defaultEmojiSkinTone
+        let filterUnsupported = (mode == .emoji) && s.hideUnsupportedEmojis
         for cat in baseCategories {
             let items: [String]
-            if mode == .emoji && defaultTone != .default {
-                items = cat.items.map { EmojiModifier.preferredTone(for: $0, tone: defaultTone) }
+            if mode == .emoji {
+                let rawItems = (defaultTone != .default)
+                    ? cat.items.map { EmojiModifier.preferredTone(for: $0, tone: defaultTone) }
+                    : cat.items
+                if filterUnsupported {
+                    items = rawItems.filter { emoji in
+                        if let cached = Self.emojiSupportCache[emoji] {
+                            return cached
+                        }
+                        let supported = EmojiModifier.isSupportedBySystem(emoji)
+                        Self.emojiSupportCache[emoji] = supported
+                        return supported
+                    }
+                } else {
+                    items = rawItems
+                }
             } else {
                 items = cat.items
             }
+            guard !items.isEmpty else { continue }
             built.append(
                 SectionModel(
                     title: cat.title,

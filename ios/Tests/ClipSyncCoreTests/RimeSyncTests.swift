@@ -108,6 +108,59 @@ final class RimeSyncTests: XCTestCase {
         XCTAssertFalse(RimeSyncLayout.isUserDbSnapshotFile("installation.yaml"))
     }
 
+    func testKeyboardIdleSyncScheduleWithoutAppGroup() {
+        let now: Int64 = 1_765_000_000_000
+        let thirtyMin: Int64 = 30 * 60 * 1000
+
+        // App Group 可用时，键盘收起不走退回自动同步
+        XCTAssertFalse(RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: true, hasFullAccess: true, hasWebDav: true,
+            pending: true, lastAttemptMs: 0, nowMs: now
+        ))
+        // 无完全访问或未配置 WebDAV 时不触发
+        XCTAssertFalse(RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: false, hasFullAccess: false, hasWebDav: true,
+            pending: false, lastAttemptMs: 0, nowMs: now
+        ))
+        XCTAssertFalse(RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: false, hasFullAccess: true, hasWebDav: false,
+            pending: false, lastAttemptMs: 0, nowMs: now
+        ))
+        // 首次空闲（无 App Group + 完全访问 + WebDAV）应触发
+        XCTAssertTrue(RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: false, hasFullAccess: true, hasWebDav: true,
+            pending: false, lastAttemptMs: 0, nowMs: now
+        ))
+        // 10 分钟前刚尝试过且无 pending -> 限频拦截
+        XCTAssertFalse(RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: false, hasFullAccess: true, hasWebDav: true,
+            pending: false, lastAttemptMs: now - 10 * 60 * 1000, nowMs: now
+        ))
+        XCTAssertEqual(
+            RimeSyncSchedule.nextAutoSyncRemainingSeconds(lastAttemptMs: now - 10 * 60 * 1000, nowMs: now),
+            20 * 60
+        )
+        // 有 pending 标记时立即放行
+        XCTAssertTrue(RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: false, hasFullAccess: true, hasWebDav: true,
+            pending: true, lastAttemptMs: now - 10 * 60 * 1000, nowMs: now
+        ))
+        // 超过 30 分钟后再次放行
+        XCTAssertTrue(RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: false, hasFullAccess: true, hasWebDav: true,
+            pending: false, lastAttemptMs: now - thirtyMin, nowMs: now
+        ))
+        XCTAssertEqual(
+            RimeSyncSchedule.nextAutoSyncRemainingSeconds(lastAttemptMs: now - thirtyMin, nowMs: now),
+            0
+        )
+        XCTAssertEqual(RimeSyncSchedule.formatSyncTimestamp(ms: 0), "尚未同步")
+        XCTAssertEqual(
+            RimeSyncSchedule.formatSyncTimestamp(ms: 1_700_000_000_000, timeZone: TimeZone(secondsFromGMT: 0)!),
+            "2023-11-14 22:13:20"
+        )
+    }
+
     // MARK: - 设置与自定义短语双向同步（对齐安卓 SettingsSync.kt）
 
     private final class InMemoryRemoteStore: RemoteSettingsStore {

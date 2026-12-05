@@ -74,6 +74,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     private let pairPadStack = UIStackView()
     private let pairActionsStack = UIStackView()
     private var pairKeyButtons: [UIButton] = []
+    private var hasSetupPairingOverlay = false
 
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
@@ -91,7 +92,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         setupCollectionView()
         setupEmptyState()
         setupActionOverlay()
-        setupPairingOverlay()
+        // 32 键虚拟配对键盘推迟至首次打开配对弹层时懒创建，降低冷启动首帧视图创建开销
         applyTheme()
     }
 
@@ -142,6 +143,11 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
     func presentPairingOverlay() {
         dismissActionOverlay()
+        if !hasSetupPairingOverlay {
+            hasSetupPairingOverlay = true
+            setupPairingOverlay()
+            applyTheme()
+        }
         if let existing = ClipSyncManager.shared.pairingCode() {
             pairingInputChars = Array(existing.filter { $0 != "-" && !$0.isWhitespace })
         } else {
@@ -460,6 +466,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         actionDimView.backgroundColor = theme.scrim
         actionCardView.backgroundColor = theme.popupBackground
 
+        guard hasSetupPairingOverlay else { return }
         pairDimView.backgroundColor = theme.scrim
         pairCardView.backgroundColor = theme.popupBackground
         pairTitleLabel.textColor = theme.keyText
@@ -717,7 +724,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     }
 
     @objc private func dismissPairingOverlay() {
-        guard !pairDimView.isHidden else { return }
+        guard hasSetupPairingOverlay, !pairDimView.isHidden else { return }
         UIView.animate(withDuration: 0.12, animations: {
             self.pairDimView.alpha = 0
         }) { _ in

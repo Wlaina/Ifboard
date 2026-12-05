@@ -18,6 +18,7 @@ final class KeyboardViewController: UIInputViewController,
                                     OneHandedSideRailViewDelegate {
     private static let rimeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.rime", qos: .userInitiated)
     private static let glideDecodeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.glide.decode", qos: .userInitiated)
+    private static let typoSuggestQueue = DispatchQueue(label: "io.github.wlaina.ifboard.typo.suggest", qos: .userInitiated)
     /// 首批仅拉取 12 条候选（约 1.5~2 屏），大幅减少每键 Lua 滤镜开销；右滑自动增量分页加载更多
     private static let initialCandidateBatch = 12
     private static let expandCandidateBatch = 48
@@ -42,6 +43,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private var heightConstraint: NSLayoutConstraint?
     private var translateHeightConstraint: NSLayoutConstraint?
+    private var lastAppliedMetrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     private var contentFullConstraints: [NSLayoutConstraint] = []
     private var contentLeftConstraints: [NSLayoutConstraint] = []
     private var contentRightConstraints: [NSLayoutConstraint] = []
@@ -81,6 +83,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private struct RimeOptionsSignature: Equatable {
         let schema: RimeSchema
+        let resolvedSchemaId: String
         let asciiMode: Bool
         let asciiPunct: Bool
         let fullShape: Bool
@@ -102,6 +105,9 @@ final class KeyboardViewController: UIInputViewController,
     private var isGlidePreviewMarked: Bool = false
     private var primaryCorrectionWord: String?
     private var primaryCorrectionCode: String?
+    private var typoSuggestSeq: Int = 0
+    private var coldStartBeginTime: CFTimeInterval = 0
+    private var hasRecordedColdStartFrame: Bool = false
 
     // 退格左滑批量删字状态
     private var backspaceSwipeComposingOnly = false
@@ -112,6 +118,8 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     override func viewDidLoad() {
+        coldStartBeginTime = CACurrentMediaTime()
+        let loadSp = KeyboardPerfMonitor.shared.beginInterval("ViewDidLoad")
         super.viewDidLoad()
         GboardFont.registerIfNeeded()
 
@@ -138,6 +146,7 @@ final class KeyboardViewController: UIInputViewController,
 
         keyboard.delegate = self
         keyboard.isAsciiMode = isAsciiMode
+        keyboard.activeSchema = activeSchema
         keyboard.frostSourceView = backdropHost
         keyboard.translatesAutoresizingMaskIntoConstraints = false
         contentContainer.addSubview(keyboard)
@@ -269,6 +278,14 @@ final class KeyboardViewController: UIInputViewController,
         bindClipSyncCallbacks()
         // 首次弹出时首帧优先：Rime 在后台队列初始化，不阻塞首帧渲染
         initializeRimeIfNeeded()
+        KeyboardPerfMonitor.shared.endInterval("ViewDidLoad", loadSp)
+        let loadMs = (CACurrentMediaTime() - coldStartBeginTime) * 1000.0
+        KeyboardPerfMonitor.shared.record(
+            event: "viewDidLoad",
+            durationMs: loadMs,
+            detail: "cold",
+            enabled: SharedSettings.shared.perfLoggingEnabled
+        )
     }
 
     private func bindClipSyncCallbacks() {
@@ -293,6 +310,7 @@ final class KeyboardViewController: UIInputViewController,
 
         SettingsBridge.shared.sync()
         SharedSettings.shared.reloadHotCache()
+        SharedSettings.shared.reloadPolishHotCache()
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
         englishAssist.reset()
@@ -304,8 +322,10 @@ final class KeyboardViewController: UIInputViewController,
         translatePanel.hasFullAccess = hasFullAccess
         applySharedUserSettings()
         updateAppearance()
+        updateKeyboardMetricsIfNeeded()
         applyInitialLayerForKeyboardType()
         refreshPasswordNumberRow()
+        keyboard.refreshReturnKey()
         if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
             haptic.prepare()
             selectionHaptic.prepare()
@@ -347,11 +367,33 @@ final class KeyboardViewController: UIInputViewController,
         super.viewDidAppear(animated)
         disableSystemEdgeTouchDelay()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        if !hasRecordedColdStartFrame && coldStartBeginTime > 0 {
+            hasRecordedColdStartFrame = true
+            let totalMs = (CACurrentMediaTime() - coldStartBeginTime) * 1000.0
+            KeyboardPerfMonitor.shared.record(
+                event: "ColdStartToFirstFrame",
+                durationMs: totalMs,
+                detail: engineReady ? "rime_ready" : "rime_async",
+                enabled: SharedSettings.shared.perfLoggingEnabled
+            )
+        }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         disableSystemEdgeTouchDelay()
+        updateKeyboardMetricsIfNeeded()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        keyboard.cancelAllInteractions()
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.updateKeyboardMetricsIfNeeded(explicitWidth: size.width)
+        }, completion: { [weak self] _ in
+            self?.updateKeyboardMetricsIfNeeded()
+            self?.keyboard.relayout()
+        })
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -417,6 +459,7 @@ final class KeyboardViewController: UIInputViewController,
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         updateAppearance()
+        updateKeyboardMetricsIfNeeded()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -444,7 +487,7 @@ final class KeyboardViewController: UIInputViewController,
         GlideTyping.shared.evictInactiveDictionaries(keeping: currentGlideMode)
         if !isGridExpanded && loadedCandidates.count > Self.initialCandidateBatch {
             loadedCandidates = Array(loadedCandidates.prefix(Self.initialCandidateBatch))
-            displayedCandidates = buildDisplayedCandidates(from: loadedCandidates)
+            displayedCandidates = buildImmediateDisplayedCandidates(from: loadedCandidates)
             candidateBar.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
         }
     }
@@ -468,10 +511,18 @@ final class KeyboardViewController: UIInputViewController,
         }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         let ageMs = nowMs - latest.timestampMs
-        guard ageMs >= 0, ageMs < 60_000 else { return }
+        let timeoutSec = SharedSettings.shared.clipboardItemTimeoutSec
+        if timeoutSec < 0 {
+            // 永不自动隐藏
+            SharedSettings.shared.clipLastSuggestedClipId = latest.id
+            candidateBar.showClipboardSuggestion(latest.text, timeout: 0)
+            return
+        }
+        let timeoutMs = Int64(timeoutSec) * 1000
+        guard ageMs >= 0, ageMs < timeoutMs else { return }
         // 同一条只提示一次（跨键盘进程记住），倒计时从复制时刻算起，对齐安卓 ClipboardSuggestion
         SharedSettings.shared.clipLastSuggestedClipId = latest.id
-        candidateBar.showClipboardSuggestion(latest.text, timeout: max(1.0, Double(60_000 - ageMs) / 1000.0))
+        candidateBar.showClipboardSuggestion(latest.text, timeout: max(1.0, Double(timeoutMs - ageMs) / 1000.0))
     }
 
     // MARK: 设置同步与外观刷新
@@ -488,11 +539,37 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.expandKeypressArea = s.expandKeypressArea
         keyboard.glideTypingEnabled = s.glideTyping
         keyboard.glideTypingTrail = s.glideTypingTrail
+        keyboard.punctuationPosition = s.punctuationPosition
+        keyboard.keyCornerRadiusOverride = s.keyCornerRadiusOverride
 
         candidateBar.expandToolbar = s.expandToolbarByDefault
         candidateBar.disableAnimation = s.disableAnimation
+        updateKeyboardMetricsIfNeeded()
         applyOneHandedLayout(s.oneHandedMode, animated: false)
         refreshStatusPanelItems()
+    }
+
+    private func isLandscapeLayout(explicitWidth: CGFloat? = nil) -> Bool {
+        if traitCollection.verticalSizeClass == .compact {
+            return true
+        }
+        let w = explicitWidth ?? view.bounds.width
+        return w > 520
+    }
+
+    private func updateKeyboardMetricsIfNeeded(explicitWidth: CGFloat? = nil) {
+        let landscape = isLandscapeLayout(explicitWidth: explicitWidth)
+        let scalePct = SharedSettings.shared.keyboardHeightScalePercent
+        let metrics = KeyboardLayoutMetrics.metrics(isLandscape: landscape, heightScalePercent: scalePct)
+        let extraH: CGFloat = isTranslatePanelOpen ? TranslatePanelView.panelHeight : 0
+        let targetTotalH = metrics.totalHeight + extraH
+        if lastAppliedMetrics != metrics {
+            lastAppliedMetrics = metrics
+            keyboard.layoutMetrics = metrics
+        }
+        if let hc = heightConstraint, abs(hc.constant - targetTotalH) > 0.5 {
+            hc.constant = targetTotalH
+        }
     }
 
     private func applyOneHandedLayout(_ mode: OneHandedMode, animated: Bool) {
@@ -520,11 +597,14 @@ final class KeyboardViewController: UIInputViewController,
 
         let useAnim = animated && !SharedSettings.shared.disableAnimation
         if useAnim {
-            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: {
                 self.backdropHost.layoutIfNeeded()
+            }) { _ in
+                self.keyboard.relayout()
             }
         } else {
             backdropHost.layoutIfNeeded()
+            keyboard.relayout()
         }
     }
 
@@ -536,7 +616,7 @@ final class KeyboardViewController: UIInputViewController,
     private func prepareGlideAndTypo() {
         guard let sharedDirURL = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil) else { return }
         let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
-        TypoCorrector.shared.configureStorage(baseDirectory: userDirURL)
+        TypoCorrector.shared.configureStorageAsync(baseDirectory: userDirURL)
         let mode = currentGlideMode
         if mode == .pinyin || mode == .flypy {
             TypoCorrector.shared.prepare(mode: mode, sharedDataDir: sharedDirURL, storageBaseDir: userDirURL)
@@ -629,6 +709,11 @@ final class KeyboardViewController: UIInputViewController,
 
     private func updateAutoCaps() {
         guard keyboard.layer_ == .letters else { return }
+        // 中文模式或未开启英文句首自动大写时直接 O(1) 返回，消除每次敲键无谓的 textDocumentProxy IPC
+        guard isAsciiMode && SharedSettings.shared.englishAutoCapitalize else {
+            keyboard.setAutoCaps(false)
+            return
+        }
         let shouldCap = englishAssist.shouldAutoCap(proxy: textDocumentProxy, isAsciiMode: isAsciiMode)
         keyboard.setAutoCaps(shouldCap)
     }
@@ -646,6 +731,7 @@ final class KeyboardViewController: UIInputViewController,
             emoji: s.rimeEmoji,
             asciiPunct: s.rimeAsciiPunct,
             searchSingleChar: s.rimeSearchSingleChar,
+            fuzzyOptions: s.fuzzyPinyinOptions,
             perfLoggingEnabled: s.perfLoggingEnabled,
             schema: activeSchema,
             savedOrder: s.statusAreaOrder
@@ -724,6 +810,7 @@ final class KeyboardViewController: UIInputViewController,
         let s = SharedSettings.shared
         return RimeOptionsSignature(
             schema: s.selectedSchema,
+            resolvedSchemaId: s.resolvedRimeSchemaId,
             asciiMode: isAsciiMode,
             asciiPunct: s.rimeAsciiPunct,
             fullShape: s.rimeFullShape,
@@ -735,22 +822,26 @@ final class KeyboardViewController: UIInputViewController,
 
     private func syncSchemaAndOptionsToEngine(force: Bool) {
         let desired = currentDesiredRimeOptions()
-        let schemaChanged = (activeSchema != desired.schema)
+        let logicalSchemaChanged = (activeSchema != desired.schema)
+        let variantChanged = (lastSyncedRimeOptions?.resolvedSchemaId != desired.resolvedSchemaId)
         activeSchema = desired.schema
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
+        keyboard.activeSchema = activeSchema
 
         guard force || lastSyncedRimeOptions != desired else {
             return
         }
-        if force || schemaChanged || rime.currentSchemaId() != desired.schema.rawValue {
+        let currentEngineSchema = rime.currentSchemaId()
+        let needsSchemaSelect = force || logicalSchemaChanged || variantChanged || (currentEngineSchema != desired.resolvedSchemaId)
+        if needsSchemaSelect {
             rime.clearComposition()
-            _ = rime.selectSchema(desired.schema.rawValue)
+            _ = rime.selectSchema(desired.resolvedSchemaId)
         }
         applyAllRimeOptions()
         lastSyncedRimeOptions = desired
         refreshStatusPanelItems()
-        if schemaChanged {
+        if logicalSchemaChanged || variantChanged {
             syncRimeState()
         }
     }
@@ -816,9 +907,8 @@ final class KeyboardViewController: UIInputViewController,
         applyRimeSnapshot(snapshot)
     }
 
-    /// 融合 Rime 原生候选 + 中文滑行备选词（`GlideAlternates`）或邻键纠错（`TypoCorrector`），
-    /// 逐条对齐安卓 `HorizontalCandidateComponent.onCandidateUpdate`。
-    private func buildDisplayedCandidates(from rimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
+    /// 立即融合 Rime 原生候选 + 中文滑行备选词（零耗时，保证每次按键 0ms 首帧上屏）
+    private func buildImmediateDisplayedCandidates(from rimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
 
@@ -841,42 +931,82 @@ final class KeyboardViewController: UIInputViewController,
             }
             return merged
         }
+        return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+    }
 
-        if !isAsciiMode {
-            let sugs = TypoCorrector.shared.suggest(
-                rimeCandidateTexts: rimeItems.map { $0.text },
-                geometry: keyboard.currentGlideGeometry()
-            )
-            if !sugs.isEmpty {
-                let sugWords = Set(sugs.map { $0.word })
-                let promote = sugs[0].promotePrimary
-                var merged: [CandidateDisplayItem] = []
-                merged.reserveCapacity(rimeItems.count + sugs.count)
-                if promote {
-                    for s in sugs {
-                        merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
-                    }
-                    for item in rimeItems where !sugWords.contains(item.text) {
-                        merged.append(CandidateDisplayItem(rimeItem: item))
-                    }
-                    primaryCorrectionWord = sugs[0].word
-                    primaryCorrectionCode = sugs[0].code
-                } else {
-                    if let first = rimeItems.first {
-                        merged.append(CandidateDisplayItem(rimeItem: first))
-                    }
-                    for s in sugs {
-                        merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
-                    }
-                    for item in rimeItems.dropFirst() where !sugWords.contains(item.text) {
-                        merged.append(CandidateDisplayItem(rimeItem: item))
-                    }
-                }
-                return merged
+    /// 合并后台邻键纠错结果到当前 Rime 候选（对齐安卓 HorizontalCandidateComponent.onCandidateUpdate）
+    private func mergeTypoSuggestions(
+        _ sugs: [TypoCorrector.Suggestion],
+        into rimeItems: [RimeCandidateItem]
+    ) -> [CandidateDisplayItem] {
+        guard !sugs.isEmpty else {
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+        }
+        let sugWords = Set(sugs.map { $0.word })
+        let promote = sugs[0].promotePrimary
+        var merged: [CandidateDisplayItem] = []
+        merged.reserveCapacity(rimeItems.count + sugs.count)
+        if promote {
+            for s in sugs {
+                merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
+            }
+            for item in rimeItems where !sugWords.contains(item.text) {
+                merged.append(CandidateDisplayItem(rimeItem: item))
+            }
+            primaryCorrectionWord = sugs[0].word
+            primaryCorrectionCode = sugs[0].code
+        } else {
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            if let first = rimeItems.first {
+                merged.append(CandidateDisplayItem(rimeItem: first))
+            }
+            for s in sugs {
+                merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
+            }
+            for item in rimeItems.dropFirst() where !sugWords.contains(item.text) {
+                merged.append(CandidateDisplayItem(rimeItem: item))
             }
         }
+        return merged
+    }
 
-        return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+    /// 将较重的邻键纠错 Beam Search 移至后台串行队列，避免阻塞 120Hz 主线程打字帧率
+    private func scheduleAsyncTypoSuggestions(for rimeItems: [RimeCandidateItem]) {
+        typoSuggestSeq &+= 1
+        let seq = typoSuggestSeq
+        guard !isAsciiMode,
+              GlideAlternates.shared.current.isEmpty,
+              TypoCorrector.shared.hasPendingTaps else {
+            return
+        }
+        let texts = rimeItems.map { $0.text }
+        let geom = keyboard.currentGlideGeometry()
+        let perfEnabled = SharedSettings.shared.perfLoggingEnabled
+        Self.typoSuggestQueue.async { [weak self] in
+            let t0 = CACurrentMediaTime()
+            let sugs = TypoCorrector.shared.suggest(rimeCandidateTexts: texts, geometry: geom)
+            let elapsedMs = (CACurrentMediaTime() - t0) * 1000.0
+            DispatchQueue.main.async {
+                guard let self, self.typoSuggestSeq == seq, self.isComposingCached else { return }
+                if perfEnabled && elapsedMs >= 0.5 {
+                    KeyboardPerfMonitor.shared.record(
+                        event: "TypoSuggestBg",
+                        durationMs: elapsedMs,
+                        detail: sugs.isEmpty ? "empty" : "hits=\(sugs.count)",
+                        enabled: true
+                    )
+                }
+                guard !sugs.isEmpty else { return }
+                self.displayedCandidates = self.mergeTypoSuggestions(sugs, into: self.loadedCandidates)
+                self.candidateBar.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false)
+                if self.isGridExpanded {
+                    self.candidateGrid.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false)
+                }
+            }
+        }
     }
 
     private func applyRimeSnapshot(_ snapshot: RimeStateSnapshot) {
@@ -920,12 +1050,14 @@ final class KeyboardViewController: UIInputViewController,
             closeNonCandidateOverlayPanels(animated: !SharedSettings.shared.disableAnimation)
             loadedCandidates = snapshot.candidates
             hasMoreCandidates = snapshot.hasMoreCandidates
-            displayedCandidates = buildDisplayedCandidates(from: loadedCandidates)
+            displayedCandidates = buildImmediateDisplayedCandidates(from: loadedCandidates)
             candidateBar.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
             if isGridExpanded {
                 candidateGrid.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
             }
+            scheduleAsyncTypoSuggestions(for: loadedCandidates)
         } else {
+            typoSuggestSeq &+= 1
             GlideAlternates.shared.clear()
             TypoCorrector.shared.clear()
             primaryCorrectionWord = nil
@@ -1005,11 +1137,11 @@ final class KeyboardViewController: UIInputViewController,
             translatePanel.activate()
             translatePanel.isHidden = false
             translateHeightConstraint?.constant = TranslatePanelView.panelHeight
-            heightConstraint?.constant = KeyboardLayout.height + TranslatePanelView.panelHeight
+            heightConstraint?.constant = lastAppliedMetrics.totalHeight + TranslatePanelView.panelHeight
         } else {
             translatePanel.deactivate(commitExisting: commitExisting)
             translateHeightConstraint?.constant = 0
-            heightConstraint?.constant = KeyboardLayout.height
+            heightConstraint?.constant = lastAppliedMetrics.totalHeight
             translatePanel.isHidden = true
         }
 
@@ -1023,6 +1155,53 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
+    /// 切换到一个新的覆盖面板前，静默关闭其他覆盖面板的状态与视图，避免中途把 `keyboard` 显露出来造成重叠闪烁
+    private func deactivateOtherOverlayPanels(except target: UIView) {
+        if target !== candidateGrid && isGridExpanded {
+            isGridExpanded = false
+            candidateBar.isExpanded = false
+            candidateGrid.layer.removeAllAnimations()
+            candidateGrid.isHidden = true
+            candidateGrid.alpha = 1
+        }
+        if target !== statusPanel && isStatusPanelOpen {
+            isStatusPanelOpen = false
+            candidateBar.isStatusPanelOpen = false
+            statusPanel.hideOverlays()
+            statusPanel.layer.removeAllAnimations()
+            statusPanel.isHidden = true
+            statusPanel.alpha = 1
+        }
+        if target !== clipboardPanel && isClipboardPanelOpen {
+            isClipboardPanelOpen = false
+            candidateBar.isClipboardPanelOpen = false
+            clipboardPanel.hideOverlays()
+            clipboardPanel.layer.removeAllAnimations()
+            clipboardPanel.isHidden = true
+            clipboardPanel.alpha = 1
+        }
+        if target !== emojiPickerPanel && isEmojiPanelOpen {
+            isEmojiPanelOpen = false
+            emojiPickerPanel.cancelInteractions()
+            if target !== textEditingPanel {
+                candidateBar.setExtendedBarMode(.none)
+            }
+            emojiPickerPanel.layer.removeAllAnimations()
+            emojiPickerPanel.isHidden = true
+            emojiPickerPanel.alpha = 1
+        }
+        if target !== textEditingPanel && isTextEditingPanelOpen {
+            isTextEditingPanelOpen = false
+            textEditingPanel.cancelInteractions()
+            if target !== emojiPickerPanel {
+                candidateBar.setExtendedBarMode(.none)
+            }
+            textEditingPanel.layer.removeAllAnimations()
+            textEditingPanel.isHidden = true
+            textEditingPanel.alpha = 1
+        }
+    }
+
     /// 对齐安卓 InputWindowManager 面板过渡动画：
     /// 旧面板 90ms 淡出；新面板 260ms 上升淡入（translationY +28pt -> 0, alpha 0 -> 1, PathInterpolator(0.05, 0.7, 0.1, 1.0)）。
     private func setGridExpanded(_ expanded: Bool, animated: Bool = true) {
@@ -1031,7 +1210,7 @@ final class KeyboardViewController: UIInputViewController,
         let useAnim = animated && !SharedSettings.shared.disableAnimation
         let outgoing = activeOverlayView ?? keyboard
         if target {
-            closeNonCandidateOverlayPanels(animated: false)
+            deactivateOtherOverlayPanels(except: candidateGrid)
         }
         isGridExpanded = target
         candidateBar.isExpanded = target
@@ -1053,10 +1232,7 @@ final class KeyboardViewController: UIInputViewController,
         let useAnim = animated && !SharedSettings.shared.disableAnimation
         let outgoing = activeOverlayView ?? keyboard
         if open {
-            if isGridExpanded { setGridExpanded(false, animated: false) }
-            if isClipboardPanelOpen { setClipboardPanelOpen(false, animated: false) }
-            if isEmojiPanelOpen { setEmojiPanelOpen(false, animated: false) }
-            if isTextEditingPanelOpen { setTextEditingPanelOpen(false, animated: false) }
+            deactivateOtherOverlayPanels(except: statusPanel)
         }
         isStatusPanelOpen = open
         candidateBar.isStatusPanelOpen = open
@@ -1076,10 +1252,7 @@ final class KeyboardViewController: UIInputViewController,
         let useAnim = animated && !SharedSettings.shared.disableAnimation
         let outgoing = activeOverlayView ?? keyboard
         if open {
-            if isGridExpanded { setGridExpanded(false, animated: false) }
-            if isStatusPanelOpen { setStatusPanelOpen(false, animated: false) }
-            if isEmojiPanelOpen { setEmojiPanelOpen(false, animated: false) }
-            if isTextEditingPanelOpen { setTextEditingPanelOpen(false, animated: false) }
+            deactivateOtherOverlayPanels(except: clipboardPanel)
         }
         isClipboardPanelOpen = open
         candidateBar.isClipboardPanelOpen = open
@@ -1106,10 +1279,7 @@ final class KeyboardViewController: UIInputViewController,
         let outgoing = activeOverlayView ?? keyboard
         if open {
             commitCurrentCompositionIfNeeded()
-            if isGridExpanded { setGridExpanded(false, animated: false) }
-            if isStatusPanelOpen { setStatusPanelOpen(false, animated: false) }
-            if isClipboardPanelOpen { setClipboardPanelOpen(false, animated: false) }
-            if isTextEditingPanelOpen { setTextEditingPanelOpen(false, animated: false) }
+            deactivateOtherOverlayPanels(except: emojiPickerPanel)
         }
         isEmojiPanelOpen = open
 
@@ -1130,10 +1300,7 @@ final class KeyboardViewController: UIInputViewController,
         let outgoing = activeOverlayView ?? keyboard
         if open {
             commitCurrentCompositionIfNeeded()
-            if isGridExpanded { setGridExpanded(false, animated: false) }
-            if isStatusPanelOpen { setStatusPanelOpen(false, animated: false) }
-            if isClipboardPanelOpen { setClipboardPanelOpen(false, animated: false) }
-            if isEmojiPanelOpen { setEmojiPanelOpen(false, animated: false) }
+            deactivateOtherOverlayPanels(except: textEditingPanel)
         }
         isTextEditingPanelOpen = open
 
@@ -1151,7 +1318,15 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func transitionPanels(from outgoing: UIView, to incoming: UIView, animated: Bool) {
-        if outgoing === incoming { return }
+        if incoming !== keyboard {
+            keyboard.isHidden = true
+            keyboard.alpha = 1
+        }
+        if outgoing === incoming {
+            incoming.isHidden = false
+            incoming.alpha = 1
+            return
+        }
         outgoing.layer.removeAllAnimations()
         incoming.layer.removeAllAnimations()
         incoming.transform = .identity
@@ -1264,7 +1439,9 @@ final class KeyboardViewController: UIInputViewController,
         if resetSingleShift && keyboard.shift == .once {
             keyboard.setManualShift(.off)
         }
-        updateAutoCaps()
+        if isAsciiMode {
+            updateAutoCaps()
+        }
 
         KeyboardPerfMonitor.shared.endInterval("KeyPress", sp)
         if SharedSettings.shared.perfLoggingEnabled {
@@ -1372,11 +1549,13 @@ final class KeyboardViewController: UIInputViewController,
             SharedSettings.shared.isAsciiMode = false
             candidateBar.isAsciiMode = false
             keyboard.isAsciiMode = false
+            keyboard.activeSchema = targetSchema
             if keyboard.shift != .off { keyboard.setManualShift(.off) }
             if engineReady {
-                if schemaChanged {
+                let targetResolvedId = SharedSettings.shared.resolvedRimeSchemaId
+                if schemaChanged || rime.currentSchemaId() != targetResolvedId {
                     rime.clearComposition()
-                    _ = rime.selectSchema(targetSchema.rawValue)
+                    _ = rime.selectSchema(targetResolvedId)
                 }
                 applyAllRimeOptions()
                 syncRimeState()
@@ -1421,11 +1600,20 @@ final class KeyboardViewController: UIInputViewController,
     private func triggerKeyPressFeedback() {
         let s = SharedSettings.shared
         if hasFullAccess && s.hapticOnKeyPress {
-            haptic.impactOccurred()
+            haptic.impactOccurred(intensity: CGFloat(s.hapticIntensity))
             haptic.prepare()
         }
         if s.soundOnKeyPress {
             UIDevice.current.playInputClick()
+        }
+    }
+
+    private func triggerKeyReleaseFeedback() {
+        let s = SharedSettings.shared
+        if hasFullAccess && s.hapticOnKeyPress && s.hapticOnKeyUp {
+            let releaseIntensity = CGFloat(max(0.18, s.hapticIntensity * 0.65))
+            haptic.impactOccurred(intensity: releaseIntensity)
+            haptic.prepare()
         }
     }
 
@@ -1463,6 +1651,10 @@ final class KeyboardViewController: UIInputViewController,
                 self?.refreshPasswordNumberRow()
             }
         }
+    }
+
+    func keyboardViewDidReleaseKey(_ view: KeyboardView) {
+        triggerKeyReleaseFeedback()
     }
 
     func keyboardViewDidTriggerSelectionHaptic(_ view: KeyboardView) {
@@ -1508,14 +1700,19 @@ final class KeyboardViewController: UIInputViewController,
         guard GlideTyping.shared.isReady(mode) else { return }
         let seq = nextGlideSeq()
         let shiftSnapshot = keyboard.shift
+        let flypyShowRawCode = SharedSettings.shared.flypyShowRawCode
         Self.glideDecodeQueue.async { [weak self] in
             guard let self, self.isCurrentGlideSeq(seq) else { return }
             let results = GlideTyping.shared.decode(xy: xy, count: count, geometry: geometry, mode: mode, limit: 5)
             guard let best = results.first, self.isCurrentGlideSeq(seq) else { return }
             let codeText: String
             switch mode {
-            case .pinyin, .flypy: codeText = best.code
-            case .english: codeText = self.applyShiftToEnglishWord(best.output, shift: shiftSnapshot)
+            case .pinyin:
+                codeText = best.code
+            case .flypy:
+                codeText = FlypyPreeditFormatter.formatGlidePreview(code: best.code, showRawCode: flypyShowRawCode)
+            case .english:
+                codeText = self.applyShiftToEnglishWord(best.output, shift: shiftSnapshot)
             }
             var seen = Set<String>()
             var cands: [String] = []
@@ -1774,7 +1971,7 @@ final class KeyboardViewController: UIInputViewController,
             }
             if !isAsciiMode {
                 if let top = loadedCandidates.first?.text, !top.isEmpty {
-                    TypoCorrector.shared.onEngineCandidateSelected(word: top)
+                    TypoCorrector.shared.onEngineCandidateSelectedAsync(word: top)
                 } else {
                     TypoCorrector.shared.onLiteralCommitted()
                 }
@@ -1862,7 +2059,15 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardViewDidTapLangSwitch(_ view: KeyboardView) {
-        toggleAsciiMode()
+        switch SharedSettings.shared.langSwitchKeyBehavior {
+        case .toggleAscii:
+            toggleAsciiMode()
+        case .toggleSchema:
+            let next: InputModeChoice = (activeSchema == .rimeIce) ? .flypy : .rimeIce
+            applyInputModeChoice(next)
+        case .nextInputMethod:
+            advanceToNextInputMode()
+        }
     }
 
     func keyboardViewDidTapGlobe(_ view: KeyboardView) {
@@ -2501,6 +2706,7 @@ final class KeyboardViewController: UIInputViewController,
 
         case .reloadConfig:
             SharedSettings.shared.reloadHotCache()
+            SharedSettings.shared.reloadPolishHotCache()
             applySharedUserSettings()
             updateAppearance(force: true)
             if engineReady {
@@ -2523,12 +2729,90 @@ final class KeyboardViewController: UIInputViewController,
 
         case .schema:
             statusPanel.presentSchemaPicker()
+
+        case .fuzzyPinyin:
+            statusPanel.presentFuzzyPinyinOverlay()
+
+        case .dictSync:
+            let snap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: hasFullAccess)
+            statusPanel.presentDictSyncOverlay(snapshot: snap)
         }
     }
 
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema) {
         triggerKeyPressFeedback()
         applyInputModeChoice(schema == .rimeIce ? .rimeIce : .flypy)
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyZhChSh enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.fuzzyZhChSh = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 z/zh·c/ch·s/sh 已开" : "模糊音 z/zh·c/ch·s/sh 已关")
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyEnEng enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.fuzzyEnEng = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 en/eng 已开" : "模糊音 en/eng 已关")
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyInIng enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.fuzzyInIng = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 in/ing 已开" : "模糊音 in/ing 已关")
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFlypyShowRawCode enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.flypyShowRawCode = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "双拼显示原始字母：已开" : "双拼显示原始字母：已关（展开全拼）")
+    }
+
+    func statusPanelDidRequestDictSyncNow(_ panel: StatusPanelView) {
+        triggerKeyPressFeedback()
+        let sharedDir = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path
+        let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
+        let allowFullAccess = hasFullAccess
+
+        candidateBar.showToast("正在同步词库…")
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            await MainActor.run {
+                let loadingSnap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: allowFullAccess)
+                self.statusPanel.updateDictSyncOverlay(snapshot: loadingSnap)
+            }
+            do {
+                let res = try await RimeDictSyncManager.shared.syncFromKeyboardManually(
+                    rime: self.rime,
+                    sharedDataPath: sharedDir,
+                    userDataURL: userDirURL,
+                    hasFullAccess: allowFullAccess
+                )
+                await MainActor.run {
+                    if self.engineReady {
+                        self.syncSchemaAndOptionsToEngine(force: true)
+                    }
+                    let snap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: self.hasFullAccess)
+                    self.statusPanel.updateDictSyncOverlay(snapshot: snap)
+                    self.candidateBar.showToast("词库同步成功：\(res.summaryText)")
+                }
+            } catch {
+                await MainActor.run {
+                    let snap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: self.hasFullAccess)
+                    self.statusPanel.updateDictSyncOverlay(snapshot: snap)
+                    self.candidateBar.showToast("词库同步失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func applyFuzzyOrPreeditSettingChange(toast: String) {
+        if engineReady {
+            syncSchemaAndOptionsToEngine(force: true)
+        } else {
+            refreshStatusPanelItems()
+        }
+        candidateBar.showToast(toast)
     }
 
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle) {
@@ -2616,7 +2900,9 @@ final class KeyboardViewController: UIInputViewController,
         englishAssist.onOtherKeyInput()
         commitCurrentCompositionIfNeeded()
         insertProcessedText(text, allowAutoSpace: false)
-        setClipboardPanelOpen(false)
+        if SharedSettings.shared.clipboardReturnAfterPaste {
+            setClipboardPanelOpen(false)
+        }
         updateAutoCaps()
     }
 
@@ -2720,7 +3006,7 @@ final class KeyboardViewController: UIInputViewController,
         case .rime(let index):
             GlideAlternates.shared.clear()
             if !isAsciiMode {
-                TypoCorrector.shared.onEngineCandidateSelected(word: item.text)
+                TypoCorrector.shared.onEngineCandidateSelectedAsync(word: item.text)
             }
             selectCandidate(at: index)
 
