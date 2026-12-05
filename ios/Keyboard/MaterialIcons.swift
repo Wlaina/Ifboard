@@ -75,10 +75,12 @@ enum MaterialIcons {
         let icon: MaterialIcon
         let sizeKey: Int
         let rgba: UInt32
+        let opticallyCentered: Bool
     }
 
     private static var imageCache: [CacheKey: UIImage] = [:]
     private static var pathCache: [String: CGPath] = [:]
+    private static var boundsCache: [MaterialIcon: CGRect] = [:]
 
     private static let specs: [MaterialIcon: VectorSpec] = [
         .capslockNone: VectorSpec(
@@ -712,10 +714,28 @@ enum MaterialIcons {
         ),
     ]
 
-    static func image(_ icon: MaterialIcon, size: CGFloat, color: UIColor) -> UIImage {
-        let key = CacheKey(icon: icon, sizeKey: Int(round(size * 2)), rgba: rgbaKey(color))
+    static func image(_ icon: MaterialIcon, size: CGFloat, color: UIColor, opticallyCentered: Bool = false) -> UIImage {
+        let key = CacheKey(
+            icon: icon,
+            sizeKey: Int(round(size * 2)),
+            rgba: rgbaKey(color),
+            opticallyCentered: opticallyCentered
+        )
         if let cached = imageCache[key] { return cached }
         guard let spec = specs[icon] else { return UIImage() }
+
+        let centerShift: CGPoint
+        if opticallyCentered {
+            let box = contentBoundingBox(for: icon, spec: spec)
+            if !box.isEmpty && box.width > 0 && box.height > 0 {
+                let half = spec.viewport * 0.5
+                centerShift = CGPoint(x: half - box.midX, y: half - box.midY)
+            } else {
+                centerShift = .zero
+            }
+        } else {
+            centerShift = .zero
+        }
 
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
         let img = renderer.image { ctx in
@@ -726,6 +746,9 @@ enum MaterialIcons {
                 cg.scaleBy(x: -scale, y: scale)
             } else {
                 cg.scaleBy(x: scale, y: scale)
+            }
+            if centerShift.x != 0 || centerShift.y != 0 {
+                cg.translateBy(x: centerShift.x, y: centerShift.y)
             }
             if spec.translateY != 0 {
                 cg.translateBy(x: 0, y: spec.translateY)
@@ -753,6 +776,26 @@ enum MaterialIcons {
         }
         imageCache[key] = img
         return img
+    }
+
+    /// 计算图标所有矢量路径应用 `translateY` 后的实际包围盒（用于按真实字形边界光学居中）
+    private static func contentBoundingBox(for icon: MaterialIcon, spec: VectorSpec) -> CGRect {
+        if let cached = boundsCache[icon] {
+            return cached
+        }
+        var unionRect = CGRect.null
+        for layer in spec.layers {
+            let path = parsedPath(for: layer.data)
+            var box = path.boundingBoxOfPath
+            if box.isNull || box.isEmpty { continue }
+            if layer.stroked && layer.strokeWidth > 0 {
+                box = box.insetBy(dx: -layer.strokeWidth * 0.5, dy: -layer.strokeWidth * 0.5)
+            }
+            unionRect = unionRect.isNull ? box : unionRect.union(box)
+        }
+        let result = unionRect.isNull ? .zero : unionRect.offsetBy(dx: 0, dy: spec.translateY)
+        boundsCache[icon] = result
+        return result
     }
 
     static func draw(_ icon: MaterialIcon, centeredIn rect: CGRect, size: CGFloat, color: UIColor) {

@@ -327,7 +327,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
         // 剪贴板快捷粘贴胶囊（对齐 ClipboardSuggestionUi）
         clipSuggestionButton.isHidden = true
-        clipSuggestionButton.layer.cornerRadius = 13
+        clipSuggestionButton.layer.cornerRadius = 11
         clipSuggestionButton.clipsToBounds = true
         clipSuggestionButton.translatesAutoresizingMaskIntoConstraints = false
         clipSuggestionButton.addTarget(self, action: #selector(handleClipboardSuggestionTap), for: .touchUpInside)
@@ -376,8 +376,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             buttonsStack.bottomAnchor.constraint(equalTo: idleBarView.bottomAnchor),
 
             clipSuggestionButton.centerXAnchor.constraint(equalTo: idleBarView.centerXAnchor),
-            clipSuggestionButton.centerYAnchor.constraint(equalTo: idleBarView.centerYAnchor),
-            clipSuggestionButton.heightAnchor.constraint(equalToConstant: 26),
+            clipSuggestionButton.centerYAnchor.constraint(equalTo: idleBarView.topAnchor, constant: CandidateBarView.visualCenterY),
+            clipSuggestionButton.heightAnchor.constraint(equalToConstant: 22),
             clipSuggestionButton.leadingAnchor.constraint(greaterThanOrEqualTo: menuButton.trailingAnchor, constant: 8),
             clipSuggestionButton.trailingAnchor.constraint(lessThanOrEqualTo: dismissButton.leadingAnchor, constant: -8),
 
@@ -388,11 +388,17 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
             clipSuggestionLabel.leadingAnchor.constraint(equalTo: clipSuggestionIcon.trailingAnchor, constant: 5),
             clipSuggestionLabel.trailingAnchor.constraint(equalTo: clipSuggestionButton.trailingAnchor, constant: -10),
-            clipSuggestionLabel.centerYAnchor.constraint(equalTo: clipSuggestionButton.centerYAnchor),
+            clipSuggestionLabel.centerYAnchor.constraint(
+                equalTo: clipSuggestionButton.centerYAnchor,
+                constant: CandidateTextOpticalMetrics.labelCenterYOffset(for: GboardFont.font(ofSize: 13), isCJK: true)
+            ),
 
             statusLabel.leadingAnchor.constraint(equalTo: menuButton.trailingAnchor, constant: 6),
             statusLabel.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -6),
-            statusLabel.centerYAnchor.constraint(equalTo: idleBarView.centerYAnchor),
+            statusLabel.centerYAnchor.constraint(
+                equalTo: idleBarView.topAnchor,
+                constant: CandidateBarView.visualCenterY + CandidateTextOpticalMetrics.labelCenterYOffset(for: GboardFont.font(ofSize: 13), isCJK: true)
+            ),
         ])
     }
 
@@ -442,8 +448,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
             passwordDigitsStack.leadingAnchor.constraint(equalTo: passwordNumberRow.leadingAnchor, constant: 6),
             passwordDigitsStack.trailingAnchor.constraint(equalTo: passwordCollapseButton.leadingAnchor, constant: -2),
-            passwordDigitsStack.topAnchor.constraint(equalTo: passwordNumberRow.topAnchor, constant: 2),
-            passwordDigitsStack.bottomAnchor.constraint(equalTo: passwordNumberRow.bottomAnchor, constant: -2),
+            passwordDigitsStack.topAnchor.constraint(equalTo: passwordNumberRow.topAnchor),
+            passwordDigitsStack.bottomAnchor.constraint(equalTo: passwordNumberRow.bottomAnchor, constant: -8),
         ])
     }
 
@@ -514,7 +520,10 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             titleBackButton.widthAnchor.constraint(equalToConstant: 38),
 
             titleLabel.leadingAnchor.constraint(equalTo: titleBackButton.trailingAnchor, constant: 6),
-            titleLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor),
+            titleLabel.centerYAnchor.constraint(
+                equalTo: titleBar.topAnchor,
+                constant: CandidateBarView.visualCenterY + CandidateTextOpticalMetrics.labelCenterYOffset(for: GboardFont.font(ofSize: 15, weight: .semibold), isCJK: true)
+            ),
 
             titleClipboardButton.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -4),
             titleClipboardButton.topAnchor.constraint(equalTo: titleBar.topAnchor),
@@ -926,7 +935,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         titleLabel.textColor = theme.altKeyText
 
         clipSuggestionButton.backgroundColor = theme.keyBackground.withAlphaComponent(isDark ? 0.85 : 0.92)
-        clipSuggestionIcon.image = MaterialIcons.image(.contentPaste, size: 15, color: theme.altKeyText)
+        clipSuggestionIcon.image = MaterialIcons.image(.contentPaste, size: 15, color: theme.altKeyText, opticallyCentered: true)
         clipSuggestionLabel.textColor = theme.keyText
 
         for btn in passwordDigitButtons {
@@ -1107,12 +1116,15 @@ private final class PickerTabButton: UIControl {
 
         NSLayoutConstraint.activate([
             iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.centerYAnchor.constraint(equalTo: topAnchor, constant: CandidateBarView.visualCenterY),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.centerYAnchor.constraint(
+                equalTo: topAnchor,
+                constant: CandidateBarView.visualCenterY + CandidateTextOpticalMetrics.labelCenterYOffset(for: GboardFont.font(ofSize: 12, weight: .semibold), isCJK: true)
+            ),
             indicator.centerXAnchor.constraint(equalTo: centerXAnchor),
-            indicator.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            indicator.topAnchor.constraint(equalTo: topAnchor, constant: 22),
             indicator.widthAnchor.constraint(equalToConstant: 16),
             indicator.heightAnchor.constraint(equalToConstant: 2),
         ])
@@ -1125,7 +1137,7 @@ private final class PickerTabButton: UIControl {
         if let icon = descriptor.icon {
             iconView.isHidden = false
             label.isHidden = true
-            iconView.image = MaterialIcons.image(icon, size: 17, color: fg)
+            iconView.image = MaterialIcons.image(icon, size: 17, color: fg, opticallyCentered: true)
         } else {
             iconView.isHidden = true
             label.isHidden = false
@@ -1137,9 +1149,11 @@ private final class PickerTabButton: UIControl {
     }
 }
 
-/// 对齐安卓 ToolButton：圆形按下高亮（keyPressHighlightColor）+ 可选常驻底圆 + 可独立旋转的 Material Symbols 图标
+/// 对齐安卓 ToolButton：圆形按下高亮（keyPressHighlightColor）+ 可选常驻底圆 + 可独立旋转的 Material Symbols 图标。
+/// 触摸热区覆盖完整 32pt 栏高，图标与底圆按 `CandidateBarView.visualCenterY` 视觉居中（不超出顶缘裁切）。
 private final class ToolCircleButton: UIControl {
     let iconImageView = UIImageView()
+    var contentCenterY: CGFloat = CandidateBarView.visualCenterY
     private let persistentCircle = UIView()
     private let highlightCircle = UIView()
     private var highlightColor: UIColor = .clear
@@ -1165,16 +1179,19 @@ private final class ToolCircleButton: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let diameter = min(bounds.width, bounds.height) - 2
+        let cy = min(max(contentCenterY, 0), bounds.height)
+        let maxVerticalDiameter = max(16, floor(min(cy, bounds.height - cy) * 2))
+        let diameter = min(bounds.width - 2, bounds.height - 2, maxVerticalDiameter)
         for circle in [persistentCircle, highlightCircle] {
             circle.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
-            circle.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            circle.center = CGPoint(x: bounds.midX, y: cy)
             circle.layer.cornerRadius = diameter / 2
         }
 
         let savedTransform = iconImageView.transform
         iconImageView.transform = .identity
-        iconImageView.frame = bounds
+        iconImageView.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: maxVerticalDiameter)
+        iconImageView.center = CGPoint(x: bounds.midX, y: cy)
         iconImageView.transform = savedTransform
     }
 
@@ -1196,7 +1213,7 @@ private final class ToolCircleButton: UIControl {
     }
 
     func configure(icon: MaterialIcon, iconSize: CGFloat, theme: IfboardTheme) {
-        iconImageView.image = MaterialIcons.image(icon, size: iconSize, color: theme.keyText)
+        iconImageView.image = MaterialIcons.image(icon, size: iconSize, color: theme.keyText, opticallyCentered: true)
         highlightColor = theme.keyPressHighlight
         highlightCircle.backgroundColor = highlightColor
     }
