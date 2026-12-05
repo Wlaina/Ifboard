@@ -45,7 +45,11 @@ final class ClipSyncManager {
     private var recentOutgoing: [HistoryRecord] = []
     private var lastSyncStartDate: Date = .distantPast
     private var lastCloudCleanupMs: Int64 = 0
-    private var lastPasteboardChangeCount: Int = -1
+    private var lastPasteboardChangeCount: Int = SharedSettings.shared.clipLastPasteboardChangeCount {
+        didSet { SharedSettings.shared.clipLastPasteboardChangeCount = lastPasteboardChangeCount }
+    }
+    /// 局域网全部失败后的退避时长（仅键盘弹出时的自动同步生效；主 App 手动同步总会重试局域网）
+    private static let lanFailBackoffMs: Int64 = 5 * 60 * 1000
     private var isSyncing: Bool = false
 
     private(set) var lastTransport: Transport = .none
@@ -369,7 +373,7 @@ final class ClipSyncManager {
         let snapshot: LocalSnapshot?
         if readPasteboard {
             snapshot = await MainActor.run {
-                self.captureSystemPasteboard(forceRead: true)
+                self.captureSystemPasteboard(forceRead: false)
             }
         } else {
             snapshot = nil
@@ -490,7 +494,18 @@ final class ClipSyncManager {
         }
 
         // 1. 先尝试局域网直连（缓存地址 / 手动地址 / 已缓存 peer → WebDAV peer-*.dat → Bonjour）
-        let lanOutcome = await trySyncViaLan(keys: keys, outgoing: pendingOut, timeout: timeout)
+        let lanFailMs = SharedSettings.shared.clipSyncLanFailMs
+        let inLanBackoff = !force && lanFailMs > 0 && ClipboardStore.nowMs() - lanFailMs < Self.lanFailBackoffMs
+        let lanOutcome: LanOutcome = inLanBackoff
+            ? .unreachable
+            : await trySyncViaLan(keys: keys, outgoing: pendingOut, timeout: timeout)
+        if !inLanBackoff {
+            switch lanOutcome {
+            case .connected: SharedSettings.shared.clipSyncLanFailMs = 0
+            case .unreachable, .permissionDenied: SharedSettings.shared.clipSyncLanFailMs = ClipboardStore.nowMs()
+            default: break
+            }
+        }
         switch lanOutcome {
         case .pcTooOld:
             stateLock.lock()

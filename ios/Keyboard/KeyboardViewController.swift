@@ -71,7 +71,6 @@ final class KeyboardViewController: UIInputViewController,
     private var isTextEditingPanelOpen = false
     private var isTranslatePanelOpen = false
     private var passwordNumberRowCollapsed = false
-    private var lastSuggestedClipboardId: String?
 
     private struct ThemeSignature: Equatable {
         let isDark: Bool
@@ -462,13 +461,15 @@ final class KeyboardViewController: UIInputViewController,
         }
         guard let latest = ClipboardStore.shared.recentItems().first,
               !latest.isImage,
-              latest.id != lastSuggestedClipboardId else {
+              latest.id != SharedSettings.shared.clipLastSuggestedClipId else {
             return
         }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-        guard nowMs - latest.timestampMs < 60_000 else { return }
-        lastSuggestedClipboardId = latest.id
-        candidateBar.showClipboardSuggestion(latest.text, timeout: 60.0)
+        let ageMs = nowMs - latest.timestampMs
+        guard ageMs >= 0, ageMs < 60_000 else { return }
+        // 同一条只提示一次（跨键盘进程记住），倒计时从复制时刻算起，对齐安卓 ClipboardSuggestion
+        SharedSettings.shared.clipLastSuggestedClipId = latest.id
+        candidateBar.showClipboardSuggestion(latest.text, timeout: max(1.0, Double(60_000 - ageMs) / 1000.0))
     }
 
     // MARK: 设置同步与外观刷新

@@ -280,6 +280,9 @@ final class SharedSettings {
         static let clipSyncLastPcClipId = "ifboard.clip.last_pc_clip_id"
         static let clipSyncLastPushedHash = "ifboard.clip.last_pushed_hash"
         static let clipSyncLastPeerFetchMs = "ifboard.clip.last_peer_fetch_ms"
+        static let clipLastPasteboardChangeCount = "ifboard.clip.last_pasteboard_change_count"
+        static let clipLastSuggestedClipId = "ifboard.clip.last_suggested_clip_id"
+        static let clipSyncLanFailMs = "ifboard.clip.lan_fail_ms"
         static let clipSyncLastAwayMarkMs = "ifboard.clip.last_away_mark_ms"
         static let clipSyncDavEtags = "ifboard.clip.dav_etags"
         static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
@@ -1034,6 +1037,24 @@ final class SharedSettings {
     var clipSyncLastPushedHash: String {
         get { defaults.string(forKey: Key.clipSyncLastPushedHash) ?? "" }
         set { defaults.set(newValue, forKey: Key.clipSyncLastPushedHash) }
+    }
+
+    /// 上次已读取过的系统剪贴板 changeCount。跨键盘进程保留，避免每次弹出键盘都重新读剪贴板（会触发 iOS「允许粘贴」弹窗）
+    var clipLastPasteboardChangeCount: Int {
+        get { defaults.object(forKey: Key.clipLastPasteboardChangeCount) as? Int ?? -1 }
+        set { defaults.set(newValue, forKey: Key.clipLastPasteboardChangeCount) }
+    }
+
+    /// 已经在快捷粘贴条上提示过的剪贴板条目 id（同一条只提示一次，对齐安卓）
+    var clipLastSuggestedClipId: String? {
+        get { defaults.string(forKey: Key.clipLastSuggestedClipId) }
+        set { defaults.set(newValue, forKey: Key.clipLastSuggestedClipId) }
+    }
+
+    /// 上次局域网全部连不上的时间；键盘弹出时在退避期内直接走云端，不再白等局域网超时
+    var clipSyncLanFailMs: Int64 {
+        get { Int64(defaults.double(forKey: Key.clipSyncLanFailMs)) }
+        set { defaults.set(Double(newValue), forKey: Key.clipSyncLanFailMs) }
     }
 
     var clipSyncLastPeerFetchMs: Int64 {
