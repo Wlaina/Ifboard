@@ -890,6 +890,7 @@ public partial class App : System.Windows.Application
         _autoBgTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
         _autoBgTimer.Tick += (_, _) => _ = TryAutoDailySyncAsync();
         _autoBgTimer.Start();
+        ClipboardSyncService.CloudFilesChanged += OnCloudFilesChanged;
         _ = RunInitialBackgroundChecksAsync();
     }
 
@@ -932,7 +933,7 @@ public partial class App : System.Windows.Application
         if (!settings.AutoSyncDaily) return;
 
         var cfg = WebDavService.LoadConfig();
-        if (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password))
+        if (!CloudStore.Available && (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password)))
             return;
 
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -960,6 +961,46 @@ public partial class App : System.Windows.Application
         }
     }
 
+    // 中转通知「别的设备写入了词库 / 设置」：稍等片刻再同步，两次至少隔 30 分钟（防止几台设备互相触发）
+    private static readonly TimeSpan NotifySyncCooldown = TimeSpan.FromMinutes(30);
+    private DateTime _lastNotifySyncUtc = DateTime.MinValue;
+    private int _notifySyncPending;
+
+    private void OnCloudFilesChanged()
+    {
+        if (_isExplicitExit || !CloudStore.Available) return;
+        if (!AppSettingsService.Load().AutoSyncDaily) return;
+        if (Interlocked.Exchange(ref _notifySyncPending, 1) == 1) return;
+        var wait = _lastNotifySyncUtc + NotifySyncCooldown - DateTime.UtcNow;
+        if (wait < TimeSpan.FromSeconds(15)) wait = TimeSpan.FromSeconds(15);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(wait);
+            try
+            {
+                if (_isExplicitExit || !await OperationGate.WaitAsync(0)) return;
+                try
+                {
+                    _lastNotifySyncUtc = DateTime.UtcNow;
+                    await WebDavService.SyncUserDbAsync(WebDavService.LoadConfig());
+                    await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
+                }
+                catch
+                {
+                    // 后台同步失败静默忽略，下次通知或每日同步再来
+                }
+                finally
+                {
+                    OperationGate.Release();
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _notifySyncPending, 0);
+            }
+        });
+    }
+
     private async Task RunTrayWebDavSyncAsync()
     {
         if (!await OperationGate.WaitAsync(0))
@@ -971,9 +1012,9 @@ public partial class App : System.Windows.Application
         try
         {
             var cfg = WebDavService.LoadConfig();
-            if (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password))
+            if (!CloudStore.Available && (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password)))
             {
-                _trayIcon?.ShowBalloonTip(3000, "Ifboard", "尚未配置 WebDAV 账号，请在控制中心填写。", WinForms.ToolTipIcon.Info);
+                _trayIcon?.ShowBalloonTip(3000, "Ifboard", "尚未配置云中转或 WebDAV，请在控制中心填写。", WinForms.ToolTipIcon.Info);
                 await Dispatcher.InvokeAsync(ShowMainWindow);
                 return;
             }

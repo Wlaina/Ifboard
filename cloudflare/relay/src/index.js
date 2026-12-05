@@ -1,25 +1,48 @@
 /**
- * Ifboard 剪贴板中转（Cloudflare Workers + Durable Objects）
+ * Ifboard 云中转（Cloudflare Workers + Durable Objects）
  *
- * 只转发密文：客户端用配对码派生的 enc 钥匙加密（与 WebDAV 中转同一个信封格式），
- * 这里既看不到内容，也拿不到钥匙。
+ * 只经手密文：客户端用配对码派生的钥匙在本机加密，这里既看不到内容，也拿不到钥匙。
  *
  *   room = hex(HMAC(root, "room"))        64 位十六进制，同一配对码的设备进同一个房间
- *   GET /v1/<room>?dev=<设备 id>   (Upgrade: websocket)
  *
- * 协议（WebSocket）：
+ * 一、剪贴板（WebSocket）  GET /v1/<room>?dev=<设备 id>   (Upgrade: websocket)
  *   · 二进制帧：一条加密后的剪贴板消息。转发给房间里的其他设备，并按发送设备保存最后一条，
  *     新连上的设备会先收到各设备 30 分钟内的最后一条（iPhone 键盘弹出时靠这个补收）。
  *   · 补发完毕后发一个文本帧 "replayed"，客户端据此区分「旧内容补发」和「实时内容」。
  *   · 客户端发文本 "sync"：重新补发一遍并以 "replayed" 结束（弹出键盘时用来补收，顺带检验连接是否还活着）。
  *   · 文本帧 "ping" → "pong"：保活，由运行时直接应答，不唤醒 Durable Object、不计费。
+ *   · 文本帧 "files"：由服务端发出，表示有设备刚写入了文件存储，在线设备可以立刻拉一次。
+ *
+ * 二、文件存储（HTTPS，词库 / 设置同步用）
+ *   请求头 Authorization: Bearer <token>，token = hex(HMAC(root, "token"))。
+ *   房间第一次被访问时登记 SHA-256(token)，之后不符一律 401（服务端只存哈希）。
+ *
+ *   GET    /v1/<room>/f          → {files:[{id, ver, ts, size, meta}], used, quota}
+ *   GET    /v1/<room>/f/<id>     → 内容；ETag: "<ver>"，X-Ifb-Ts，X-Ifb-Meta；If-None-Match 命中 → 304
+ *   PUT    /v1/<room>/f/<id>     请求头 X-Ifb-Meta（必填）、If-Match（可选，"0" 表示必须不存在）→ {ver, ts}
+ *   DELETE /v1/<room>/f/<id>     → 204
+ *   DELETE /v1/<room>/f          清空本房间的全部文件 → 204
+ *   可选请求头 X-Ifb-Dev：写入后通知 "files" 时跳过这台设备自己的连接。
+ *
+ *   id   = HMAC(store, 路径) 的前 32 位十六进制；meta = 加密后的 {路径, sha256, mtime, 设备}（base64）。
+ *   内容 = 客户端 gzip 后再 AES-GCM 加密的密文。服务端看不到路径，也看不到内容。
  */
 
 const ROOM_RE = /^[0-9a-f]{64}$/;
 const DEV_RE = /^[0-9A-Za-z_-]{1,64}$/;
-const MAX_MSG = 1024 * 1024;        // 单条上限 1 MiB；更大的内容走局域网或 WebDAV
+const FILE_ID_RE = /^[0-9a-f]{32}$/;
+const TOKEN_RE = /^Bearer ([0-9a-f]{64})$/;
+const META_RE = /^[A-Za-z0-9+/=]{1,4096}$/;
+
+const MAX_MSG = 1024 * 1024;        // 剪贴板单条上限 1 MiB；更大的内容走局域网或网盘
 const KEEP_MS = 30 * 60 * 1000;     // 与客户端 FRESH_MS 一致
 const MAX_PEERS = 16;               // 一个房间最多同时在线的连接数
+
+const CHUNK = 1024 * 1024;          // 文件分块大小（DO 单行上限 8 MB，留足余量）
+const MAX_FILE = 16 * 1024 * 1024;  // 单个文件上限
+const QUOTA = 50 * 1024 * 1024;     // 每个房间文件合计上限
+const DAY_MS = 24 * 60 * 60 * 1000;
+const IDLE_MS = 180 * DAY_MS;       // 房间 180 天无人访问就整体删除
 
 export default {
   async fetch(request, env) {
@@ -27,32 +50,71 @@ export default {
     if (url.pathname === "/" || url.pathname === "/health") {
       return new Response("ifboard relay ok\n", { headers: { "content-type": "text/plain" } });
     }
-    const m = url.pathname.match(/^\/v1\/([^/]+)$/);
+    const m = url.pathname.match(/^\/v1\/([^/]+)(\/f(?:\/([^/]+))?)?$/);
     if (!m || !ROOM_RE.test(m[1])) return new Response("not found", { status: 404 });
+    const stub = env.ROOMS.get(env.ROOMS.idFromName(m[1]));
+
+    if (m[2]) {
+      if (m[3] !== undefined && !FILE_ID_RE.test(m[3])) return new Response("bad id", { status: 400 });
+      if (!TOKEN_RE.test(request.headers.get("Authorization") ?? "")) {
+        return new Response("unauthorized", { status: 401 });
+      }
+      const len = Number(request.headers.get("Content-Length") ?? "0");
+      if (len > MAX_FILE) return new Response("too large", { status: 413 });
+      return stub.fetch(request);
+    }
+
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
     const dev = url.searchParams.get("dev") ?? "";
     if (!DEV_RE.test(dev)) return new Response("bad dev", { status: 400 });
-
-    const stub = env.ROOMS.get(env.ROOMS.idFromName(m[1]));
     return stub.fetch(request);
   },
 };
+
+const json = (obj, status = 200) =>
+  new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
+
+async function sha256Hex(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** 比较两个等长十六进制串，耗时与内容无关 */
+function sameHex(a, b) {
+  if (a.length !== b.length) return false;
+  let x = 0;
+  for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return x === 0;
+}
 
 export class Room {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.sql = ctx.storage.sql;
-    this.sql.exec(
-      "CREATE TABLE IF NOT EXISTS last (dev TEXT PRIMARY KEY, ts INTEGER NOT NULL, data BLOB NOT NULL)"
-    );
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS last (dev TEXT PRIMARY KEY, ts INTEGER NOT NULL, data BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS files (
+        id TEXT PRIMARY KEY, ver INTEGER NOT NULL, ts INTEGER NOT NULL,
+        size INTEGER NOT NULL, meta TEXT NOT NULL, chunks INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS chunks (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (id, n));
+    `);
     // 保活由运行时直接应答，不唤醒对象
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
   async fetch(request) {
-    const dev = new URL(request.url).searchParams.get("dev");
+    const url = new URL(request.url);
+    if (/^\/v1\/[0-9a-f]{64}\/f(\/|$)/.test(url.pathname)) return this.files(request, url);
+    return this.connect(request, url);
+  }
+
+  // ───────────── 剪贴板 ─────────────
+
+  connect(request, url) {
+    const dev = url.searchParams.get("dev");
     const open = this.ctx.getWebSockets();
     // 同一设备重连时，踢掉旧连接
     for (const ws of this.ctx.getWebSockets(dev)) {
@@ -109,5 +171,147 @@ export class Room {
 
   async webSocketError(ws) {
     try { ws.close(1011, "error"); } catch {}
+  }
+
+  // ───────────── 文件存储 ─────────────
+
+  kvGet(k) {
+    return this.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray()[0]?.v ?? null;
+  }
+
+  kvSet(k, v) {
+    this.sql.exec("INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", k, v);
+  }
+
+  /** 首次访问登记口令哈希；之后必须一致 */
+  async authorize(request) {
+    const token = (request.headers.get("Authorization") ?? "").match(TOKEN_RE)?.[1];
+    if (!token) return false;
+    const hash = await sha256Hex(token);
+    const known = this.kvGet("token_hash");
+    if (known === null) {
+      this.kvSet("token_hash", hash);
+      this.kvSet("created", String(Date.now()));
+    } else if (!sameHex(known, hash)) {
+      return false;
+    }
+    // 活动时间一天最多记一次，顺便把清理定时器往后推（都算写入，省着用）
+    const now = Date.now();
+    if (now - Number(this.kvGet("active") ?? "0") > DAY_MS) {
+      this.kvSet("active", String(now));
+      await this.ctx.storage.setAlarm(now + IDLE_MS);
+    }
+    return true;
+  }
+
+  async alarm() {
+    const active = Number(this.kvGet("active") ?? "0");
+    if (Date.now() - active < IDLE_MS) {
+      await this.ctx.storage.setAlarm(active + IDLE_MS);
+      return;
+    }
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.close(4001, "expired"); } catch {}
+    }
+    await this.ctx.storage.deleteAll();
+  }
+
+  notify(exceptDev) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const { dev } = ws.deserializeAttachment() ?? {};
+      if (exceptDev && dev === exceptDev) continue;
+      try { ws.send("files"); } catch {}
+    }
+  }
+
+  used() {
+    return this.sql.exec("SELECT COALESCE(SUM(size), 0) AS s FROM files").one().s;
+  }
+
+  async files(request, url) {
+    if (!(await this.authorize(request))) return new Response("unauthorized", { status: 401 });
+    const id = url.pathname.match(/\/f\/([0-9a-f]{32})$/)?.[1] ?? null;
+    const dev = request.headers.get("X-Ifb-Dev");
+    const method = request.method;
+
+    if (id === null) {
+      if (method === "GET") {
+        const files = this.sql.exec("SELECT id, ver, ts, size, meta FROM files ORDER BY id").toArray();
+        return json({ files, used: this.used(), quota: QUOTA });
+      }
+      if (method === "DELETE") {
+        this.ctx.storage.transactionSync(() => {
+          this.sql.exec("DELETE FROM chunks");
+          this.sql.exec("DELETE FROM files");
+        });
+        this.notify(dev);
+        return new Response(null, { status: 204 });
+      }
+      return new Response("method not allowed", { status: 405 });
+    }
+
+    const row = this.sql.exec("SELECT ver, ts, size, meta, chunks FROM files WHERE id = ?", id).toArray()[0];
+
+    if (method === "GET") {
+      if (!row) return new Response("not found", { status: 404 });
+      const etag = `"${row.ver}"`;
+      const headers = { ETag: etag, "X-Ifb-Ts": String(row.ts), "X-Ifb-Meta": row.meta };
+      if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers });
+      const out = new Uint8Array(row.size);
+      let off = 0;
+      for (const c of this.sql.exec("SELECT data FROM chunks WHERE id = ? ORDER BY n", id)) {
+        const b = new Uint8Array(c.data);
+        out.set(b, off);
+        off += b.byteLength;
+      }
+      if (off !== row.size) return new Response("corrupt", { status: 500 });
+      return new Response(out, { headers: { ...headers, "content-type": "application/octet-stream" } });
+    }
+
+    if (method === "PUT") {
+      const meta = request.headers.get("X-Ifb-Meta") ?? "";
+      if (!META_RE.test(meta)) return new Response("bad meta", { status: 400 });
+      const ifMatch = request.headers.get("If-Match");
+      if (ifMatch !== null && ifMatch !== `"${row?.ver ?? 0}"`) {
+        return json({ ver: row?.ver ?? 0 }, 412);
+      }
+      const body = new Uint8Array(await request.arrayBuffer());
+      if (body.byteLength === 0) return new Response("empty", { status: 400 });
+      if (body.byteLength > MAX_FILE) return new Response("too large", { status: 413 });
+      if (this.used() - (row?.size ?? 0) + body.byteLength > QUOTA) {
+        return new Response("quota exceeded", { status: 413 });
+      }
+      const ver = (row?.ver ?? 0) + 1;
+      const ts = Date.now();
+      const n = Math.ceil(body.byteLength / CHUNK);
+      // 一个事务里换掉全部分块，读的一方不会读到半个文件
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("DELETE FROM chunks WHERE id = ?", id);
+        for (let i = 0; i < n; i++) {
+          this.sql.exec("INSERT INTO chunks (id, n, data) VALUES (?, ?, ?)", id, i,
+            body.slice(i * CHUNK, Math.min((i + 1) * CHUNK, body.byteLength)).buffer);
+        }
+        this.sql.exec(
+          `INSERT INTO files (id, ver, ts, size, meta, chunks) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET ver = excluded.ver, ts = excluded.ts, size = excluded.size,
+             meta = excluded.meta, chunks = excluded.chunks`,
+          id, ver, ts, body.byteLength, meta, n);
+      });
+      this.notify(dev);
+      return json({ ver, ts });
+    }
+
+    if (method === "DELETE") {
+      if (row) {
+        this.ctx.storage.transactionSync(() => {
+          this.sql.exec("DELETE FROM chunks WHERE id = ?", id);
+          this.sql.exec("DELETE FROM files WHERE id = ?", id);
+        });
+        this.notify(dev);
+      }
+      return new Response(null, { status: 204 });
+    }
+
+    return new Response("method not allowed", { status: 405 });
   }
 }

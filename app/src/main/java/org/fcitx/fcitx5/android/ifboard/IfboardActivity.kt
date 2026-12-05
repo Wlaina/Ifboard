@@ -411,13 +411,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
                     lifecycleScope.launch {
                         try {
                             runCatching {
-                                IfboardSync.webdavSync(
-                                    ctx,
-                                    sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty(),
-                                    sp.getString("ifb_webdav_user", "").orEmpty(),
-                                    WebDavSecret.get(sp),
-                                    sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
-                                )
+                                IfboardSync.syncNow(ctx)
                             }.onSuccess { r ->
                                 sp.edit().putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
                                 refreshTouchSummary()
@@ -429,9 +423,10 @@ class IfboardFragment : PaddingPreferenceFragment() {
                                     }
                                     else -> ""
                                 }
+                                val via = if (IfboardSync.usesCloud()) "经云中转" else "经 WebDAV"
                                 Toast.makeText(
                                     ctx,
-                                    "已同步：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）$settingsPart$touchPart",
+                                    "已同步（$via）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）$settingsPart$touchPart",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }.onFailure {
@@ -860,7 +855,8 @@ class IfboardFragment : PaddingPreferenceFragment() {
     private fun lastSyncText(ctx: Context): String {
         val t = PreferenceManager.getDefaultSharedPreferences(ctx).getLong("ifb_webdav_last", 0)
         return if (t == 0L) "还没有同步过"
-        else "上次同步：" + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(t))
+        else "上次同步：" + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(t)) +
+            if (IfboardSync.usesCloud()) " · 云中转" else " · WebDAV"
     }
 }
 

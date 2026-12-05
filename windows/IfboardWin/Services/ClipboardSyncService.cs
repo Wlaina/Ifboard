@@ -144,6 +144,36 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     public static bool IsPaired => LoadSecret() != null;
 
+    /// <summary>当前配对码派生的钥匙；未配对返回 null（Cloudflare 文件存储用）</summary>
+    public static ClipSyncKeys? LoadKeys()
+    {
+        var s = LoadSecret();
+        if (s == null) return null;
+        try { return ClipSyncKeys.FromSecret(s); }
+        finally { CryptographicOperations.ZeroMemory(s); }
+    }
+
+    /// <summary>本机设备号（与剪贴板同步、中转共用）；没有就生成</summary>
+    public static string EnsureDeviceId()
+    {
+        var settings = AppSettingsService.Load();
+        if (string.IsNullOrWhiteSpace(settings.ClipSyncDeviceId))
+        {
+            settings.ClipSyncDeviceId = "pc" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
+            AppSettingsService.Save(settings);
+        }
+        return settings.ClipSyncDeviceId!;
+    }
+
+    /// <summary>中转通知「别的设备写入了文件存储」（词库 / 设置）；由 App 决定何时同步</summary>
+    public static event Action? CloudFilesChanged;
+
+    private static void RaiseCloudFilesChanged()
+    {
+        try { CloudFilesChanged?.Invoke(); }
+        catch { }
+    }
+
     public static string? PairingFingerprint()
     {
         var s = LoadSecret();

@@ -1130,7 +1130,8 @@ public partial class MainWindow : Window
                 var settingsSummary = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
                     ? $" · 设置 +{res.SettingsUploaded}/↓{res.SettingsDownloaded}"
                     : "";
-                SetStatus($"同步完成：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
+                var via = CloudStore.Available ? "（云中转）" : "（WebDAV）";
+                SetStatus($"同步完成{via}：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
                 ShowToast($"同步完成 · 词库 +{res.Uploaded}/↓{res.Downloaded}{settingsSummary}");
             }
             catch (Exception ex)

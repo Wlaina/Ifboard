@@ -151,7 +151,9 @@ public sealed partial class ClipboardSyncService
                     msg.SetLength(0);
                     if (r.MessageType == WebSocketMessageType.Text)
                     {
-                        if (Encoding.UTF8.GetString(data) == "replayed") replaying = false;
+                        var text = Encoding.UTF8.GetString(data);
+                        if (text == "replayed") replaying = false;
+                        else if (text == "files") RaiseCloudFilesChanged();
                         continue;
                     }
                     try { OnRelayMessage(data, replaying); }

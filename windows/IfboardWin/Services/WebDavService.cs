@@ -207,15 +207,81 @@ public static class WebDavService
             : $"连接成功：云端已存在 {deviceNames.Count} 台同步设备{listStr}{touchStr}{settingsStr}";
     }
 
+    private static string CloudMigratedFlag => Path.Combine(Paths.IfboardDataDir, "cf-store-migrated");
+    private static string CloudSettingsStateFile => Path.Combine(Paths.IfboardDataDir, "settings_sync_state_cf.json");
+
+    /// <summary>
+    /// 「立即同步」与每日自动同步的统一入口：填了云中转地址并且已配对 → Cloudflare；否则 WebDAV。
+    /// 第一次走 Cloudflare 时，先从 WebDAV 拉旧数据合并到本机，再整体写进 Cloudflare。
+    /// </summary>
     public static async Task<SyncResult> SyncUserDbAsync(
+        WebDavConfig cfg,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        using var cloud = CloudStore.TryCreate();
+        if (cloud == null) return await SyncUserDbWebDavAsync(cfg, progress, ct);
+
+        var webDavReady = !string.IsNullOrWhiteSpace(cfg.User) && !string.IsNullOrWhiteSpace(cfg.Password);
+        var migrated = File.Exists(CloudMigratedFlag);
+        if (!migrated && webDavReady)
+        {
+            try
+            {
+                progress?.Report("首次使用云中转：先从 WebDAV 拉取旧数据...");
+                await SyncUserDbWebDavAsync(cfg, progress, ct);
+                migrated = true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // WebDAV 暂时连不上：先同步 Cloudflare，下次再迁移
+            }
+        }
+        else
+        {
+            migrated = true;
+        }
+
+        var res = await SyncWithStoreAsync(cloud, CloudSettingsStateFile, "云中转", progress, ct);
+        if (migrated)
+        {
+            Directory.CreateDirectory(Paths.IfboardDataDir);
+            File.WriteAllText(CloudMigratedFlag, DateTimeOffset.UtcNow.ToString("O"));
+        }
+        cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        SaveConfig(cfg);
+        return res;
+    }
+
+    public static async Task<SyncResult> SyncUserDbWebDavAsync(
         WebDavConfig cfg,
         IProgress<string>? progress = null,
         CancellationToken ct = default)
     {
         ValidateConfig(cfg);
         using var http = CreateClient(cfg);
+        var remoteRoot = await EnsureMkcolPathAsync(http, cfg, ct);
+        var res = await SyncWithStoreAsync(new WebDavSettingsRemoteStore(http, remoteRoot), Paths.SettingsSyncStateFile, "WebDAV", progress, ct);
+        cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        SaveConfig(cfg);
+        return res;
+    }
 
-        progress?.Report("1/4 正在触发小狼毫导出本地词频快照...");
+    /// <summary>词库快照与个人设置的完整同步，WebDAV 与 Cloudflare 共用（云端布局：&lt;设备号&gt;/*.userdb.txt、_settings/…）</summary>
+    private static async Task<SyncResult> SyncWithStoreAsync(
+        SettingsSyncEngine.IRemoteStore store,
+        string settingsStateFile,
+        string via,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        var cloud = store as CloudStore;
+
+        progress?.Report("1/5 正在触发小狼毫导出本地词频快照...");
         Directory.CreateDirectory(GetSyncRoot());
         var preSyncCode = await RimeProcessService.SyncAsync();
         if (preSyncCode != 0)
@@ -225,50 +291,46 @@ public static class WebDavService
         var deviceId = ResolveDeviceId(syncRoot);
         var localDeviceDir = Path.Combine(syncRoot, deviceId);
         Directory.CreateDirectory(localDeviceDir);
+        await store.EnsureDirAsync(deviceId, ct);
 
-        var remoteRoot = await EnsureMkcolPathAsync(http, cfg, ct);
-        var remoteSelfDir = $"{remoteRoot}/{Uri.EscapeDataString(deviceId)}";
-        await EnsureMkcolAsync(http, remoteSelfDir, ct);
-
-        progress?.Report($"2/4 正在上传本机词库（{deviceId}）...");
+        progress?.Report($"2/5 正在经{via}上传本机词库（{deviceId}）...");
         int uploaded = 0;
-        if (Directory.Exists(localDeviceDir))
+        foreach (var file in Directory.GetFiles(localDeviceDir, "*.userdb.txt"))
         {
-            foreach (var file in Directory.GetFiles(localDeviceDir, "*.userdb.txt"))
-            {
-                if (new FileInfo(file).Length == 0) continue;
-                var name = Path.GetFileName(file);
-                await PutFileAsync(http, $"{remoteSelfDir}/{Uri.EscapeDataString(name)}", file, ct);
-                uploaded++;
-            }
+            if (new FileInfo(file).Length == 0) continue;
+            var name = Path.GetFileName(file);
+            var bytes = await File.ReadAllBytesAsync(file, ct);
+            // Cloudflare 上内容没变就不传
+            if (cloud != null && (await cloud.EntryAsync($"{deviceId}/{name}", ct))?.Sha256 == CloudStore.Sha256Hex(bytes))
+                continue;
+            await store.PutAsync($"{deviceId}/{name}", bytes, "text/plain", ct);
+            uploaded++;
         }
 
-        progress?.Report("3/4 正在扫描并拉取其他设备词库...");
-        var topEntries = await PropFindAsync(http, remoteRoot, ct);
+        progress?.Report("3/5 正在扫描并拉取其他设备词库...");
         var otherDevices = new List<string>();
         int downloaded = 0;
-
-        foreach (var dir in topEntries)
+        foreach (var dev in await store.ListDirsAsync("", ct))
         {
-            if (!dir.IsDirectory) continue;
             // 跳过本机目录及下划线开头的系统配置快照目录（如 _pc_profile）
-            if (string.Equals(dir.Name, deviceId, StringComparison.Ordinal)) continue;
-            if (dir.Name.StartsWith("_", StringComparison.Ordinal)) continue;
-
-            otherDevices.Add(dir.Name);
-            var targetLocalDir = Path.Combine(syncRoot, dir.Name);
-            Directory.CreateDirectory(targetLocalDir);
-
-            var remoteDeviceUrl = $"{remoteRoot}/{Uri.EscapeDataString(dir.Name)}";
-            var files = await PropFindAsync(http, remoteDeviceUrl, ct);
-            foreach (var f in files)
+            if (string.Equals(dev, deviceId, StringComparison.Ordinal)) continue;
+            if (dev.StartsWith("_", StringComparison.Ordinal) || dev.StartsWith(".", StringComparison.Ordinal)) continue;
+            otherDevices.Add(dev);
+            var targetLocalDir = Path.Combine(syncRoot, dev);
+            foreach (var name in await store.ListNamesAsync(dev, ct))
             {
-                if (f.IsDirectory || !f.Name.EndsWith(".userdb.txt", StringComparison.OrdinalIgnoreCase))
+                if (!name.EndsWith(".userdb.txt", StringComparison.OrdinalIgnoreCase)) continue;
+                var localPath = Path.Combine(targetLocalDir, name);
+                if (cloud != null && File.Exists(localPath) &&
+                    (await cloud.EntryAsync($"{dev}/{name}", ct))?.Sha256 == CloudStore.Sha256Hex(await File.ReadAllBytesAsync(localPath, ct)))
                     continue;
-
-                var localPath = Path.Combine(targetLocalDir, f.Name);
-                if (await DownloadNonEmptyFileAsync(http, $"{remoteDeviceUrl}/{Uri.EscapeDataString(f.Name)}", localPath, ct))
-                    downloaded++;
+                var blob = await store.GetWithMetaAsync($"{dev}/{name}", ct);
+                if (blob == null || blob.Bytes.Length == 0) continue;
+                Directory.CreateDirectory(targetLocalDir);
+                var tmp = localPath + ".tmp";
+                await File.WriteAllBytesAsync(tmp, blob.Bytes, ct);
+                File.Move(tmp, localPath, overwrite: true);
+                downloaded++;
             }
         }
 
@@ -285,11 +347,10 @@ public static class WebDavService
         }
 
         progress?.Report("5/5 正在同步个人设置与自定义短语...");
-        var settingsStore = new WebDavSettingsRemoteStore(http, remoteRoot);
         var settingsRes = await SettingsSyncEngine.SyncAllAsync(
             Paths.RimeUserDir,
-            Paths.SettingsSyncStateFile,
-            settingsStore,
+            settingsStateFile,
+            store,
             deviceId,
             ct);
         if (settingsRes.Downloaded > 0)
@@ -301,9 +362,26 @@ public static class WebDavService
                 throw new InvalidOperationException($"云端设置已拉取，但小狼毫部署返回码 {deployCode}，请点击左侧「重新部署小狼毫」重试。");
         }
 
-        var touchSamples = await TryReadRemoteTouchModelSamplesAsync(http, remoteRoot, ct);
-        cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        SaveConfig(cfg);
+        var touchSamples = 0;
+        try
+        {
+            var touch = await store.GetWithMetaAsync("_touch_model/touch_model.json", ct);
+            if (touch != null)
+            {
+                using var doc = JsonDocument.Parse(touch.Bytes);
+                if (doc.RootElement.TryGetProperty("samples", out var sm) && sm.TryGetInt32(out var count))
+                    touchSamples = Math.Max(0, count);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // 云端没有触摸习惯或暂不可读时静默忽略
+        }
+
         return new SyncResult(
             uploaded,
             downloaded,
@@ -380,7 +458,7 @@ public static class WebDavService
         count++;
 
         progress?.Report("正在同步词频与用户短语到云端...");
-        var syncRes = await SyncUserDbAsync(cfg, null, ct);
+        var syncRes = await SyncUserDbWebDavAsync(cfg, null, ct);
 
         return new ProfileTransferResult(
             count,
@@ -1101,6 +1179,20 @@ public static class WebDavService
             {
                 var entries = await PropFindAsync(http, BuildUrl(relPath), ct);
                 return entries.Where(e => !e.IsDirectory).Select(e => e.Name).ToList();
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                return [];
+            }
+        }
+
+        public async Task<IReadOnlyList<string>> ListDirsAsync(string relPath, CancellationToken ct)
+        {
+            try
+            {
+                var url = relPath.Trim('/').Length == 0 ? remoteRoot : BuildUrl(relPath);
+                var entries = await PropFindAsync(http, url, ct);
+                return entries.Where(e => e.IsDirectory).Select(e => e.Name).ToList();
             }
             catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {

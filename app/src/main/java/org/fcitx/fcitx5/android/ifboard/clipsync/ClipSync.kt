@@ -105,7 +105,7 @@ object ClipSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val relay by lazy {
-        ClipRelay(scope, ::onRelayMessage) { connected ->
+        ClipRelay(scope, ::onRelayMessage, { org.fcitx.fcitx5.android.ifboard.IfboardSync.onCloudFilesChanged(app) }) { connected ->
             if (connected) {
                 if (session == null) setStatus("已连接云中转")
             } else if (isEnabled() && relayWanted()) {
@@ -491,6 +491,16 @@ object ClipSync {
     fun relayUrl(): String? = ClipRelay.normalize(sp.getString(PREF_RELAY_URL, null))
 
     fun isRelayConnected(): Boolean = relay.isConnected
+
+    /** 词库 / 设置走 Cloudflare 文件存储所需的一切；没填中转地址或没配对时为 null */
+    data class CloudAccess(val baseUrl: String, val room: String, val store: ByteArray, val token: String, val dev: String)
+
+    fun cloudAccess(): CloudAccess? {
+        val base = relayUrl() ?: return null
+        val k = keys() ?: return null
+        val https = base.replaceFirst("wss://", "https://").replaceFirst("ws://", "http://")
+        return CloudAccess(https, k.room, k.store, k.token, deviceId())
+    }
 
     /** 设置里改了中转地址 */
     fun onRelayConfigChanged() {

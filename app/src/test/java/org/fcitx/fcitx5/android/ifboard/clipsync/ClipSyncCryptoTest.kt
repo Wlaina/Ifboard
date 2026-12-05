@@ -48,6 +48,11 @@ class ClipSyncCryptoTest {
         assertEquals("C9C57A9342236E4A8DDCACDF9EEF35D9C5ACAF5F78B8C7FC33EF6E870BE450F3", hex(keys.disc))
         assertEquals("04FB9F1857E575853BAE6D94FF04756BEEC2FE7EE8558FCE2AEADE7D683E539E", hex(keys.auth))
         assertEquals("24ae4794", keys.fingerprint)
+        assertEquals("57ce4094e169bdf37441538c8f2c4374a930478cf9491f942365a6ee3a647ccb", keys.room)
+        assertEquals("2B0317E10F5F14CE33792CA01CC96D44737DAF07699C8483C9DA6BDD68763148", hex(keys.store))
+        assertEquals("9e993e188e56ae66c1a0369770f626fa47eca3ed0125d21e65efe2e7bb02ac13", keys.token)
+        assertEquals("f1bc8d4b00d64288ff3ba66baa7363a7",
+            org.fcitx.fcitx5.android.ifboard.CloudStore.fileId(keys.store, "Ifboard/_settings/shared/custom_phrase.txt"))
     }
 
     @Test

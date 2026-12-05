@@ -70,6 +70,8 @@ public static class SettingsSyncEngine
         Task<RemoteBlob?> GetWithMetaAsync(string relPath, CancellationToken ct);
         Task PutAsync(string relPath, byte[] bytes, string contentType, CancellationToken ct);
         Task<IReadOnlyList<string>> ListNamesAsync(string relPath, CancellationToken ct);
+        /// <summary>直接子文件夹的名字（词库同步用来找其他设备）</summary>
+        Task<IReadOnlyList<string>> ListDirsAsync(string relPath, CancellationToken ct);
     }
 
     public static string Sha256Hex(byte[] bytes)

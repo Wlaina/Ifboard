@@ -27,13 +27,17 @@ import javax.crypto.spec.SecretKeySpec
  *   auth = HMAC(root, "auth")   局域网握手认证（ECDH 临时密钥 + 认证 → 每次连接独立的会话密钥，前向保密）
  *   room = HMAC(root, "room")   Cloudflare 中转的房间号（十六进制）；中转只看得到它，反推不出其他钥匙
  *   fp   = HMAC(root, "fp") 前 4 字节，仅用于界面上核对两端是否同一把钥匙
+ *   store = HMAC(root, "store")  Cloudflare 文件存储（词库 / 设置）的内容与文件名钥匙，见 CloudStore
+ *   token = HMAC(root, "token")  Cloudflare 文件存储的访问口令（十六进制）；中转只保存它的 SHA-256
  */
 class ClipSyncKeys private constructor(
     val enc: ByteArray,
     val disc: ByteArray,
     val auth: ByteArray,
     val room: String,
-    val fingerprint: String
+    val fingerprint: String,
+    val store: ByteArray,
+    val token: String
 ) {
 
     companion object {
@@ -48,8 +52,10 @@ class ClipSyncKeys private constructor(
             val auth = hmac(root, "auth".toByteArray())
             val room = hmac(root, "room".toByteArray()).joinToString("") { "%02x".format(it) }
             val fp = hmac(root, "fp".toByteArray()).copyOf(4).joinToString("") { "%02x".format(it) }
+            val store = hmac(root, "store".toByteArray())
+            val token = hmac(root, "token".toByteArray()).joinToString("") { "%02x".format(it) }
             root.fill(0)
-            return ClipSyncKeys(enc, disc, auth, room, fp)
+            return ClipSyncKeys(enc, disc, auth, room, fp, store, token)
         }
 
         fun hmac(key: ByteArray, data: ByteArray): ByteArray =

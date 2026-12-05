@@ -29,6 +29,8 @@ internal class ClipRelay(
     private val scope: CoroutineScope,
     /** replay = 刚连上时中转补发的旧内容（收到 "replayed" 之前），调用方据此判断是否比本机剪贴板更新 */
     private val onMessage: (ByteArray, Boolean) -> Unit,
+    /** 中转发来文本 "files"：别的设备刚写入了文件存储（词库 / 设置） */
+    private val onFilesChanged: () -> Unit,
     private val onStateChanged: (Boolean) -> Unit
 ) {
     companion object {
@@ -123,6 +125,8 @@ internal class ClipRelay(
                 if (text == "replayed") {
                     c.replaying = false
                     c.syncCheck?.cancel()
+                } else if (text == "files") {
+                    runCatching(onFilesChanged).onFailure { Timber.w(it, "clip relay: files callback failed") }
                 }
             }
 

@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: WebDAV sync of Rime user dictionaries + GitHub release update check.
+ * Ifboard: sync of Rime user dictionaries, settings and touch model (Cloudflare file store, or WebDAV) + GitHub release update check.
  *
  * Rime keeps one snapshot per device in  <rime user dir>/sync/<installation_id>/ (one .userdb.txt per dictionary)
  * and merges every other device folder found there when it syncs. WebDAV mirrors that layout:
@@ -14,7 +14,10 @@ import android.net.NetworkCapabilities
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -30,6 +33,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import timber.log.Timber
 import java.io.File
@@ -299,103 +303,209 @@ object IfboardSync {
             require(user.isNotBlank() && pass.isNotBlank()) { "请先填写 WebDAV 账号和密码" }
             val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
             rimeSync()
-            val dav = Dav(cleanUrl, user, pass)
-            val base = dir.trim('/').ifEmpty { "Ifboard" }
-            dav.mkcol(base)
-            dav.mkcol("$base/$id")
-            // upload this device's snapshot
-            val mine = File(rimeDir(ctx), "sync/$id")
-                .listFiles { f -> f.isFile && f.name.endsWith(".userdb.txt") && f.canRead() && f.length() > 0L }
-                ?: emptyArray()
-            mine.forEach { dav.put("$base/$id/${it.name}", it.readBytes()) }
-            // download other devices (skip internal metadata folders like _pc_profile / _touch_model)
-            var down = 0
-            val devices = dav.list(base)
-                .filter { it.endsWith("/") }
-                .map { it.trimEnd('/') }
-                .filter { it != id && !it.startsWith("_") && !it.startsWith(".") }
-            devices.forEach { dev ->
-                dav.list("$base/$dev").filter { it.endsWith(".userdb.txt") }.forEach { name ->
-                    dav.get("$base/$dev/$name")?.takeIf { it.isNotEmpty() }?.let { bytes ->
-                        val dirDev = File(rimeDir(ctx), "sync/$dev").apply { mkdirs() }
-                        val target = File(dirDev, name)
-                        val tmp = File(dirDev, "$name.tmp")
-                        tmp.writeBytes(bytes)
-                        if (target.exists() && !target.canWrite()) target.delete()
-                        if (!tmp.renameTo(target)) {
-                            target.writeBytes(bytes)
-                            tmp.delete()
-                        }
-                        down++
-                    }
+            syncWith(ctx, Dav(cleanUrl, user, pass), dir.trim('/').ifEmpty { "Ifboard" }, id,
+                File(ctx.filesDir, "ifboard_settings_sync.json"))
+        }
+
+    /** Cloudflare 文件存储里的根目录名（路径整体加密，看不出来） */
+    private const val CLOUD_BASE = "Ifboard"
+    /** 已经把 WebDAV 上的旧数据合并进 Cloudflare */
+    private const val PREF_CF_MIGRATED = "ifb_cf_store_migrated"
+    /** 收到 "files" 通知触发的同步，两次至少间隔这么久（防止几台设备互相触发） */
+    private const val NOTIFY_SYNC_COOLDOWN_MS = 30L * 60 * 1000L
+    private const val NOTIFY_SYNC_DELAY_MS = 15_000L
+    private val cloudMutex = Mutex()
+    private val lastNotifySyncMs = AtomicLong(0L)
+    @Volatile
+    private var notifyJob: Job? = null
+
+    private fun webdavConfigured(sp: android.content.SharedPreferences) =
+        sp.getString("ifb_webdav_user", "").orEmpty().isNotBlank() && WebDavSecret.get(sp).isNotBlank()
+
+    /** 填了中转地址并且已配对 → 用 Cloudflare；否则用 WebDAV */
+    fun usesCloud(): Boolean = ClipSync.cloudAccess() != null
+
+    /** 「立即同步」与每日自动同步的统一入口 */
+    suspend fun syncNow(ctx: Context): Result {
+        if (usesCloud()) return cloudSync(ctx)
+        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+        return webdavSync(
+            ctx,
+            sp.getString("ifb_webdav_url", DEFAULT_WEBDAV_URL).orEmpty(),
+            sp.getString("ifb_webdav_user", "").orEmpty(),
+            WebDavSecret.get(sp),
+            sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
+        )
+    }
+
+    suspend fun cloudSync(ctx: Context): Result = withContext(Dispatchers.IO) {
+        val access = ClipSync.cloudAccess() ?: error("请先填写云中转地址并完成剪贴板配对")
+        val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
+        cloudMutex.withLock {
+            val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+            // 第一次：先从 WebDAV 拉旧数据并合并到本机，再整体写进 Cloudflare
+            var migrated = sp.getBoolean(PREF_CF_MIGRATED, false)
+            if (!migrated && webdavConfigured(sp)) {
+                runCatching {
+                    webdavSync(
+                        ctx,
+                        sp.getString("ifb_webdav_url", DEFAULT_WEBDAV_URL).orEmpty(),
+                        sp.getString("ifb_webdav_user", "").orEmpty(),
+                        WebDavSecret.get(sp),
+                        sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
+                    )
+                }.onSuccess { migrated = true }
+                    .onFailure { Timber.w(it, "cloud sync: WebDAV migration failed, retry next time") }
+            } else {
+                migrated = true
+                rimeSync()
+            }
+            val r = syncWith(ctx, CloudStore(access), CLOUD_BASE, id, File(ctx.filesDir, "ifboard_settings_sync_cf.json"))
+            sp.edit().putBoolean(PREF_CF_MIGRATED, migrated).apply()
+            r
+        }
+    }
+
+    /** 中转通知「别的设备写入了文件存储」：稍等片刻再同步，并限制频率 */
+    fun onCloudFilesChanged(ctx: Context) {
+        val app = ctx.applicationContext
+        if (!usesCloud()) return
+        if (notifyJob?.isActive == true) return
+        val wait = maxOf(NOTIFY_SYNC_DELAY_MS, lastNotifySyncMs.get() + NOTIFY_SYNC_COOLDOWN_MS - System.currentTimeMillis())
+        notifyJob = FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
+            delay(wait)
+            if (!autoSyncRunning.compareAndSet(false, true)) return@launch
+            lastNotifySyncMs.set(System.currentTimeMillis())
+            try {
+                cloudSync(app)
+                PreferenceManager.getDefaultSharedPreferences(app).edit()
+                    .putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
+            } catch (e: Exception) {
+                Timber.w(e, "cloud sync after notify failed")
+            } finally {
+                autoSyncRunning.set(false)
+            }
+        }
+    }
+
+    private fun writeAtomically(dir: File, name: String, bytes: ByteArray) {
+        val target = File(dir, name)
+        val tmp = File(dir, "$name.tmp")
+        tmp.writeBytes(bytes)
+        if (target.exists() && !target.canWrite()) target.delete()
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(bytes)
+            tmp.delete()
+        }
+    }
+
+    /**
+     * 词库快照、触摸习惯、个人设置的完整同步，WebDAV 与 Cloudflare 共用。调用前先 rimeSync() 导出本机快照。
+     * 云端布局：<base>/<installation_id>/<name>.userdb.txt、<base>/_touch_model/、<base>/_settings/…
+     */
+    private suspend fun syncWith(
+        ctx: Context,
+        store: SettingsSync.RemoteStore,
+        base: String,
+        id: String,
+        settingsState: File
+    ): Result {
+        val cloud = store as? CloudStore
+        store.mkcol(base)
+        store.mkcol("$base/$id")
+        // upload this device's snapshot（Cloudflare 上内容没变就不传）
+        val mine = File(rimeDir(ctx), "sync/$id")
+            .listFiles { f -> f.isFile && f.name.endsWith(".userdb.txt") && f.canRead() && f.length() > 0L }
+            ?: emptyArray()
+        var up = 0
+        mine.forEach {
+            val bytes = it.readBytes()
+            val path = "$base/$id/${it.name}"
+            if (cloud?.entry(path)?.sha256 == CloudStore.sha256Hex(bytes)) return@forEach
+            store.put(path, bytes)
+            up++
+        }
+        // download other devices (skip internal metadata folders like _pc_profile / _touch_model)
+        var down = 0
+        val devices = store.list(base)
+            .filter { it.endsWith("/") }
+            .map { it.trimEnd('/') }
+            .filter { it != id && !it.startsWith("_") && !it.startsWith(".") }
+        devices.forEach { dev ->
+            store.list("$base/$dev").filter { it.endsWith(".userdb.txt") }.forEach { name ->
+                val dirDev = File(rimeDir(ctx), "sync/$dev")
+                val local = File(dirDev, name)
+                val remoteSha = cloud?.entry("$base/$dev/$name")?.sha256
+                if (remoteSha != null && local.isFile && CloudStore.sha256Hex(local.readBytes()) == remoteSha) return@forEach
+                store.getWithMeta("$base/$dev/$name")?.bytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
+                    dirDev.mkdirs()
+                    writeAtomically(dirDev, name, bytes)
+                    down++
                 }
             }
-            // merge what was downloaded
-            if (down > 0) rimeSync()
+        }
+        // merge what was downloaded
+        if (down > 0) rimeSync()
 
-            // sync TypoCorrector touch model (_touch_model/touch_model.json)
-            var touchSynced = false
-            runCatching {
-                dav.mkcol("$base/$TOUCH_MODEL_DIR")
-                val touchPath = "$base/$TOUCH_MODEL_DIR/$TOUCH_MODEL_FILE"
-                val remoteBytes = dav.get(touchPath)
-                if (remoteBytes != null && remoteBytes.isNotEmpty()) {
-                    val remoteStr = remoteBytes.toString(Charsets.UTF_8)
-                    val (outcome, toPush) = TypoCorrector.mergeFromSyncJson(ctx, remoteStr)
-                    if (toPush != null) {
-                        dav.put(touchPath, toPush.toByteArray(Charsets.UTF_8))
-                        TypoCorrector.parsePayload(toPush)?.updatedAt?.let {
-                            TypoCorrector.markRemoteSynced(ctx, it)
-                        }
-                        touchSynced = true
-                    } else if (outcome == TypoCorrector.SyncMergeOutcome.UPDATED_LOCAL) {
-                        touchSynced = true
-                    }
-                } else if (TypoCorrector.snapshot(ctx).samples > 0) {
-                    val json = TypoCorrector.exportSyncJson(ctx)
-                    dav.put(touchPath, json.toByteArray(Charsets.UTF_8))
-                    TypoCorrector.parsePayload(json)?.updatedAt?.let {
+        // sync TypoCorrector touch model (_touch_model/touch_model.json)
+        var touchSynced = false
+        runCatching {
+            store.mkcol("$base/$TOUCH_MODEL_DIR")
+            val touchPath = "$base/$TOUCH_MODEL_DIR/$TOUCH_MODEL_FILE"
+            val remoteBytes = store.getWithMeta(touchPath)?.bytes
+            if (remoteBytes != null && remoteBytes.isNotEmpty()) {
+                val remoteStr = remoteBytes.toString(Charsets.UTF_8)
+                val (outcome, toPush) = TypoCorrector.mergeFromSyncJson(ctx, remoteStr)
+                if (toPush != null) {
+                    store.put(touchPath, toPush.toByteArray(Charsets.UTF_8))
+                    TypoCorrector.parsePayload(toPush)?.updatedAt?.let {
                         TypoCorrector.markRemoteSynced(ctx, it)
                     }
                     touchSynced = true
+                } else if (outcome == TypoCorrector.SyncMergeOutcome.UPDATED_LOCAL) {
+                    touchSynced = true
                 }
-            }.onFailure { Timber.w(it, "touch model webdav sync failed") }
-
-            val samplesNow = TypoCorrector.snapshot(ctx).samples
-
-            // sync personal Rime settings & shared custom phrases (_settings/android/ & _settings/shared/)
-            val settingsOutcome = SettingsSync.syncAll(
-                rimeDir = rimeDir(ctx),
-                stateFile = File(ctx.filesDir, "ifboard_settings_sync.json"),
-                store = dav,
-                baseDir = base,
-                deviceId = id
-            )
-            if (settingsOutcome.downloaded > 0) {
-                rimeDeploy()
+            } else if (TypoCorrector.snapshot(ctx).samples > 0) {
+                val json = TypoCorrector.exportSyncJson(ctx)
+                store.put(touchPath, json.toByteArray(Charsets.UTF_8))
+                TypoCorrector.parsePayload(json)?.updatedAt?.let {
+                    TypoCorrector.markRemoteSynced(ctx, it)
+                }
+                touchSynced = true
             }
+        }.onFailure { Timber.w(it, "touch model sync failed") }
 
-            Result(
-                uploaded = mine.size,
-                downloaded = down,
-                devices = devices,
-                touchSynced = touchSynced,
-                touchSamples = samplesNow,
-                settingsUploaded = settingsOutcome.uploaded,
-                settingsDownloaded = settingsOutcome.downloaded
-            )
+        val samplesNow = TypoCorrector.snapshot(ctx).samples
+
+        // sync personal Rime settings & shared custom phrases (_settings/android/ & _settings/shared/)
+        val settingsOutcome = SettingsSync.syncAll(
+            rimeDir = rimeDir(ctx),
+            stateFile = settingsState,
+            store = store,
+            baseDir = base,
+            deviceId = id
+        )
+        if (settingsOutcome.downloaded > 0) {
+            rimeDeploy()
         }
+
+        return Result(
+            uploaded = up,
+            downloaded = down,
+            devices = devices,
+            touchSynced = touchSynced,
+            touchSamples = samplesNow,
+            settingsUploaded = settingsOutcome.uploaded,
+            settingsDownloaded = settingsOutcome.downloaded
+        )
+    }
 
     /** 检查是否满足每日（24小时）自动同步条件并在后台静默执行 */
     fun maybeAutoSync(ctx: Context) {
         val app = ctx.applicationContext
         val sp = PreferenceManager.getDefaultSharedPreferences(app)
         if (!sp.getBoolean("ifb_auto_sync_daily", true)) return
-        val url = sp.getString("ifb_webdav_url", DEFAULT_WEBDAV_URL).orEmpty()
-        val user = sp.getString("ifb_webdav_user", "").orEmpty()
-        val pass = WebDavSecret.get(sp)
-        val dir = sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
-        if (user.isBlank() || pass.isBlank()) return
+        if (!usesCloud() && !webdavConfigured(sp)) return
 
         val now = System.currentTimeMillis()
         val lastOk = sp.getLong("ifb_webdav_last", 0L)
@@ -407,10 +517,10 @@ object IfboardSync {
 
         FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
             try {
-                webdavSync(app, url, user, pass, dir)
+                syncNow(app)
                 sp.edit().putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
             } catch (e: Exception) {
-                Timber.w(e, "daily auto webdav sync failed")
+                Timber.w(e, "daily auto sync failed")
             } finally {
                 autoSyncRunning.set(false)
             }

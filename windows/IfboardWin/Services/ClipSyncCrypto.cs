@@ -20,10 +20,14 @@ public sealed class ClipSyncKeys
     /// <summary>Cloudflare 中转的房间号 = hex(HMAC(root, "room"))；中转只看得到它，反推不出其他钥匙</summary>
     public string Room { get; }
     public string Fingerprint { get; }
+    /// <summary>Cloudflare 文件存储（词库 / 设置）的内容与文件名钥匙 = HMAC(root, "store")，见 CloudStore</summary>
+    public byte[] Store { get; }
+    /// <summary>Cloudflare 文件存储的访问口令 = hex(HMAC(root, "token"))；中转只保存它的 SHA-256</summary>
+    public string Token { get; }
 
-    private ClipSyncKeys(byte[] enc, byte[] disc, byte[] auth, string room, string fp)
+    private ClipSyncKeys(byte[] enc, byte[] disc, byte[] auth, string room, string fp, byte[] store, string token)
     {
-        Enc = enc; Disc = disc; Auth = auth; Room = room; Fingerprint = fp;
+        Enc = enc; Disc = disc; Auth = auth; Room = room; Fingerprint = fp; Store = store; Token = token;
     }
 
     public static ClipSyncKeys FromSecret(byte[] secret)
@@ -35,8 +39,10 @@ public sealed class ClipSyncKeys
         var auth = Hmac(root, "auth"u8.ToArray());
         var room = Convert.ToHexString(Hmac(root, "room"u8.ToArray())).ToLowerInvariant();
         var fp = Convert.ToHexString(Hmac(root, "fp"u8.ToArray()), 0, 4).ToLowerInvariant();
+        var store = Hmac(root, "store"u8.ToArray());
+        var token = Convert.ToHexString(Hmac(root, "token"u8.ToArray())).ToLowerInvariant();
         CryptographicOperations.ZeroMemory(root);
-        return new ClipSyncKeys(enc, disc, auth, room, fp);
+        return new ClipSyncKeys(enc, disc, auth, room, fp, store, token);
     }
 
     public static byte[] Hmac(byte[] key, byte[] data) => HMACSHA256.HashData(key, data);
