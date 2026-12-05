@@ -1265,3 +1265,431 @@ final class SharedSettings {
         }
     }
 }
+
+// MARK: - 收尾打磨追加设置项（只追加，不修改既有设置项与行为）
+
+/// 语言切换键点击行为（对齐安卓 LangSwitchBehavior）
+enum LangSwitchKeyBehavior: String, CaseIterable, Identifiable {
+    case toggleAscii = "toggle_ascii"
+    case toggleSchema = "toggle_schema"
+    case nextInputMethod = "next_ime"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .toggleAscii: return "切换中 / 英文（默认）"
+        case .toggleSchema: return "切换全拼 / 双拼"
+        case .nextInputMethod: return "切换下一个系统输入法"
+        }
+    }
+}
+
+/// 字母键第 1 行数字副标显示位置（对齐安卓 PunctuationPosition）
+enum PunctuationPosition: String, CaseIterable, Identifiable {
+    case topRight = "top_right"
+    case none = "none"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .topRight: return "右上角显示（默认）"
+        case .none: return "隐藏副标"
+        }
+    }
+}
+
+extension SettingDescriptions {
+    static let flypyShowRawCode = "小鹤双拼打字时输入框和滑行预览直接显示按下的原始双拼字母（如 ks jm），关闭后恢复展开为完整全拼（kong jian）"
+    static let fuzzyZhChSh = "平翘舌模糊音：z = zh · c = ch · s = sh（全拼与小鹤双拼均生效）"
+    static let fuzzyEnEng = "前后鼻音模糊音：en = eng（全拼与小鹤双拼均生效，默认开）"
+    static let fuzzyInIng = "前后鼻音模糊音：in = ing（全拼与小鹤双拼均生效，默认开）"
+    static let clipboardItemTimeout = "新复制文本后，顶部剪贴板快捷粘贴胶囊保留多长时间后自动隐藏"
+    static let clipboardReturnAfterPaste = "从剪贴板面板点击一条记录粘贴后，自动切回字母键盘；关闭后停留在剪贴板面板方便连续粘贴"
+    static let hapticOnKeyUp = "开启按键振动时，手指离开按键后再额外轻振一次（模拟实体按键回弹手感）"
+    static let hapticIntensity = "调节按键触感反馈强度（20% ~ 100%，需开启「允许完全访问」与按键振动）"
+    static let langSwitchKeyBehavior = "自定义空格左侧中/英语言切换键的点击行为（长按仍弹出方案选择气泡）"
+    static let punctuationPosition = "控制字母第 1 行键帽右上角的数字提示（1~0）是否显示；隐藏后下滑仍可正常输入数字"
+    static let keyCornerRadius = "调节普通按键圆角大小；选「自动」时按屏幕宽度自动匹配（6~7pt）"
+    static let keyboardHeightScale = "按比例微调键盘整体高度（85% ~ 115%），竖屏与横屏均生效"
+    static let hideUnsupportedEmojis = "自动过滤当前 iOS 系统字体无法单字形渲染的新版 Emoji，避免出现豆腐块或分裂符号"
+}
+
+private enum PolishSettingsKey {
+    static let flypyShowRawCode = "ifboard.rime.flypy_show_raw_code"
+    static let fuzzyZhChSh = "ifboard.rime.fuzzy_zh_ch_sh"
+    static let fuzzyEnEng = "ifboard.rime.fuzzy_en_eng"
+    static let fuzzyInIng = "ifboard.rime.fuzzy_in_ing"
+
+    static let clipboardItemTimeoutSec = "ifboard.clip.suggestion_timeout_sec"
+    static let clipboardReturnAfterPaste = "ifboard.clip.return_after_paste"
+
+    static let hapticOnKeyUp = "ifboard.kb.haptic_on_keyup"
+    static let hapticIntensity = "ifboard.kb.haptic_intensity"
+    static let langSwitchKeyBehavior = "ifboard.kb.lang_switch_behavior"
+    static let punctuationPosition = "ifboard.theme.punctuation_position"
+    static let keyCornerRadiusOverride = "ifboard.theme.key_corner_radius"
+    static let keyboardHeightScalePercent = "ifboard.kb.height_scale_percent"
+    static let hideUnsupportedEmojis = "ifboard.emoji.hide_unsupported"
+}
+
+private final class PolishHotCacheBox {
+    static let shared = PolishHotCacheBox()
+
+    struct Values {
+        var flypyShowRawCode: Bool = true
+        var fuzzyZhChSh: Bool = false
+        var fuzzyEnEng: Bool = true
+        var fuzzyInIng: Bool = true
+        var clipboardItemTimeoutSec: Int = 60
+        var clipboardReturnAfterPaste: Bool = true
+        var hapticOnKeyUp: Bool = false
+        var hapticIntensity: Double = 0.75
+        var langSwitchKeyBehavior: LangSwitchKeyBehavior = .toggleAscii
+        var punctuationPosition: PunctuationPosition = .topRight
+        var keyCornerRadiusOverride: Int = 0
+        var keyboardHeightScalePercent: Int = 100
+        var hideUnsupportedEmojis: Bool = true
+    }
+
+    let lock = NSLock()
+    var loaded = false
+    var values = Values()
+}
+
+extension SharedSettings {
+    /// 批量刷新追加设置项的内存缓存（在 viewWillAppear / 主 App 回到前台 / 重载配置时调用）
+    func reloadPolishHotCache() {
+        let d = defaults
+        var next = PolishHotCacheBox.Values()
+        next.flypyShowRawCode = (d.object(forKey: PolishSettingsKey.flypyShowRawCode) != nil)
+            ? d.bool(forKey: PolishSettingsKey.flypyShowRawCode) : true
+        next.fuzzyZhChSh = (d.object(forKey: PolishSettingsKey.fuzzyZhChSh) != nil)
+            ? d.bool(forKey: PolishSettingsKey.fuzzyZhChSh) : false
+        next.fuzzyEnEng = (d.object(forKey: PolishSettingsKey.fuzzyEnEng) != nil)
+            ? d.bool(forKey: PolishSettingsKey.fuzzyEnEng) : true
+        next.fuzzyInIng = (d.object(forKey: PolishSettingsKey.fuzzyInIng) != nil)
+            ? d.bool(forKey: PolishSettingsKey.fuzzyInIng) : true
+        if d.object(forKey: PolishSettingsKey.clipboardItemTimeoutSec) != nil {
+            next.clipboardItemTimeoutSec = d.integer(forKey: PolishSettingsKey.clipboardItemTimeoutSec)
+        }
+        next.clipboardReturnAfterPaste = (d.object(forKey: PolishSettingsKey.clipboardReturnAfterPaste) != nil)
+            ? d.bool(forKey: PolishSettingsKey.clipboardReturnAfterPaste) : true
+        next.hapticOnKeyUp = (d.object(forKey: PolishSettingsKey.hapticOnKeyUp) != nil)
+            ? d.bool(forKey: PolishSettingsKey.hapticOnKeyUp) : false
+        if d.object(forKey: PolishSettingsKey.hapticIntensity) != nil {
+            next.hapticIntensity = min(1.0, max(0.2, d.double(forKey: PolishSettingsKey.hapticIntensity)))
+        }
+        if let raw = d.string(forKey: PolishSettingsKey.langSwitchKeyBehavior),
+           let beh = LangSwitchKeyBehavior(rawValue: raw) {
+            next.langSwitchKeyBehavior = beh
+        }
+        if let raw = d.string(forKey: PolishSettingsKey.punctuationPosition),
+           let pos = PunctuationPosition(rawValue: raw) {
+            next.punctuationPosition = pos
+        }
+        if d.object(forKey: PolishSettingsKey.keyCornerRadiusOverride) != nil {
+            next.keyCornerRadiusOverride = min(22, max(0, d.integer(forKey: PolishSettingsKey.keyCornerRadiusOverride)))
+        }
+        if d.object(forKey: PolishSettingsKey.keyboardHeightScalePercent) != nil {
+            next.keyboardHeightScalePercent = min(115, max(85, d.integer(forKey: PolishSettingsKey.keyboardHeightScalePercent)))
+        }
+        next.hideUnsupportedEmojis = (d.object(forKey: PolishSettingsKey.hideUnsupportedEmojis) != nil)
+            ? d.bool(forKey: PolishSettingsKey.hideUnsupportedEmojis) : true
+
+        let box = PolishHotCacheBox.shared
+        box.lock.lock()
+        box.values = next
+        box.loaded = true
+        box.lock.unlock()
+    }
+
+    private func ensurePolishCacheLoaded() {
+        let box = PolishHotCacheBox.shared
+        box.lock.lock()
+        let isLoaded = box.loaded
+        box.lock.unlock()
+        if !isLoaded {
+            reloadPolishHotCache()
+        }
+    }
+
+    /// 双拼显示原始字母（默认开；关掉后展开为完整全拼）
+    var flypyShowRawCode: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.flypyShowRawCode
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.flypyShowRawCode = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.flypyShowRawCode)
+        }
+    }
+
+    /// 模糊音：z = zh · c = ch · s = sh（默认关）
+    var fuzzyZhChSh: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.fuzzyZhChSh
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.fuzzyZhChSh = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.fuzzyZhChSh)
+        }
+    }
+
+    /// 模糊音：en = eng（默认开）
+    var fuzzyEnEng: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.fuzzyEnEng
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.fuzzyEnEng = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.fuzzyEnEng)
+        }
+    }
+
+    /// 模糊音：in = ing（默认开）
+    var fuzzyInIng: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.fuzzyInIng
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.fuzzyInIng = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.fuzzyInIng)
+        }
+    }
+
+    /// 当前模糊音选项汇总
+    var fuzzyPinyinOptions: FuzzyPinyinOptions {
+        FuzzyPinyinOptions(zhChSh: fuzzyZhChSh, enEng: fuzzyEnEng, inIng: fuzzyInIng)
+    }
+
+    /// 实际交给 Rime 引擎的预编译方案 ID（已组合模糊音与双拼原始显示设置）
+    var resolvedRimeSchemaId: String {
+        RimeSchemaVariant.resolveSchemaId(
+            baseSchemaId: selectedSchema.rawValue,
+            fuzzy: fuzzyPinyinOptions,
+            flypyShowRawCode: flypyShowRawCode
+        )
+    }
+
+    /// 剪贴板快捷粘贴胶囊超时（秒，默认 60；-1 表示永不自动隐藏）
+    var clipboardItemTimeoutSec: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.clipboardItemTimeoutSec
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = newValue < 0 ? -1 : min(600, max(5, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.clipboardItemTimeoutSec = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.clipboardItemTimeoutSec)
+        }
+    }
+
+    /// 剪贴板面板点击粘贴后自动返回字母键盘（默认开）
+    var clipboardReturnAfterPaste: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.clipboardReturnAfterPaste
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.clipboardReturnAfterPaste = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.clipboardReturnAfterPaste)
+        }
+    }
+
+    /// 松手时二次轻振（默认关）
+    var hapticOnKeyUp: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.hapticOnKeyUp
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.hapticOnKeyUp = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.hapticOnKeyUp)
+        }
+    }
+
+    /// 按键触感强度（0.2 ~ 1.0，默认 0.75）
+    var hapticIntensity: Double {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.hapticIntensity
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(1.0, max(0.2, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.hapticIntensity = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.hapticIntensity)
+        }
+    }
+
+    /// 语言切换键点击行为（默认切换中/英）
+    var langSwitchKeyBehavior: LangSwitchKeyBehavior {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.langSwitchKeyBehavior
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.langSwitchKeyBehavior = newValue
+            box.lock.unlock()
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.langSwitchKeyBehavior)
+        }
+    }
+
+    /// 字母第 1 行数字副标显示位置（默认右上角）
+    var punctuationPosition: PunctuationPosition {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.punctuationPosition
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.punctuationPosition = newValue
+            box.lock.unlock()
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.punctuationPosition)
+        }
+    }
+
+    /// 按键圆角覆盖值（0 = 自动按屏幕宽度适配，4/6/8/12/22 等为固定圆角）
+    var keyCornerRadiusOverride: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keyCornerRadiusOverride
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(22, max(0, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keyCornerRadiusOverride = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.keyCornerRadiusOverride)
+        }
+    }
+
+    /// 键盘高度缩放百分比（85 ~ 115，默认 100）
+    var keyboardHeightScalePercent: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keyboardHeightScalePercent
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(115, max(85, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keyboardHeightScalePercent = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.keyboardHeightScalePercent)
+        }
+    }
+
+    /// 隐藏当前系统不支持单字形渲染的 Emoji（默认开）
+    var hideUnsupportedEmojis: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.hideUnsupportedEmojis
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.hideUnsupportedEmojis = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.hideUnsupportedEmojis)
+        }
+    }
+}

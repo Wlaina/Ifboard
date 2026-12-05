@@ -14,6 +14,10 @@ private final class SettingsStore: ObservableObject {
     private let settings = SharedSettings.shared
 
     @Published var schema: RimeSchema { didSet { settings.selectedSchema = schema } }
+    @Published var flypyShowRawCode: Bool { didSet { settings.flypyShowRawCode = flypyShowRawCode } }
+    @Published var fuzzyZhChSh: Bool { didSet { settings.fuzzyZhChSh = fuzzyZhChSh } }
+    @Published var fuzzyEnEng: Bool { didSet { settings.fuzzyEnEng = fuzzyEnEng } }
+    @Published var fuzzyInIng: Bool { didSet { settings.fuzzyInIng = fuzzyInIng } }
     @Published var rimeAsciiPunct: Bool { didSet { settings.rimeAsciiPunct = rimeAsciiPunct } }
     @Published var rimeFullShape: Bool { didSet { settings.rimeFullShape = rimeFullShape } }
     @Published var rimeTraditionalization: Bool { didSet { settings.rimeTraditionalization = rimeTraditionalization } }
@@ -100,7 +104,12 @@ private final class SettingsStore: ObservableObject {
     }
 
     init() {
+        settings.reloadPolishHotCache()
         schema = settings.selectedSchema
+        flypyShowRawCode = settings.flypyShowRawCode
+        fuzzyZhChSh = settings.fuzzyZhChSh
+        fuzzyEnEng = settings.fuzzyEnEng
+        fuzzyInIng = settings.fuzzyInIng
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
         rimeTraditionalization = settings.rimeTraditionalization
@@ -145,7 +154,12 @@ private final class SettingsStore: ObservableObject {
     func reload() {
         appGroupAvailable = settings.reverifyAppGroupAvailability()
         settings.reloadHotCache()
+        settings.reloadPolishHotCache()
         schema = settings.selectedSchema
+        flypyShowRawCode = settings.flypyShowRawCode
+        fuzzyZhChSh = settings.fuzzyZhChSh
+        fuzzyEnEng = settings.fuzzyEnEng
+        fuzzyInIng = settings.fuzzyInIng
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
         rimeTraditionalization = settings.rimeTraditionalization
@@ -576,6 +590,27 @@ struct ContentView: View {
                         }
                     }
                     .pickerStyle(.inline)
+
+                    SettingToggleRow(
+                        title: "双拼显示原始字母",
+                        note: SettingDescriptions.flypyShowRawCode,
+                        isOn: $store.flypyShowRawCode
+                    )
+                    SettingToggleRow(
+                        title: "模糊音：z = zh · c = ch · s = sh",
+                        note: SettingDescriptions.fuzzyZhChSh,
+                        isOn: $store.fuzzyZhChSh
+                    )
+                    SettingToggleRow(
+                        title: "模糊音：en = eng",
+                        note: SettingDescriptions.fuzzyEnEng,
+                        isOn: $store.fuzzyEnEng
+                    )
+                    SettingToggleRow(
+                        title: "模糊音：in = ing",
+                        note: SettingDescriptions.fuzzyInIng,
+                        isOn: $store.fuzzyInIng
+                    )
 
                     SettingToggleRow(
                         title: "中文模式输出英文半角标点（$）",

@@ -81,6 +81,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private struct RimeOptionsSignature: Equatable {
         let schema: RimeSchema
+        let resolvedSchemaId: String
         let asciiMode: Bool
         let asciiPunct: Bool
         let fullShape: Bool
@@ -292,6 +293,7 @@ final class KeyboardViewController: UIInputViewController,
         super.viewWillAppear(animated)
 
         SharedSettings.shared.reloadHotCache()
+        SharedSettings.shared.reloadPolishHotCache()
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
         englishAssist.reset()
@@ -644,6 +646,7 @@ final class KeyboardViewController: UIInputViewController,
             emoji: s.rimeEmoji,
             asciiPunct: s.rimeAsciiPunct,
             searchSingleChar: s.rimeSearchSingleChar,
+            fuzzyOptions: s.fuzzyPinyinOptions,
             perfLoggingEnabled: s.perfLoggingEnabled,
             schema: activeSchema,
             savedOrder: s.statusAreaOrder
@@ -722,6 +725,7 @@ final class KeyboardViewController: UIInputViewController,
         let s = SharedSettings.shared
         return RimeOptionsSignature(
             schema: s.selectedSchema,
+            resolvedSchemaId: s.resolvedRimeSchemaId,
             asciiMode: isAsciiMode,
             asciiPunct: s.rimeAsciiPunct,
             fullShape: s.rimeFullShape,
@@ -733,7 +737,8 @@ final class KeyboardViewController: UIInputViewController,
 
     private func syncSchemaAndOptionsToEngine(force: Bool) {
         let desired = currentDesiredRimeOptions()
-        let schemaChanged = (activeSchema != desired.schema)
+        let logicalSchemaChanged = (activeSchema != desired.schema)
+        let variantChanged = (lastSyncedRimeOptions?.resolvedSchemaId != desired.resolvedSchemaId)
         activeSchema = desired.schema
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
@@ -741,14 +746,16 @@ final class KeyboardViewController: UIInputViewController,
         guard force || lastSyncedRimeOptions != desired else {
             return
         }
-        if force || schemaChanged || rime.currentSchemaId() != desired.schema.rawValue {
+        let currentEngineSchema = rime.currentSchemaId()
+        let needsSchemaSelect = force || logicalSchemaChanged || variantChanged || (currentEngineSchema != desired.resolvedSchemaId)
+        if needsSchemaSelect {
             rime.clearComposition()
-            _ = rime.selectSchema(desired.schema.rawValue)
+            _ = rime.selectSchema(desired.resolvedSchemaId)
         }
         applyAllRimeOptions()
         lastSyncedRimeOptions = desired
         refreshStatusPanelItems()
-        if schemaChanged {
+        if logicalSchemaChanged || variantChanged {
             syncRimeState()
         }
     }
@@ -1372,9 +1379,10 @@ final class KeyboardViewController: UIInputViewController,
             keyboard.isAsciiMode = false
             if keyboard.shift != .off { keyboard.setManualShift(.off) }
             if engineReady {
-                if schemaChanged {
+                let targetResolvedId = SharedSettings.shared.resolvedRimeSchemaId
+                if schemaChanged || rime.currentSchemaId() != targetResolvedId {
                     rime.clearComposition()
-                    _ = rime.selectSchema(targetSchema.rawValue)
+                    _ = rime.selectSchema(targetResolvedId)
                 }
                 applyAllRimeOptions()
                 syncRimeState()
@@ -1506,14 +1514,19 @@ final class KeyboardViewController: UIInputViewController,
         guard GlideTyping.shared.isReady(mode) else { return }
         let seq = nextGlideSeq()
         let shiftSnapshot = keyboard.shift
+        let flypyShowRawCode = SharedSettings.shared.flypyShowRawCode
         Self.glideDecodeQueue.async { [weak self] in
             guard let self, self.isCurrentGlideSeq(seq) else { return }
             let results = GlideTyping.shared.decode(xy: xy, count: count, geometry: geometry, mode: mode, limit: 5)
             guard let best = results.first, self.isCurrentGlideSeq(seq) else { return }
             let codeText: String
             switch mode {
-            case .pinyin, .flypy: codeText = best.code
-            case .english: codeText = self.applyShiftToEnglishWord(best.output, shift: shiftSnapshot)
+            case .pinyin:
+                codeText = best.code
+            case .flypy:
+                codeText = FlypyPreeditFormatter.formatGlidePreview(code: best.code, showRawCode: flypyShowRawCode)
+            case .english:
+                codeText = self.applyShiftToEnglishWord(best.output, shift: shiftSnapshot)
             }
             var seen = Set<String>()
             var cands: [String] = []
@@ -2499,6 +2512,7 @@ final class KeyboardViewController: UIInputViewController,
 
         case .reloadConfig:
             SharedSettings.shared.reloadHotCache()
+            SharedSettings.shared.reloadPolishHotCache()
             applySharedUserSettings()
             updateAppearance(force: true)
             if engineReady {
@@ -2521,12 +2535,48 @@ final class KeyboardViewController: UIInputViewController,
 
         case .schema:
             statusPanel.presentSchemaPicker()
+
+        case .fuzzyPinyin:
+            statusPanel.presentFuzzyPinyinOverlay()
         }
     }
 
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema) {
         triggerKeyPressFeedback()
         applyInputModeChoice(schema == .rimeIce ? .rimeIce : .flypy)
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyZhChSh enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.fuzzyZhChSh = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 z/zh·c/ch·s/sh 已开" : "模糊音 z/zh·c/ch·s/sh 已关")
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyEnEng enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.fuzzyEnEng = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 en/eng 已开" : "模糊音 en/eng 已关")
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyInIng enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.fuzzyInIng = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 in/ing 已开" : "模糊音 in/ing 已关")
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didToggleFlypyShowRawCode enabled: Bool) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.flypyShowRawCode = enabled
+        applyFuzzyOrPreeditSettingChange(toast: enabled ? "双拼显示原始字母：已开" : "双拼显示原始字母：已关（展开全拼）")
+    }
+
+    private func applyFuzzyOrPreeditSettingChange(toast: String) {
+        if engineReady {
+            syncSchemaAndOptionsToEngine(force: true)
+        } else {
+            refreshStatusPanelItems()
+        }
+        candidateBar.showToast(toast)
     }
 
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle) {

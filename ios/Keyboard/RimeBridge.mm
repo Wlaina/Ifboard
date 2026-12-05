@@ -330,6 +330,7 @@ static void IfboardRimeNotificationHandler(void *context_object,
     if (_api->get_commit(_sessionId, &commit)) {
         if (commit.text != NULL && commit.text[0] != '\0') {
             commitText = [NSString stringWithUTF8String:commit.text];
+            _hasPendingUserDictChanges = YES;
         }
         _api->free_commit(&commit);
     }
@@ -416,6 +417,9 @@ static void IfboardRimeNotificationHandler(void *context_object,
             ok = _api->select_candidate(_sessionId, (size_t)index) ? YES : NO;
         } else {
             ok = _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+        }
+        if (ok) {
+            _hasPendingUserDictChanges = YES;
         }
         return [self collectSnapshotLockedWithHandled:ok candidateLimit:limit];
     } @finally {
