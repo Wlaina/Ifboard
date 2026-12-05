@@ -47,6 +47,7 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
     private var isProgrammaticScroll: Bool = false
 
     private let collectionView: UICollectionView
+    private var lastLayoutWidth: CGFloat = 0
     private let bottomBar = UIView()
     private let backButton = PickerBottomKeyButton()
     private let emojiTabButton = PickerBottomKeyButton()
@@ -83,6 +84,14 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if abs(bounds.width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = bounds.width
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+    }
 
     private func setupCollectionView() {
         collectionView.backgroundColor = .clear

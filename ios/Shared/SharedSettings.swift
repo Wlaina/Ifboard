@@ -156,6 +156,25 @@ enum KeyboardThemeAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+/// 单手模式状态（默认关闭；开启后键区缩窄至约 82% 靠左或靠右）
+enum OneHandedMode: String, CaseIterable, Identifiable {
+    case off
+    case left
+    case right
+
+    var id: String { rawValue }
+
+    var isEnabled: Bool { self != .off }
+
+    var displayName: String {
+        switch self {
+        case .off: return "关闭"
+        case .left: return "靠左"
+        case .right: return "靠右"
+        }
+    }
+}
+
 /// 设置项中文说明（直接对齐安卓 SettingNotes.kt 原文）
 enum SettingDescriptions {
     static let autoSpaceAfterPeriod = "输入半角句点「.」或逗号「,」后自动补一个空格；数字中的小数点和千分位（如 3.14、1,000）、e.g. 这类单字母缩写不受影响；邮箱、账号、密码、网址类输入框，以及正在输入邮箱或网址（含 @ / :）、单行框里还没有空格的内容（如 john.doe、example.com）都不会加；紧接着再按空格不会出现两个空格"
@@ -190,6 +209,9 @@ enum SettingDescriptions {
     static let clipboardSuggestion = "新复制文本后，在键盘顶部空闲工具栏显示一键粘贴胶囊（60 秒自动消失）"
     static let defaultEmojiSkinTone = "表情面板中支持肤色的 Emoji 默认采用的肤色（长按任意支持肤色的表情仍可临时选其他肤色）"
     static let perfLogging = "开启后记录每次按键、候选刷新与词库加载耗时到日志，方便排查卡顿与导出；关闭时零磁盘开销"
+    static let glideTyping = "划过字母连词输入（支持全拼、小鹤双拼与英文）"
+    static let glideTypingTrail = "滑行时显示渐隐轨迹线"
+    static let oneHandedMode = "在键盘内将键区缩窄至约 82% 靠左或靠右，另一侧提供「换边」与「恢复」按钮（默认关闭）"
 }
 
 /// 主 App 与键盘扩展共用的配置与目录解析。
@@ -243,6 +265,10 @@ final class SharedSettings {
         static let translateSourceLang = "ifboard.translate.src"
         static let translateTargetLang = "ifboard.translate.dst"
         static let perfLoggingEnabled = "ifboard.perf.logging_enabled"
+        static let glideTyping = "ifboard.kb.glide_typing"
+        static let glideTypingTrail = "ifboard.kb.glide_typing_trail"
+        static let oneHandedMode = "ifboard.kb.one_handed_mode"
+        static let oneHandedLastSide = "ifboard.kb.one_handed_last_side"
 
         // 剪贴板与剪贴板同步
         static let clipboardListening = "ifboard.clip.listening"
@@ -292,6 +318,9 @@ final class SharedSettings {
         var perfLoggingEnabled: Bool = false
         var clipboardSuggestionEnabled: Bool = true
         var defaultEmojiSkinTone: EmojiSkinTone = .default
+        var glideTyping: Bool = true
+        var glideTypingTrail: Bool = true
+        var oneHandedMode: OneHandedMode = .off
     }
 
     private let cacheLock = NSLock()
@@ -412,6 +441,11 @@ final class SharedSettings {
         next.clipboardSuggestionEnabled = readBool(d, key: Key.clipboardSuggestionEnabled, default: true)
         if let raw = d.string(forKey: Key.defaultEmojiSkinTone), let tone = EmojiSkinTone(rawValue: raw) {
             next.defaultEmojiSkinTone = tone
+        }
+        next.glideTyping = readBool(d, key: Key.glideTyping, default: true)
+        next.glideTypingTrail = readBool(d, key: Key.glideTypingTrail, default: true)
+        if let raw = d.string(forKey: Key.oneHandedMode), let om = OneHandedMode(rawValue: raw) {
+            next.oneHandedMode = om
         }
         cacheLock.lock()
         hotCache = next
@@ -793,6 +827,67 @@ final class SharedSettings {
             cacheLock.unlock()
             defaults.set(newValue.rawValue, forKey: Key.defaultEmojiSkinTone)
         }
+    }
+
+    /// 滑行输入总开关（默认开启，对齐安卓 AppPrefs.keyboard.glideTyping = true；热路径读内存缓存）
+    var glideTyping: Bool {
+        get {
+            cacheLock.lock()
+            let v = hotCache.glideTyping
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.glideTyping = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.glideTyping)
+        }
+    }
+
+    /// 滑行输入拖尾开关（默认开启，对齐安卓 AppPrefs.keyboard.glideTypingTrail = true；热路径读内存缓存）
+    var glideTypingTrail: Bool {
+        get {
+            cacheLock.lock()
+            let v = hotCache.glideTypingTrail
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.glideTypingTrail = newValue
+            cacheLock.unlock()
+            defaults.set(newValue, forKey: Key.glideTypingTrail)
+        }
+    }
+
+    /// 单手模式（默认关闭，热路径读内存缓存）
+    var oneHandedMode: OneHandedMode {
+        get {
+            cacheLock.lock()
+            let v = hotCache.oneHandedMode
+            cacheLock.unlock()
+            return v
+        }
+        set {
+            cacheLock.lock()
+            hotCache.oneHandedMode = newValue
+            cacheLock.unlock()
+            defaults.set(newValue.rawValue, forKey: Key.oneHandedMode)
+            if newValue == .left || newValue == .right {
+                defaults.set(newValue.rawValue, forKey: Key.oneHandedLastSide)
+            }
+        }
+    }
+
+    /// 上次使用的单手停靠侧（默认靠右，便于右手拇指）
+    var oneHandedPreferredSide: OneHandedMode {
+        if let raw = defaults.string(forKey: Key.oneHandedLastSide),
+           let side = OneHandedMode(rawValue: raw),
+           side == .left || side == .right {
+            return side
+        }
+        return .right
     }
 
     /// HSB (0...1) 转不透明 ARGB

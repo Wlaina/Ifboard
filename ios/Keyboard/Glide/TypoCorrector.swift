@@ -1,0 +1,1029 @@
+/*
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ * Ifboard iOS: 邻键容错纠错（小鹤双拼 / 雾凇全拼；二维高斯空间模型 + 词频先验 + 用户触摸习惯自适应），
+ * 逐条移植自安卓 `TypoCorrector.kt`，持久化格式与安卓 `_touch_model/touch_model.json` 完全一致。
+ */
+import Foundation
+
+public final class TypoCorrector {
+    public static let shared = TypoCorrector()
+
+    public struct Tap: Equatable {
+        public let ch: Character
+        public let gx: Float
+        public let gy: Float
+
+        public init(ch: Character, gx: Float, gy: Float) {
+            self.ch = ch
+            self.gx = gx
+            self.gy = gy
+        }
+    }
+
+    public struct Suggestion: Equatable {
+        public let word: String
+        public let code: String
+        public let promotePrimary: Bool
+        public let score: Float
+
+        public init(word: String, code: String, promotePrimary: Bool, score: Float) {
+            self.word = word
+            self.code = code
+            self.promotePrimary = promotePrimary
+            self.score = score
+        }
+    }
+
+    public struct TouchModelSnapshot: Equatable {
+        public let samples: Int
+        public let offX: [Float]
+        public let offY: [Float]
+
+        public init(samples: Int, offX: [Float], offY: [Float]) {
+            self.samples = samples
+            self.offX = offX
+            self.offY = offY
+        }
+
+        /// 平均每键偏移幅度（单位：键宽/键高占比）
+        public var averageOffsetRatio: Float {
+            var sum: Float = 0
+            for i in 0..<min(26, min(offX.count, offY.count)) {
+                sum += sqrt(offX[i] * offX[i] + offY[i] * offY[i])
+            }
+            return sum / 26.0
+        }
+    }
+
+    /// 与安卓 `_touch_model/touch_model.json` 逐字段一致的持久化与同步载荷
+    public struct SyncPayload: Equatable {
+        public let version: Int
+        public let updatedAt: Int64
+        public let resetAt: Int64
+        public let samples: Int
+        public let offX: [Float]
+        public let offY: [Float]
+
+        public init(version: Int, updatedAt: Int64, resetAt: Int64, samples: Int, offX: [Float], offY: [Float]) {
+            self.version = version
+            self.updatedAt = updatedAt
+            self.resetAt = resetAt
+            self.samples = samples
+            self.offX = offX
+            self.offY = offY
+        }
+    }
+
+    public enum SyncMergeOutcome: Equatable {
+        case noChange
+        case updatedLocal
+        case pushLocal
+    }
+
+    public struct PureMergeResult: Equatable {
+        public let outcome: SyncMergeOutcome
+        public let merged: SyncPayload
+        public let pushNeeded: Bool
+
+        public init(outcome: SyncMergeOutcome, merged: SyncPayload, pushNeeded: Bool) {
+            self.outcome = outcome
+            self.merged = merged
+            self.pushNeeded = pushNeeded
+        }
+    }
+
+    // MARK: - 空间模型常量（与安卓 TypoCorrector.kt 逐项一致）
+
+    public static let sigmaX: Float = 0.30
+    public static let sigmaY: Float = 0.27
+    private static let maxTapDrop: Float = 4.0
+    public static let freqWeight: Float = 0.55
+    private static let maxPairsPerSyllable = 8
+    private static let flypyBeam = 400
+    private static let pinyinBeam = 300
+
+    public var sentencePrior: Float = 9.0
+    public var insertMaxDrop: Float = 4.5
+    public var insertMinRatio: Float = -0.5
+    public var promoteMaxDrop: Float = 2.5
+    public var promoteMinRatio: Float = 2.0
+
+    public static let learnRate: Float = 0.06
+    public static let maxOffset: Float = 0.32
+    public static let maxTaps = 16
+
+    public static let touchModelDirName = "_touch_model"
+    public static let touchModelFileName = "touch_model.json"
+
+    // 标准 QWERTY 默认中心点（未拿到动态 Geometry 时兜底）
+    private static let defaultGrid: ([Float], [Float]) = {
+        var gx = [Float](repeating: 0, count: 26)
+        var gy = [Float](repeating: 0, count: 26)
+        let rows: [(String, Float, Float)] = [
+            ("qwertyuiop", 0.5, 0.5),
+            ("asdfghjkl", 1.0, 1.5),
+            ("zxcvbnm", 2.0, 2.5),
+        ]
+        for (letters, startX, rowY) in rows {
+            for (idx, ch) in letters.enumerated() {
+                if let ascii = ch.asciiValue, ascii >= 97 && ascii <= 122 {
+                    let i = Int(ascii - 97)
+                    gx[i] = startX + Float(idx)
+                    gy[i] = rowY
+                }
+            }
+        }
+        return (gx, gy)
+    }()
+
+    private let lock = NSLock()
+    private let ioQueue = DispatchQueue(label: "io.github.wlaina.ifboard.touchmodel.io", qos: .utility)
+
+    public let glide: GlideTyping
+
+    private var _mode: GlideTyping.Mode = .flypy
+    private var offX = [Float](repeating: 0, count: 26)
+    private var offY = [Float](repeating: 0, count: 26)
+    private var learnedTotal: Int = 0
+    private var updatedAt: Int64 = 0
+    private var resetAt: Int64 = 0
+    private var taps: [Tap] = []
+    private var lastGeometry: GlideTyping.Geometry?
+    private var storageFileURL: URL?
+    private var hasLoadedFromDisk = false
+
+    // 反查词典缓存（用于 Rime 候选选中时反查真实编码）与全拼音节前缀缓存
+    private var reverseDictId: ObjectIdentifier?
+    private var reverseDictMap: [String: [String]] = [:]
+    private var prefixSyllablesCount: Int = -1
+    private var syllablePrefixes: Set<String> = []
+
+    public init(glide: GlideTyping = .shared) {
+        self.glide = glide
+        self.taps.reserveCapacity(Self.maxTaps)
+    }
+
+    public var mode: GlideTyping.Mode {
+        lock.lock()
+        defer { lock.unlock() }
+        return _mode
+    }
+
+    /// 指向 `_touch_model/touch_model.json` 的本地文件位置并按需加载
+    public func configureStorage(baseDirectory: URL) {
+        let fileURL = baseDirectory
+            .appendingPathComponent(Self.touchModelDirName, isDirectory: true)
+            .appendingPathComponent(Self.touchModelFileName)
+        lock.lock()
+        let changed = (storageFileURL != fileURL)
+        storageFileURL = fileURL
+        if changed {
+            hasLoadedFromDisk = false
+        }
+        ensureLoadedLocked()
+        lock.unlock()
+    }
+
+    /// 重新从本地 `touch_model.json` 读取（供主 App 展示最新学习状态）
+    public func reloadFromStorage(baseDirectory: URL) {
+        let fileURL = baseDirectory
+            .appendingPathComponent(Self.touchModelDirName, isDirectory: true)
+            .appendingPathComponent(Self.touchModelFileName)
+        lock.lock()
+        storageFileURL = fileURL
+        hasLoadedFromDisk = false
+        ensureLoadedLocked()
+        lock.unlock()
+    }
+
+    public func prepare(mode: GlideTyping.Mode, sharedDataDir: URL, storageBaseDir: URL? = nil) {
+        if let storageBaseDir {
+            configureStorage(baseDirectory: storageBaseDir)
+        }
+        lock.lock()
+        if _mode != mode {
+            taps.removeAll(keepingCapacity: true)
+            _mode = mode
+        }
+        ensureLoadedLocked()
+        lock.unlock()
+        glide.prepare(mode: mode, sharedDataDir: sharedDataDir)
+    }
+
+    /// 测试或无磁盘模式切换方案
+    public func setMode(_ mode: GlideTyping.Mode) {
+        lock.lock()
+        _mode = mode
+        taps.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
+    public func snapshot() -> TouchModelSnapshot {
+        lock.lock()
+        ensureLoadedLocked()
+        let snap = TouchModelSnapshot(samples: learnedTotal, offX: offX, offY: offY)
+        lock.unlock()
+        return snap
+    }
+
+    /// 清空已学到的触摸习惯（内存与本机 `_touch_model/touch_model.json`）
+    public func resetTouchModel(nowMs: Int64? = nil) {
+        let now = nowMs ?? Self.currentTimeMillis()
+        lock.lock()
+        for i in 0..<26 {
+            offX[i] = 0
+            offY[i] = 0
+        }
+        learnedTotal = 0
+        updatedAt = now
+        resetAt = now
+        let payload = currentPayloadLocked()
+        let url = storageFileURL
+        lock.unlock()
+        persistAsync(payload: payload, to: url)
+    }
+
+    public func resetOffsetsForTest() {
+        lock.lock()
+        for i in 0..<26 {
+            offX[i] = 0
+            offY[i] = 0
+        }
+        learnedTotal = 0
+        updatedAt = 0
+        resetAt = 0
+        lock.unlock()
+    }
+
+    public func loadOffsets(_ s: String?) {
+        guard let s else { return }
+        let parts = s.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 52 else { return }
+        lock.lock()
+        for i in 0..<26 {
+            offX[i] = Self.clampOffset(Float(parts[i]) ?? 0)
+            offY[i] = Self.clampOffset(Float(parts[26 + i]) ?? 0)
+        }
+        lock.unlock()
+    }
+
+    public func dumpOffsets() -> String {
+        lock.lock()
+        let x = offX
+        let y = offY
+        lock.unlock()
+        return Self.formatOffsets(offX: x, offY: y)
+    }
+
+    public func typedString() -> String {
+        lock.lock()
+        let s = String(taps.map { $0.ch })
+        lock.unlock()
+        return s
+    }
+
+    // MARK: - 触点记录与回删信号
+
+    public func recordTap(ch: Character, rawX: Float, rawY: Float, geometry g: GlideTyping.Geometry?) {
+        guard let lower = ch.lowercased().first,
+              let ascii = lower.asciiValue, ascii >= 97 && ascii <= 122 else {
+            return
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        if let g, g.keyW > 0, g.keyH > 0 {
+            lastGeometry = g
+        }
+        let geom = g ?? lastGeometry
+        if taps.count >= Self.maxTaps {
+            taps.removeFirst()
+        }
+        let ki = Int(ascii - 97)
+        let gx: Float
+        let gy: Float
+        if let geom, geom.keyW > 0, geom.keyH > 0, !rawX.isNaN, !rawY.isNaN {
+            gx = rawX / geom.keyW
+            gy = rawY / geom.keyH
+        } else {
+            let (cx, cy) = Self.center(ki, geometry: geom)
+            gx = cx + offX[ki]
+            gy = cy + offY[ki]
+        }
+        taps.append(Tap(ch: lower, gx: gx, gy: gy))
+    }
+
+    public func recordGridTap(ch: Character, gx: Float, gy: Float, geometry g: GlideTyping.Geometry?) {
+        lock.lock()
+        if let g { lastGeometry = g }
+        if taps.count >= Self.maxTaps {
+            taps.removeFirst()
+        }
+        taps.append(Tap(ch: ch, gx: gx, gy: gy))
+        lock.unlock()
+    }
+
+    /// 退格信号：移除最后一个触点，保持与当前 Rime 组字对齐
+    public func popLast() {
+        lock.lock()
+        if !taps.isEmpty {
+            taps.removeLast()
+        }
+        lock.unlock()
+    }
+
+    public func clear() {
+        lock.lock()
+        taps.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
+    // MARK: - 确认上屏学习（在线 EMA + 限幅防漂移）
+
+    /// 选中了 Rime 原生候选：优先反查词典真实编码以兼容 Rime 自带纠错，再退回合法音节直学
+    public func onEngineCandidateSelected(word: String) {
+        var payloadToPersist: (SyncPayload, URL?)? = nil
+        lock.lock()
+        if !word.isEmpty && !taps.isEmpty {
+            if _mode == .pinyin {
+                let dict = glide.dict(for: .pinyin)
+                let matched = findBestMatchingCodeLocked(word: word, len: taps.count, dict: dict)
+                let typed = typedNowLocked()
+                let codeToLearn: String?
+                if let matched {
+                    codeToLearn = matched
+                } else if pinyinSyllableCountLocked(typed) == word.count {
+                    codeToLearn = typed
+                } else {
+                    codeToLearn = nil
+                }
+                if let codeToLearn {
+                    payloadToPersist = learnLocked(code: codeToLearn)
+                }
+                taps.removeAll(keepingCapacity: true)
+            } else {
+                let drop = word.count * 2
+                if drop <= taps.count {
+                    let dict = glide.dict(for: .flypy)
+                    let matched = findBestMatchingCodeLocked(word: word, len: drop, dict: dict)
+                    let codeToLearn = matched ?? typedPrefixIfValidFlypyLocked(len: drop)
+                    if let codeToLearn {
+                        payloadToPersist = learnLocked(code: codeToLearn)
+                    }
+                }
+                if drop >= taps.count {
+                    taps.removeAll(keepingCapacity: true)
+                } else {
+                    taps.removeFirst(drop)
+                }
+            }
+        }
+        lock.unlock()
+        if let (payload, url) = payloadToPersist {
+            persistAsync(payload: payload, to: url)
+        }
+    }
+
+    /// 选中了纠错词条：按纠正后的编码学习（最高价值样本）
+    public func onCorrectionSelected(code: String) {
+        var payloadToPersist: (SyncPayload, URL?)? = nil
+        lock.lock()
+        if code.count == taps.count {
+            payloadToPersist = learnLocked(code: code)
+        }
+        taps.removeAll(keepingCapacity: true)
+        lock.unlock()
+        if let (payload, url) = payloadToPersist {
+            persistAsync(payload: payload, to: url)
+        }
+    }
+
+    /// 空格直接上屏 Rime 首选前调用
+    public func onLiteralCommitted() {
+        var payloadToPersist: (SyncPayload, URL?)? = nil
+        lock.lock()
+        if _mode == .pinyin {
+            let typed = typedNowLocked()
+            if taps.count >= 2 && pinyinSyllableCountLocked(typed) > 0 {
+                payloadToPersist = learnLocked(code: typed)
+            }
+            taps.removeAll(keepingCapacity: true)
+        } else {
+            if taps.count >= 2 && taps.count <= Self.maxTaps && taps.count % 2 == 0 && literalAllValidLocked() {
+                payloadToPersist = learnLocked(code: typedNowLocked())
+            }
+            taps.removeAll(keepingCapacity: true)
+        }
+        lock.unlock()
+        if let (payload, url) = payloadToPersist {
+            persistAsync(payload: payload, to: url)
+        }
+    }
+
+    // MARK: - 纠错候选生成（小鹤双拼 + 全拼）
+
+    /// 基于当前按键序列与落点计算邻键纠错建议；`rimeCandidateTexts` 为当前 Rime 候选文本列表
+    public func suggest(rimeCandidateTexts: [String], geometry g: GlideTyping.Geometry? = nil) -> [Suggestion] {
+        lock.lock()
+        defer { lock.unlock() }
+        if _mode == .pinyin {
+            return suggestPinyinLocked(rimeCandidateTexts: rimeCandidateTexts, geometry: g)
+        } else {
+            return suggestFlypyLocked(rimeCandidateTexts: rimeCandidateTexts, geometry: g)
+        }
+    }
+
+    /// 全拼串切分音节数；切不开返回 -1；`allowPartialLast` 时末段为合法音节真前缀返回 0
+    public func pinyinSyllableCount(_ code: String, allowPartialLast: Bool = false) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pinyinSyllableCountLocked(code, allowPartialLast: allowPartialLast)
+    }
+
+    // MARK: - 持久化与同步格式（严格一致于安卓 `_touch_model/touch_model.json`）
+
+    public static func serializePayload(_ p: SyncPayload) -> String {
+        let offsets = formatOffsets(offX: p.offX, offY: p.offY)
+        return "{\"version\":\(p.version),\"updatedAt\":\(p.updatedAt),\"resetAt\":\(p.resetAt),\"samples\":\(p.samples),\"offsets\":\"\(offsets)\"}"
+    }
+
+    public static func parsePayload(_ json: String) -> SyncPayload? {
+        guard let data = json.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        let version = intFromAny(obj["version"]) ?? 1
+        let uAt = int64FromAny(obj["updatedAt"]) ?? 0
+        let rAt = int64FromAny(obj["resetAt"]) ?? 0
+        let samples = max(0, intFromAny(obj["samples"]) ?? 0)
+        let rawOffsets = (obj["offsets"] as? String) ?? ""
+        var x = [Float](repeating: 0, count: 26)
+        var y = [Float](repeating: 0, count: 26)
+        let parts = rawOffsets.split(separator: ",", omittingEmptySubsequences: false)
+        if parts.count == 52 {
+            for i in 0..<26 {
+                x[i] = clampOffset(Float(parts[i]) ?? 0)
+                y[i] = clampOffset(Float(parts[26 + i]) ?? 0)
+            }
+        }
+        return SyncPayload(version: version, updatedAt: uAt, resetAt: rAt, samples: samples, offX: x, offY: y)
+    }
+
+    /// 6 条规则与安卓 `TypoCorrector.mergePayloads` 逐条一致，供后续接入词库同步直接调用
+    public static func mergePayloads(
+        local: SyncPayload,
+        remote: SyncPayload,
+        lastSyncedRemoteAt: Int64,
+        nowMs: Int64? = nil
+    ) -> PureMergeResult {
+        // 1. 本机在远端更新之后主动执行过重置，保留重置并通知上传清空云端
+        if local.resetAt > remote.updatedAt && local.samples == 0 {
+            return PureMergeResult(outcome: .pushLocal, merged: local, pushNeeded: true)
+        }
+        // 2. 远端在本地更新之后主动执行过重置，同步清空本机
+        if remote.resetAt > local.updatedAt && remote.samples == 0 {
+            return PureMergeResult(outcome: .updatedLocal, merged: remote, pushNeeded: false)
+        }
+        // 3. 一方为空、另一方有样本：无损继承非空一方
+        if local.samples == 0 && remote.samples > 0 {
+            return PureMergeResult(outcome: .updatedLocal, merged: remote, pushNeeded: false)
+        }
+        if local.samples > 0 && remote.samples == 0 {
+            return PureMergeResult(outcome: .pushLocal, merged: local, pushNeeded: true)
+        }
+        if local.samples == 0 && remote.samples == 0 {
+            return PureMergeResult(outcome: .noChange, merged: local, pushNeeded: false)
+        }
+        // 4. 远端自上次同步后未变化
+        if remote.updatedAt <= lastSyncedRemoteAt {
+            let needPush = local.updatedAt > remote.updatedAt || local.samples > remote.samples
+            return PureMergeResult(
+                outcome: needPush ? .pushLocal : .noChange,
+                merged: local,
+                pushNeeded: needPush
+            )
+        }
+        // 5. 本地没有自上次同步以来新增学习（远端单向更新）
+        if local.updatedAt <= lastSyncedRemoteAt {
+            return PureMergeResult(outcome: .updatedLocal, merged: remote, pushNeeded: false)
+        }
+        // 6. 两端各自独立学习：按样本比重加权融合（clamp 0.2..0.8）
+        let total = Float(max(local.samples + remote.samples, 1))
+        let wRemote = min(0.8, max(0.2, Float(remote.samples) / total))
+        let wLocal = 1.0 - wRemote
+        var mx = [Float](repeating: 0, count: 26)
+        var my = [Float](repeating: 0, count: 26)
+        for i in 0..<26 {
+            mx[i] = clampOffset(local.offX[i] * wLocal + remote.offX[i] * wRemote)
+            my[i] = clampOffset(local.offY[i] * wLocal + remote.offY[i] * wRemote)
+        }
+        let merged = SyncPayload(
+            version: 1,
+            updatedAt: max(max(local.updatedAt, remote.updatedAt), nowMs ?? currentTimeMillis()),
+            resetAt: max(local.resetAt, remote.resetAt),
+            samples: max(local.samples, remote.samples),
+            offX: mx,
+            offY: my
+        )
+        return PureMergeResult(outcome: .updatedLocal, merged: merged, pushNeeded: true)
+    }
+
+    public func exportSyncJson() -> String {
+        lock.lock()
+        ensureLoadedLocked()
+        let p = currentPayloadLocked()
+        lock.unlock()
+        return Self.serializePayload(p)
+    }
+
+    // MARK: - 内部实现
+
+    private func ensureLoadedLocked() {
+        guard !hasLoadedFromDisk else { return }
+        hasLoadedFromDisk = true
+        guard let url = storageFileURL,
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              let parsed = Self.parsePayload(text) else {
+            return
+        }
+        offX = parsed.offX
+        offY = parsed.offY
+        learnedTotal = parsed.samples
+        updatedAt = parsed.updatedAt
+        resetAt = parsed.resetAt
+    }
+
+    private func currentPayloadLocked() -> SyncPayload {
+        SyncPayload(
+            version: 1,
+            updatedAt: updatedAt,
+            resetAt: resetAt,
+            samples: learnedTotal,
+            offX: offX,
+            offY: offY
+        )
+    }
+
+    private func persistAsync(payload: SyncPayload, to url: URL?) {
+        guard let url else { return }
+        let json = Self.serializePayload(payload)
+        ioQueue.async {
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data(json.utf8).write(to: url, options: .atomic)
+        }
+    }
+
+    private func typedNowLocked() -> String {
+        String(taps.map { $0.ch })
+    }
+
+    private func typedPrefixIfValidFlypyLocked(len: Int) -> String? {
+        guard len > 0, len <= taps.count, len % 2 == 0,
+              let valid = glide.dict(for: .flypy)?.validSyllables else {
+            return nil
+        }
+        var out = ""
+        out.reserveCapacity(len)
+        for k in 0..<(len / 2) {
+            let syl = "\(taps[2 * k].ch)\(taps[2 * k + 1].ch)"
+            if !valid.contains(syl) { return nil }
+            out.append(syl)
+        }
+        return out
+    }
+
+    private func reverseMapLocked(_ dict: GlideTyping.Dict) -> [String: [String]] {
+        let id = ObjectIdentifier(dict)
+        if reverseDictId == id { return reverseDictMap }
+        var map: [String: [String]] = Dictionary(minimumCapacity: dict.outputs.count)
+        for i in 0..<dict.outputs.count {
+            map[dict.outputs[i], default: []].append(dict.codes[i])
+        }
+        reverseDictId = id
+        reverseDictMap = map
+        return map
+    }
+
+    private func findBestMatchingCodeLocked(word: String, len: Int, dict: GlideTyping.Dict?) -> String? {
+        guard let dict, len > 0, len <= taps.count,
+              let codes = reverseMapLocked(dict)[word] else {
+            return nil
+        }
+        let geom = lastGeometry
+        var bestCode: String? = nil
+        var bestDist2 = Float.greatestFiniteMagnitude
+        for c in codes {
+            guard c.count == len else { continue }
+            let bytes = Array(c.utf8)
+            guard bytes.count == len else { continue }
+            var sum2: Float = 0
+            var valid = true
+            for i in 0..<len {
+                let b = bytes[i]
+                guard b >= 97 && b <= 122 else { valid = false; break }
+                let k = Int(b - 97)
+                let (cx, cy) = Self.center(k, geometry: geom)
+                let dx = taps[i].gx - cx
+                let dy = taps[i].gy - cy
+                if abs(dx) > 1.25 || abs(dy) > 1.25 {
+                    valid = false
+                    break
+                }
+                sum2 += dx * dx + dy * dy
+            }
+            if valid && sum2 < bestDist2 {
+                bestDist2 = sum2
+                bestCode = c
+            }
+        }
+        return bestCode
+    }
+
+    private func pinyinSyllableCountLocked(_ code: String, allowPartialLast: Bool = false) -> Int {
+        guard let syl = glide.dict(for: .pinyin)?.validSyllables else { return -1 }
+        let bytes = Array(code.utf8)
+        let n = bytes.count
+        guard n > 0 else { return 0 }
+        var best = [Int](repeating: -1, count: n + 1)
+        best[0] = 0
+        for i in 1...n {
+            let maxLen = min(6, i)
+            for len in 1...maxLen {
+                let j = i - len
+                if best[j] >= 0 {
+                    let sub = String(decoding: bytes[j..<i], as: UTF8.self)
+                    if syl.contains(sub) {
+                        let c = best[j] + 1
+                        if best[i] < 0 || c < best[i] {
+                            best[i] = c
+                        }
+                    }
+                }
+            }
+        }
+        if best[n] >= 0 { return best[n] }
+        if !allowPartialLast { return -1 }
+        let prefixes = pinyinSyllablePrefixesLocked(syl)
+        let lowerBound = max(0, n - 5)
+        for j in stride(from: n - 1, through: lowerBound, by: -1) {
+            if best[j] >= 0 {
+                let sub = String(decoding: bytes[j..<n], as: UTF8.self)
+                if prefixes.contains(sub) { return 0 }
+            }
+        }
+        return -1
+    }
+
+    private func pinyinSyllablePrefixesLocked(_ syl: Set<String>) -> Set<String> {
+        if prefixSyllablesCount == syl.count && !syllablePrefixes.isEmpty {
+            return syllablePrefixes
+        }
+        var out = Set<String>()
+        out.reserveCapacity(1024)
+        for x in syl {
+            let bytes = Array(x.utf8)
+            if bytes.count > 1 {
+                for k in 1..<bytes.count {
+                    out.insert(String(decoding: bytes[0..<k], as: UTF8.self))
+                }
+            }
+        }
+        prefixSyllablesCount = syl.count
+        syllablePrefixes = out
+        return out
+    }
+
+    private func literalAllValidLocked() -> Bool {
+        guard let valid = glide.dict(for: .flypy)?.validSyllables,
+              taps.count % 2 == 0 else {
+            return false
+        }
+        for k in 0..<(taps.count / 2) {
+            let syl = "\(taps[2 * k].ch)\(taps[2 * k + 1].ch)"
+            if !valid.contains(syl) { return false }
+        }
+        return true
+    }
+
+    private func learnLocked(code: String) -> (SyncPayload, URL?)? {
+        let geom = lastGeometry
+        let bytes = Array(code.utf8)
+        let limit = min(bytes.count, taps.count)
+        var changed = false
+        for i in 0..<limit {
+            let b = bytes[i]
+            guard b >= 97 && b <= 122 else { continue }
+            let k = Int(b - 97)
+            let (cx, cy) = Self.center(k, geometry: geom)
+            let dx = taps[i].gx - cx
+            let dy = taps[i].gy - cy
+            // 离谱落点不参与学习
+            if abs(dx) > 0.9 || abs(dy) > 0.9 { continue }
+            offX[k] = Self.clampOffset(offX[k] + Self.learnRate * (dx - offX[k]))
+            offY[k] = Self.clampOffset(offY[k] + Self.learnRate * (dy - offY[k]))
+            changed = true
+        }
+        guard changed else { return nil }
+        learnedTotal += 1
+        updatedAt = Self.currentTimeMillis()
+        return (currentPayloadLocked(), storageFileURL)
+    }
+
+    private static func center(_ k: Int, geometry g: GlideTyping.Geometry?) -> (Float, Float) {
+        if let g, g.present[k], g.keyW > 0, g.keyH > 0 {
+            return (g.cx[k] / g.keyW, g.cy[k] / g.keyH)
+        }
+        return (defaultGrid.0[k], defaultGrid.1[k])
+    }
+
+    /// ln P(tap | key)（省略常数项），结合个人每键学习偏移 (offX[k], offY[k]) 实现命中中心修正
+    private func tapLogLikLocked(_ t: Tap, key k: Int, geometry g: GlideTyping.Geometry?) -> Float {
+        let (cx, cy) = Self.center(k, geometry: g)
+        let dx = (t.gx - cx - offX[k]) / Self.sigmaX
+        let dy = (t.gy - cy - offY[k]) / Self.sigmaY
+        return -0.5 * (dx * dx + dy * dy)
+    }
+
+    private struct KeyCand {
+        let k: Int
+        let ll: Float
+    }
+
+    private struct Partial {
+        let code: String
+        let ll: Float
+    }
+
+    private func keyCandidatesLocked(_ t: Tap, geometry g: GlideTyping.Geometry?) -> [KeyCand] {
+        var all: [KeyCand] = []
+        all.reserveCapacity(26)
+        var best = -Float.greatestFiniteMagnitude
+        for k in 0..<26 {
+            if let g, !g.present[k] { continue }
+            let ll = tapLogLikLocked(t, key: k, geometry: g)
+            if ll > best { best = ll }
+            all.append(KeyCand(k: k, ll: ll))
+        }
+        let cutoff = best - Self.maxTapDrop
+        return all.filter { $0.ll >= cutoff }.sorted { $0.ll > $1.ll }
+    }
+
+    private static func cjkCount(_ text: String) -> Int {
+        var cnt = 0
+        for s in text.unicodeScalars {
+            if s.value >= 0x4E00 && s.value <= 0x9FFF { cnt += 1 }
+        }
+        return cnt
+    }
+
+    private func suggestFlypyLocked(rimeCandidateTexts: [String], geometry g: GlideTyping.Geometry?) -> [Suggestion] {
+        guard let dict = glide.dict(for: .flypy),
+              let codeToIdx = dict.codeToIdx,
+              let validSyl = dict.validSyllables else {
+            return []
+        }
+        let geom = g ?? lastGeometry
+        let n = taps.count
+        guard n == 2 || n == 4 || n == 6 || n == 8 else { return [] }
+
+        let typed = typedNowLocked()
+        let typedBytes = Array(typed.utf8)
+        var hasInvalidSyllable = false
+        for k in 0..<(n / 2) {
+            let syl = String(decoding: typedBytes[(2 * k)..<(2 * k + 2)], as: UTF8.self)
+            if !validSyl.contains(syl) {
+                hasInvalidSyllable = true
+                break
+            }
+        }
+        // 单字(2 键)仅当音节本身非法时才纠错
+        if n == 2 && !hasInvalidSyllable { return [] }
+
+        let expectedChars = n / 2
+        let topText = rimeCandidateTexts.first ?? ""
+        let rimeTopIncomplete = rimeCandidateTexts.isEmpty || Self.cjkCount(topText) < expectedChars
+        let promotePrimary = hasInvalidSyllable || rimeTopIncomplete
+
+        var literalLl: Float = 0
+        for i in 0..<n {
+            literalLl += tapLogLikLocked(taps[i], key: Int(typedBytes[i] - 97), geometry: geom)
+        }
+        let literalFreq = codeToIdx[typed].map { dict.freq[$0] }
+
+        let cands = (0..<n).map { keyCandidatesLocked(taps[$0], geometry: geom) }
+        var beam = [Partial(code: "", ll: 0)]
+        for s in 0..<expectedChars {
+            var pairs: [Partial] = []
+            for a in cands[2 * s] {
+                let ca = UnicodeScalar(97 + a.k)!
+                for b in cands[2 * s + 1] {
+                    let cb = UnicodeScalar(97 + b.k)!
+                    let syl = "\(ca)\(cb)"
+                    if validSyl.contains(syl) {
+                        pairs.append(Partial(code: syl, ll: a.ll + b.ll))
+                    }
+                }
+            }
+            pairs.sort { $0.ll > $1.ll }
+            let top = pairs.prefix(Self.maxPairsPerSyllable)
+            if top.isEmpty { return [] }
+            var next: [Partial] = []
+            next.reserveCapacity(beam.count * top.count)
+            for p in beam {
+                for q in top {
+                    next.append(Partial(code: p.code + q.code, ll: p.ll + q.ll))
+                }
+            }
+            next.sort { $0.ll > $1.ll }
+            beam = Array(next.prefix(Self.flypyBeam))
+        }
+
+        return decideLocked(
+            rimeCandidateTexts: rimeCandidateTexts,
+            promotePrimary: promotePrimary,
+            typed: typed,
+            literalLl: literalLl,
+            literalFreq: literalFreq,
+            beam: beam,
+            dict: dict
+        ) { $0.count == expectedChars }
+    }
+
+    private func suggestPinyinLocked(rimeCandidateTexts: [String], geometry g: GlideTyping.Geometry?) -> [Suggestion] {
+        guard let dict = glide.dict(for: .pinyin),
+              let codeToIdx = dict.codeToIdx,
+              dict.codesAreSorted else {
+            return []
+        }
+        let geom = g ?? lastGeometry
+        let n = taps.count
+        guard n >= 2 && n <= 14 else { return [] }
+        let typed = typedNowLocked()
+        let typedBytes = Array(typed.utf8)
+
+        let complete = pinyinSyllableCountLocked(typed)
+        let invalid = complete < 0 && pinyinSyllableCountLocked(typed, allowPartialLast: true) < 0
+        // 还在打最后一个音节中途：不打扰
+        if complete < 0 && !invalid { return [] }
+        // 单个合法音节不纠
+        if complete == 1 { return [] }
+
+        let topText = rimeCandidateTexts.first ?? ""
+        let rimeTopIncomplete = rimeCandidateTexts.isEmpty || (complete > 0 && Self.cjkCount(topText) < complete)
+        let promotePrimary = invalid || rimeTopIncomplete
+
+        var literalLl: Float = 0
+        for i in 0..<n {
+            literalLl += tapLogLikLocked(taps[i], key: Int(typedBytes[i] - 97), geometry: geom)
+        }
+        let literalFreq = codeToIdx[typed].map { dict.freq[$0] }
+
+        let cands = (0..<n).map { keyCandidatesLocked(taps[$0], geometry: geom) }
+        var beam = [Partial(code: "", ll: 0)]
+        let sorted = dict.codes
+        for i in 0..<n {
+            var next: [Partial] = []
+            next.reserveCapacity(beam.count * 4)
+            for p in beam {
+                for kc in cands[i] {
+                    let ch = Character(UnicodeScalar(97 + kc.k)!)
+                    let code = p.code + String(ch)
+                    if Self.hasPrefix(sorted, prefix: code) {
+                        next.append(Partial(code: code, ll: p.ll + kc.ll))
+                    }
+                }
+            }
+            if next.isEmpty { return [] }
+            next.sort { $0.ll > $1.ll }
+            if next.count > Self.pinyinBeam {
+                beam = Array(next.prefix(Self.pinyinBeam))
+            } else {
+                beam = next
+            }
+        }
+
+        return decideLocked(
+            rimeCandidateTexts: rimeCandidateTexts,
+            promotePrimary: promotePrimary,
+            typed: typed,
+            literalLl: literalLl,
+            literalFreq: literalFreq,
+            beam: beam,
+            dict: dict
+        ) { _ in true }
+    }
+
+    private static func hasPrefix(_ sorted: [String], prefix: String) -> Bool {
+        var lo = 0
+        var hi = sorted.count
+        while lo < hi {
+            let mid = (lo + hi) >> 1
+            if sorted[mid] < prefix {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo < sorted.count && sorted[lo].hasPrefix(prefix)
+    }
+
+    private func decideLocked(
+        rimeCandidateTexts: [String],
+        promotePrimary: Bool,
+        typed: String,
+        literalLl: Float,
+        literalFreq: Float?,
+        beam: [Partial],
+        dict: GlideTyping.Dict,
+        wordOk: (String) -> Bool
+    ) -> [Suggestion] {
+        guard let codeToIdx = dict.codeToIdx else { return [] }
+        var seenWords = Set<String>()
+        for text in rimeCandidateTexts.prefix(promotePrimary ? 1 : 3) {
+            seenWords.insert(text)
+        }
+        let literalPrior = literalFreq ?? sentencePrior
+        var found: [Suggestion] = []
+        found.reserveCapacity(8)
+
+        for item in beam {
+            if item.code == typed { continue }
+            guard let idx = codeToIdx[item.code] else { continue }
+            let word = dict.outputs[idx]
+            if !wordOk(word) || seenWords.contains(word) { continue }
+            let freq = dict.freq[idx]
+            let spatialDrop = literalLl - item.ll
+            let logRatio = -spatialDrop + Self.freqWeight * (freq - literalPrior)
+
+            let promote: Bool
+            if promotePrimary {
+                promote = spatialDrop <= 9.0
+            } else if literalFreq == nil {
+                promote = spatialDrop <= promoteMaxDrop && logRatio >= promoteMinRatio
+            } else {
+                promote = false
+            }
+
+            if !promote {
+                if promotePrimary { continue }
+                if spatialDrop > insertMaxDrop || logRatio < insertMinRatio { continue }
+            }
+            found.append(Suggestion(word: word, code: item.code, promotePrimary: promote, score: logRatio))
+        }
+
+        if found.isEmpty { return [] }
+        found.sort { a, b in
+            if a.promotePrimary != b.promotePrimary { return a.promotePrimary && !b.promotePrimary }
+            return a.score > b.score
+        }
+        let maxOut = found[0].promotePrimary ? 4 : 2
+        var unique: [Suggestion] = []
+        unique.reserveCapacity(maxOut)
+        var addedWords = Set<String>()
+        for s in found {
+            if addedWords.insert(s.word).inserted {
+                unique.append(s)
+                if unique.count >= maxOut { break }
+            }
+        }
+        return unique
+    }
+
+    // MARK: - 格式化与工具
+
+    private static func clampOffset(_ v: Float) -> Float {
+        if v.isNaN || !v.isFinite { return 0 }
+        return min(maxOffset, max(-maxOffset, v))
+    }
+
+    private static func formatOffsets(offX: [Float], offY: [Float]) -> String {
+        let locale = Locale(identifier: "en_US_POSIX")
+        var parts: [String] = []
+        parts.reserveCapacity(52)
+        for i in 0..<26 {
+            let v = i < offX.count ? clampOffset(offX[i]) : 0
+            parts.append(String(format: "%.4f", locale: locale, v))
+        }
+        for i in 0..<26 {
+            let v = i < offY.count ? clampOffset(offY[i]) : 0
+            parts.append(String(format: "%.4f", locale: locale, v))
+        }
+        return parts.joined(separator: ",")
+    }
+
+    private static func intFromAny(_ any: Any?) -> Int? {
+        if let n = any as? NSNumber { return n.intValue }
+        if let s = any as? String { return Int(s) }
+        return nil
+    }
+
+    private static func int64FromAny(_ any: Any?) -> Int64? {
+        if let n = any as? NSNumber { return n.int64Value }
+        if let s = any as? String { return Int64(s) }
+        return nil
+    }
+
+    private static func currentTimeMillis() -> Int64 {
+        Int64(Date().timeIntervalSince1970 * 1000.0)
+    }
+}

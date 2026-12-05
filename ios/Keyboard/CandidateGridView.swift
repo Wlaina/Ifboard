@@ -1,7 +1,7 @@
 import UIKit
 
 protocol CandidateGridViewDelegate: AnyObject {
-    func candidateGrid(_ grid: CandidateGridView, didSelectCandidateAt index: UInt)
+    func candidateGrid(_ grid: CandidateGridView, didSelectCandidate item: CandidateDisplayItem)
     func candidateGridNeedsMoreCandidates(_ grid: CandidateGridView)
 }
 
@@ -17,10 +17,11 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         }
     }
 
-    private var candidates: [RimeCandidateItem] = []
+    private var candidates: [CandidateDisplayItem] = []
     private var cachedItemWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
     private var currentTheme: IfboardTheme = KeyStyle.theme(false)
+    private var lastLayoutWidth: CGFloat = 0
     private let collectionView: UICollectionView
 
     override init(frame: CGRect) {
@@ -55,7 +56,15 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func updateCandidates(_ items: [RimeCandidateItem], hasMore: Bool, resetScroll: Bool) {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if abs(bounds.width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = bounds.width
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+    }
+
+    func updateCandidates(_ items: [CandidateDisplayItem], hasMore: Bool, resetScroll: Bool) {
         let oldCount = candidates.count
         if items.isEmpty && oldCount == 0 {
             hasMoreCandidates = false
@@ -125,7 +134,7 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < candidates.count else { return }
-        delegate?.candidateGrid(self, didSelectCandidateAt: candidates[indexPath.item].index)
+        delegate?.candidateGrid(self, didSelectCandidate: candidates[indexPath.item])
     }
 
     func collectionView(_ collectionView: UICollectionView,

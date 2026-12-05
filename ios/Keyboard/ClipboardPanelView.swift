@@ -55,6 +55,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
     // 主列表与空态
     private let collectionView: UICollectionView
+    private var lastLayoutWidth: CGFloat = 0
     private let emptyContainer = UIStackView()
     private let emptyLabel = UILabel()
     private let enableButton = UIButton(type: .system)
@@ -95,6 +96,14 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if abs(bounds.width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = bounds.width
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+    }
 
     // MARK: 公开刷新与弹层控制
 
@@ -195,7 +204,8 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
             titleLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 12),
             titleLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
-            syncChipButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8),
+            syncChipButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+            syncChipButton.trailingAnchor.constraint(lessThanOrEqualTo: pairButton.leadingAnchor, constant: -4),
             syncChipButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             syncChipButton.heightAnchor.constraint(equalToConstant: 22),
 

@@ -14,8 +14,10 @@ final class KeyboardViewController: UIInputViewController,
                                     ClipboardPanelViewDelegate,
                                     EmojiPickerPanelViewDelegate,
                                     TextEditingPanelViewDelegate,
-                                    TranslatePanelViewDelegate {
+                                    TranslatePanelViewDelegate,
+                                    OneHandedSideRailViewDelegate {
     private static let rimeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.rime", qos: .userInitiated)
+    private static let glideDecodeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.glide.decode", qos: .userInitiated)
     /// 首批仅拉取 12 条候选（约 1.5~2 屏），大幅减少每键 Lua 滤镜开销；右滑自动增量分页加载更多
     private static let initialCandidateBatch = 12
     private static let expandCandidateBatch = 48
@@ -23,6 +25,8 @@ final class KeyboardViewController: UIInputViewController,
 
     private let translatePanel = TranslatePanelView()
     private let backdropHost = UIView()
+    private let contentContainer = UIView()
+    private let oneHandedSideRail = OneHandedSideRailView()
     private let keyboard = KeyboardView()
     private let candidateBar = CandidateBarView()
     private let candidateGrid = CandidateGridView()
@@ -38,6 +42,10 @@ final class KeyboardViewController: UIInputViewController,
 
     private var heightConstraint: NSLayoutConstraint?
     private var translateHeightConstraint: NSLayoutConstraint?
+    private var contentFullConstraints: [NSLayoutConstraint] = []
+    private var contentLeftConstraints: [NSLayoutConstraint] = []
+    private var contentRightConstraints: [NSLayoutConstraint] = []
+    private var appliedOneHandedMode: OneHandedMode?
     private var lastShiftTap = Date.distantPast
     private var shiftStateBeforeLastTap: ShiftState = .off
     private lazy var haptic = UIImpactFeedbackGenerator(style: .light)
@@ -84,8 +92,17 @@ final class KeyboardViewController: UIInputViewController,
     private var lastSyncedRimeOptions: RimeOptionsSignature?
 
     private var loadedCandidates: [RimeCandidateItem] = []
+    private var displayedCandidates: [CandidateDisplayItem] = []
     private var hasMoreCandidates = false
     private var pendingKeyEvents: [String] = []
+
+    // 滑行输入与邻键纠错状态
+    private let glideSeqLock = NSLock()
+    private var glidePreviewSeq: Int = 0
+    private var glideAltWord: String?
+    private var isGlidePreviewMarked: Bool = false
+    private var primaryCorrectionWord: String?
+    private var primaryCorrectionCode: String?
 
     // 退格左滑批量删字状态
     private var backspaceSwipeComposingOnly = false
@@ -110,18 +127,53 @@ final class KeyboardViewController: UIInputViewController,
         backdropHost.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(backdropHost)
 
+        contentContainer.backgroundColor = .clear
+        contentContainer.isOpaque = false
+        contentContainer.translatesAutoresizingMaskIntoConstraints = false
+        backdropHost.addSubview(contentContainer)
+
+        oneHandedSideRail.delegate = self
+        oneHandedSideRail.isHidden = true
+        oneHandedSideRail.translatesAutoresizingMaskIntoConstraints = false
+        backdropHost.addSubview(oneHandedSideRail)
+
         keyboard.delegate = self
         keyboard.isAsciiMode = isAsciiMode
         keyboard.frostSourceView = backdropHost
         keyboard.translatesAutoresizingMaskIntoConstraints = false
-        backdropHost.addSubview(keyboard)
+        contentContainer.addSubview(keyboard)
 
         candidateBar.delegate = self
         candidateBar.isAsciiMode = isAsciiMode
         candidateBar.translatesAutoresizingMaskIntoConstraints = false
-        backdropHost.addSubview(candidateBar)
+        contentContainer.addSubview(candidateBar)
 
-        // 把磨砂遮罩、按键预览气泡与长按弹窗层提到候选栏上方，防止第一排（Q~P）与工具栏弹出气泡被遮挡
+        candidateGrid.delegate = self
+        candidateGrid.isHidden = true
+        candidateGrid.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(candidateGrid)
+
+        statusPanel.delegate = self
+        statusPanel.isHidden = true
+        statusPanel.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(statusPanel)
+
+        clipboardPanel.delegate = self
+        clipboardPanel.isHidden = true
+        clipboardPanel.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(clipboardPanel)
+
+        emojiPickerPanel.delegate = self
+        emojiPickerPanel.isHidden = true
+        emojiPickerPanel.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(emojiPickerPanel)
+
+        textEditingPanel.delegate = self
+        textEditingPanel.isHidden = true
+        textEditingPanel.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(textEditingPanel)
+
+        // 把磨砂遮罩、按键预览气泡与长按弹窗层提到整个键盘上方，防止第一排、工具栏或单手模式边缘弹窗被裁切
         keyboard.overlayView.removeFromSuperview()
         keyboard.overlayView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(keyboard.overlayView)
@@ -129,33 +181,25 @@ final class KeyboardViewController: UIInputViewController,
         undoMenuPopup.isHidden = true
         keyboard.overlayView.addSubview(undoMenuPopup)
 
-        candidateGrid.delegate = self
-        candidateGrid.isHidden = true
-        candidateGrid.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(candidateGrid)
-
-        statusPanel.delegate = self
-        statusPanel.isHidden = true
-        statusPanel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(statusPanel)
-
-        clipboardPanel.delegate = self
-        clipboardPanel.isHidden = true
-        clipboardPanel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(clipboardPanel)
-
-        emojiPickerPanel.delegate = self
-        emojiPickerPanel.isHidden = true
-        emojiPickerPanel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emojiPickerPanel)
-
-        textEditingPanel.delegate = self
-        textEditingPanel.isHidden = true
-        textEditingPanel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(textEditingPanel)
-
         let translateH = translatePanel.heightAnchor.constraint(equalToConstant: 0)
         translateHeightConstraint = translateH
+
+        contentFullConstraints = [
+            contentContainer.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
+            contentContainer.trailingAnchor.constraint(equalTo: backdropHost.trailingAnchor),
+        ]
+        contentLeftConstraints = [
+            contentContainer.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
+            contentContainer.widthAnchor.constraint(equalTo: backdropHost.widthAnchor, multiplier: OneHandedSideRailView.keyboardWidthRatio),
+            oneHandedSideRail.leadingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            oneHandedSideRail.trailingAnchor.constraint(equalTo: backdropHost.trailingAnchor),
+        ]
+        contentRightConstraints = [
+            contentContainer.trailingAnchor.constraint(equalTo: backdropHost.trailingAnchor),
+            contentContainer.widthAnchor.constraint(equalTo: backdropHost.widthAnchor, multiplier: OneHandedSideRailView.keyboardWidthRatio),
+            oneHandedSideRail.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
+            oneHandedSideRail.trailingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+        ]
 
         NSLayoutConstraint.activate([
             translatePanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -168,14 +212,20 @@ final class KeyboardViewController: UIInputViewController,
             backdropHost.topAnchor.constraint(equalTo: translatePanel.bottomAnchor),
             backdropHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            keyboard.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
-            keyboard.trailingAnchor.constraint(equalTo: backdropHost.trailingAnchor),
-            keyboard.topAnchor.constraint(equalTo: backdropHost.topAnchor),
-            keyboard.bottomAnchor.constraint(equalTo: backdropHost.bottomAnchor),
+            contentContainer.topAnchor.constraint(equalTo: backdropHost.topAnchor),
+            contentContainer.bottomAnchor.constraint(equalTo: backdropHost.bottomAnchor),
 
-            candidateBar.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
-            candidateBar.trailingAnchor.constraint(equalTo: backdropHost.trailingAnchor),
-            candidateBar.topAnchor.constraint(equalTo: backdropHost.topAnchor),
+            oneHandedSideRail.topAnchor.constraint(equalTo: backdropHost.topAnchor),
+            oneHandedSideRail.bottomAnchor.constraint(equalTo: backdropHost.bottomAnchor),
+
+            keyboard.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            keyboard.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            keyboard.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+            keyboard.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+
+            candidateBar.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            candidateBar.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            candidateBar.topAnchor.constraint(equalTo: contentContainer.topAnchor),
             candidateBar.heightAnchor.constraint(equalToConstant: KeyStyle.candidateBarHeight),
 
             keyboard.overlayView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -183,31 +233,33 @@ final class KeyboardViewController: UIInputViewController,
             keyboard.overlayView.topAnchor.constraint(equalTo: view.topAnchor),
             keyboard.overlayView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            candidateGrid.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            candidateGrid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            candidateGrid.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            candidateGrid.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             candidateGrid.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            candidateGrid.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            candidateGrid.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
 
-            statusPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            statusPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            statusPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            statusPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             statusPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            statusPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            statusPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
 
-            clipboardPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            clipboardPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            clipboardPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            clipboardPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             clipboardPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            clipboardPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            clipboardPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
 
-            emojiPickerPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            emojiPickerPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            emojiPickerPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            emojiPickerPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             emojiPickerPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            emojiPickerPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            emojiPickerPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
 
-            textEditingPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            textEditingPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            textEditingPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            textEditingPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             textEditingPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            textEditingPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            textEditingPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
         ])
+
+        applyOneHandedLayout(SharedSettings.shared.oneHandedMode, animated: false)
 
         let h = view.heightAnchor.constraint(equalToConstant: KeyboardLayout.height)
         h.priority = UILayoutPriority(999)
@@ -278,6 +330,7 @@ final class KeyboardViewController: UIInputViewController,
             guard let self else { return }
             ClipSyncManager.shared.onKeyboardWillAppear(hasFullAccess: allowFullAccess)
             self.checkAndShowFreshClipboardSuggestion()
+            self.prepareGlideAndTypo()
         }
 
         KeyboardPerfMonitor.shared.endInterval("FirstAppear", sp)
@@ -312,10 +365,16 @@ final class KeyboardViewController: UIInputViewController,
         autoSpaceEngine.reset()
         englishAssist.reset()
         inputUndoManager.reset()
+        clearEnglishGlideAlternatesIfNeeded()
+        GlideAlternates.shared.clear()
+        TypoCorrector.shared.clear()
+        primaryCorrectionWord = nil
+        primaryCorrectionCode = nil
         if engineReady && isComposingCached {
             rime.clearComposition()
             isComposingCached = false
             loadedCandidates = []
+            displayedCandidates = []
             hasMoreCandidates = false
             candidateBar.updateCandidates([], hasMore: false, resetScroll: true)
             candidateGrid.updateCandidates([], hasMore: false, resetScroll: true)
@@ -380,9 +439,12 @@ final class KeyboardViewController: UIInputViewController,
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         candidateBar.clearMeasurementCache()
+        keyboard.clearGlideGeometryCache()
+        GlideTyping.shared.evictInactiveDictionaries(keeping: currentGlideMode)
         if !isGridExpanded && loadedCandidates.count > Self.initialCandidateBatch {
             loadedCandidates = Array(loadedCandidates.prefix(Self.initialCandidateBatch))
-            candidateBar.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
+            displayedCandidates = buildDisplayedCandidates(from: loadedCandidates)
+            candidateBar.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
         }
     }
 
@@ -421,10 +483,86 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.spaceLongPressBehavior = s.spaceLongPressBehavior
         keyboard.showLangSwitchKey = s.showLangSwitchKey
         keyboard.expandKeypressArea = s.expandKeypressArea
+        keyboard.glideTypingEnabled = s.glideTyping
+        keyboard.glideTypingTrail = s.glideTypingTrail
 
         candidateBar.expandToolbar = s.expandToolbarByDefault
         candidateBar.disableAnimation = s.disableAnimation
+        applyOneHandedLayout(s.oneHandedMode, animated: false)
         refreshStatusPanelItems()
+    }
+
+    private func applyOneHandedLayout(_ mode: OneHandedMode, animated: Bool) {
+        guard appliedOneHandedMode != mode else { return }
+        appliedOneHandedMode = mode
+        keyboard.cancelAllInteractions()
+
+        NSLayoutConstraint.deactivate(contentFullConstraints)
+        NSLayoutConstraint.deactivate(contentLeftConstraints)
+        NSLayoutConstraint.deactivate(contentRightConstraints)
+
+        switch mode {
+        case .off:
+            oneHandedSideRail.isHidden = true
+            NSLayoutConstraint.activate(contentFullConstraints)
+        case .left:
+            oneHandedSideRail.isHidden = false
+            oneHandedSideRail.isKeyboardRightAligned = false
+            NSLayoutConstraint.activate(contentLeftConstraints)
+        case .right:
+            oneHandedSideRail.isHidden = false
+            oneHandedSideRail.isKeyboardRightAligned = true
+            NSLayoutConstraint.activate(contentRightConstraints)
+        }
+
+        let useAnim = animated && !SharedSettings.shared.disableAnimation
+        if useAnim {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                self.backdropHost.layoutIfNeeded()
+            }
+        } else {
+            backdropHost.layoutIfNeeded()
+        }
+    }
+
+    private var currentGlideMode: GlideTyping.Mode {
+        if isAsciiMode { return .english }
+        return activeSchema == .doublePinyinFlypy ? .flypy : .pinyin
+    }
+
+    private func prepareGlideAndTypo() {
+        guard let sharedDirURL = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil) else { return }
+        let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
+        TypoCorrector.shared.configureStorage(baseDirectory: userDirURL)
+        let mode = currentGlideMode
+        if mode == .pinyin || mode == .flypy {
+            TypoCorrector.shared.prepare(mode: mode, sharedDataDir: sharedDirURL, storageBaseDir: userDirURL)
+        }
+        if SharedSettings.shared.glideTyping {
+            GlideTyping.shared.prepare(mode: mode, sharedDataDir: sharedDirURL)
+        }
+    }
+
+    private func nextGlideSeq() -> Int {
+        glideSeqLock.lock()
+        glidePreviewSeq &+= 1
+        let v = glidePreviewSeq
+        glideSeqLock.unlock()
+        return v
+    }
+
+    private func isCurrentGlideSeq(_ seq: Int) -> Bool {
+        glideSeqLock.lock()
+        let ok = (glidePreviewSeq == seq)
+        glideSeqLock.unlock()
+        return ok
+    }
+
+    private func clearEnglishGlideAlternatesIfNeeded() {
+        if glideAltWord != nil {
+            glideAltWord = nil
+            candidateBar.clearGlideCandidates()
+        }
     }
 
     private func updateAppearance(force: Bool = false) {
@@ -450,6 +588,7 @@ final class KeyboardViewController: UIInputViewController,
         if emojiPickerPanel.isDark != dark { emojiPickerPanel.isDark = dark }
         if textEditingPanel.isDark != dark { textEditingPanel.isDark = dark }
         if translatePanel.isDark != dark { translatePanel.isDark = dark }
+        if oneHandedSideRail.isDark != dark { oneHandedSideRail.isDark = dark }
 
         if changed {
             keyboard.refreshTheme()
@@ -460,6 +599,7 @@ final class KeyboardViewController: UIInputViewController,
             emojiPickerPanel.refreshTheme()
             textEditingPanel.refreshTheme()
             translatePanel.refreshTheme()
+            oneHandedSideRail.refreshTheme()
         }
     }
 
@@ -495,6 +635,7 @@ final class KeyboardViewController: UIInputViewController,
         let sync = ClipSyncManager.shared
         let items = StatusPanelView.buildOrderedItems(
             autoSpace: s.autoSpaceAfterPeriod,
+            oneHandedMode: s.oneHandedMode,
             clipSyncEnabled: sync.isEnabled,
             clipSyncShortState: sync.shortState(),
             traditionalization: s.rimeTraditionalization,
@@ -672,6 +813,69 @@ final class KeyboardViewController: UIInputViewController,
         applyRimeSnapshot(snapshot)
     }
 
+    /// 融合 Rime 原生候选 + 中文滑行备选词（`GlideAlternates`）或邻键纠错（`TypoCorrector`），
+    /// 逐条对齐安卓 `HorizontalCandidateComponent.onCandidateUpdate`。
+    private func buildDisplayedCandidates(from rimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
+        primaryCorrectionWord = nil
+        primaryCorrectionCode = nil
+
+        let alts = GlideAlternates.shared.current
+        if !alts.isEmpty && !rimeItems.isEmpty {
+            let first = rimeItems[0]
+            var merged: [CandidateDisplayItem] = []
+            merged.reserveCapacity(rimeItems.count + alts.count)
+            merged.append(CandidateDisplayItem(rimeItem: first))
+            var altWords = Set<String>()
+            for alt in alts {
+                if alt.word != first.text && altWords.insert(alt.word).inserted {
+                    merged.append(CandidateDisplayItem(text: alt.word, source: .glideAlternate(code: alt.code)))
+                }
+            }
+            for item in rimeItems.dropFirst() {
+                if !altWords.contains(item.text) {
+                    merged.append(CandidateDisplayItem(rimeItem: item))
+                }
+            }
+            return merged
+        }
+
+        if !isAsciiMode {
+            let sugs = TypoCorrector.shared.suggest(
+                rimeCandidateTexts: rimeItems.map { $0.text },
+                geometry: keyboard.currentGlideGeometry()
+            )
+            if !sugs.isEmpty {
+                let sugWords = Set(sugs.map { $0.word })
+                let promote = sugs[0].promotePrimary
+                var merged: [CandidateDisplayItem] = []
+                merged.reserveCapacity(rimeItems.count + sugs.count)
+                if promote {
+                    for s in sugs {
+                        merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
+                    }
+                    for item in rimeItems where !sugWords.contains(item.text) {
+                        merged.append(CandidateDisplayItem(rimeItem: item))
+                    }
+                    primaryCorrectionWord = sugs[0].word
+                    primaryCorrectionCode = sugs[0].code
+                } else {
+                    if let first = rimeItems.first {
+                        merged.append(CandidateDisplayItem(rimeItem: first))
+                    }
+                    for s in sugs {
+                        merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
+                    }
+                    for item in rimeItems.dropFirst() where !sugWords.contains(item.text) {
+                        merged.append(CandidateDisplayItem(rimeItem: item))
+                    }
+                }
+                return merged
+            }
+        }
+
+        return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+    }
+
     private func applyRimeSnapshot(_ snapshot: RimeStateSnapshot) {
         let candSp = KeyboardPerfMonitor.shared.beginInterval("CandidateUpdate")
         let proxy = textDocumentProxy
@@ -684,11 +888,13 @@ final class KeyboardViewController: UIInputViewController,
 
         if let commit = snapshot.commitText, !commit.isEmpty {
             hasMarkedText = false
+            isGlidePreviewMarked = false
             insertProcessedText(commit, allowAutoSpace: true)
         }
 
         let composing = snapshot.isComposing
         isComposingCached = composing
+        GlideAlternates.shared.composing = composing
         let preedit = composing ? snapshot.preedit : nil
 
         if isTranslatePanelOpen {
@@ -698,10 +904,12 @@ final class KeyboardViewController: UIInputViewController,
                 let utf16Len = (preedit as NSString).length
                 proxy.setMarkedText(preedit, selectedRange: NSRange(location: utf16Len, length: 0))
                 hasMarkedText = true
+                isGlidePreviewMarked = false
             } else if hasMarkedText {
                 proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
                 proxy.unmarkText()
                 hasMarkedText = false
+                isGlidePreviewMarked = false
             }
         }
 
@@ -709,12 +917,18 @@ final class KeyboardViewController: UIInputViewController,
             closeNonCandidateOverlayPanels(animated: !SharedSettings.shared.disableAnimation)
             loadedCandidates = snapshot.candidates
             hasMoreCandidates = snapshot.hasMoreCandidates
-            candidateBar.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
+            displayedCandidates = buildDisplayedCandidates(from: loadedCandidates)
+            candidateBar.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
             if isGridExpanded {
-                candidateGrid.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
+                candidateGrid.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
             }
         } else {
+            GlideAlternates.shared.clear()
+            TypoCorrector.shared.clear()
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
             loadedCandidates = []
+            displayedCandidates = []
             hasMoreCandidates = false
             candidateBar.updateCandidates([], hasMore: false, resetScroll: true)
             if isGridExpanded {
@@ -732,9 +946,21 @@ final class KeyboardViewController: UIInputViewController,
         hasMoreCandidates = more.boolValue
         guard !next.isEmpty else { return }
         loadedCandidates.append(contentsOf: next)
-        candidateBar.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
+        let injectedWords = Set(displayedCandidates.compactMap { item -> String? in
+            switch item.source {
+            case .rime: return nil
+            case .glideAlternate, .typoCorrection: return item.text
+            }
+        })
+        let appended = next.compactMap { item -> CandidateDisplayItem? in
+            if injectedWords.contains(item.text) { return nil }
+            return CandidateDisplayItem(rimeItem: item)
+        }
+        guard !appended.isEmpty else { return }
+        displayedCandidates.append(contentsOf: appended)
+        candidateBar.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
         if isGridExpanded {
-            candidateGrid.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
+            candidateGrid.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
         }
     }
 
@@ -812,7 +1038,7 @@ final class KeyboardViewController: UIInputViewController,
             if loadedCandidates.count < Self.expandCandidateBatch && hasMoreCandidates {
                 loadMoreCandidates(batchSize: Self.expandCandidateBatch - loadedCandidates.count)
             }
-            candidateGrid.updateCandidates(loadedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
+            candidateGrid.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
             transitionPanels(from: outgoing, to: candidateGrid, animated: useAnim)
         } else {
             transitionPanels(from: candidateGrid, to: keyboard, animated: useAnim)
@@ -1107,6 +1333,11 @@ final class KeyboardViewController: UIInputViewController,
         }
         isAsciiMode.toggle()
         englishAssist.reset()
+        clearEnglishGlideAlternatesIfNeeded()
+        GlideAlternates.shared.clear()
+        TypoCorrector.shared.clear()
+        primaryCorrectionWord = nil
+        primaryCorrectionCode = nil
         SharedSettings.shared.isAsciiMode = isAsciiMode
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
@@ -1116,11 +1347,17 @@ final class KeyboardViewController: UIInputViewController,
             lastSyncedRimeOptions = currentDesiredRimeOptions()
             syncRimeState()
         }
+        prepareGlideAndTypo()
         updateAutoCaps()
     }
 
     /// 切换到指定输入模式/方案（空格或语言键长按气泡 / 状态面板方案切换）
     private func applyInputModeChoice(_ choice: InputModeChoice) {
+        clearEnglishGlideAlternatesIfNeeded()
+        GlideAlternates.shared.clear()
+        TypoCorrector.shared.clear()
+        primaryCorrectionWord = nil
+        primaryCorrectionCode = nil
         switch choice {
         case .rimeIce, .flypy:
             let targetSchema: RimeSchema = (choice == .rimeIce) ? .rimeIce : .doublePinyinFlypy
@@ -1141,6 +1378,7 @@ final class KeyboardViewController: UIInputViewController,
                 applyAllRimeOptions()
                 syncRimeState()
             }
+            prepareGlideAndTypo()
             refreshStatusPanelItems()
             candidateBar.showToast("已切换：\(targetSchema.shortName)")
 
@@ -1238,19 +1476,195 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    func keyboardView(_ view: KeyboardView, didTapLetter text: String) {
+    func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?) {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        if !isAsciiMode {
+            if text.count == 1, let ch = text.first, ch >= "a" && ch <= "z" {
+                TypoCorrector.shared.recordTap(ch: ch, rawX: Float(rawPoint.x), rawY: Float(rawPoint.y), geometry: geometry)
+            } else {
+                TypoCorrector.shared.clear()
+            }
+        }
         sendCharacterThroughRime(text, resetSingleShift: true)
     }
 
+    private func applyShiftToEnglishWord(_ word: String, shift: ShiftState) -> String {
+        switch shift {
+        case .off: return word
+        case .once:
+            guard let first = word.first else { return word }
+            return first.uppercased() + word.dropFirst()
+        case .locked:
+            return word.uppercased()
+        }
+    }
+
+    func keyboardView(_ view: KeyboardView, didProgressGlide xy: [Float], count: Int, geometry: GlideTyping.Geometry) {
+        let mode = currentGlideMode
+        guard GlideTyping.shared.isReady(mode) else { return }
+        let seq = nextGlideSeq()
+        let shiftSnapshot = keyboard.shift
+        Self.glideDecodeQueue.async { [weak self] in
+            guard let self, self.isCurrentGlideSeq(seq) else { return }
+            let results = GlideTyping.shared.decode(xy: xy, count: count, geometry: geometry, mode: mode, limit: 5)
+            guard let best = results.first, self.isCurrentGlideSeq(seq) else { return }
+            let codeText: String
+            switch mode {
+            case .pinyin, .flypy: codeText = best.code
+            case .english: codeText = self.applyShiftToEnglishWord(best.output, shift: shiftSnapshot)
+            }
+            var seen = Set<String>()
+            var cands: [String] = []
+            for r in results {
+                let w = (mode == .english) ? self.applyShiftToEnglishWord(r.output, shift: shiftSnapshot) : r.output
+                if seen.insert(w).inserted {
+                    cands.append(w)
+                }
+            }
+            DispatchQueue.main.async {
+                guard self.isCurrentGlideSeq(seq) else { return }
+                self.candidateBar.showGlideCandidates(cands)
+                if !self.isComposingCached && !self.isTranslatePanelOpen && !codeText.isEmpty {
+                    self.isUpdatingProxy = true
+                    let utf16Len = (codeText as NSString).length
+                    self.textDocumentProxy.setMarkedText(codeText, selectedRange: NSRange(location: utf16Len, length: 0))
+                    self.hasMarkedText = true
+                    self.isGlidePreviewMarked = true
+                    self.isUpdatingProxy = false
+                }
+            }
+        }
+    }
+
+    func keyboardViewDidCancelGlide(_ view: KeyboardView) {
+        _ = nextGlideSeq()
+        if glideAltWord == nil {
+            candidateBar.clearGlideCandidates()
+        }
+        if isGlidePreviewMarked && !isComposingCached {
+            isUpdatingProxy = true
+            textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+            textDocumentProxy.unmarkText()
+            hasMarkedText = false
+            isGlidePreviewMarked = false
+            isUpdatingProxy = false
+        }
+    }
+
+    func keyboardView(_ view: KeyboardView, didFinishGlide xy: [Float], count: Int, geometry: GlideTyping.Geometry) {
+        let mode = currentGlideMode
+        let shiftSnapshot = keyboard.shift
+        let runDecode: () -> Void = { [weak self] in
+            guard let self else { return }
+            let results = GlideTyping.shared.decode(xy: xy, count: count, geometry: geometry, mode: mode, limit: 6)
+            DispatchQueue.main.async {
+                guard self.currentGlideMode == mode else { return }
+                self.commitGlideResults(results, mode: mode, shift: shiftSnapshot)
+            }
+        }
+        if !GlideTyping.shared.isReady(mode),
+           let sharedDirURL = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil) {
+            GlideTyping.shared.whenReady(mode: mode, sharedDataDir: sharedDirURL) {
+                Self.glideDecodeQueue.async(execute: runDecode)
+            }
+            return
+        }
+        Self.glideDecodeQueue.async(execute: runDecode)
+    }
+
+    private func commitGlideResults(_ results: [GlideTyping.Result], mode: GlideTyping.Mode, shift: ShiftState) {
+        TypoCorrector.shared.clear()
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        guard let best = results.first else { return }
+
+        switch mode {
+        case .pinyin, .flypy:
+            guard engineReady else { return }
+            // 先写入次优备选词（仅当当前无既有组字时生效），再批量送入 Rime
+            GlideAlternates.shared.set(best: best, results: results, max: 3)
+            for scalar in best.code.unicodeScalars where scalar.isASCII {
+                _ = rime.processKey(Int32(scalar.value), mask: 0)
+            }
+            syncRimeState()
+            if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                haptic.impactOccurred()
+                haptic.prepare()
+            }
+
+        case .english:
+            let word = applyShiftToEnglishWord(best.output, shift: shift)
+            var alts: [String] = []
+            var seenLower = Set<String>([word.lowercased()])
+            for r in results.dropFirst() {
+                let cand = applyShiftToEnglishWord(r.output, shift: shift)
+                if seenLower.insert(cand.lowercased()).inserted {
+                    alts.append(cand)
+                    if alts.count >= 3 { break }
+                }
+            }
+            if keyboard.shift == .once {
+                keyboard.setManualShift(.off)
+            }
+            // 对齐安卓 KeyboardWindow.kt:114-118：前一字符为字母/数字/常见标点时自动前插空格
+            let beforeChar = textDocumentProxy.documentContextBeforeInput?.last
+            let needLeadingSpace: Bool
+            if let before = beforeChar {
+                needLeadingSpace = before.isLetter || before.isNumber || ".,!?;:".contains(before)
+            } else {
+                needLeadingSpace = false
+            }
+            englishAssist.onOtherKeyInput()
+            insertProcessedText(needLeadingSpace ? " \(word)" : word, allowAutoSpace: false)
+            if !alts.isEmpty {
+                glideAltWord = word
+                candidateBar.showGlideAlternates(current: word, alternates: alts) { [weak self] picked in
+                    self?.replaceGlidedEnglishWord(with: picked)
+                }
+            }
+            if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                haptic.impactOccurred()
+                haptic.prepare()
+            }
+            updateAutoCaps()
+        }
+    }
+
+    private func replaceGlidedEnglishWord(with alt: String) {
+        guard let old = glideAltWord else { return }
+        glideAltWord = nil
+        candidateBar.clearGlideCandidates()
+        let proxy = textDocumentProxy
+        guard let before = proxy.documentContextBeforeInput, before.hasSuffix(old) else { return }
+        isUpdatingProxy = true
+        for _ in 0..<old.count {
+            proxy.deleteBackward()
+        }
+        proxy.insertText(alt)
+        inputUndoManager.recordReplace(old: old, new: alt)
+        isUpdatingProxy = false
+        updateAutoCaps()
+    }
+
     func keyboardView(_ view: KeyboardView, didSwipeSymbol symbol: String) {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        TypoCorrector.shared.clear()
         sendCharacterThroughRime(symbol, resetSingleShift: false)
     }
 
     func keyboardView(_ view: KeyboardView, didTapPunctuation raw: String) {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        TypoCorrector.shared.clear()
         sendCharacterThroughRime(raw, resetSingleShift: false)
     }
 
     func keyboardView(_ view: KeyboardView, didSelectPopupText text: String, directCommit: Bool) {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        TypoCorrector.shared.clear()
         if directCommit {
             englishAssist.onOtherKeyInput()
             commitCurrentCompositionIfNeeded()
@@ -1276,6 +1690,9 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didCommitDirect text: String) {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        TypoCorrector.shared.clear()
         englishAssist.onOtherKeyInput()
         commitCurrentCompositionIfNeeded()
         insertProcessedText(text, allowAutoSpace: true)
@@ -1305,7 +1722,10 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func performBackspace() {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
         if engineReady && isComposingCached {
+            TypoCorrector.shared.popLast()
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
             let snapshot = rime.processKey(0xff08, mask: 0, candidateLimit: UInt(batch))
             applyRimeSnapshot(snapshot)
@@ -1338,7 +1758,24 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func performSpace() {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
         if engineReady && isComposingCached {
+            if let word = primaryCorrectionWord {
+                let code = primaryCorrectionCode ?? ""
+                primaryCorrectionWord = nil
+                primaryCorrectionCode = nil
+                TypoCorrector.shared.onCorrectionSelected(code: code)
+                commitCustomWordAndResetRime(word)
+                return
+            }
+            if !isAsciiMode {
+                if let top = loadedCandidates.first?.text, !top.isEmpty {
+                    TypoCorrector.shared.onEngineCandidateSelected(word: top)
+                } else {
+                    TypoCorrector.shared.onLiteralCommitted()
+                }
+            }
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
             let snapshot = rime.processKey(0x0020, mask: 0, candidateLimit: UInt(batch))
             if snapshot.handled {
@@ -1390,6 +1827,9 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardViewDidTapReturn(_ view: KeyboardView) {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        TypoCorrector.shared.clear()
         autoSpaceEngine.reset()
         englishAssist.onOtherKeyInput()
         if engineReady && isComposingCached {
@@ -1478,6 +1918,8 @@ final class KeyboardViewController: UIInputViewController,
     func keyboardView(_ view: KeyboardView, didEndBackspaceSwipe cancelled: Bool, totalSteps: Int) {
         if backspaceSwipeComposingOnly {
             if !cancelled && totalSteps < 0 && engineReady && isComposingCached {
+                GlideAlternates.shared.clear()
+                TypoCorrector.shared.clear()
                 rime.clearComposition()
                 syncRimeState()
             }
@@ -1507,6 +1949,8 @@ final class KeyboardViewController: UIInputViewController,
         englishAssist.reset()
 
         if engineReady && isComposingCached {
+            GlideAlternates.shared.clear()
+            TypoCorrector.shared.clear()
             rime.clearComposition()
             syncRimeState()
         }
@@ -1534,8 +1978,8 @@ final class KeyboardViewController: UIInputViewController,
 
     // MARK: CandidateBarViewDelegate
 
-    func candidateBar(_ bar: CandidateBarView, didSelectCandidateAt index: UInt) {
-        selectCandidate(at: index)
+    func candidateBar(_ bar: CandidateBarView, didSelectCandidate item: CandidateDisplayItem) {
+        selectDisplayCandidate(item)
     }
 
     func candidateBarDidToggleExpand(_ bar: CandidateBarView) {
@@ -1948,6 +2392,13 @@ final class KeyboardViewController: UIInputViewController,
             refreshStatusPanelItems()
             candidateBar.showToast(on ? "已开启：输入「.」「,」后自动加空格" : "已关闭：输入「.」「,」后自动加空格")
 
+        case .oneHanded:
+            let nextMode: OneHandedMode = s.oneHandedMode.isEnabled ? .off : s.oneHandedPreferredSide
+            s.oneHandedMode = nextMode
+            applyOneHandedLayout(nextMode, animated: true)
+            refreshStatusPanelItems()
+            candidateBar.showToast(nextMode.isEnabled ? "已开启单手模式（\(nextMode.displayName)）" : "已恢复全宽键盘")
+
         case .textEditing:
             setTextEditingPanelOpen(true)
 
@@ -2194,14 +2645,92 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
+    // MARK: OneHandedSideRailViewDelegate
+
+    func oneHandedSideRailDidTapSwapSide(_ view: OneHandedSideRailView) {
+        triggerKeyPressFeedback()
+        let s = SharedSettings.shared
+        let next: OneHandedMode = (s.oneHandedMode == .left) ? .right : .left
+        s.oneHandedMode = next
+        applyOneHandedLayout(next, animated: true)
+        refreshStatusPanelItems()
+    }
+
+    func oneHandedSideRailDidTapRestore(_ view: OneHandedSideRailView) {
+        triggerKeyPressFeedback()
+        SharedSettings.shared.oneHandedMode = .off
+        applyOneHandedLayout(.off, animated: true)
+        refreshStatusPanelItems()
+        candidateBar.showToast("已恢复全宽键盘")
+    }
+
     // MARK: CandidateGridViewDelegate
 
-    func candidateGrid(_ grid: CandidateGridView, didSelectCandidateAt index: UInt) {
-        selectCandidate(at: index)
+    func candidateGrid(_ grid: CandidateGridView, didSelectCandidate item: CandidateDisplayItem) {
+        selectDisplayCandidate(item)
     }
 
     func candidateGridNeedsMoreCandidates(_ grid: CandidateGridView) {
         loadMoreCandidates(batchSize: Self.expandCandidateBatch)
+    }
+
+    private func commitCustomWordAndResetRime(_ word: String) {
+        let proxy = textDocumentProxy
+        isUpdatingProxy = true
+        if hasMarkedText {
+            proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+            proxy.unmarkText()
+            hasMarkedText = false
+            isGlidePreviewMarked = false
+        }
+        isUpdatingProxy = false
+        if engineReady {
+            rime.clearComposition()
+        }
+        isComposingCached = false
+        loadedCandidates = []
+        displayedCandidates = []
+        hasMoreCandidates = false
+        candidateBar.updateCandidates([], hasMore: false, resetScroll: true)
+        if isGridExpanded {
+            setGridExpanded(false)
+        }
+        insertProcessedText(word, allowAutoSpace: false)
+        keyboard.refreshReturnKey()
+        updateAutoCaps()
+    }
+
+    private func selectDisplayCandidate(_ item: CandidateDisplayItem) {
+        switch item.source {
+        case .rime(let index):
+            GlideAlternates.shared.clear()
+            if !isAsciiMode {
+                TypoCorrector.shared.onEngineCandidateSelected(word: item.text)
+            }
+            selectCandidate(at: index)
+
+        case .glideAlternate:
+            if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                haptic.impactOccurred()
+                haptic.prepare()
+            }
+            GlideAlternates.shared.clear()
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            TypoCorrector.shared.clear()
+            commitCustomWordAndResetRime(item.text)
+
+        case .typoCorrection(let code):
+            if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                haptic.impactOccurred()
+                haptic.prepare()
+            }
+            GlideAlternates.shared.clear()
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            TypoCorrector.shared.onCorrectionSelected(code: code)
+            commitCustomWordAndResetRime(item.text)
+        }
     }
 
     private func selectCandidate(at index: UInt) {

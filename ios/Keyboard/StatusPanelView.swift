@@ -4,6 +4,7 @@ import UIKit
 struct StatusTileItem: Equatable {
     enum Kind: String, Equatable {
         case autoSpace = "a:AutoSpace"
+        case oneHanded = "a:FloatingKeyboard"
         case clipSync = "a:ClipSync"
         case transfer = "a:Transfer"
         case traditionalization = "f:rime-traditionalization"
@@ -66,6 +67,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private var currentSchema: RimeSchema = .rimeIce
     private let collectionView: UICollectionView
     private var draggingIndexPath: IndexPath?
+    private var lastLayoutWidth: CGFloat = 0
 
     // 方案切换弹层
     private let schemaDimView = UIControl()
@@ -127,6 +129,14 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if abs(bounds.width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = bounds.width
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+    }
 
     private func setupCollectionView() {
         collectionView.backgroundColor = .clear
@@ -819,6 +829,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
     static func buildOrderedItems(
         autoSpace: Bool,
+        oneHandedMode: OneHandedMode,
         clipSyncEnabled: Bool,
         clipSyncShortState: String,
         traditionalization: Bool,
@@ -830,13 +841,26 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         schema: RimeSchema,
         savedOrder: [String]
     ) -> [StatusTileItem] {
-        // 默认顺序按参考截图排列（去掉 iOS 无法实现的悬浮键盘，新增文本编辑与性能日志入口）
+        // 默认顺序按参考截图排列：「单手模式」占原「悬浮键盘」磁贴位（a:FloatingKeyboard）
+        let oneHandedLabel: String
+        switch oneHandedMode {
+        case .off: oneHandedLabel = "单手模式"
+        case .left: oneHandedLabel = "单手·靠左"
+        case .right: oneHandedLabel = "单手·靠右"
+        }
         let defaults: [StatusTileItem] = [
             StatusTileItem(
                 kind: .autoSpace,
                 label: "「. ,」后加空格",
                 icon: .material(.spaceBar),
                 active: autoSpace,
+                isPlaceholder: false
+            ),
+            StatusTileItem(
+                kind: .oneHanded,
+                label: oneHandedLabel,
+                icon: .material(.oneHanded),
+                active: oneHandedMode.isEnabled,
                 isPlaceholder: false
             ),
             StatusTileItem(
