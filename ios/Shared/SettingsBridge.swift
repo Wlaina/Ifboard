@@ -22,7 +22,8 @@ final class SettingsBridge {
     ]
     private static let includedKeys: Set<String> = [
         "ifboard.perf.logging_enabled",
-        "ifboard.clip.suggestion_enabled", "ifboard.clip.listening", "ifboard.clip.sync_enabled",
+        "ifboard.clip.suggestion_enabled", "ifboard.clip.suggestion_timeout_sec", "ifboard.clip.return_after_paste",
+        "ifboard.clip.listening", "ifboard.clip.sync_enabled",
         "ifboard.clip.manual_pc_addr", "ifboard.clip.last_pc_addr", "ifboard.clip.cached_peer_addrs",
         "ifboard.od.client_id", "ifboard.od.account",
     ]
