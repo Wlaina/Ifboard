@@ -354,6 +354,8 @@ struct ContentView: View {
     @StateObject private var clipSyncVM = ClipSyncSettingsViewModel()
     @StateObject private var dictSyncVM = DictSyncViewModel()
     @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
+    @ObservedObject private var transferManager = FileTransferManager.shared
+    @State private var showTransferPage = false
     @State private var sample = ""
     @State private var samplePassword = ""
     @State private var perfLogPreview = ""
@@ -397,6 +399,36 @@ struct ContentView: View {
                             Text(clipSyncVM.shortState)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Button {
+                        showTransferPage = true
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("传输文件")
+                                    .foregroundStyle(.primary)
+                                Text(transferManager.isLanConnected
+                                     ? "已连 \(transferManager.connectedHubName ?? "电脑") · 前台接收中"
+                                     : "与电脑、安卓设备端到端加密互传文件")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if !transferManager.stagedFiles.isEmpty {
+                                Text("待发 \(transferManager.stagedFiles.count)")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            } else if !transferManager.receivedFiles.isEmpty {
+                                Text("已收 \(transferManager.receivedFiles.count)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
                     }
 
@@ -802,18 +834,28 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Ifboard")
+            .navigationDestination(isPresented: $showTransferPage) {
+                TransferView()
+            }
             .onAppear {
                 store.reload()
                 clipSyncVM.reload()
                 dictSyncVM.reload()
                 Task {
                     await LocalNetworkPermissionChecker.shared.probe(force: false)
+                    FileTransferManager.shared.onAppBecameActive()
                 }
             }
-            .onOpenURL { _ in
+            .onOpenURL { url in
                 store.reload()
                 clipSyncVM.reload()
                 dictSyncVM.reload()
+                let host = url.host?.lowercased() ?? ""
+                let path = url.path.lowercased()
+                if host == "transfer" || path.hasPrefix("/transfer") {
+                    FileTransferManager.shared.handleOpenTransferURL(url)
+                    showTransferPage = true
+                }
             }
             .sheet(isPresented: $showPerfLogSheet) {
                 NavigationStack {
@@ -856,16 +898,28 @@ struct ContentView: View {
                 }
             }
             .onChange(of: scenePhase) { newPhase in
-                if newPhase == .active {
+                switch newPhase {
+                case .active:
                     store.reload()
                     clipSyncVM.reload()
                     dictSyncVM.reload()
                     Task {
                         await LocalNetworkPermissionChecker.shared.probe(force: false)
+                        if ClipSyncManager.shared.isEnabled && ClipSyncManager.shared.isPaired {
+                            // 若文件传输长连接尚未建立，先完成一次剪贴板同步再建立前台 xfer=1 长连接，避免同 deviceId 连接互踢
+                            if !FileTransferManager.shared.isLanConnected {
+                                _ = await ClipSyncManager.shared.syncNow(readPasteboard: true)
+                                clipSyncVM.reload()
+                            }
+                            FileTransferManager.shared.onAppBecameActive()
+                        } else {
+                            FileTransferManager.shared.onAppBecameActive()
+                        }
                     }
-                    if ClipSyncManager.shared.isEnabled && ClipSyncManager.shared.isPaired {
-                        clipSyncVM.syncNow(readPasteboard: true)
-                    }
+                case .background:
+                    FileTransferManager.shared.onAppEnteredBackground()
+                default:
+                    break
                 }
             }
         }

@@ -33,8 +33,12 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于在局域网内发现并端到端加密同步电脑端的剪贴板内容</string>
+	<string>用于在局域网内发现并端到端加密同步电脑端的剪贴板与文件传输</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ifboard._tcp</string>

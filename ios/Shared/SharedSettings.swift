@@ -257,6 +257,8 @@ final class SharedSettings {
         static let clipSyncLastAwayMarkMs = "ifboard.clip.last_away_mark_ms"
         static let clipSyncDavEtags = "ifboard.clip.dav_etags"
         static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
+        static let clipSyncPeersJSON = "ifboard.clip.peers_json"
+        static let clipSyncCloudFileSeen = "ifboard.clip.cloud_file_seen"
 
         // 词库与输入习惯同步（WebDAV）
         static let dictSyncLastTimeMs = "ifboard.dict.last_sync_ms"
@@ -957,6 +959,45 @@ final class SharedSettings {
     var clipSyncCloudSeen: [String] {
         get { defaults.stringArray(forKey: Key.clipSyncCloudSeen) ?? [] }
         set { defaults.set(Array(newValue.suffix(256)), forKey: Key.clipSyncCloudSeen) }
+    }
+
+    /// 电脑下发的设备表 JSON（含本机与各设备改名后名称，离线时亦用于展示可发送目标）
+    var clipSyncPeersJSON: String? {
+        get { defaults.string(forKey: Key.clipSyncPeersJSON) }
+        set { defaults.set(newValue, forKey: Key.clipSyncPeersJSON) }
+    }
+
+    /// OneDrive 已处理过的文件事件名集合（独立于剪贴板事件，避免剪贴板拉取吞掉待下载文件）
+    var clipSyncCloudFileSeen: [String] {
+        get { defaults.stringArray(forKey: Key.clipSyncCloudFileSeen) ?? [] }
+        set { defaults.set(Array(newValue.suffix(256)), forKey: Key.clipSyncCloudFileSeen) }
+    }
+
+    /// 主 App 收到的文件保存目录：`Documents/`（配合 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，直接出现在「文件 → 我的 iPhone → Ifboard」）
+    func receivedFilesDirectory() -> URL {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("IfboardReceived", isDirectory: true)
+        try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
+        return docs
+    }
+
+    /// 断点续传与云端加解密临时目录（`Caches/xfer/`，不污染用户可见的 `Documents/`）
+    func transferCacheDirectory() -> URL {
+        let fm = FileManager.default
+        let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let dir = cache.appendingPathComponent("xfer", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// App Group 跨进程待发送暂存目录（仅在 App Group 验证可用时非 nil）
+    func sharedPendingTransfersDirectory() -> URL? {
+        guard let root = verifiedAppGroupContainerURL else { return nil }
+        let dir = root.appendingPathComponent("PendingTransfers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
 
     /// WebDAV 服务器地址（默认 Koofr，对齐安卓 IfboardSync.DEFAULT_WEBDAV_URL）

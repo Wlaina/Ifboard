@@ -26,6 +26,7 @@ targets:
       - path: Keyboard/RimeBridge.mm
     dependencies:
       - target: IfboardKeyboard
+      - target: IfboardShare
       - framework: Vendor/librime-static.xcframework
         embed: false
     settings:
@@ -61,3 +62,17 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Keyboard/IfboardKeyboard-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: c++17
         CLANG_CXX_LIBRARY: libc++
+  IfboardShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+      - path: Shared
+        excludes:
+          - RimeDictSyncManager.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.share
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/IfboardShare.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES

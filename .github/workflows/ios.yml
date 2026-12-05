@@ -62,12 +62,17 @@ jobs:
           cd ios
           APP=build/Build/Products/Release-iphoneos/Ifboard.app
           APPEX="$APP/PlugIns/IfboardKeyboard.appex"
+          SHARE_APPEX="$APP/PlugIns/IfboardShare.appex"
           test -d "$APPEX"
           test -d "$APPEX/RimeSharedData/build"
+          test -d "$SHARE_APPEX"
+          test -f "$SHARE_APPEX/IfboardShare"
           mkdir -p Payload && cp -R "$APP" Payload/
           VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")
           IPA="Ifboard-iOS-$VER-unsigned.ipa"
           zip -qry "$IPA" Payload
+          echo "=== Verify PlugIns inside IPA ==="
+          unzip -l "$IPA" | grep -E 'PlugIns/Ifboard(Keyboard|Share)\.appex/Info\.plist'
           echo "=== Verify linked Rime plugins in arm64 appex ==="
           strings "$APPEX/IfboardKeyboard" | grep -E '^(script_translator|lua_translator|lua_filter|grammar|predict)$' | sort -u
           for sym in script_translator lua_translator lua_filter; do
@@ -80,6 +85,9 @@ jobs:
           ls -lh "$APPEX/IfboardKeyboard"
           echo "Appex total size:"
           du -sh "$APPEX"
+          echo "Share appex binary & total size:"
+          ls -lh "$SHARE_APPEX/IfboardShare"
+          du -sh "$SHARE_APPEX"
           echo "Appex RimeSharedData total size:"
           du -sh "$APPEX/RimeSharedData"
           echo "Appex RimeSharedData breakdown:"
