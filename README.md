@@ -1,6 +1,6 @@
 # Ifboard
 
-基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 的跨平台输入法套件，提供 **Android 手机端**与 **[Windows 小狼毫桌面端](windows/README.md)**。安装包统一内置 Rime 引擎、[雾凇拼音](https://github.com/iDvel/rime-ice)（全拼 / 小鹤双拼）与干净默认配置，支持 Gboard 风格外观与滑行输入、Warm Paper 暖纸液态玻璃界面、端到端加密剪贴板/文件互通，以及基于 WebDAV 的词库、个人设置与触摸习惯双向同步。
+基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 的跨平台输入法套件，提供 **Android 手机端**、**[Windows 小狼毫桌面端](windows/README.md)**，以及测试中的 **iOS 键盘**。安装包统一内置 Rime 引擎、[雾凇拼音](https://github.com/iDvel/rime-ice)（全拼 / 小鹤双拼）与干净默认配置，支持 Gboard 风格外观与滑行输入、Warm Paper 暖纸液态玻璃界面、端到端加密剪贴板/文件互通（可选自建 Cloudflare 云中转，跨网络实时同步），以及基于 WebDAV 的词库、个人设置与触摸习惯双向同步。
 
 ## 安装
 
@@ -8,6 +8,7 @@
   1. **按需下载模型**：首次打开应用会询问是否下载**万象语法模型**（约 400 MB，用于提升长句与双拼准确度）；另可在「同步与更新 → 离线语音」按需下载中英混合流式离线语音模型（约 128 MB）。模型保存在应用目录内，升级安装包无需重复下载。
   2. **系统权限引导**：部分国产 ROM（如 HyperOS / MIUI / OriginOS）默认拦截输入法从后台拉起页面，应用会自动检测并引导开启「后台弹出界面」。
 - **Windows**：从 [Releases](https://github.com/Wlaina/Ifboard/releases) 下载 `Ifboard-Windows-Setup-<版本>.exe` 一键安装。内置小狼毫（Weasel `0.17.4`）、雾凇全拼/小鹤双拼、`wanxiang-lts-zh-hans.gram` 语法模型与 Warm Paper 桌面控制中心（详见 [windows/README.md](windows/README.md)）。
+- **iOS（测试版）**：从 [Releases](https://github.com/Wlaina/Ifboard/releases) 下载 `Ifboard-iOS-<版本>-unsigned.ipa`，用 Sideloadly / SideStore 等工具自签安装，再在「设置 → 通用 → 键盘」添加 Ifboard 并开启「完全访问」（剪贴板同步需要联网）。iOS 代码在 [`ios-port`](https://github.com/Wlaina/Ifboard/tree/ios-port) 分支，由 GitHub Actions 编译。
 
 双端统一为单一干净安装包，默认使用雾凇拼音·全拼；小鹤双拼、模糊音、按键绑定、自定义短语及个人词频可通过控制中心或 WebDAV 云盘自由切换与跨设备同步。
 
@@ -41,7 +42,10 @@
   - 冲突按最后修改时间较新者为准并在本地保留备份，禁止空文件或未改动默认配置覆盖云端，拉取后自动重新部署生效；
   - 触摸习惯模型（`_touch_model/touch_model.json`）按样本权重双向合并。
 - **跨设备剪贴板与文件传输**：
-  - 同一局域网下端到端加密直连互通文字、图片与文件；不在同一网络时可经 **OneDrive**（`应用/Ifboard` 文件夹）或 WebDAV 加密中转；
+  - 各设备输入同一个配对码即可互通，内容全程端到端加密；
+  - 同一局域网下直连互通文字、图片与文件；
+  - **Cloudflare 云中转（可选）**：自己部署一个免费的 Cloudflare Worker（见 [cloudflare/relay](cloudflare/relay/README.md)），各设备填上同一个地址后，不在同一网络也能实时同步剪贴板（约 1 秒送达）；中转只转发密文，看不到内容；局域网与中转同时发送、按条目去重；
+  - 中转连不上或没有部署时，剪贴板与文件经 **OneDrive**（`应用/Ifboard` 文件夹）或 WebDAV 加密中转；
   - 支持多设备选设备主动发送文件（手机之间经电脑转发、离线排队续传）、Windows `Alt+V` 全设备剪贴板面板、截图缩略图快捷粘贴与短信验证码自动提取粘贴。
 
 ## 编译构建
@@ -71,7 +75,7 @@ Windows 桌面端构建方式见 [windows/README.md](windows/README.md)。
 ## 许可与致谢
 
 - 源代码沿用上游 [LGPL-2.1-or-later](LICENSE) 协议。
-- [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)、[fcitx5-rime](https://github.com/fcitx/fcitx5-rime)、[librime](https://github.com/rime/librime)、[librime-octagram](https://github.com/lotem/librime-octagram)
+- [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)、[librime-xcframework](https://github.com/ghostflyby/librime-xcframework)（iOS 版使用）、[fcitx5-rime](https://github.com/fcitx/fcitx5-rime)、[librime](https://github.com/rime/librime)、[librime-octagram](https://github.com/lotem/librime-octagram)
 - [雾凇拼音 rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0，含 `ifboard/data/rime_ice.schema.yaml`）
 - [万象语法模型 rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（不随 APK 分发，运行时从官方发布页或镜像下载）
 - [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0，离线语音识别引擎）
