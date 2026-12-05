@@ -43,12 +43,14 @@ struct IfboardTheme {
         keyText: color(0xFF000000),                 // 纯黑
         candidateText: color(0xFF000000),
         candidateComment: color(0xFF636363),        // 中性深灰
-        altKeyBackground: color(0xFFD4D4D4),        // 比纯白深一档的中性灰（功能键 / ?123）
-        altKeyText: color(0xFF2C2C2C),              // 中性深灰文字
-        accentKeyBackground: color(0xFFC8C8C8),     // 回车键：再深半档的中性灰，零色相
-        accentKeyText: color(0xFF1C1C1C),
+        // 2026-12-05 与 iOS 27 原生键盘同屏截图逐像素对比：功能键（Shift / 删除 / 123 / 表情）与字母键同为纯白，
+        // 按键底部没有阴影；回车键在搜索 / 前往 / 发送等输入框是系统蓝（见 KeyboardView.nativeActionReturnColor）
+        altKeyBackground: color(0xFFFFFFFF),
+        altKeyText: color(0xFF000000),
+        accentKeyBackground: color(0xFFFFFFFF),
+        accentKeyText: color(0xFF000000),
         keyPressHighlight: color(0x1F000000),       // 黑 @ 12%
-        keyShadow: color(0x16000000),               // 浅色 1pt 柔和底影
+        keyShadow: .clear,
         popupBackground: color(0xFFFFFFFF),
         popupGlassBackground: color(0xD1FFFFFF),    // 纯白 @ 82%
         popupGlassStroke: color(0x1F000000),        // 浅色中性描边
@@ -64,18 +66,18 @@ struct IfboardTheme {
         isDark: true,
         background: color(0xFF212121),              // rgb(33,33,33)
         surfaceContainerHigh: color(0xFF333333),    // 中性暗灰
-        keyBackground: color(0xFF454545),           // rgb(69,69,69)
+        keyBackground: color(0xFF434343),           // rgb(67,67,67)，原生同屏实测
         keyText: color(0xFFFFFFFF),                 // 纯白
         candidateText: color(0xFFFFFFFF),
         candidateComment: color(0xFFA6A6A6),        // 中性浅灰
-        altKeyBackground: color(0xFF303030),        // 比普通键深一档的中性灰（功能键 / ?123）
-        altKeyText: color(0xFFE5E5E5),
-        accentKeyBackground: color(0xFF5C5C5C),     // 回车键：比普通键浅一档的中性灰，零色相
+        altKeyBackground: color(0xFF434343),        // 功能键与字母键同色（原生同屏实测）
+        altKeyText: color(0xFFFFFFFF),
+        accentKeyBackground: color(0xFF434343),
         accentKeyText: color(0xFFFFFFFF),
         keyPressHighlight: color(0x33FFFFFF),       // 白 @ 20%
         keyShadow: .clear,
-        popupBackground: color(0xFF454545),
-        popupGlassBackground: color(0xD1454545),    // #454545 @ 82%
+        popupBackground: color(0xFF434343),
+        popupGlassBackground: color(0xD1434343),    // #434343 @ 82%
         popupGlassStroke: color(0x1FFFFFFF),
         popupText: color(0xFFFFFFFF),
         divider: color(0xFF555555),

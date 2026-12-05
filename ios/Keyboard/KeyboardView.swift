@@ -653,6 +653,17 @@ final class KeyboardView: UIView {
         }
     }
 
+    /// 原生（无色）主题下，搜索 / 前往 / 发送 / 完成等动作型回车键用系统蓝（iOS 27 同屏实测：浅色 rgb(52,120,246)，深色 rgb(0,122,255)）；
+    /// 普通换行、正在组字、输入框为空而回车不可用时保持中性色
+    private func nativeActionReturnColor(dark: Bool) -> UIColor? {
+        guard SharedSettings.shared.themeStyle == .nativeNeutral,
+              delegate?.returnKeyEnabled != false,
+              let label = delegate?.returnKeyLabel,
+              label != .icon(.keyboardReturn) else { return nil }
+        return dark ? UIColor(red: 0, green: 122 / 255, blue: 1, alpha: 1)
+                    : UIColor(red: 52 / 255, green: 120 / 255, blue: 246 / 255, alpha: 1)
+    }
+
     private func fillColor(for variant: KeyVariant, theme: IfboardTheme) -> UIColor {
         switch variant {
         case .normal, .altForeground: return theme.keyBackground
@@ -679,10 +690,15 @@ final class KeyboardView: UIView {
             UIBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 1), cornerRadius: radius).fill()
         }
 
-        fillColor(for: key.variant, theme: theme).setFill()
+        var fill = fillColor(for: key.variant, theme: theme)
+        var fg = foregroundColor(for: key.variant, theme: theme)
+        if case .ret = key.kind, let blue = nativeActionReturnColor(dark: theme.isDark) {
+            fill = blue
+            fg = .white
+        }
+        fill.setFill()
         UIBezierPath(roundedRect: r, cornerRadius: radius).fill()
 
-        let fg = foregroundColor(for: key.variant, theme: theme)
         switch key.kind {
         case .letter(let ch, _):
             let text = drawnLetter(ch)
