@@ -282,6 +282,8 @@ final class SharedSettings {
         static let clipSyncLastPushedHash = "ifboard.clip.last_pushed_hash"
         static let clipRelayUrl = "ifboard.clip.relay_url"
         static let clipLastClipTs = "ifboard.clip.last_clip_ts"
+        static let clipDevApp = "ifboard.clip.dev_app"
+        static let clipDevKb = "ifboard.clip.dev_kb"
         static let clipSyncLastPeerFetchMs = "ifboard.clip.last_peer_fetch_ms"
         static let clipLastPasteboardChangeCount = "ifboard.clip.last_pasteboard_change_count"
         static let clipLastSuggestedClipId = "ifboard.clip.last_suggested_clip_id"
@@ -1041,6 +1043,23 @@ final class SharedSettings {
     var clipRelayUrl: String {
         get { defaults.string(forKey: Key.clipRelayUrl) ?? "" }
         set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.clipRelayUrl) }
+    }
+
+    /// 主 App 和键盘各有一个设备号（没有 App Group，UserDefaults 不互通）。各自把自己的写进经钥匙串同步的键，
+    /// 这样中转补发时能认出「本机另一半」发出的内容，不当成别的设备的新内容再收一遍。
+    func registerClipProcessDeviceId(isExtension: Bool) {
+        let key = isExtension ? Key.clipDevKb : Key.clipDevApp
+        let id = clipSyncDeviceId
+        if defaults.string(forKey: key) != id { defaults.set(id, forKey: key) }
+    }
+
+    /// 本机（主 App + 键盘）用过的设备号
+    var clipOwnDeviceIds: Set<String> {
+        var ids: Set<String> = [clipSyncDeviceId]
+        for k in [Key.clipDevApp, Key.clipDevKb] {
+            if let v = defaults.string(forKey: k), !v.isEmpty { ids.insert(v) }
+        }
+        return ids
     }
 
     /// 本机剪贴板上最新一条的时间（本机复制或收到的）：中转补发的旧内容不能盖掉它

@@ -49,6 +49,14 @@ final class ClipSyncCryptoTests: XCTestCase {
         XCTAssertEqual("24ae4794", keys.fingerprint)
     }
 
+    /// Cloudflare 中转房间号：与安卓 ClipSyncKeys.room、Windows ClipSyncKeys.Room 同一派生（hex(HMAC(root, "room"))，小写）
+    func testRelayRoomMatchesAndroidAndWindows() throws {
+        let keys = try ClipSyncKeys.fromSecret(secret)
+        XCTAssertEqual("57ce4094e169bdf37441538c8f2c4374a930478cf9491f942365a6ee3a647ccb", keys.room)
+        XCTAssertEqual(64, keys.room.count)
+        XCTAssertNotEqual(keys.room, try ClipSyncKeys.fromSecret(PairingCode.generate()).room)
+    }
+
     func testHandshakeMatchesWindows() throws {
         let keys = try ClipSyncKeys.fromSecret(secret)
         let a = Data((0..<ClipHandshake.aLen).map { UInt8($0 & 0xff) })

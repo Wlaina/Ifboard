@@ -1082,6 +1082,7 @@ struct ContentView: View {
                 Task {
                     await LocalNetworkPermissionChecker.shared.probe(force: false)
                     FileTransferManager.shared.onAppBecameActive()
+                    ClipSyncManager.shared.onAppBecameActive()
                 }
             }
             .onOpenURL { url in
@@ -1164,10 +1165,13 @@ struct ContentView: View {
                         } else {
                             FileTransferManager.shared.onAppBecameActive()
                         }
+                        // 中转前台长连接（设备号与键盘不同，不会互踢；与 xfer=1 局域网长连接也互不影响）
+                        ClipSyncManager.shared.onAppBecameActive()
                     }
                 case .background:
                     SettingsBridge.shared.sync()
                     FileTransferManager.shared.onAppEnteredBackground()
+                    ClipSyncManager.shared.onAppEnteredBackground()
                 case .inactive:
                     // 切到键盘所在 App 之前先把刚改的设置写进钥匙串
                     SettingsBridge.shared.sync()

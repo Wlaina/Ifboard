@@ -63,14 +63,26 @@ final class ClipSyncManager {
 
     typealias UnitVoid = Void
 
+    /// 当前进程是键盘扩展（.appex）还是主 App
+    static let isExtension = Bundle.main.bundlePath.hasSuffix(".appex")
+
+    /// 主 App 前台的中转长连接（键盘只用 `RelayClient.exchange` 短连接，不碰它）
     private let relay = RelayClient()
-    /// 最近一次键盘弹出时是否有完全访问（中转在键盘开着期间实时收到内容时据此决定能否写系统剪贴板）
+    /// 中转实时收到内容时能否写系统剪贴板（主 App 前台为 true）
     private var relayAllowWritePasteboard = false
     /// 刚连上 / sync 时中转补发的密文，补发结束后统一判断、应用
     private var relayReplayBuffer: [Data] = []
+    /// 主 App 在前台：想要中转长连接（断了就退避重连）
+    private var foregroundRelayWanted = false
+    private var foregroundRelayConnecting = false
+    private var foregroundRelayAttempts = 0
 
     private init() {
         refreshInitialStatus()
+        SharedSettings.shared.registerClipProcessDeviceId(isExtension: Self.isExtension)
+        relay.onDisconnected = { [weak self] in
+            self?.scheduleForegroundRelayReconnect()
+        }
         relay.onMessage = { [weak self] sealed, replay in
             guard let self else { return }
             if replay {
@@ -79,7 +91,7 @@ final class ClipSyncManager {
                 self.stateLock.unlock()
                 return
             }
-            // 键盘开着时实时收到的
+            // 主 App 前台长连接实时收到的
             Task.detached(priority: .utility) { [weak self] in
                 guard let self, let keys = self.keys() else { return }
                 let msgs = self.decodeRelayClips([sealed], keys: keys, replay: false)
@@ -96,24 +108,97 @@ final class ClipSyncManager {
 
     var isRelayConnected: Bool { relay.isConnected }
 
-    /// 键盘收起：iOS 不能后台常驻，断开中转
+    /// 键盘收起：键盘只用短连接，这里只是保险（万一有残留连接）
     func onKeyboardWillDisappear() {
         relay.close()
     }
 
-    /// 设置里改了中转地址
+    /// 设置里改了中转地址（主 App）：断开，前台时按新地址重连
     func onRelayConfigChanged() {
         relay.close()
+        startForegroundRelay()
+    }
+
+    /// 主 App 回到前台：保持一条中转长连接，实时收发；退到后台断开（与 FileTransferManager 的前台长连接同一生命周期）
+    func onAppBecameActive() {
+        guard !Self.isExtension else { return }
+        stateLock.lock()
+        foregroundRelayWanted = true
+        foregroundRelayAttempts = 0
+        stateLock.unlock()
+        startForegroundRelay()
+    }
+
+    func onAppEnteredBackground() {
+        guard !Self.isExtension else { return }
+        stateLock.lock()
+        foregroundRelayWanted = false
+        stateLock.unlock()
+        relay.close()
+    }
+
+    private func startForegroundRelay() {
+        guard !Self.isExtension else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            await self?.ensureForegroundRelay()
+        }
+    }
+
+    private func scheduleForegroundRelayReconnect() {
+        guard !Self.isExtension else { return }
+        stateLock.lock()
+        let wanted = foregroundRelayWanted
+        foregroundRelayAttempts += 1
+        let attempt = foregroundRelayAttempts
+        stateLock.unlock()
+        guard wanted else { return }
+        let delay = min(60.0, 2.0 * pow(2.0, Double(min(attempt - 1, 5))))
+        Task.detached(priority: .utility) { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            await self?.ensureForegroundRelay()
+        }
+    }
+
+    /// 主 App 前台：没连着就连上，应用补发的内容
+    private func ensureForegroundRelay() async {
+        stateLock.lock()
+        let go = foregroundRelayWanted && !foregroundRelayConnecting && !isSyncing
+        if go { foregroundRelayConnecting = true }
+        stateLock.unlock()
+        guard go else { return }
+        defer {
+            stateLock.lock()
+            foregroundRelayConnecting = false
+            stateLock.unlock()
+        }
+        guard isEnabled, let keys = keys(), relayBase != nil, !relay.isConnected else { return }
+        let r = await relayExchange(keys: keys, outgoing: nil, timeout: 8)
+        guard r.connected else {
+            scheduleForegroundRelayReconnect()
+            return
+        }
+        stateLock.lock()
+        foregroundRelayAttempts = 0
+        if case .none = lastTransport { lastTransport = .relay }
+        stateLock.unlock()
+        let n = r.clips.isEmpty ? 0 : await applyRemoteClips(r.clips, via: "云中转", defaultPeerName: "电脑", allowWritePasteboard: true)
+        if n > 0 {
+            updateStatus("已收到新内容（云中转）")
+        } else {
+            updateStatus(statusText.isEmpty || statusText == "待机" ? "已连接云中转" : statusText)
+        }
     }
 
     /// 解密中转收到的消息；补发的内容比本机剪贴板旧就丢弃（只记下 id）
     private func decodeRelayClips(_ sealed: [Data], keys: ClipSyncKeys, replay: Bool) -> [ClipMessage] {
         let lastTs = SharedSettings.shared.clipLastClipTs
+        // 主 App 和键盘设备号不同：两个都算「自己」
+        let ownIds = SharedSettings.shared.clipOwnDeviceIds
         var out: [ClipMessage] = []
         for data in sealed {
             guard let plain = ClipSyncCrypto.open(key: keys.enc, sealed: data),
                   let m = ClipMessage.decode(plain), m.op == "clip",
-                  m.str("from") != deviceId else { continue }
+                  let from = m.str("from"), !ownIds.contains(from) else { continue }
             let ts = m.long("ts")
             if ClipboardStore.nowMs() - ts > Self.freshWindowMs { continue }
             if replay && ts <= lastTs {
@@ -129,16 +214,39 @@ final class ClipSyncManager {
         if ts > SharedSettings.shared.clipLastClipTs { SharedSettings.shared.clipLastClipTs = ts }
     }
 
-    /// 键盘弹出时：连上中转（或用 sync 补收），应用补发的内容，再把本机新内容发出去。
-    /// 返回 (中转可用, 本机内容已经中转送出)
+    private struct RelayOutcome {
+        var connected = false
+        var pushed = false
+        /// 补发里比本机剪贴板新的条目（尚未应用）
+        var clips: [ClipMessage] = []
+    }
+
+    /// 与中转交换一次：补收各设备的最后一条，把本机新内容发出去。只解密、不应用（调用方和局域网结果一起处理）。
+    /// - 键盘：短连接，收完补发、推完立即关闭；
+    /// - 主 App：复用 / 建立前台长连接（已连着时发 "sync" 重新补发）。
     private func relayExchange(
         keys: ClipSyncKeys,
         outgoing: LanOutgoingClip?,
-        allowWritePasteboard: Bool,
         timeout: TimeInterval
-    ) async -> (connected: Bool, pushed: Bool) {
-        guard let base = relayBase else { return (false, false) }
-        relayAllowWritePasteboard = allowWritePasteboard
+    ) async -> RelayOutcome {
+        guard let base = relayBase else { return RelayOutcome() }
+        var sealedOut: Data? = nil
+        if let out = outgoing, out.data.count <= RelayClient.maxMessageBytes - 4096 {
+            let m = ClipMessage.of(
+                "clip",
+                fields: ["id": out.id, "mime": out.mime, "ts": out.timestampMs, "from": deviceId, "name": deviceName],
+                body: out.data
+            )
+            sealedOut = try? ClipSyncCrypto.seal(key: keys.enc, plain: m.encode())
+        }
+
+        if Self.isExtension {
+            let r = await RelayClient.exchange(base: base, room: keys.room, dev: deviceId, outgoing: sealedOut, timeout: timeout)
+            guard r.connected else { return RelayOutcome() }
+            return RelayOutcome(connected: true, pushed: r.pushed, clips: decodeRelayClips(r.replayed, keys: keys, replay: true))
+        }
+
+        relayAllowWritePasteboard = true
         stateLock.lock()
         relayReplayBuffer.removeAll()
         stateLock.unlock()
@@ -147,23 +255,12 @@ final class ClipSyncManager {
         let replayed = relayReplayBuffer
         relayReplayBuffer.removeAll()
         stateLock.unlock()
-        guard ok else { return (false, false) }
-        let msgs = decodeRelayClips(replayed, keys: keys, replay: true)
-        if !msgs.isEmpty {
-            _ = await applyRemoteClips(msgs, via: "云中转", defaultPeerName: "电脑", allowWritePasteboard: allowWritePasteboard && outgoing == nil)
+        guard ok else { return RelayOutcome() }
+        var outcome = RelayOutcome(connected: true, clips: decodeRelayClips(replayed, keys: keys, replay: true))
+        if let sealedOut {
+            outcome.pushed = await relay.send(sealedOut)
         }
-        var pushed = false
-        if let out = outgoing, out.data.count <= RelayClient.maxMessageBytes - 4096 {
-            let m = ClipMessage.of(
-                "clip",
-                fields: ["id": out.id, "mime": out.mime, "ts": out.timestampMs, "from": deviceId, "name": deviceName],
-                body: out.data
-            )
-            if let sealed = try? ClipSyncCrypto.seal(key: keys.enc, plain: m.encode()) {
-                pushed = await relay.send(sealed)
-            }
-        }
-        return (true, pushed)
+        return outcome
     }
 
     // MARK: 公开状态与配对 API
@@ -259,7 +356,7 @@ final class ClipSyncManager {
         case .lan: return "已连电脑"
         case .oneDrive: return "OneDrive"
         case .webDav: return "云端"
-        case .relay: return "云中转"
+        case .relay: return "中转"
         case .none: return "待机"
         }
     }
@@ -607,25 +704,35 @@ final class ClipSyncManager {
             noteClipTs(ts)
         }
 
-        // 0. Cloudflare 中转（设置了地址时）：补收各设备最近一条，并把本机新内容发出去
-        let relayResult = await relayExchange(
-            keys: keys,
-            outgoing: pendingOut,
-            allowWritePasteboard: allowWritePasteboard,
-            timeout: min(timeout, 2.5)
-        )
-        if relayResult.pushed, let hash = pendingHash {
-            SharedSettings.shared.clipSyncLastPushedHash = hash
-            pendingOut = nil // 已经由中转送出：局域网与网盘不再重复推送
-            pendingHash = nil
+        // 0. Cloudflare 中转（设置了地址时）与局域网并行：补收各设备最近一条，并把本机新内容发出去。
+        //    两路都发同一个 id，各设备按 id 去重。键盘约 2 秒内收尾。
+        let relayOut = pendingOut
+        let relayTimeout = Self.isExtension ? min(timeout, 2.0) : min(timeout, 4.0)
+        let relayTask = Task { [keys] in
+            await self.relayExchange(keys: keys, outgoing: relayOut, timeout: relayTimeout)
         }
 
-        // 1. 先尝试局域网直连（缓存地址 / 手动地址 / 已缓存 peer → WebDAV peer-*.dat → Bonjour）
+        // 1. 局域网直连（缓存地址 / 手动地址 / 已缓存 peer → WebDAV peer-*.dat → Bonjour）
         let lanFailMs = SharedSettings.shared.clipSyncLanFailMs
         let inLanBackoff = !force && lanFailMs > 0 && ClipboardStore.nowMs() - lanFailMs < Self.lanFailBackoffMs
         let lanOutcome: LanOutcome = inLanBackoff
             ? .unreachable
             : await trySyncViaLan(keys: keys, outgoing: pendingOut, timeout: timeout)
+
+        let relayResult = await relayTask.value
+        if !relayResult.clips.isEmpty {
+            _ = await applyRemoteClips(
+                relayResult.clips,
+                via: "云中转",
+                defaultPeerName: "电脑",
+                allowWritePasteboard: allowWritePasteboard && pendingOut == nil
+            )
+        }
+        if relayResult.pushed, let hash = pendingHash {
+            SharedSettings.shared.clipSyncLastPushedHash = hash
+            pendingOut = nil // 已经由中转送出：网盘不再重复推送
+            pendingHash = nil
+        }
         if !inLanBackoff {
             switch lanOutcome {
             case .connected: SharedSettings.shared.clipSyncLanFailMs = 0

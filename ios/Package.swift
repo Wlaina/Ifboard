@@ -38,6 +38,7 @@ let package = Package(
                 "InputUndoManager.swift",
                 "KeyboardLayoutMetrics.swift",
                 "LanAddressUtils.swift",
+                "RelayClient.swift",
                 "RimeInstallation.swift",
                 "RimeSchemaVariant.swift",
                 "RimeSettingsSync.swift",

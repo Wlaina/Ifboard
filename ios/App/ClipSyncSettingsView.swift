@@ -158,8 +158,9 @@ final class ClipSyncSettingsViewModel: ObservableObject {
             return
         }
         SharedSettings.shared.clipRelayUrl = v
+        SettingsBridge.shared.sync() // 经钥匙串同步给键盘
         ClipSyncManager.shared.onRelayConfigChanged()
-        relayMessage = v.isEmpty ? "已清除，不再使用云中转" : "已保存；弹出键盘时会连上云中转"
+        relayMessage = v.isEmpty ? "已清除，不再使用云中转" : "已保存；本 App 在前台时保持连接，键盘弹出时补收一次"
     }
 
     func runLanDiagnostics() {
