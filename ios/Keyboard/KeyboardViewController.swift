@@ -399,6 +399,7 @@ final class KeyboardViewController: UIInputViewController,
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         SettingsBridge.shared.sync()
+        ClipSyncManager.shared.onKeyboardWillDisappear()
         keyboard.cancelAllInteractions()
         emojiPickerPanel.cancelInteractions()
         textEditingPanel.cancelInteractions()

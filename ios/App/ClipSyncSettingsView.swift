@@ -23,6 +23,9 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     // 局域网
     @Published var lastPcAddr: String = SharedSettings.shared.clipSyncLastPcAddr ?? "尚未连接"
     @Published var manualPcAddr: String = SharedSettings.shared.clipSyncManualPcAddr
+    // Cloudflare 中转
+    @Published var relayUrl: String = SharedSettings.shared.clipRelayUrl
+    @Published var relayMessage: String?
     @Published var isRunningDiagnostics: Bool = false
     @Published var diagnosticSnapshot: LanDiagnosticSnapshot?
     @Published var diagnosticCopiedTip: String?
@@ -146,6 +149,17 @@ final class ClipSyncSettingsViewModel: ObservableObject {
 
     func saveManualPcAddr() {
         SharedSettings.shared.clipSyncManualPcAddr = manualPcAddr
+    }
+
+    func saveRelayUrl() {
+        let v = relayUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !v.isEmpty && RelayClient.normalize(v) == nil {
+            relayMessage = "地址格式不对"
+            return
+        }
+        SharedSettings.shared.clipRelayUrl = v
+        ClipSyncManager.shared.onRelayConfigChanged()
+        relayMessage = v.isEmpty ? "已清除，不再使用云中转" : "已保存；弹出键盘时会连上云中转"
     }
 
     func runLanDiagnostics() {
@@ -438,6 +452,26 @@ struct ClipSyncSettingsView: View {
                 Text("局域网直连（TCP 47321 / Bonjour）")
             } footer: {
                 Text("优先直连手动地址、上次连上的电脑 IP 与 WebDAV 里的电脑地址（peer-*.dat），也兼容 Bonjour 发现。若连不上，点「局域网诊断」可逐项排查并一键复制报告。")
+            }
+
+            Section {
+                TextField("云中转地址，如 https://xxx.workers.dev", text: $vm.relayUrl)
+                    .font(.system(.footnote, design: .monospaced))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .onSubmit { vm.saveRelayUrl() }
+                Button("保存中转地址") { vm.saveRelayUrl() }
+                    .buttonStyle(.bordered)
+                if let msg = vm.relayMessage {
+                    Text(msg)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("云中转（Cloudflare）")
+            } footer: {
+                Text("填自己部署的 Ifboard 中转（仓库 cloudflare/relay）。不在同一局域网时，弹出键盘就能补收电脑和其他手机的最新内容，键盘开着时实时收发。内容端到端加密，中转看不到。留空则不用。")
             }
 
             Section {

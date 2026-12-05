@@ -23,6 +23,7 @@ final class ClipSyncManager {
         case lan(String)
         case oneDrive
         case webDav
+        case relay
     }
 
     private struct LocalSnapshot {
@@ -62,8 +63,107 @@ final class ClipSyncManager {
 
     typealias UnitVoid = Void
 
+    private let relay = RelayClient()
+    /// 最近一次键盘弹出时是否有完全访问（中转在键盘开着期间实时收到内容时据此决定能否写系统剪贴板）
+    private var relayAllowWritePasteboard = false
+    /// 刚连上 / sync 时中转补发的密文，补发结束后统一判断、应用
+    private var relayReplayBuffer: [Data] = []
+
     private init() {
         refreshInitialStatus()
+        relay.onMessage = { [weak self] sealed, replay in
+            guard let self else { return }
+            if replay {
+                self.stateLock.lock()
+                self.relayReplayBuffer.append(sealed)
+                self.stateLock.unlock()
+                return
+            }
+            // 键盘开着时实时收到的
+            Task.detached(priority: .utility) { [weak self] in
+                guard let self, let keys = self.keys() else { return }
+                let msgs = self.decodeRelayClips([sealed], keys: keys, replay: false)
+                guard !msgs.isEmpty else { return }
+                let n = await self.applyRemoteClips(msgs, via: "云中转", defaultPeerName: "电脑", allowWritePasteboard: self.relayAllowWritePasteboard)
+                if n > 0 { self.updateStatus("已收到新内容（云中转）") }
+            }
+        }
+    }
+
+    // MARK: Cloudflare 中转
+
+    var relayBase: String? { RelayClient.normalize(SharedSettings.shared.clipRelayUrl) }
+
+    var isRelayConnected: Bool { relay.isConnected }
+
+    /// 键盘收起：iOS 不能后台常驻，断开中转
+    func onKeyboardWillDisappear() {
+        relay.close()
+    }
+
+    /// 设置里改了中转地址
+    func onRelayConfigChanged() {
+        relay.close()
+    }
+
+    /// 解密中转收到的消息；补发的内容比本机剪贴板旧就丢弃（只记下 id）
+    private func decodeRelayClips(_ sealed: [Data], keys: ClipSyncKeys, replay: Bool) -> [ClipMessage] {
+        let lastTs = SharedSettings.shared.clipLastClipTs
+        var out: [ClipMessage] = []
+        for data in sealed {
+            guard let plain = ClipSyncCrypto.open(key: keys.enc, sealed: data),
+                  let m = ClipMessage.decode(plain), m.op == "clip",
+                  m.str("from") != deviceId else { continue }
+            let ts = m.long("ts")
+            if ClipboardStore.nowMs() - ts > Self.freshWindowMs { continue }
+            if replay && ts <= lastTs {
+                if let id = m.str("id") { _ = rememberSeen(id) }
+                continue
+            }
+            out.append(m)
+        }
+        return out
+    }
+
+    private func noteClipTs(_ ts: Int64) {
+        if ts > SharedSettings.shared.clipLastClipTs { SharedSettings.shared.clipLastClipTs = ts }
+    }
+
+    /// 键盘弹出时：连上中转（或用 sync 补收），应用补发的内容，再把本机新内容发出去。
+    /// 返回 (中转可用, 本机内容已经中转送出)
+    private func relayExchange(
+        keys: ClipSyncKeys,
+        outgoing: LanOutgoingClip?,
+        allowWritePasteboard: Bool,
+        timeout: TimeInterval
+    ) async -> (connected: Bool, pushed: Bool) {
+        guard let base = relayBase else { return (false, false) }
+        relayAllowWritePasteboard = allowWritePasteboard
+        stateLock.lock()
+        relayReplayBuffer.removeAll()
+        stateLock.unlock()
+        let ok = await relay.connectAndCatchUp(base: base, room: keys.room, dev: deviceId, timeout: timeout)
+        stateLock.lock()
+        let replayed = relayReplayBuffer
+        relayReplayBuffer.removeAll()
+        stateLock.unlock()
+        guard ok else { return (false, false) }
+        let msgs = decodeRelayClips(replayed, keys: keys, replay: true)
+        if !msgs.isEmpty {
+            _ = await applyRemoteClips(msgs, via: "云中转", defaultPeerName: "电脑", allowWritePasteboard: allowWritePasteboard && outgoing == nil)
+        }
+        var pushed = false
+        if let out = outgoing, out.data.count <= RelayClient.maxMessageBytes - 4096 {
+            let m = ClipMessage.of(
+                "clip",
+                fields: ["id": out.id, "mime": out.mime, "ts": out.timestampMs, "from": deviceId, "name": deviceName],
+                body: out.data
+            )
+            if let sealed = try? ClipSyncCrypto.seal(key: keys.enc, plain: m.encode()) {
+                pushed = await relay.send(sealed)
+            }
+        }
+        return (true, pushed)
     }
 
     // MARK: 公开状态与配对 API
@@ -121,6 +221,7 @@ final class ClipSyncManager {
         PairingKeychain.shared.deletePairingSecret()
         stateLock.lock()
         cachedKeys = nil
+        relay.close() // 房间号随配对码变化
         lastTransport = .none
         pcTooOld = false
         stateLock.unlock()
@@ -134,6 +235,7 @@ final class ClipSyncManager {
         _ = PairingKeychain.shared.savePairingSecret(secret)
         stateLock.lock()
         cachedKeys = nil
+        relay.close() // 房间号随配对码变化
         lastTransport = .none
         pcTooOld = false
         stateLock.unlock()
@@ -157,6 +259,7 @@ final class ClipSyncManager {
         case .lan: return "已连电脑"
         case .oneDrive: return "OneDrive"
         case .webDav: return "云端"
+        case .relay: return "云中转"
         case .none: return "待机"
         }
     }
@@ -501,6 +604,20 @@ final class ClipSyncManager {
             pendingHash = snap.hash
             rememberSeen(newId)
             addOutgoingHistory(HistoryRecord(id: newId, mime: snap.mime, ts: ts, data: snap.data))
+            noteClipTs(ts)
+        }
+
+        // 0. Cloudflare 中转（设置了地址时）：补收各设备最近一条，并把本机新内容发出去
+        let relayResult = await relayExchange(
+            keys: keys,
+            outgoing: pendingOut,
+            allowWritePasteboard: allowWritePasteboard,
+            timeout: min(timeout, 2.5)
+        )
+        if relayResult.pushed, let hash = pendingHash {
+            SharedSettings.shared.clipSyncLastPushedHash = hash
+            pendingOut = nil // 已经由中转送出：局域网与网盘不再重复推送
+            pendingHash = nil
         }
 
         // 1. 先尝试局域网直连（缓存地址 / 手动地址 / 已缓存 peer → WebDAV peer-*.dat → Bonjour）
@@ -575,7 +692,16 @@ final class ClipSyncManager {
             break
         }
 
-        // 2. 局域网连不上：走 OneDrive（已登录时）或 WebDAV（已配置时）
+        // 2. 局域网连不上：中转已连上时就够了（各设备的最新内容已补收，本机内容已送出）
+        if relayResult.connected {
+            stateLock.lock()
+            lastTransport = .relay
+            stateLock.unlock()
+            updateStatus(relayResult.pushed ? "已通过云中转同步" : "已连接云中转")
+            return
+        }
+
+        // 3. 中转也不可用：走 OneDrive（已登录时）或 WebDAV（已配置时）
         if OneDriveClient.shared.isLoggedIn {
             let pulled = await pullFromOneDrive(keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
             var pushed = false
@@ -1035,6 +1161,7 @@ final class ClipSyncManager {
             let body = msg.body
             guard !body.isEmpty, body.count <= Self.maxLanItemBytes else { continue }
             guard rememberSeen(id) else { continue }
+            noteClipTs(msg.long("ts"))
 
             let from = msg.str("from")
             if let from, from != deviceId {

@@ -18,6 +18,8 @@ public struct ClipSyncKeys: Equatable {
     public let enc: Data
     public let disc: Data
     public let auth: Data
+    /// Cloudflare 中转的房间号 = hex(HMAC(root, "room"))；中转只看得到它，反推不出其他钥匙
+    public let room: String
     public let fingerprint: String
 
     public enum KeyError: Error, LocalizedError {
@@ -38,9 +40,10 @@ public struct ClipSyncKeys: Equatable {
         let enc = hmac(key: root, data: Data("cloud".utf8))
         let disc = hmac(key: root, data: Data("disc".utf8))
         let auth = hmac(key: root, data: Data("auth".utf8))
+        let room = hmac(key: root, data: Data("room".utf8)).map { String(format: "%02x", $0) }.joined()
         let fpBytes = hmac(key: root, data: Data("fp".utf8)).prefix(4)
         let fp = fpBytes.map { String(format: "%02x", $0) }.joined()
-        return ClipSyncKeys(enc: enc, disc: disc, auth: auth, fingerprint: fp)
+        return ClipSyncKeys(enc: enc, disc: disc, auth: auth, room: room, fingerprint: fp)
     }
 
     public static func hmac(key: Data, data: Data) -> Data {

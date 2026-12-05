@@ -280,6 +280,8 @@ final class SharedSettings {
         static let clipSyncCachedPeerAddrs = "ifboard.clip.cached_peer_addrs"
         static let clipSyncLastPcClipId = "ifboard.clip.last_pc_clip_id"
         static let clipSyncLastPushedHash = "ifboard.clip.last_pushed_hash"
+        static let clipRelayUrl = "ifboard.clip.relay_url"
+        static let clipLastClipTs = "ifboard.clip.last_clip_ts"
         static let clipSyncLastPeerFetchMs = "ifboard.clip.last_peer_fetch_ms"
         static let clipLastPasteboardChangeCount = "ifboard.clip.last_pasteboard_change_count"
         static let clipLastSuggestedClipId = "ifboard.clip.last_suggested_clip_id"
@@ -1035,6 +1037,18 @@ final class SharedSettings {
     }
 
     /// 最近一次已同步或已应用的内容哈希，防止同一条剪贴板内容重复推送
+    /// Cloudflare 中转地址（自己部署的 cloudflare/relay），留空不用
+    var clipRelayUrl: String {
+        get { defaults.string(forKey: Key.clipRelayUrl) ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.clipRelayUrl) }
+    }
+
+    /// 本机剪贴板上最新一条的时间（本机复制或收到的）：中转补发的旧内容不能盖掉它
+    var clipLastClipTs: Int64 {
+        get { Int64(defaults.double(forKey: Key.clipLastClipTs)) }
+        set { defaults.set(Double(newValue), forKey: Key.clipLastClipTs) }
+    }
+
     var clipSyncLastPushedHash: String {
         get { defaults.string(forKey: Key.clipSyncLastPushedHash) ?? "" }
         set { defaults.set(newValue, forKey: Key.clipSyncLastPushedHash) }
