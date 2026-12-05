@@ -365,6 +365,7 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        startPasteboardPoll()
         disableSystemEdgeTouchDelay()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         if !hasRecordedColdStartFrame && coldStartBeginTime > 0 {
@@ -377,6 +378,27 @@ final class KeyboardViewController: UIInputViewController,
                 enabled: SharedSettings.shared.perfLoggingEnabled
             )
         }
+    }
+
+    /// 键盘开着时每秒看一眼系统剪贴板的 changeCount（不读内容，不弹「允许粘贴」）：
+    /// 用户在键盘开着时复制，也能马上同步出去，而不必收起再弹出键盘
+    private var pasteboardPollTimer: Timer?
+
+    private func startPasteboardPoll() {
+        pasteboardPollTimer?.invalidate()
+        guard hasFullAccess else { return }
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            ClipSyncManager.shared.pollLocalPasteboard(hasFullAccess: self.hasFullAccess)
+        }
+        t.tolerance = 0.3
+        RunLoop.main.add(t, forMode: .common)
+        pasteboardPollTimer = t
+    }
+
+    private func stopPasteboardPoll() {
+        pasteboardPollTimer?.invalidate()
+        pasteboardPollTimer = nil
     }
 
     override func viewDidLayoutSubviews() {
@@ -399,6 +421,7 @@ final class KeyboardViewController: UIInputViewController,
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         SettingsBridge.shared.sync()
+        stopPasteboardPoll()
         ClipSyncManager.shared.onKeyboardWillDisappear()
         keyboard.cancelAllInteractions()
         emojiPickerPanel.cancelInteractions()

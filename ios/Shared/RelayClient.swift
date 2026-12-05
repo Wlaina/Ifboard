@@ -4,9 +4,8 @@ import Foundation
 ///   wss://<中转地址>/v1/<room>?dev=<设备号>，room = hex(HMAC(root, "room"))
 ///   二进制帧 = 一条加密消息（与 WebDAV 中转同一个信封）；
 ///   连上后中转先补发其他设备的最后一条，再发文本 "replayed"；发 "sync" 可要求重新补发；"ping" → "pong" 保活。
-/// 两种用法：
-/// - 键盘（扩展有内存上限、不能后台运行）：`RelayClient.exchange` 短连接，收完补发、推送本机新内容，随即关闭；
-/// - 主 App 前台：实例上的长连接（`connectAndCatchUp`），实时收发，退到后台 `close()`。
+/// 只在「主 App 在前台」或「键盘开着」时保持连接（实时收发），退到后台 / 键盘收起即 `close()`。
+/// 一条 WebSocket 只占几十 KB，不会碰到键盘扩展的内存上限。
 final class RelayClient {
     /// 单条密文上限（与中转一致）
     static let maxMessageBytes = 1024 * 1024
@@ -28,68 +27,11 @@ final class RelayClient {
         return s
     }
 
-    struct ExchangeResult {
-        /// 收到了 "replayed"（中转可用）
-        var connected = false
-        /// 补发的密文（各设备的最后一条）
-        var replayed: [Data] = []
-        /// 本机内容已经发出
-        var pushed = false
-    }
-
-    /// 短连接：连上 → 收补发直到 "replayed" → 推送 outgoing（如有）→ 关闭。整个过程不超过 timeout。
-    static func exchange(base: String, room: String, dev: String, outgoing: Data?, timeout: TimeInterval) async -> ExchangeResult {
-        var result = ExchangeResult()
-        guard let url = URL(string: endpointURL(base: base, room: room, dev: dev)) else { return result }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeout
-        config.waitsForConnectivity = false
-        let session = URLSession(configuration: config)
-        let task = session.webSocketTask(with: url)
-        task.maximumMessageSize = maxMessageBytes + 4096
-        defer {
-            task.cancel(with: .normalClosure, reason: nil)
-            session.finishTasksAndInvalidate()
-        }
-        // 超时就取消任务：挂着的 receive() 会立即抛错
-        let watchdog = Task {
-            try? await Task.sleep(nanoseconds: UInt64(max(0.2, timeout) * 1_000_000_000))
-            if !Task.isCancelled { task.cancel(with: .goingAway, reason: nil) }
-        }
-        defer { watchdog.cancel() }
-        task.resume()
-        do {
-            var total = 0
-            while true {
-                let msg = try await task.receive()
-                switch msg {
-                case .string(let text):
-                    if text == "replayed" { result.connected = true }
-                case .data(let data):
-                    total += data.count
-                    if !data.isEmpty && data.count <= maxMessageBytes && total <= 4 * maxMessageBytes {
-                        result.replayed.append(data)
-                    }
-                @unknown default:
-                    break
-                }
-                if result.connected { break }
-            }
-            if let out = outgoing, !out.isEmpty, out.count <= maxMessageBytes {
-                try await task.send(.data(out))
-                result.pushed = true
-            }
-        } catch {
-            // 超时、断网或中转拒绝：调用方回落到网盘
-        }
-        return result
-    }
-
     static func endpointURL(base: String, room: String, dev: String) -> String {
         "\(base)/v1/\(room)?dev=\(dev.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? dev)"
     }
 
-    /// 长连接断开（之前是连着的）：主 App 前台据此重连
+    /// 长连接断开（之前是连着的）：调用方据此重连
     var onDisconnected: (() -> Void)?
 
     /// 收到一条密文；第二个参数 = 是否为刚连上 / sync 时的补发（调用方据此判断是否比本机剪贴板更新）

@@ -66,13 +66,13 @@ final class ClipSyncManager {
     /// 当前进程是键盘扩展（.appex）还是主 App
     static let isExtension = Bundle.main.bundlePath.hasSuffix(".appex")
 
-    /// 主 App 前台的中转长连接（键盘只用 `RelayClient.exchange` 短连接，不碰它）
+    /// 中转长连接：主 App 在前台、键盘开着时保持，实时收发
     private let relay = RelayClient()
-    /// 中转实时收到内容时能否写系统剪贴板（主 App 前台为 true）
+    /// 中转实时收到内容时能否写系统剪贴板（主 App 前台、键盘有完全访问时为 true）
     private var relayAllowWritePasteboard = false
     /// 刚连上 / sync 时中转补发的密文，补发结束后统一判断、应用
     private var relayReplayBuffer: [Data] = []
-    /// 主 App 在前台：想要中转长连接（断了就退避重连）
+    /// 主 App 在前台 / 键盘开着：想要中转长连接（断了就退避重连）
     private var foregroundRelayWanted = false
     private var foregroundRelayConnecting = false
     private var foregroundRelayAttempts = 0
@@ -108,12 +108,15 @@ final class ClipSyncManager {
 
     var isRelayConnected: Bool { relay.isConnected }
 
-    /// 键盘收起：键盘只用短连接，这里只是保险（万一有残留连接）
+    /// 键盘收起：键盘不能在后台运行，断开中转
     func onKeyboardWillDisappear() {
+        stateLock.lock()
+        foregroundRelayWanted = false
+        stateLock.unlock()
         relay.close()
     }
 
-    /// 设置里改了中转地址（主 App）：断开，前台时按新地址重连
+    /// 设置里改了中转地址：断开，（主 App 前台 / 键盘开着时）按新地址重连
     func onRelayConfigChanged() {
         relay.close()
         startForegroundRelay()
@@ -138,14 +141,12 @@ final class ClipSyncManager {
     }
 
     private func startForegroundRelay() {
-        guard !Self.isExtension else { return }
         Task.detached(priority: .utility) { [weak self] in
             await self?.ensureForegroundRelay()
         }
     }
 
     private func scheduleForegroundRelayReconnect() {
-        guard !Self.isExtension else { return }
         stateLock.lock()
         let wanted = foregroundRelayWanted
         foregroundRelayAttempts += 1
@@ -159,7 +160,7 @@ final class ClipSyncManager {
         }
     }
 
-    /// 主 App 前台：没连着就连上，应用补发的内容
+    /// 主 App 前台 / 键盘开着：没连着就连上，应用补发的内容
     private func ensureForegroundRelay() async {
         stateLock.lock()
         let go = foregroundRelayWanted && !foregroundRelayConnecting && !isSyncing
@@ -172,7 +173,7 @@ final class ClipSyncManager {
             stateLock.unlock()
         }
         guard isEnabled, let keys = keys(), relayBase != nil, !relay.isConnected else { return }
-        let r = await relayExchange(keys: keys, outgoing: nil, timeout: 8)
+        let r = await relayExchange(keys: keys, outgoing: nil, allowWritePasteboard: true, timeout: 8)
         guard r.connected else {
             scheduleForegroundRelayReconnect()
             return
@@ -221,12 +222,12 @@ final class ClipSyncManager {
         var clips: [ClipMessage] = []
     }
 
-    /// 与中转交换一次：补收各设备的最后一条，把本机新内容发出去。只解密、不应用（调用方和局域网结果一起处理）。
-    /// - 键盘：短连接，收完补发、推完立即关闭；
-    /// - 主 App：复用 / 建立前台长连接（已连着时发 "sync" 重新补发）。
+    /// 与中转交换一次：连上（或在已有连接上发 "sync"）补收各设备的最后一条，把本机新内容发出去。
+    /// 只解密、不应用（调用方和局域网结果一起处理）。连接保持：主 App 前台 / 键盘开着期间实时收发。
     private func relayExchange(
         keys: ClipSyncKeys,
         outgoing: LanOutgoingClip?,
+        allowWritePasteboard: Bool,
         timeout: TimeInterval
     ) async -> RelayOutcome {
         guard let base = relayBase else { return RelayOutcome() }
@@ -240,13 +241,7 @@ final class ClipSyncManager {
             sealedOut = try? ClipSyncCrypto.seal(key: keys.enc, plain: m.encode())
         }
 
-        if Self.isExtension {
-            let r = await RelayClient.exchange(base: base, room: keys.room, dev: deviceId, outgoing: sealedOut, timeout: timeout)
-            guard r.connected else { return RelayOutcome() }
-            return RelayOutcome(connected: true, pushed: r.pushed, clips: decodeRelayClips(r.replayed, keys: keys, replay: true))
-        }
-
-        relayAllowWritePasteboard = true
+        relayAllowWritePasteboard = allowWritePasteboard
         stateLock.lock()
         relayReplayBuffer.removeAll()
         stateLock.unlock()
@@ -537,17 +532,41 @@ final class ClipSyncManager {
 
     /// 键盘 `viewWillAppear` 时调用：
     /// 1. 有完全访问且开启本地剪贴板记录时，先读一次 `UIPasteboard.general` 收入本地历史；
-    /// 2. 若开启同步且已配对，异步执行一次带超时的双向同步（先拉取电脑/云端，再推送本机新内容）。
+    /// 2. 若开启同步且已配对，异步执行一次带超时的双向同步（先拉取电脑/云端，再推送本机新内容）；
+    /// 3. 键盘开着期间保持中转长连接，实时收到电脑/安卓复制的内容；收起时断开。
     func onKeyboardWillAppear(hasFullAccess: Bool) {
-        let snapshot = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
+        let syncing = hasFullAccess && isEnabled && keys() != nil
+        stateLock.lock()
+        foregroundRelayWanted = syncing
+        foregroundRelayAttempts = 0
+        stateLock.unlock()
+        runKeyboardSync(hasFullAccess: hasFullAccess, minGap: Self.keyboardSyncMinGapSec)
+    }
+
+    /// 键盘开着时每秒调用：系统剪贴板的 changeCount 变了（用户在键盘开着时复制）就同步一次。
+    /// 只读 changeCount，不读内容，不会触发「允许粘贴」。
+    func pollLocalPasteboard(hasFullAccess: Bool) {
         guard hasFullAccess, isEnabled else { return }
-        guard keys() != nil else {
-            updateStatus("未配对（请在主 App 或剪贴板面板输入配对码）")
+        #if canImport(UIKit)
+        let cc = UIPasteboard.general.changeCount
+        stateLock.lock()
+        let changed = cc != lastPasteboardChangeCount && !isSyncing
+        stateLock.unlock()
+        guard changed else { return }
+        runKeyboardSync(hasFullAccess: hasFullAccess, minGap: 0)
+        #endif
+    }
+
+    /// 读本机剪贴板（变了才读），开启同步时把新内容发出去。正在同步时先不读，留给下一次（不会丢）。
+    private func runKeyboardSync(hasFullAccess: Bool, minGap: TimeInterval) {
+        guard hasFullAccess, isEnabled, keys() != nil else {
+            _ = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
+            if hasFullAccess && isEnabled { updateStatus("未配对（请在主 App 或剪贴板面板输入配对码）") }
             return
         }
         stateLock.lock()
         let now = Date()
-        if isSyncing || now.timeIntervalSince(lastSyncStartDate) < Self.keyboardSyncMinGapSec {
+        if isSyncing || now.timeIntervalSince(lastSyncStartDate) < minGap {
             stateLock.unlock()
             return
         }
@@ -555,6 +574,7 @@ final class ClipSyncManager {
         lastSyncStartDate = now
         stateLock.unlock()
 
+        let snapshot = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             await self.performSync(
@@ -627,8 +647,9 @@ final class ClipSyncManager {
         #endif
     }
 
+    /// 打开剪贴板面板时：读入本机新复制的内容，开启同步时顺手发出去（以前只收进历史，导致这条永远不同步）
     func refreshLocalClipboard(hasFullAccess: Bool) {
-        _ = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
+        runKeyboardSync(hasFullAccess: hasFullAccess, minGap: 0)
     }
 
     /// 读取 `UIPasteboard.general`：仅在 `changeCount` 变化时读取，减少重复访问
@@ -705,11 +726,11 @@ final class ClipSyncManager {
         }
 
         // 0. Cloudflare 中转（设置了地址时）与局域网并行：补收各设备最近一条，并把本机新内容发出去。
-        //    两路都发同一个 id，各设备按 id 去重。键盘约 2 秒内收尾。
+        //    两路都发同一个 id，各设备按 id 去重。
         let relayOut = pendingOut
-        let relayTimeout = Self.isExtension ? min(timeout, 2.0) : min(timeout, 4.0)
+        let relayTimeout = Self.isExtension ? min(timeout, 2.5) : min(timeout, 4.0)
         let relayTask = Task { [keys] in
-            await self.relayExchange(keys: keys, outgoing: relayOut, timeout: relayTimeout)
+            await self.relayExchange(keys: keys, outgoing: relayOut, allowWritePasteboard: allowWritePasteboard, timeout: relayTimeout)
         }
 
         // 1. 局域网直连（缓存地址 / 手动地址 / 已缓存 peer → WebDAV peer-*.dat → Bonjour）
