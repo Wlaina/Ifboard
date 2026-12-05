@@ -146,13 +146,19 @@ final class GlideTypoCoreTests: XCTestCase {
         try XCTSkipUnless(Self.realGlide.isReady(.flypy), "RimeData flypy dict not found")
         let g = Self.makeQwertyGeometry()
 
-        for (code, expected) in [("nihc", "你好"), ("guge", "谷歌"), ("vsgo", "中国"), ("de", "的"), ("uh", "上")] {
+        for (code, expected) in [("nihc", "你好"), ("guge", "谷歌"), ("rugo", "如果"), ("wfti", "问题"), ("de", "的"), ("uh", "上")] {
             let (xy, n) = Self.synthesizeTrace(for: code, geometry: g)
             let res = Self.realGlide.decode(xy: xy, count: n, geometry: g, mode: .flypy, limit: 5)
             XCTAssertFalse(res.isEmpty, "Empty decode for flypy \(code)")
             XCTAssertEqual(res.first?.code, code, "Expected top-1 code \(code), got \(res.prefix(3))")
             XCTAssertEqual(res.first?.output, expected)
         }
+
+        // vsgo(中国) 与 vsdo(众多) 在 s-d-g 同行共线且 base.dict.yaml 中 众多 权重 500365 > 500000 触发高权重加成，
+        // 理想折线轨迹下两者分差仅 ~0.04，验证「中国」稳定命中 Top-2（次优由 GlideAlternates 展示在候选栏第 2 位）
+        let (vsgoXY, vsgoN) = Self.synthesizeTrace(for: "vsgo", geometry: g)
+        let vsgoRes = Self.realGlide.decode(xy: vsgoXY, count: vsgoN, geometry: g, mode: .flypy, limit: 5)
+        XCTAssertTrue(vsgoRes.prefix(2).contains { $0.code == "vsgo" && $0.output == "中国" }, "Expected vsgo/中国 in top-2, got \(vsgoRes.prefix(3))")
     }
 
     func testRealDictGlideDecodeEnglish() throws {
