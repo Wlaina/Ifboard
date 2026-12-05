@@ -8,8 +8,14 @@ protocol KeyboardViewDelegate: AnyObject {
     /// 长按退格连删、空格滑移光标、退格左滑删字时每步的重复触感反馈（对齐 haptic_on_repeat）
     func keyboardViewDidTriggerRepeatHaptic(_ view: KeyboardView)
 
-    /// 字母层点按字母（已按当前 Shift 状态转大小写）
-    func keyboardView(_ view: KeyboardView, didTapLetter text: String)
+    /// 字母层点按字母（已按当前 Shift 状态转大小写，附带按下坐标与当前几何用于邻键纠错）
+    func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?)
+    /// 滑行输入实时预览（45ms 节流，后台解码）
+    func keyboardView(_ view: KeyboardView, didProgressGlide xy: [Float], count: Int, geometry: GlideTyping.Geometry)
+    /// 滑行输入结束（抬手提交，后台解码）
+    func keyboardView(_ view: KeyboardView, didFinishGlide xy: [Float], count: Int, geometry: GlideTyping.Geometry)
+    /// 滑行输入取消或结束时清理实时预览
+    func keyboardViewDidCancelGlide(_ view: KeyboardView)
     /// 字母键下滑/上划触发副标符号
     func keyboardView(_ view: KeyboardView, didSwipeSymbol symbol: String)
     /// 字母层底行标点键（, / .）点按
@@ -104,6 +110,7 @@ final class KeyboardView: UIView {
         didSet {
             guard oldValue != isDark else { return }
             numberStrip.isDark = isDark
+            glideTrailLayer.applyTheme(KeyStyle.theme(isDark))
             invalidateStaticKeys()
         }
     }
@@ -111,6 +118,7 @@ final class KeyboardView: UIView {
     func refreshTheme() {
         numberStrip.isDark = isDark
         numberStrip.applyTheme()
+        glideTrailLayer.applyTheme(KeyStyle.theme(isDark))
         invalidateStaticKeys()
     }
     var isAsciiMode = false {
@@ -131,6 +139,8 @@ final class KeyboardView: UIView {
     var spaceSwipeMoveCursor: Bool = true
     var spaceLongPressBehavior: SpaceLongPressBehavior = .showPicker
     var expandKeypressArea: Bool = false
+    var glideTypingEnabled: Bool = true
+    var glideTypingTrail: Bool = true
 
     /// 供英文句首自动大写使用（对齐安卓 TextKeyboard.setAutoCaps）
     func setAutoCaps(_ on: Bool) {
@@ -155,6 +165,8 @@ final class KeyboardView: UIView {
     private var keys: [Key] = []
     private let staticKeysImageView = UIImageView()
     private let effectsOverlayView = KeyboardEffectsOverlayView()
+    private let glideTrailLayer = GlideTrailLayer()
+    private var cachedGlideGeometry: GlideTyping.Geometry?
     private var staticKeysDirty: Bool = true
     private var cachedStaticBounds: CGSize = .zero
     private var lastReturnLabel: ReturnLabel?
@@ -199,6 +211,29 @@ final class KeyboardView: UIView {
     private static let slideLineFadeDuration: CFTimeInterval = 0.14
     private static let rippleExpandDuration: CFTimeInterval = 0.18
     private static let rippleFadeDuration: CFTimeInterval = 0.16
+    private static let glideSlop: CGFloat = 8.0
+    private static let glidePreviewInterval: CFTimeInterval = 0.045
+
+    private enum GlideState {
+        case idle
+        case tracking
+        case gliding
+        case rejected
+    }
+
+    private var glideState: GlideState = .idle
+    private weak var glideTouch: UITouch?
+    private var glideStartKeyIndex: Int = -1
+    private var glideStartKeyFrame: CGRect = .zero
+    private var glideDownTime: CFTimeInterval = 0
+    private var glideLeftStart: Bool = false
+    private var glideXY: [Float] = []
+    private var glideT: [CFTimeInterval] = []
+    private var glideN: Int = 0
+    private var glidePathLen: CGFloat = 0
+    private var glideTrailActive: Bool = false
+    private var lastGlidePreviewTime: CFTimeInterval = 0
+    private var lastGlidePreviewN: Int = 0
 
     private enum PopupContext {
         case letterItems([String])
@@ -217,6 +252,7 @@ final class KeyboardView: UIView {
         case backspaceSwipeLeft
         case backspaceSwipeUp
         case symbolSlide
+        case gliding
     }
 
     private final class TouchState {
@@ -276,6 +312,9 @@ final class KeyboardView: UIView {
         effectsOverlayView.isOpaque = false
         addSubview(effectsOverlayView)
 
+        glideTrailLayer.applyTheme(KeyStyle.theme(isDark))
+        layer.addSublayer(glideTrailLayer)
+
         numberStrip.isHidden = true
         numberStrip.onPressDown = { [weak self] in
             guard let self else { return }
@@ -316,6 +355,10 @@ final class KeyboardView: UIView {
         super.layoutSubviews()
         staticKeysImageView.frame = bounds
         effectsOverlayView.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glideTrailLayer.frame = bounds
+        CATransaction.commit()
         if overlayView.superview === self {
             overlayView.frame = bounds
         }
@@ -343,7 +386,50 @@ final class KeyboardView: UIView {
         } else {
             numberStrip.isHidden = true
         }
+        cachedGlideGeometry = nil
         invalidateStaticKeys()
+    }
+
+    /// 获取当前字母层的键位几何（26 键中心与中位键宽/键高，对齐安卓 BaseKeyboard.glideGeometry）
+    func currentGlideGeometry() -> GlideTyping.Geometry? {
+        if let cached = cachedGlideGeometry { return cached }
+        guard layer_ == .letters else { return nil }
+        var cx = [Float](repeating: 0, count: 26)
+        var cy = [Float](repeating: 0, count: 26)
+        var present = [Bool](repeating: false, count: 26)
+        var ws: [Float] = []
+        var hs: [Float] = []
+        ws.reserveCapacity(26)
+        hs.reserveCapacity(26)
+        for key in keys {
+            if case .letter(let ch, _) = key.kind,
+               let ascii = ch.lowercased().utf8.first,
+               ascii >= 97 && ascii <= 122,
+               key.frame.width > 0 {
+                let idx = Int(ascii - 97)
+                cx[idx] = Float(key.frame.midX)
+                cy[idx] = Float(key.frame.midY)
+                present[idx] = true
+                ws.append(Float(key.frame.width))
+                hs.append(Float(key.frame.height))
+            }
+        }
+        guard !ws.isEmpty else { return nil }
+        ws.sort()
+        hs.sort()
+        let geom = GlideTyping.Geometry(
+            cx: cx,
+            cy: cy,
+            present: present,
+            keyW: ws[ws.count / 2],
+            keyH: hs[hs.count / 2]
+        )
+        cachedGlideGeometry = geom
+        return geom
+    }
+
+    func clearGlideGeometryCache() {
+        cachedGlideGeometry?.clearCache()
     }
 
     /// 仅当回车键图标或可用态实际变化时重绘静态键面，避免每次打字无谓全键盘重绘
@@ -414,6 +500,14 @@ final class KeyboardView: UIView {
         }
         activeTouches.removeAll()
         symbolSlideTouch = nil
+        if glideState == .gliding {
+            delegate?.keyboardViewDidCancelGlide(self)
+        }
+        glideState = .idle
+        glideTouch = nil
+        glideN = 0
+        glideTrailActive = false
+        glideTrailLayer.clear()
         slideLineActive = false
         slideLineFadeStart = nil
         slideLineAlpha = 0
@@ -520,6 +614,23 @@ final class KeyboardView: UIView {
         }
 
         syncEffectsOverlay()
+
+        // 独立更新滑行拖尾图层（CAShapeLayer GPU 合成，不触发 KeyboardView 重绘）
+        if glideTrailActive {
+            let stillVisible = glideTrailLayer.update(
+                pointsXY: glideXY,
+                timestamps: glideT,
+                count: glideN,
+                now: now,
+                isGliding: glideState == .gliding
+            )
+            if stillVisible {
+                needsMoreFrames = true
+            } else if glideState != .gliding {
+                glideTrailActive = false
+            }
+        }
+
         if !needsMoreFrames {
             stopDisplayLink()
         }
@@ -759,8 +870,140 @@ final class KeyboardView: UIView {
 
     // MARK: 触摸处理
 
+    private func letterKeyIndex(at p: CGPoint) -> Int? {
+        guard layer_ == .letters else { return nil }
+        for (i, key) in keys.enumerated() {
+            if case .letter = key.kind, key.frame.contains(p) {
+                return i
+            }
+        }
+        return nil
+    }
+
+    private func glideAdd(point p: CGPoint, now: CFTimeInterval) {
+        let fx = Float(p.x)
+        let fy = Float(p.y)
+        if glideN > 0 {
+            let px = glideXY[2 * glideN - 2]
+            let py = glideXY[2 * glideN - 1]
+            let d = hypot(CGFloat(fx - px), CGFloat(fy - py))
+            if d < 1.0 { return }
+            glidePathLen += d
+        }
+        if glideXY.count < 2 * glideN + 2 {
+            glideXY.append(fx)
+            glideXY.append(fy)
+        } else {
+            glideXY[2 * glideN] = fx
+            glideXY[2 * glideN + 1] = fy
+        }
+        if glideT.count <= glideN {
+            glideT.append(now)
+        } else {
+            glideT[glideN] = now
+        }
+        glideN += 1
+    }
+
+    private func glideAddMove(touch: UITouch, event: UIEvent?, now: CFTimeInterval) {
+        if let coalesced = event?.coalescedTouches(for: touch), coalesced.count > 1 {
+            let lastTs = touch.timestamp
+            for ct in coalesced {
+                let dt = max(0, lastTs - ct.timestamp)
+                glideAdd(point: ct.location(in: self), now: now - dt)
+            }
+        } else {
+            glideAdd(point: touch.location(in: self), now: now)
+        }
+    }
+
+    private func glideCheckStart(state: TouchState, now: CFTimeInterval) {
+        guard glideN > 0 else { return }
+        let x = CGFloat(glideXY[2 * glideN - 2])
+        let y = CGFloat(glideXY[2 * glideN - 1])
+        if !glideLeftStart {
+            // 停留在起点键上超过长按延迟：交给长按弹窗，放弃滑行
+            if (now - glideDownTime) >= longPressDelay {
+                glideState = .rejected
+                glideTouch = nil
+                return
+            }
+            let expanded = glideStartKeyFrame.insetBy(dx: -Self.glideSlop, dy: -Self.glideSlop)
+            if expanded.contains(CGPoint(x: x, y: y)) { return }
+            glideLeftStart = true
+        }
+        guard let g = currentGlideGeometry() else { return }
+        let dx = abs(x - CGFloat(glideXY[0]))
+        let dy = y - CGFloat(glideXY[1])
+        let over = letterKeyIndex(at: CGPoint(x: x, y: y))
+        // 对齐安卓 BaseKeyboard.kt:592-600：仅保留与设置方向一致的短距离纯纵向滑动给单键“滑出符号”，
+        // 其余跨键/斜向/较长轨迹立即进入滑行输入（覆盖 d->e, u->h, e->d 等 2~3 键高频词）
+        let matchesSwipeDir: Bool
+        switch swipeSymbolDirection {
+        case .down: matchesSwipeDir = dy > 0
+        case .up: matchesSwipeDir = dy < 0
+        case .disabled: matchesSwipeDir = false
+        }
+        let isPureSymbolFlick = matchesSwipeDir &&
+            dx <= 0.35 * CGFloat(g.keyW) &&
+            glidePathLen <= 1.45 * CGFloat(g.keyH)
+
+        if (over != nil && over != glideStartKeyIndex && !isPureSymbolFlick) ||
+            dx > 0.42 * CGFloat(g.keyW) ||
+            glidePathLen > 1.55 * CGFloat(g.keyW) {
+            beginGlide(state: state, now: now, geometry: g)
+        }
+    }
+
+    private func beginGlide(state: TouchState, now: CFTimeInterval, geometry g: GlideTyping.Geometry) {
+        glideState = .gliding
+        state.mode = .gliding
+        state.invalidateTimers()
+        previewPool.dismiss(id: state.previewId, immediate: true)
+        releaseRipple(id: state.rippleId)
+        glideTrailActive = glideTypingTrail
+        lastGlidePreviewTime = now
+        lastGlidePreviewN = glideN
+        if glideTrailActive {
+            glideTrailLayer.applyTheme(KeyStyle.theme(isDark))
+            glideTrailLayer.update(
+                pointsXY: glideXY,
+                timestamps: glideT,
+                count: glideN,
+                now: now,
+                isGliding: true
+            )
+            ensureDisplayLink()
+        }
+        if glideN >= 2 {
+            delegate?.keyboardView(self, didProgressGlide: Array(glideXY.prefix(2 * glideN)), count: glideN, geometry: g)
+        }
+    }
+
+    private func finishGlide(commit: Bool) {
+        glideState = .idle
+        glideTouch = nil
+        delegate?.keyboardViewDidCancelGlide(self)
+        if commit && glideN >= 2, let g = currentGlideGeometry() {
+            delegate?.keyboardView(self, didFinishGlide: Array(glideXY.prefix(2 * glideN)), count: glideN, geometry: g)
+        }
+        if glideTrailActive {
+            ensureDisplayLink()
+        }
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
+            // 正在滑行时忽略第二根手指按下（对齐安卓 BaseKeyboard.ACTION_POINTER_DOWN）
+            if glideState == .gliding {
+                continue
+            }
+            // 若此前处于追踪态但又按下第二根手指（双拇指快打），立即放弃滑行回到普通快打
+            if glideState == .tracking {
+                glideState = .rejected
+                glideTouch = nil
+            }
+
             let p = touch.location(in: self)
 
             // 处于 ?123 按住状态下的双手和弦：如果主手指尚未滑动，允许第二根手指正常点按符号层按键
@@ -824,11 +1067,29 @@ final class KeyboardView: UIView {
             state.rippleId = spawnRipple(for: key, at: p)
             activeTouches[touch] = state
             beginKeyInteraction(touch: touch, state: state)
+
+            // 字母层单指起始追踪滑行（若开启滑行输入且当前无其他手指在按）
+            if layer_ == .letters && glideTypingEnabled && activeTouches.count == 1,
+               case .letter = key.kind {
+                let now = CACurrentMediaTime()
+                glideState = .tracking
+                glideTouch = touch
+                glideStartKeyIndex = idx
+                glideStartKeyFrame = key.frame
+                glideDownTime = now
+                glideLeftStart = false
+                glideN = 0
+                glidePathLen = 0
+                glideTrailActive = false
+                glideTrailLayer.clear()
+                glideAdd(point: p, now: now)
+            }
         }
         syncEffectsOverlay()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let now = CACurrentMediaTime()
         for touch in touches {
             guard let state = activeTouches[touch] else { continue }
             let p = touch.location(in: self)
@@ -836,11 +1097,31 @@ final class KeyboardView: UIView {
             state.currentPoint = p
 
             switch state.mode {
+            case .gliding:
+                glideAddMove(touch: touch, event: event, now: now)
+                if glideN >= 2 && glideN != lastGlidePreviewN && (now - lastGlidePreviewTime) >= Self.glidePreviewInterval,
+                   let g = currentGlideGeometry() {
+                    lastGlidePreviewTime = now
+                    lastGlidePreviewN = glideN
+                    delegate?.keyboardView(self, didProgressGlide: Array(glideXY.prefix(2 * glideN)), count: glideN, geometry: g)
+                }
+                if glideTrailActive {
+                    glideTrailLayer.update(
+                        pointsXY: glideXY,
+                        timestamps: glideT,
+                        count: glideN,
+                        now: now,
+                        isGliding: true
+                    )
+                    ensureDisplayLink()
+                }
+
             case .symbolSlide:
                 handleSymbolSlideMove(state, point: p)
 
             case .popupActive:
-                let (_, changed) = popupView.updateSelection(at: p)
+                let pInOverlay = convert(p, to: overlayView)
+                let (_, changed) = popupView.updateSelection(at: pInOverlay)
                 if changed {
                     delegate?.keyboardViewDidTriggerSelectionHaptic(self)
                 }
@@ -858,6 +1139,13 @@ final class KeyboardView: UIView {
                 break
 
             case .normal, .swipeSymbol:
+                if glideState == .tracking && touch === glideTouch {
+                    glideAddMove(touch: touch, event: event, now: now)
+                    glideCheckStart(state: state, now: now)
+                    if glideState == .gliding {
+                        continue
+                    }
+                }
                 handleNormalMove(touch: touch, state: state, point: p, prevPoint: prev)
             }
         }
@@ -875,6 +1163,10 @@ final class KeyboardView: UIView {
             state.currentPoint = p
 
             switch state.mode {
+            case .gliding:
+                glideAdd(point: p, now: CACurrentMediaTime())
+                finishGlide(commit: true)
+
             case .symbolSlide:
                 // 若按住 ?123 的手指先于和弦手指松开，先把和弦手指正在按的符号提交掉再切回字母层
                 for (otherTouch, otherState) in Array(activeTouches) where otherTouch !== touch {
@@ -914,11 +1206,19 @@ final class KeyboardView: UIView {
                 }
 
             case .normal:
+                if touch === glideTouch {
+                    glideState = .idle
+                    glideTouch = nil
+                }
                 previewPool.dismiss(id: state.previewId, immediate: false)
                 let expanded = state.keyFrame.insetBy(dx: -24, dy: -24)
                 if expanded.contains(p) || !isFastTypable(state.keyKind) {
                     commitNormal(state)
                 }
+            }
+            if touch === glideTouch && glideState != .gliding {
+                glideState = .idle
+                glideTouch = nil
             }
         }
 
@@ -938,6 +1238,8 @@ final class KeyboardView: UIView {
             releaseRipple(id: state.rippleId)
             previewPool.dismiss(id: state.previewId, immediate: true)
             switch state.mode {
+            case .gliding:
+                finishGlide(commit: false)
             case .symbolSlide:
                 finishSymbolSlide(state, released: false, endTimestamp: touch.timestamp)
                 symbolSlideTouch = nil
@@ -950,7 +1252,10 @@ final class KeyboardView: UIView {
                     delegate?.keyboardView(self, didEndBackspaceSwipe: true, totalSteps: state.backspaceTotalSteps)
                 }
             default:
-                break
+                if touch === glideTouch {
+                    glideState = .idle
+                    glideTouch = nil
+                }
             }
         }
         if activeTouches.isEmpty {
@@ -1305,14 +1610,19 @@ final class KeyboardView: UIView {
         items: [PopupCandidatesView.ItemContent],
         style: PopupCandidatesView.PresentationStyle
     ) {
+        if glideState == .tracking {
+            glideState = .rejected
+            glideTouch = nil
+        }
         previewPool.dismiss(id: state.previewId, immediate: true)
         state.mode = .popupActive(context)
         delegate?.keyboardViewDidTriggerSelectionHaptic(self)
         scrimFrostView.show(frosting: frostSourceView ?? self, in: overlayView.bounds)
+        let frameInOverlay = convert(state.keyFrame, to: overlayView)
         popupView.show(
             items: items,
             style: style,
-            triggerFrame: state.keyFrame,
+            triggerFrame: frameInOverlay,
             dark: isDark,
             in: overlayView.bounds
         )
@@ -1325,7 +1635,8 @@ final class KeyboardView: UIView {
 
     private func showPreview(id: Int, text: String, frame: CGRect) {
         guard popupOnKeyPress else { return }
-        previewPool.show(id: id, text: text, keyFrame: frame, dark: isDark, in: overlayView.bounds)
+        let frameInOverlay = convert(frame, to: overlayView)
+        previewPool.show(id: id, text: text, keyFrame: frameInOverlay, dark: isDark, in: overlayView.bounds)
     }
 
     // MARK: 提交动作
@@ -1340,7 +1651,7 @@ final class KeyboardView: UIView {
 
         switch effectiveKind {
         case .letter(let ch, _):
-            delegate?.keyboardView(self, didTapLetter: displayLetter(ch))
+            delegate?.keyboardView(self, didTapLetter: displayLetter(ch), rawPoint: state.startPoint, geometry: currentGlideGeometry())
         case .punct(let raw, _):
             delegate?.keyboardView(self, didTapPunctuation: raw)
         case .commit(let sym):

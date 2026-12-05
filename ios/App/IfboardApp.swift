@@ -36,6 +36,10 @@ private final class SettingsStore: ObservableObject {
     @Published var spaceLongPressBehavior: SpaceLongPressBehavior { didSet { settings.spaceLongPressBehavior = spaceLongPressBehavior } }
     @Published var showLangSwitchKey: Bool { didSet { settings.showLangSwitchKey = showLangSwitchKey } }
     @Published var expandKeypressArea: Bool { didSet { settings.expandKeypressArea = expandKeypressArea } }
+    @Published var glideTyping: Bool { didSet { settings.glideTyping = glideTyping } }
+    @Published var glideTypingTrail: Bool { didSet { settings.glideTypingTrail = glideTypingTrail } }
+    @Published var oneHandedMode: OneHandedMode { didSet { settings.oneHandedMode = oneHandedMode } }
+    @Published var touchModelSnapshot: TypoCorrector.TouchModelSnapshot
 
     @Published var hapticOnKeyPress: Bool { didSet { settings.hapticOnKeyPress = hapticOnKeyPress } }
     @Published var hapticOnRepeat: Bool { didSet { settings.hapticOnRepeat = hapticOnRepeat } }
@@ -119,6 +123,11 @@ private final class SettingsStore: ObservableObject {
         spaceLongPressBehavior = settings.spaceLongPressBehavior
         showLangSwitchKey = settings.showLangSwitchKey
         expandKeypressArea = settings.expandKeypressArea
+        glideTyping = settings.glideTyping
+        glideTypingTrail = settings.glideTypingTrail
+        oneHandedMode = settings.oneHandedMode
+        TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
+        touchModelSnapshot = TypoCorrector.shared.snapshot()
 
         hapticOnKeyPress = settings.hapticOnKeyPress
         hapticOnRepeat = settings.hapticOnRepeat
@@ -159,6 +168,11 @@ private final class SettingsStore: ObservableObject {
         spaceLongPressBehavior = settings.spaceLongPressBehavior
         showLangSwitchKey = settings.showLangSwitchKey
         expandKeypressArea = settings.expandKeypressArea
+        glideTyping = settings.glideTyping
+        glideTypingTrail = settings.glideTypingTrail
+        oneHandedMode = settings.oneHandedMode
+        TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
+        touchModelSnapshot = TypoCorrector.shared.snapshot()
 
         hapticOnKeyPress = settings.hapticOnKeyPress
         hapticOnRepeat = settings.hapticOnRepeat
@@ -170,6 +184,54 @@ private final class SettingsStore: ObservableObject {
         clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
         perfLoggingEnabled = settings.perfLoggingEnabled
+    }
+
+    func resetTouchModel() {
+        TypoCorrector.shared.configureStorage(baseDirectory: settings.rimeUserDataDirectory())
+        TypoCorrector.shared.resetTouchModel()
+        touchModelSnapshot = TypoCorrector.shared.snapshot()
+    }
+
+    var touchModelSummaryText: String {
+        if touchModelSnapshot.samples == 0 {
+            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，只保存在本机。"
+        }
+        let pct = Int((touchModelSnapshot.averageOffsetRatio * 100.0).rounded())
+        return "已学习 \(touchModelSnapshot.samples) 次输入 · 平均偏移 \(pct)% 键宽"
+    }
+
+    var touchModelDetailText: String {
+        let m = touchModelSnapshot
+        if m.samples == 0 {
+            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，只保存在本机。"
+        }
+        var entries: [(Character, Int, Int, Float)] = []
+        for i in 0..<26 {
+            let ox = m.offX[i]
+            let oy = m.offY[i]
+            let mag = sqrt(ox * ox + oy * oy)
+            let px = Int((ox * 100.0).rounded())
+            let py = Int((oy * 100.0).rounded())
+            if abs(px) >= 3 || abs(py) >= 3 {
+                entries.append((Character(UnicodeScalar(65 + i)!), px, py, mag))
+            }
+        }
+        entries.sort { $0.3 > $1.3 }
+        if entries.isEmpty {
+            return "你的落点基本在键中心，暂时没有需要补偿的偏移。"
+        }
+        var lines = ["落点偏离中心最多的键（占键宽 / 键高的比例）："]
+        for (ch, px, py, _) in entries.prefix(10) {
+            var parts: [String] = []
+            if abs(px) >= 3 {
+                parts.append(px > 0 ? "偏右 \(abs(px))%" : "偏左 \(abs(px))%")
+            }
+            if abs(py) >= 3 {
+                parts.append(py > 0 ? "偏下 \(abs(py))%" : "偏上 \(abs(py))%")
+            }
+            lines.append("\(ch)：\(parts.joined(separator: "、"))")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -359,6 +421,7 @@ struct ContentView: View {
     @State private var perfLogPreview = ""
     @State private var showPerfLogSheet = false
     @State private var perfCopiedNotice = false
+    @State private var showTouchModelAlert = false
 
     var body: some View {
         NavigationStack {
@@ -624,6 +687,42 @@ struct ContentView: View {
                         note: SettingDescriptions.expandKeypressArea,
                         isOn: $store.expandKeypressArea
                     )
+                    SettingToggleRow(
+                        title: "滑行输入",
+                        note: SettingDescriptions.glideTyping,
+                        isOn: $store.glideTyping
+                    )
+                    SettingToggleRow(
+                        title: "显示滑行轨迹",
+                        note: SettingDescriptions.glideTypingTrail,
+                        isOn: $store.glideTypingTrail
+                    )
+                    .disabled(!store.glideTyping)
+                    .opacity(store.glideTyping ? 1.0 : 0.45)
+
+                    Button {
+                        showTouchModelAlert = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("触摸习惯（邻键纠错）")
+                                .foregroundStyle(.primary)
+                            Text(store.touchModelSummaryText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("单手模式", selection: $store.oneHandedMode) {
+                            ForEach(OneHandedMode.allCases) { item in
+                                Text(item.displayName).tag(item)
+                            }
+                        }
+                        Text(SettingDescriptions.oneHandedMode)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section {
@@ -814,6 +913,16 @@ struct ContentView: View {
                 store.reload()
                 clipSyncVM.reload()
                 dictSyncVM.reload()
+            }
+            .alert("触摸习惯（邻键纠错）", isPresented: $showTouchModelAlert) {
+                if store.touchModelSnapshot.samples > 0 {
+                    Button("重置", role: .destructive) {
+                        store.resetTouchModel()
+                    }
+                }
+                Button("关闭", role: .cancel) {}
+            } message: {
+                Text(store.touchModelDetailText)
             }
             .sheet(isPresented: $showPerfLogSheet) {
                 NavigationStack {

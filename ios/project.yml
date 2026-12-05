@@ -22,6 +22,7 @@ targets:
     sources:
       - path: App
       - path: Shared
+      - path: Keyboard/Glide
       - path: Keyboard/RimeBridge.h
       - path: Keyboard/RimeBridge.mm
     dependencies:

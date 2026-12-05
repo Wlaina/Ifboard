@@ -9,6 +9,7 @@ let package = Package(
     ],
     products: [
         .library(name: "ClipSyncCore", targets: ["ClipSyncCore"]),
+        .library(name: "GlideTypoCore", targets: ["GlideTypoCore"]),
     ],
     targets: [
         .target(
@@ -36,10 +37,19 @@ let package = Package(
                 "RimeSettingsSync.swift",
             ]
         ),
+        .target(
+            name: "GlideTypoCore",
+            path: "Keyboard/Glide"
+        ),
         .testTarget(
             name: "ClipSyncCoreTests",
             dependencies: ["ClipSyncCore"],
             path: "Tests/ClipSyncCoreTests"
+        ),
+        .testTarget(
+            name: "GlideTypoCoreTests",
+            dependencies: ["GlideTypoCore"],
+            path: "Tests/GlideTypoCoreTests"
         ),
     ]
 )

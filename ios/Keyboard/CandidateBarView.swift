@@ -9,8 +9,33 @@ enum ToolbarAction: Equatable {
     case settings
 }
 
+/// 候选栏与展开网格统一展示的候选词模型（支持 Rime 原生候选、中文滑行备选词与邻键纠错词条）
+struct CandidateDisplayItem: Equatable {
+    enum Source: Equatable {
+        case rime(UInt)
+        case glideAlternate(code: String)
+        case typoCorrection(code: String)
+    }
+
+    let text: String
+    let comment: String?
+    let source: Source
+
+    init(text: String, comment: String? = nil, source: Source) {
+        self.text = text
+        self.comment = comment
+        self.source = source
+    }
+
+    init(rimeItem: RimeCandidateItem) {
+        self.text = rimeItem.text
+        self.comment = rimeItem.comment
+        self.source = .rime(rimeItem.index)
+    }
+}
+
 protocol CandidateBarViewDelegate: AnyObject {
-    func candidateBar(_ bar: CandidateBarView, didSelectCandidateAt index: UInt)
+    func candidateBar(_ bar: CandidateBarView, didSelectCandidate item: CandidateDisplayItem)
     func candidateBarDidToggleExpand(_ bar: CandidateBarView)
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView)
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView)
@@ -109,13 +134,20 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     var disableAnimation: Bool = false
 
-    private var candidates: [RimeCandidateItem] = []
+    private var candidates: [CandidateDisplayItem] = []
     private var cachedCandidateWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
     private var wasShowingCandidates: Bool = false
     private var currentTheme: IfboardTheme = KeyStyle.theme(false)
     private var toastTimer: Timer?
     private var persistentStatusText: String?
+
+    // 滑行输入实时预览 / 英文滑行备选替换条（对齐安卓 KawaiiBarComponent.glidePreviewBar）
+    private let glidePreviewBar = UIScrollView()
+    private let glidePreviewStack = UIStackView()
+    private var glidePreviewWords: [String] = []
+    private var glideAlternateHandler: ((String) -> Void)?
+    private var isShowingGlideBar: Bool { !glidePreviewWords.isEmpty }
 
     // 剪贴板快捷粘贴条状态
     private var clipboardSuggestionText: String?
@@ -178,6 +210,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         setupPasswordNumberRow()
         setupPickerTabsBar()
         setupTitleBar()
+        setupGlidePreviewBar()
         applyTheme()
         updateVisibility(animated: false)
     }
@@ -474,6 +507,105 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         ])
     }
 
+    private func setupGlidePreviewBar() {
+        glidePreviewBar.backgroundColor = .clear
+        glidePreviewBar.showsHorizontalScrollIndicator = false
+        glidePreviewBar.showsVerticalScrollIndicator = false
+        glidePreviewBar.alwaysBounceHorizontal = true
+        glidePreviewBar.isHidden = true
+        glidePreviewBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glidePreviewBar)
+
+        glidePreviewStack.axis = .horizontal
+        glidePreviewStack.alignment = .fill
+        glidePreviewStack.distribution = .fill
+        glidePreviewStack.spacing = 0
+        glidePreviewStack.translatesAutoresizingMaskIntoConstraints = false
+        glidePreviewBar.addSubview(glidePreviewStack)
+
+        NSLayoutConstraint.activate([
+            glidePreviewBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glidePreviewBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glidePreviewBar.topAnchor.constraint(equalTo: topAnchor),
+            glidePreviewBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            glidePreviewStack.leadingAnchor.constraint(equalTo: glidePreviewBar.contentLayoutGuide.leadingAnchor, constant: 4),
+            glidePreviewStack.trailingAnchor.constraint(equalTo: glidePreviewBar.contentLayoutGuide.trailingAnchor, constant: -4),
+            glidePreviewStack.topAnchor.constraint(equalTo: glidePreviewBar.contentLayoutGuide.topAnchor),
+            glidePreviewStack.bottomAnchor.constraint(equalTo: glidePreviewBar.contentLayoutGuide.bottomAnchor),
+            glidePreviewStack.heightAnchor.constraint(equalTo: glidePreviewBar.frameLayoutGuide.heightAnchor),
+        ])
+    }
+
+    /// 滑行进行中实时预览候选（对齐安卓 KawaiiBarComponent.showGlideCandidates）
+    func showGlideCandidates(_ words: [String]) {
+        glideAlternateHandler = nil
+        glidePreviewWords = words
+        rebuildGlidePreviewRow(interactive: false)
+        updateVisibility(animated: false)
+    }
+
+    /// 英文滑行结束后展示当前词（高亮）与最多 3 个备选词，点击备选词原地替换（对齐安卓 showGlideAlternates）
+    func showGlideAlternates(current: String, alternates: [String], onPick: @escaping (String) -> Void) {
+        glideAlternateHandler = onPick
+        glidePreviewWords = [current] + alternates
+        rebuildGlidePreviewRow(interactive: true)
+        updateVisibility(animated: false)
+    }
+
+    func clearGlideCandidates() {
+        guard !glidePreviewWords.isEmpty || !glidePreviewBar.isHidden else { return }
+        glidePreviewWords = []
+        glideAlternateHandler = nil
+        glidePreviewStack.arrangedSubviews.forEach {
+            glidePreviewStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        glidePreviewBar.isHidden = true
+        updateVisibility(animated: false)
+    }
+
+    private func rebuildGlidePreviewRow(interactive: Bool) {
+        glidePreviewStack.arrangedSubviews.forEach {
+            glidePreviewStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        guard !glidePreviewWords.isEmpty else {
+            glidePreviewBar.isHidden = true
+            return
+        }
+        let accentColor = currentTheme.genericActiveBackground.withAlphaComponent(1.0)
+        for (i, word) in glidePreviewWords.enumerated() {
+            var cfg = UIButton.Configuration.plain()
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+            var attrs = AttributeContainer()
+            attrs.uiKit.font = GboardFont.font(ofSize: 18, weight: i == 0 ? .semibold : .regular)
+            attrs.uiKit.foregroundColor = (i == 0) ? accentColor : currentTheme.candidateText
+            cfg.attributedTitle = AttributedString(word, attributes: attrs)
+            let btn = UIButton(configuration: cfg)
+            btn.tag = i
+            btn.isUserInteractionEnabled = interactive
+            if interactive {
+                btn.addTarget(self, action: #selector(handleGlideAlternateTap(_:)), for: .touchUpInside)
+            }
+            glidePreviewStack.addArrangedSubview(btn)
+        }
+        glidePreviewBar.setContentOffset(.zero, animated: false)
+    }
+
+    @objc private func handleGlideAlternateTap(_ sender: UIButton) {
+        let idx = sender.tag
+        guard idx >= 0 && idx < glidePreviewWords.count else { return }
+        if idx == 0 {
+            clearGlideCandidates()
+        } else {
+            let picked = glidePreviewWords[idx]
+            let handler = glideAlternateHandler
+            clearGlideCandidates()
+            handler?(picked)
+        }
+    }
+
     // MARK: 公开更新接口
 
     func setExtendedBarMode(_ mode: ExtendedBarMode) {
@@ -545,7 +677,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     /// - 空列表重复更新直接跳过；
     /// - 分页加载追加（`!resetScroll`）使用 `insertItems(at:)` 增量插入，不重排已有 cell；
     /// - 候选宽度查缓存数组，避免 `sizeForItemAt` 每次重新走 CoreText 测量。
-    func updateCandidates(_ items: [RimeCandidateItem], hasMore: Bool, resetScroll: Bool) {
+    func updateCandidates(_ items: [CandidateDisplayItem], hasMore: Bool, resetScroll: Bool) {
         let oldCount = candidates.count
         if items.isEmpty && oldCount == 0 {
             hasMoreCandidates = false
@@ -636,6 +768,19 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     /// 对齐安卓 KawaiiBarComponent ViewAnimator：候选栏淡入 120ms、淡出 90ms
     private func updateVisibility(animated: Bool) {
+        if isShowingGlideBar && !isAnyOverlayPanelOpen {
+            collectionView.isHidden = true
+            expandButton.isHidden = true
+            idleBarView.isHidden = true
+            passwordNumberRow.isHidden = true
+            pickerTabsBar.isHidden = true
+            titleBar.isHidden = true
+            glidePreviewBar.isHidden = false
+            wasShowingCandidates = false
+            return
+        }
+        glidePreviewBar.isHidden = true
+
         switch extendedBarMode {
         case .pickerTabs:
             collectionView.isHidden = true
@@ -775,6 +920,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             btn.setActive(i == activePickerTabIndex, theme: theme)
         }
         statusLabel.textColor = theme.candidateComment
+        if !glidePreviewWords.isEmpty {
+            rebuildGlidePreviewRow(interactive: glideAlternateHandler != nil)
+        }
         if !candidates.isEmpty {
             collectionView.reloadData()
         }
@@ -889,7 +1037,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < candidates.count else { return }
-        delegate?.candidateBar(self, didSelectCandidateAt: candidates[indexPath.item].index)
+        delegate?.candidateBar(self, didSelectCandidate: candidates[indexPath.item])
     }
 
     func collectionView(_ collectionView: UICollectionView,

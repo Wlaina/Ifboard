@@ -140,6 +140,15 @@ cp "${CACHE_DIR}/LIBRIME_LICENSE.txt" "$SHARED_DATA_OUT/"
 cp "${CACHE_DIR}/THIRD_PARTY_NOTICES.md" "$SHARED_DATA_OUT/"
 cp "${CACHE_DIR}/third-party-notices.zip" "$SHARED_DATA_OUT/"
 
+echo "=== 5b. Prebuild compact glide & typo dictionaries (glide/*.tsv) ==="
+python3 "${SCRIPT_DIR}/build-glide-dicts.py" "${IOS_DIR}/RimeData" "${SHARED_DATA_OUT}/glide"
+for req_g in glide_pinyin.tsv glide_flypy.tsv glide_en.tsv; do
+  if [[ ! -s "${SHARED_DATA_OUT}/glide/${req_g}" ]]; then
+    echo "Missing expected glide dictionary: glide/${req_g}" >&2
+    exit 1
+  fi
+done
+
 # Double-check no .gram or raw .dict.yaml leaked
 if find "$SHARED_DATA_OUT" \( -name '*.gram' -o -name '*.dict.yaml' \) | grep -q .; then
   echo "Unexpected .gram or .dict.yaml found in RimeSharedData!" >&2
