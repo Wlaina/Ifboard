@@ -2506,7 +2506,13 @@ final class KeyboardViewController: UIInputViewController,
                 syncSchemaAndOptionsToEngine(force: true)
                 syncRimeState()
             }
-            candidateBar.showToast("配置已重载")
+            if hasFullAccess {
+                UIPasteboard.general.string = SigningInfo.report(processName: "键盘")
+                ClipSyncManager.shared.noteSelfPasteboardWrite()
+                candidateBar.showToast("配置已重载，签名诊断已复制")
+            } else {
+                candidateBar.showToast("配置已重载")
+            }
 
         case .virtualKeyboard:
             if !openHostApp(route: "keyboard") {

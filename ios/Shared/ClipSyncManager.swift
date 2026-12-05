@@ -417,6 +417,16 @@ final class ClipSyncManager {
     // MARK: 系统剪贴板读取（需在主线程调用）
 
     /// 仅刷新本机系统剪贴板到历史列表（供打开剪贴板面板时调用）
+    /// 本进程自己写了系统剪贴板（例如复制诊断文本）：记下 changeCount，避免下次被当成用户新复制的内容收进历史或同步出去
+    func noteSelfPasteboardWrite() {
+        #if canImport(UIKit)
+        let cc = UIPasteboard.general.changeCount
+        stateLock.lock()
+        lastPasteboardChangeCount = cc
+        stateLock.unlock()
+        #endif
+    }
+
     func refreshLocalClipboard(hasFullAccess: Bool) {
         _ = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
     }

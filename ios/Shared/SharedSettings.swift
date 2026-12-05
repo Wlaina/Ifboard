@@ -220,7 +220,8 @@ enum SettingDescriptions {
 final class SharedSettings {
     static let shared = SharedSettings()
 
-    static let appGroupID = "group.io.github.wlaina.ifboard"
+    /// 自签重签后组名可能被改写：从描述文件里读实际授权的组名（见 SigningInfo）
+    static let appGroupID = SigningInfo.resolvedAppGroupID
 
     private enum Key {
         static let schema = "ifboard.rime.schema_id"

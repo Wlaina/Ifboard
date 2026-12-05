@@ -423,6 +423,7 @@ struct ContentView: View {
     @State private var perfLogPreview = ""
     @State private var showPerfLogSheet = false
     @State private var perfCopiedNotice = false
+    @State private var signingCopiedNotice = false
     @State private var showTouchModelAlert = false
 
     var body: some View {
@@ -438,6 +439,13 @@ struct ContentView: View {
                         Text(store.appGroupAvailable ? "跨进程已互通" : "独立容器")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        UIPasteboard.general.string = SigningInfo.report(processName: "主 App")
+                        ClipSyncManager.shared.noteSelfPasteboardWrite()
+                        signingCopiedNotice = true
+                    } label: {
+                        Label(signingCopiedNotice ? "签名诊断已复制" : "复制签名诊断", systemImage: "doc.on.doc")
                     }
                     if !store.appGroupAvailable {
                         Text("通过免费账号 / Sideloadly 自签时系统不会授权共享容器，主 App 的设置无法同步到键盘扩展。请在键盘内点击顶部最左九宫格状态面板直接切换主题颜色与常用开关。")
