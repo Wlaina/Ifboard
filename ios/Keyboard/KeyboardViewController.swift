@@ -372,6 +372,12 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        hostHeightNudges = 0
+        reassertHostHeightIfNeeded(reason: "appear")
+        // 系统有时在出现动画结束后才按旧高度摆一次：稍后再查一遍
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.reassertHostHeightIfNeeded(reason: "appear+0.35")
+        }
         startPasteboardPoll()
         disableSystemEdgeTouchDelay()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
@@ -412,6 +418,39 @@ final class KeyboardViewController: UIInputViewController,
         super.viewDidLayoutSubviews()
         disableSystemEdgeTouchDelay()
         updateKeyboardMetricsIfNeeded()
+        reassertHostHeightIfNeeded(reason: "layout")
+    }
+
+    /// 偶尔系统给键盘留的区域比我们的视图高（多出的部分只有系统玻璃底板、工具栏上方一条空白）：
+    /// 宿主仍按旧高度布局。发现宿主与视图高度不一致时，把高度约束抖动一下，逼系统重新按约束算一次。
+    /// 每次弹出最多抖 3 次，避免和系统来回拉扯；开了性能日志时记录前后尺寸，便于排查。
+    private var hostHeightNudges = 0
+
+    private func reassertHostHeightIfNeeded(reason: String) {
+        guard let hc = heightConstraint, let host = view.superview, view.window != nil else { return }
+        let hostH = host.bounds.height
+        let viewH = view.bounds.height
+        let mismatch = hostH - viewH > 0.5 || abs(viewH - hc.constant) > 0.5
+        guard mismatch else { return }
+        KeyboardPerfMonitor.shared.record(
+            event: "HostHeightMismatch",
+            durationMs: 0,
+            detail: String(format: "%@ host=%.1f view=%.1f want=%.1f minY=%.1f nudge=%d",
+                           reason, hostH, viewH, hc.constant, view.frame.minY, hostHeightNudges),
+            enabled: SharedSettings.shared.perfLoggingEnabled
+        )
+        guard hostHeightNudges < 3 else { return }
+        hostHeightNudges += 1
+        let target = hc.constant
+        hc.constant = target + 1
+        view.setNeedsLayout()
+        host.setNeedsLayout()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let hc = self.heightConstraint else { return }
+            hc.constant = target
+            self.view.setNeedsLayout()
+            self.view.superview?.setNeedsLayout()
+        }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
