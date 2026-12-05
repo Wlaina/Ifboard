@@ -438,12 +438,12 @@ public final class GlideTyping {
     private static func forEachYamlEntry(at url: URL, _ bodyBlock: ([Substring]) -> Void) {
         guard let content = try? String(contentsOf: url, encoding: .utf8) else { return }
         var inBody = false
-        content.enumerateLines { line, _ in
+        for line in content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             if !inBody {
                 if line.hasPrefix("...") { inBody = true }
-                return
+                continue
             }
-            if line.isEmpty || line.first == "#" { return }
+            if line.isEmpty || line.first == "#" { continue }
             bodyBlock(line.split(separator: "\t", omittingEmptySubsequences: false))
         }
     }
