@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net.WebSockets;
 using System.Text;
@@ -32,6 +33,48 @@ public sealed partial class ClipboardSyncService
     }
 
     public static bool RelayConnected => Current?._relayWs?.State == WebSocketState.Open;
+
+    /// <summary>经中转发来过内容的设备（说明它装了支持中转的版本并填了地址）：中转送达时不必再为它写网盘</summary>
+    private readonly ConcurrentDictionary<string, byte> _relayDevices = new(LoadRelayDevices().Select(d => new KeyValuePair<string, byte>(d, 0)));
+
+    private static string RelayDevicesPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ifboard", "relay-devices.txt");
+
+    private static IEnumerable<string> LoadRelayDevices()
+    {
+        try { return File.ReadAllLines(RelayDevicesPath).Where(l => l.Length > 0).ToArray(); }
+        catch { return []; }
+    }
+
+    private void MarkRelayDevice(string? dev)
+    {
+        if (string.IsNullOrEmpty(dev) || dev == _deviceId || !_relayDevices.TryAdd(dev, 0)) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(RelayDevicesPath)!);
+            File.WriteAllLines(RelayDevicesPath, _relayDevices.Keys);
+        }
+        catch
+        {
+            // 只影响是否多写一份网盘
+        }
+    }
+
+    /// <summary>这台设备能经中转收到（中转连着、它用过中转）：relayed = 这条刚经中转发出成功</summary>
+    private bool CoveredByRelay(string dev, bool relayed) => relayed && _relayDevices.ContainsKey(dev);
+
+    /// <summary>有「不在局域网」且收不到中转的手机：需要经 WebDAV 送过去</summary>
+    private bool PhoneAwayWithoutRelay(bool relayed) => _awayMarkUtc.Any(kv =>
+        !CoveredByRelay(kv.Key, relayed) &&
+        kv.Value.UtcDateTime > (_lanContactUtc.TryGetValue(kv.Key, out var t) ? t : DateTime.MinValue));
+
+    /// <summary>名册里 3 天内出现过、此刻不在局域网、也收不到中转的设备：需要经 OneDrive 送过去</summary>
+    private bool OfflineWithoutRelay(bool relayed, string? exclude = null)
+    {
+        var cutoff = NowMs() - (long)TimeSpan.FromDays(3).TotalMilliseconds;
+        return DeviceRegistry.All().Any(d => d.Id != _deviceId && d.Id != exclude && !IsOnline(d.Id) &&
+                                             d.LastSeenMs >= cutoff && !CoveredByRelay(d.Id, relayed));
+    }
 
     /// <summary>用户填的地址（https://… 或 wss://…，可省略协议）→ 规范化的 wss 基址；不合法返回 null</summary>
     public static string? NormalizeRelayUrl(string? raw)
@@ -177,6 +220,7 @@ public sealed partial class ClipboardSyncService
         var plain = ClipSyncCrypto.Open(_keys.Enc, sealedData);
         var m = plain == null ? null : ClipMessage.Decode(plain);
         if (m == null || m.Op != "clip" || m.Str("from") == _deviceId) return;
+        MarkRelayDevice(m.Str("from"));
         var ts = m.Long("ts");
         if (NowMs() - ts > (long)CatchUpWindow.TotalMilliseconds) return;
         // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉

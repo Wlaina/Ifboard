@@ -467,16 +467,17 @@ public sealed partial class ClipboardSyncService : IDisposable
         var sent = await SendToSessionsAsync(item, excludeDevice: null);
         var relayed = await viaRelay;
         // 有设备不在局域网：经 OneDrive（已登录时）送过去；旧版手机写了「不在局域网」标记的仍走 WebDAV
-        var cloud = CloudReady && AnyDeviceOffline;
+        // 中转已送达的设备不再经网盘重复传；只为收不到中转的设备（旧版、没填地址）走网盘
+        var cloud = CloudReady && OfflineWithoutRelay(relayed);
         if (cloud)
             await CloudPutClipAsync(item);
-        if (PhoneAway)
+        if (PhoneAwayWithoutRelay(relayed))
             ScheduleDavPut(item);
         if (sent > 0)
             SetStatus(cloud ? $"已同步到 {sent} 台手机（局域网），其余经 OneDrive" : $"已同步到 {sent} 台手机（局域网）");
         else if (relayed)
             SetStatus("已通过云中转同步");
-        else if (!PhoneAway && !cloud)
+        else if (!PhoneAwayWithoutRelay(relayed) && !cloud)
             SetStatus("已复制；手机弹出键盘时会通过局域网取回");
     }
 
@@ -664,9 +665,9 @@ public sealed partial class ClipboardSyncService : IDisposable
             if (n > 0) Log($"relayed {mime} {body.Length}B to {n} device(s)");
             // 有手机在外面：经网盘中转。内容本来就来自网盘时，其他手机可直接读原文件，不再重复上传
             // 经局域网或网盘收到的也转进云中转（没设中转的手机发来的内容，iPhone 等也能收到）；已在中转里的不再转
-            if (!viaRelay) await RelaySendAsync(relay);
-            if (!viaDav && !viaRelay && PhoneAway) ScheduleDavPut(relay);
-            if (!viaDav && !viaRelay && CloudReady && DeviceRegistry.All().Any(d => d.Id != from && d.Id != _deviceId && !IsOnline(d.Id)))
+            var relayed = viaRelay || await RelaySendAsync(relay);
+            if (!viaDav && PhoneAwayWithoutRelay(relayed)) ScheduleDavPut(relay);
+            if (!viaDav && CloudReady && OfflineWithoutRelay(relayed, exclude: from))
                 await CloudPutClipAsync(relay);
         });
 
