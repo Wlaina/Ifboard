@@ -18,6 +18,7 @@ struct StatusTileItem: Equatable {
         case virtualKeyboard = "a:Keyboard"
         case schema = "f:rime-schema"
         case fuzzyPinyin = "a:FuzzyPinyin"
+        case dictSync = "a:DictSync"
         case textEditing = "a:TextEditing"
         case perfLog = "a:PerfLog"
     }
@@ -43,6 +44,7 @@ protocol StatusPanelViewDelegate: AnyObject {
     func statusPanel(_ panel: StatusPanelView, didToggleFuzzyEnEng enabled: Bool)
     func statusPanel(_ panel: StatusPanelView, didToggleFuzzyInIng enabled: Bool)
     func statusPanel(_ panel: StatusPanelView, didToggleFlypyShowRawCode enabled: Bool)
+    func statusPanelDidRequestDictSyncNow(_ panel: StatusPanelView)
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle)
     func statusPanel(_ panel: StatusPanelView, didSelectCustomSeedARGB argb: UInt32, silent: Bool)
     func statusPanelDidCycleThemeAppearance(_ panel: StatusPanelView)
@@ -88,6 +90,12 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private let fuzzyDimView = UIControl()
     private let fuzzyCardView = ShadowCardView(cornerRadius: 18)
     private let fuzzyStackView = UIStackView()
+
+    // 词库同步状态与手动触发弹层（无 App Group 时可在键盘内查看上次同步时间与结果）
+    private let dictSyncDimView = UIControl()
+    private let dictSyncCardView = ShadowCardView(cornerRadius: 18)
+    private let dictSyncStackView = UIStackView()
+    private var lastDictSyncSnapshot: DictSyncStatusSnapshot?
 
     // 主题配色与键盘内取色弹层（无色 / 安卓同款 / 自定义 + 24 色色板 + HSB 连续滑条 + 深浅模式）
     private enum ColorPickerTab: Int {
@@ -135,6 +143,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         setupSchemaPickerOverlay()
         setupPerfLogOverlay()
         setupFuzzyPinyinOverlay()
+        setupDictSyncOverlay()
         setupThemePickerOverlay()
         applyTheme()
     }
@@ -270,6 +279,39 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             fuzzyStackView.trailingAnchor.constraint(equalTo: fuzzyCardView.trailingAnchor, constant: -10),
             fuzzyStackView.topAnchor.constraint(equalTo: fuzzyCardView.topAnchor, constant: 10),
             fuzzyStackView.bottomAnchor.constraint(equalTo: fuzzyCardView.bottomAnchor, constant: -10),
+        ])
+    }
+
+    private func setupDictSyncOverlay() {
+        dictSyncDimView.isHidden = true
+        dictSyncDimView.alpha = 0
+        dictSyncDimView.translatesAutoresizingMaskIntoConstraints = false
+        dictSyncDimView.addTarget(self, action: #selector(dismissDictSyncOverlay), for: .touchUpInside)
+        addSubview(dictSyncDimView)
+
+        dictSyncCardView.translatesAutoresizingMaskIntoConstraints = false
+        dictSyncDimView.addSubview(dictSyncCardView)
+
+        dictSyncStackView.axis = .vertical
+        dictSyncStackView.spacing = 6
+        dictSyncStackView.translatesAutoresizingMaskIntoConstraints = false
+        dictSyncCardView.addSubview(dictSyncStackView)
+
+        NSLayoutConstraint.activate([
+            dictSyncDimView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dictSyncDimView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dictSyncDimView.topAnchor.constraint(equalTo: topAnchor),
+            dictSyncDimView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            dictSyncCardView.centerXAnchor.constraint(equalTo: dictSyncDimView.centerXAnchor),
+            dictSyncCardView.centerYAnchor.constraint(equalTo: dictSyncDimView.centerYAnchor),
+            dictSyncCardView.widthAnchor.constraint(lessThanOrEqualTo: dictSyncDimView.widthAnchor, constant: -20),
+            dictSyncCardView.widthAnchor.constraint(greaterThanOrEqualToConstant: 268),
+
+            dictSyncStackView.leadingAnchor.constraint(equalTo: dictSyncCardView.leadingAnchor, constant: 12),
+            dictSyncStackView.trailingAnchor.constraint(equalTo: dictSyncCardView.trailingAnchor, constant: -12),
+            dictSyncStackView.topAnchor.constraint(equalTo: dictSyncCardView.topAnchor, constant: 10),
+            dictSyncStackView.bottomAnchor.constraint(equalTo: dictSyncCardView.bottomAnchor, constant: -10),
         ])
     }
 
@@ -458,12 +500,130 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         dismissThemePicker()
         dismissPerfLogOverlay()
         dismissFuzzyPinyinOverlay()
+        dismissDictSyncOverlay()
+    }
+
+    func presentDictSyncOverlay(snapshot: DictSyncStatusSnapshot) {
+        dismissSchemaPicker()
+        dismissThemePicker()
+        dismissPerfLogOverlay()
+        dismissFuzzyPinyinOverlay()
+        lastDictSyncSnapshot = snapshot
+        rebuildDictSyncOverlayContents(snapshot: snapshot)
+
+        dictSyncDimView.isHidden = false
+        dictSyncCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
+            self.dictSyncDimView.alpha = 1
+            self.dictSyncCardView.transform = .identity
+        }
+    }
+
+    func updateDictSyncOverlay(snapshot: DictSyncStatusSnapshot) {
+        lastDictSyncSnapshot = snapshot
+        guard !dictSyncDimView.isHidden else { return }
+        rebuildDictSyncOverlayContents(snapshot: snapshot)
+    }
+
+    private func rebuildDictSyncOverlayContents(snapshot: DictSyncStatusSnapshot) {
+        let theme = KeyStyle.theme(isDark)
+        dictSyncDimView.backgroundColor = theme.scrim
+        dictSyncCardView.backgroundColor = theme.popupBackground
+        dictSyncCardView.layer.borderWidth = 1
+        dictSyncCardView.layer.borderColor = theme.popupGlassStroke.cgColor
+
+        dictSyncStackView.arrangedSubviews.forEach {
+            dictSyncStackView.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+
+        let headerRow = UIStackView()
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.spacing = 6
+
+        let titleLabel = UILabel()
+        titleLabel.text = "词库同步状态"
+        titleLabel.font = GboardFont.font(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = theme.keyText
+        headerRow.addArrangedSubview(titleLabel)
+
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        headerRow.addArrangedSubview(spacer)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setImage(MaterialIcons.image(.close, size: 18, color: theme.candidateComment), for: .normal)
+        closeBtn.tintColor = theme.candidateComment
+        closeBtn.accessibilityLabel = "关闭词库同步状态"
+        closeBtn.addTarget(self, action: #selector(dismissDictSyncOverlay), for: .touchUpInside)
+        headerRow.addArrangedSubview(closeBtn)
+        dictSyncStackView.addArrangedSubview(headerRow)
+
+        func addInfoLine(_ prefix: String, _ value: String, lines: Int = 1) {
+            let lbl = UILabel()
+            lbl.text = "\(prefix)：\(value)"
+            lbl.font = GboardFont.font(ofSize: 11.5)
+            lbl.textColor = theme.candidateComment
+            lbl.numberOfLines = lines
+            lbl.lineBreakMode = .byTruncatingTail
+            dictSyncStackView.addArrangedSubview(lbl)
+        }
+
+        addInfoLine("模式", snapshot.modeTitle, lines: 2)
+        addInfoLine("设备号", snapshot.installationId)
+        addInfoLine("WebDAV", snapshot.webDavHint)
+        addInfoLine("上次同步", snapshot.lastSuccessTimeText)
+        if let attempt = snapshot.lastAttemptTimeText {
+            addInfoLine("上次尝试", attempt)
+        }
+        if snapshot.nextAutoSyncRemainingSec > 0 {
+            let mins = max(1, (snapshot.nextAutoSyncRemainingSec + 59) / 60)
+            addInfoLine("自动同步冷却", "约 \(mins) 分钟后允许下次空闲同步")
+        }
+        addInfoLine("同步结果", snapshot.lastSummary, lines: 3)
+
+        let syncBtn = UIButton(type: .system)
+        let canSync = !snapshot.isSyncing && snapshot.hasFullAccess && snapshot.webDavConfigured
+        let btnTitle: String
+        if snapshot.isSyncing {
+            btnTitle = "正在同步词库…"
+        } else if !snapshot.hasFullAccess {
+            btnTitle = "需开启「允许完全访问」"
+        } else if !snapshot.webDavConfigured {
+            btnTitle = "未配置 WebDAV"
+        } else {
+            btnTitle = "立即同步词库"
+        }
+        syncBtn.setTitle(btnTitle, for: .normal)
+        syncBtn.titleLabel?.font = GboardFont.font(ofSize: 13.5, weight: .semibold)
+        syncBtn.setTitleColor(canSync ? theme.genericActiveForeground : theme.candidateComment, for: .normal)
+        syncBtn.backgroundColor = canSync ? theme.genericActiveBackground : theme.surfaceContainerHigh
+        syncBtn.layer.cornerRadius = 11
+        syncBtn.isEnabled = canSync
+        syncBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        syncBtn.addTarget(self, action: #selector(handleDictSyncNowTap), for: .touchUpInside)
+        dictSyncStackView.addArrangedSubview(syncBtn)
+    }
+
+    @objc private func dismissDictSyncOverlay() {
+        guard !dictSyncDimView.isHidden else { return }
+        UIView.animate(withDuration: 0.12, animations: {
+            self.dictSyncDimView.alpha = 0
+        }) { _ in
+            self.dictSyncDimView.isHidden = true
+        }
+    }
+
+    @objc private func handleDictSyncNowTap() {
+        delegate?.statusPanelDidRequestDictSyncNow(self)
     }
 
     func presentFuzzyPinyinOverlay() {
         dismissSchemaPicker()
         dismissThemePicker()
         dismissPerfLogOverlay()
+        dismissDictSyncOverlay()
         rebuildFuzzyPinyinOverlayContents()
 
         fuzzyDimView.isHidden = false
@@ -562,6 +722,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         dismissSchemaPicker()
         dismissThemePicker()
         dismissFuzzyPinyinOverlay()
+        dismissDictSyncOverlay()
 
         let theme = KeyStyle.theme(isDark)
         let enabled = SharedSettings.shared.perfLoggingEnabled
@@ -633,6 +794,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         dismissThemePicker()
         dismissPerfLogOverlay()
         dismissFuzzyPinyinOverlay()
+        dismissDictSyncOverlay()
         let theme = KeyStyle.theme(isDark)
         schemaDimView.backgroundColor = theme.scrim
         schemaCardView.backgroundColor = theme.popupBackground
@@ -692,6 +854,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         dismissSchemaPicker()
         dismissPerfLogOverlay()
         dismissFuzzyPinyinOverlay()
+        dismissDictSyncOverlay()
         let hsb = SharedSettings.hsbFromARGB(SharedSettings.shared.themeCustomSeedARGB)
         currentH = hsb.h
         currentS = max(0.05, hsb.s)
@@ -898,6 +1061,9 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         if !fuzzyDimView.isHidden {
             rebuildFuzzyPinyinOverlayContents()
         }
+        if !dictSyncDimView.isHidden, let snap = lastDictSyncSnapshot {
+            rebuildDictSyncOverlayContents(snapshot: snap)
+        }
     }
 
     // MARK: 长按拖拽排序（对齐安卓 ItemTouchHelper）
@@ -910,6 +1076,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             dismissThemePicker()
             dismissPerfLogOverlay()
             dismissFuzzyPinyinOverlay()
+            dismissDictSyncOverlay()
             guard let indexPath = collectionView.indexPathForItem(at: point) else { return }
             draggingIndexPath = indexPath
             delegate?.statusPanelDidTriggerHaptic(self)
@@ -1115,6 +1282,13 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                 label: fuzzyOptions.isAnyEnabled ? "模糊音·\(fuzzyOptions.shortSummary)" : "模糊音·关",
                 icon: .text("模"),
                 active: fuzzyOptions.isAnyEnabled,
+                isPlaceholder: false
+            ),
+            StatusTileItem(
+                kind: .dictSync,
+                label: "词库同步",
+                icon: .material(.sync),
+                active: false,
                 isPlaceholder: false
             ),
             StatusTileItem(

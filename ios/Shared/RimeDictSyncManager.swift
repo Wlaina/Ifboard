@@ -26,6 +26,7 @@ struct RimeDictSyncResult {
 
 enum RimeDictSyncError: Error, LocalizedError {
     case missingWebDavCredentials
+    case requiresFullAccess
     case missingSharedRimeData
     case rimeStartFailed
     case rimeSyncFailed
@@ -36,6 +37,8 @@ enum RimeDictSyncError: Error, LocalizedError {
         switch self {
         case .missingWebDavCredentials:
             return "请先在「剪贴板同步与配对」中配置并保存 WebDAV 账号与应用专用密码"
+        case .requiresFullAccess:
+            return "请先在系统设置中开启「允许完全访问」以进行云端词库同步"
         case .missingSharedRimeData:
             return "未找到内置预编译 RimeSharedData 目录"
         case .rimeStartFailed:
@@ -49,6 +52,20 @@ enum RimeDictSyncError: Error, LocalizedError {
             return "当前签名未启用 App Group，主 App 无法直接读写键盘词库（\(devText)，云端设置 \(settingsCount) 项）。已切换为键盘空闲自动同步模式：收起键盘后将自动同步（每 30 分钟最多一次）。"
         }
     }
+}
+
+/// 键盘内状态面板展示的词库同步实时快照
+struct DictSyncStatusSnapshot {
+    let modeTitle: String
+    let installationId: String
+    let hasFullAccess: Bool
+    let webDavConfigured: Bool
+    let webDavHint: String
+    let lastSuccessTimeText: String
+    let lastAttemptTimeText: String?
+    let lastSummary: String
+    let isSyncing: Bool
+    let nextAutoSyncRemainingSec: Int
 }
 
 /// 将 `WebDavClient` 适配为 `RemoteSettingsStore` 供 `RimeSettingsSync` 使用
@@ -104,6 +121,90 @@ final class RimeDictSyncManager {
 
     var currentMode: ExecutionMode {
         SharedSettings.shared.isAppGroupAvailable ? .mainAppSharedGroup : .keyboardFallback
+    }
+
+    var isCurrentlySyncing: Bool {
+        syncLock.lock()
+        let v = isSyncing
+        syncLock.unlock()
+        return v
+    }
+
+    /// 供键盘内「词库同步」状态卡片展示的当前状态快照
+    func currentStatusSnapshot(hasFullAccess: Bool) -> DictSyncStatusSnapshot {
+        let s = SharedSettings.shared
+        let instId = ensureInstallationId() ?? s.dictSyncInstallationId ?? "未生成"
+        let creds = ClipSyncManager.shared.webDavCredentials
+        let host = creds.flatMap { URL(string: $0.url)?.host } ?? ""
+        let webDavHint: String
+        if let creds {
+            webDavHint = host.isEmpty ? "已配置（\(creds.user)）" : "已配置（\(host)）"
+        } else {
+            webDavHint = "未配置（请在主 App 配置 WebDAV）"
+        }
+
+        let lastSuccessMs = s.dictSyncLastTimeMs
+        let lastAttemptMs = s.dictSyncLastAutoAttemptMs
+        let nowMs = ClipboardStore.nowMs()
+        let remainSec = s.isAppGroupAvailable
+            ? 0
+            : RimeSyncSchedule.nextAutoSyncRemainingSeconds(
+                lastAttemptMs: lastAttemptMs,
+                nowMs: nowMs,
+                minIntervalMs: Self.keyboardAutoSyncMinIntervalMs
+            )
+
+        let attemptText: String? = (lastAttemptMs > 0 && lastAttemptMs != lastSuccessMs)
+            ? RimeSyncSchedule.formatSyncTimestamp(ms: lastAttemptMs)
+            : nil
+
+        return DictSyncStatusSnapshot(
+            modeTitle: currentMode.displayName,
+            installationId: instId,
+            hasFullAccess: hasFullAccess,
+            webDavConfigured: creds != nil,
+            webDavHint: webDavHint,
+            lastSuccessTimeText: RimeSyncSchedule.formatSyncTimestamp(ms: lastSuccessMs),
+            lastAttemptTimeText: attemptText,
+            lastSummary: s.dictSyncLastSummary,
+            isSyncing: isCurrentlySyncing,
+            nextAutoSyncRemainingSec: remainSec
+        )
+    }
+
+    /// 键盘内状态面板手动点击「立即同步词库」（不受 30 分钟限频约束）
+    func syncFromKeyboardManually(
+        rime: RimeBridge,
+        sharedDataPath: String?,
+        userDataURL: URL,
+        hasFullAccess: Bool
+    ) async throws -> RimeDictSyncResult {
+        guard hasFullAccess else {
+            throw RimeDictSyncError.requiresFullAccess
+        }
+        guard let creds = ClipSyncManager.shared.webDavCredentials else {
+            throw RimeDictSyncError.missingWebDavCredentials
+        }
+        guard let sharedDataPath else {
+            throw RimeDictSyncError.missingSharedRimeData
+        }
+        SharedSettings.shared.dictSyncLastAutoAttemptMs = ClipboardStore.nowMs()
+        do {
+            let res = try await performFullSync(
+                creds: creds,
+                sharedDataURL: URL(fileURLWithPath: sharedDataPath, isDirectory: true),
+                userDataURL: userDataURL,
+                rime: rime,
+                shutdownRimeAfterSync: false,
+                incrementReloadToken: false,
+                modeDescription: "键盘手动同步"
+            )
+            SharedSettings.shared.dictSyncPendingInKeyboard = false
+            return res
+        } catch {
+            SharedSettings.shared.dictSyncLastSummary = "键盘手动同步失败：\(error.localizedDescription)"
+            throw error
+        }
     }
 
     /// 查找预编译 `RimeSharedData` 目录（同时兼容主 App 和键盘扩展）
@@ -186,26 +287,31 @@ final class RimeDictSyncManager {
         userDataURL: URL,
         hasFullAccess: Bool
     ) {
-        // 第一步：防 Jetsam 词频落盘（无论是否开启同步都执行）
-        rimeQueue.async {
-            if rime.isReady {
-                _ = rime.flushUserDataOnDismiss(withMinInterval: Self.dismissFlushMinIntervalSec)
-            }
-        }
-
-        // 第二步：仅在无 App Group（退回键盘模式）且有完全访问且配置了 WebDAV 时做空闲限频同步
-        guard !SharedSettings.shared.isAppGroupAvailable else { return }
-        guard hasFullAccess else { return }
-        guard let creds = ClipSyncManager.shared.webDavCredentials else { return }
-        guard let sharedDataPath else { return }
-
+        let s = SharedSettings.shared
+        let creds = ClipSyncManager.shared.webDavCredentials
         let nowMs = ClipboardStore.nowMs()
-        let lastAttempt = SharedSettings.shared.dictSyncLastAutoAttemptMs
-        let pending = SharedSettings.shared.dictSyncPendingInKeyboard
-        if !pending && lastAttempt > 0 && (nowMs - lastAttempt) < Self.keyboardAutoSyncMinIntervalMs {
+        let shouldAutoSync = sharedDataPath != nil && RimeSyncSchedule.shouldTriggerKeyboardIdleSync(
+            appGroupAvailable: s.isAppGroupAvailable,
+            hasFullAccess: hasFullAccess,
+            hasWebDav: creds != nil,
+            pending: s.dictSyncPendingInKeyboard,
+            lastAttemptMs: s.dictSyncLastAutoAttemptMs,
+            nowMs: nowMs,
+            minIntervalMs: Self.keyboardAutoSyncMinIntervalMs
+        )
+
+        if !shouldAutoSync {
+            // 仅在不触发云端完整同步时做本地防 Jetsam 词频落盘，避免同一次收起连续跑两次 sync_user_data()
+            rimeQueue.async {
+                if rime.isReady {
+                    _ = rime.flushUserDataOnDismiss(withMinInterval: Self.dismissFlushMinIntervalSec)
+                }
+            }
             return
         }
-        SharedSettings.shared.dictSyncLastAutoAttemptMs = nowMs
+
+        guard let creds, let sharedDataPath else { return }
+        s.dictSyncLastAutoAttemptMs = nowMs
 
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
@@ -341,11 +447,14 @@ final class RimeDictSyncManager {
             deviceId: deviceId
         )
 
-        // 5. 若是在键盘内直接同步且下载了新的自定义短语或设置，重启引擎会话使其立即生效
+        // 5. 若是在键盘内直接同步且下载了新的自定义短语或设置，重启引擎会话并恢复用户当前方案与模糊音变体
         if !shutdownRimeAfterSync && settingsOutcome.downloaded > 0 {
+            let targetSchemaId = SharedSettings.shared.resolvedRimeSchemaId
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 DispatchQueue.global(qos: .utility).async {
-                    _ = rime.restart(withSharedDataDir: sharedDataURL.path, userDataDir: userDataURL.path)
+                    if rime.restart(withSharedDataDir: sharedDataURL.path, userDataDir: userDataURL.path) {
+                        _ = rime.selectSchema(targetSchemaId)
+                    }
                     cont.resume()
                 }
             }

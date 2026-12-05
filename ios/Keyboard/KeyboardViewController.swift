@@ -2538,6 +2538,10 @@ final class KeyboardViewController: UIInputViewController,
 
         case .fuzzyPinyin:
             statusPanel.presentFuzzyPinyinOverlay()
+
+        case .dictSync:
+            let snap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: hasFullAccess)
+            statusPanel.presentDictSyncOverlay(snapshot: snap)
         }
     }
 
@@ -2568,6 +2572,44 @@ final class KeyboardViewController: UIInputViewController,
         triggerKeyPressFeedback()
         SharedSettings.shared.flypyShowRawCode = enabled
         applyFuzzyOrPreeditSettingChange(toast: enabled ? "双拼显示原始字母：已开" : "双拼显示原始字母：已关（展开全拼）")
+    }
+
+    func statusPanelDidRequestDictSyncNow(_ panel: StatusPanelView) {
+        triggerKeyPressFeedback()
+        let sharedDir = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path
+        let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
+        let allowFullAccess = hasFullAccess
+
+        candidateBar.showToast("正在同步词库…")
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            await MainActor.run {
+                let loadingSnap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: allowFullAccess)
+                self.statusPanel.updateDictSyncOverlay(snapshot: loadingSnap)
+            }
+            do {
+                let res = try await RimeDictSyncManager.shared.syncFromKeyboardManually(
+                    rime: self.rime,
+                    sharedDataPath: sharedDir,
+                    userDataURL: userDirURL,
+                    hasFullAccess: allowFullAccess
+                )
+                await MainActor.run {
+                    if self.engineReady {
+                        self.syncSchemaAndOptionsToEngine(force: true)
+                    }
+                    let snap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: self.hasFullAccess)
+                    self.statusPanel.updateDictSyncOverlay(snapshot: snap)
+                    self.candidateBar.showToast("词库同步成功：\(res.summaryText)")
+                }
+            } catch {
+                await MainActor.run {
+                    let snap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: self.hasFullAccess)
+                    self.statusPanel.updateDictSyncOverlay(snapshot: snap)
+                    self.candidateBar.showToast("词库同步失败：\(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     private func applyFuzzyOrPreeditSettingChange(toast: String) {
