@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 enum ToolbarAction: Equatable {
@@ -65,6 +66,12 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         case pickerTabs([PickerTabDescriptor])
         case titleBar(title: String, showClipboard: Bool)
     }
+
+    /// iOS 27 液态玻璃键盘在 `UIInputViewController.view` 上方自带约 16~17.5pt 系统顶部留白，
+    /// 整个视觉顶栏（面板顶缘到第一排按键顶缘）总高约 52~53.5pt；
+    /// 视觉中线换算到 32pt `CandidateBarView` 内落在 y ≈ 11.0pt（相对几何中线 16pt 上移 5pt），
+    /// 同时保证 20pt 候选文字与 22pt 图标/底圆顶缘均 >= 0pt，不被跨进程扩展窗口边界裁切。
+    static let visualCenterY: CGFloat = 11.0
 
     weak var delegate: CandidateBarViewDelegate?
 
@@ -585,13 +592,14 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
         let accentColor = currentTheme.genericActiveBackground.withAlphaComponent(1.0)
         for (i, word) in glidePreviewWords.enumerated() {
-            var cfg = UIButton.Configuration.plain()
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
-            var attrs = AttributeContainer()
-            attrs.uiKit.font = GboardFont.font(ofSize: 18, weight: i == 0 ? .semibold : .regular)
-            attrs.uiKit.foregroundColor = (i == 0) ? accentColor : currentTheme.candidateText
-            cfg.attributedTitle = AttributedString(word, attributes: attrs)
-            let btn = UIButton(configuration: cfg)
+            let font = GboardFont.font(ofSize: 18, weight: i == 0 ? .semibold : .regular)
+            let color = (i == 0) ? accentColor : currentTheme.candidateText
+            let btn = GlidePreviewWordButton(
+                word: word,
+                font: font,
+                color: color,
+                highlightColor: currentTheme.keyPressHighlight
+            )
             btn.tag = i
             btn.isUserInteractionEnabled = interactive
             if interactive {
@@ -602,7 +610,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         glidePreviewBar.setContentOffset(.zero, animated: false)
     }
 
-    @objc private func handleGlideAlternateTap(_ sender: UIButton) {
+    @objc private func handleGlideAlternateTap(_ sender: UIControl) {
         let idx = sender.tag
         guard idx >= 0 && idx < glidePreviewWords.count else { return }
         if idx == 0 {
@@ -1194,6 +1202,112 @@ private final class ToolCircleButton: UIControl {
     }
 }
 
+/// 基于 CoreText 实际字形路径边界（`.useGlyphPathBounds`）与字体度量计算 `UILabel` 垂直居中补偿量。
+/// Google Sans 的 ascender/descender 比例与系统字体不同，中文回退 PingFang SC 亦有差异：
+/// `UILabel` 默认按 `[0, ascent + descent]` 行盒居中，baseline 位于 `ascent`；
+/// 实际字形墨迹（glyph ink）的视觉中心在 baseline 上方 `glyphMidAboveBaseline`；
+/// 为使字形中心精确对齐目标中心，label 中心需附加偏移 `glyphMidAboveBaseline - (ascent - descent) / 2`。
+enum CandidateTextOpticalMetrics {
+    private struct CacheKey: Hashable {
+        let fontName: String
+        let sizeTenths: Int
+        let isCJK: Bool
+    }
+
+    private static var offsetCache: [CacheKey: CGFloat] = [:]
+
+    static func labelCenterYOffset(for font: UIFont, text: String) -> CGFloat {
+        let isCJK = text.unicodeScalars.contains { !$0.isASCII }
+        return labelCenterYOffset(for: font, isCJK: isCJK)
+    }
+
+    static func labelCenterYOffset(for font: UIFont, isCJK: Bool) -> CGFloat {
+        let key = CacheKey(
+            fontName: font.fontName,
+            sizeTenths: Int(round(font.pointSize * 10)),
+            isCJK: isCJK
+        )
+        if let cached = offsetCache[key] {
+            return cached
+        }
+        let offset = computeOffset(for: font, isCJK: isCJK)
+        if offsetCache.count > 64 {
+            offsetCache.removeAll(keepingCapacity: true)
+        }
+        offsetCache[key] = offset
+        return offset
+    }
+
+    private static func computeOffset(for font: UIFont, isCJK: Bool) -> CGFloat {
+        // 使用稳定代表样本计算同一排候选共享的基线补偿，避免不同字词间基线上下参差跳动
+        let sample = isCJK ? "中国永" : "Hx"
+        let attr = NSAttributedString(string: sample, attributes: [.font: font])
+        let line = CTLineCreateWithAttributedString(attr)
+
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        if ascent <= 0 {
+            ascent = font.ascender
+            descent = -font.descender
+        }
+
+        let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let glyphMidAboveBaseline: CGFloat
+        if !glyphBounds.isEmpty && glyphBounds.height > 0 {
+            if isCJK {
+                glyphMidAboveBaseline = glyphBounds.midY
+            } else {
+                // 英文词多为小写或首字母大写，取 capHeight/2 与 xHeight/2 中值兼顾大小写视觉居中
+                let capMid = font.capHeight > 0 ? font.capHeight * 0.5 : glyphBounds.midY
+                let xMid = font.xHeight > 0 ? font.xHeight * 0.5 : capMid
+                glyphMidAboveBaseline = (capMid + xMid) * 0.5
+            }
+        } else {
+            glyphMidAboveBaseline = font.capHeight > 0 ? font.capHeight * 0.5 : (ascent - descent) * 0.5
+        }
+
+        let lineBoxMidAboveBaseline = (ascent - descent) * 0.5
+        let rawOffset = glyphMidAboveBaseline - lineBoxMidAboveBaseline
+        return min(4.0, max(-4.0, rawOffset))
+    }
+}
+
+/// 滑行预览 / 英文滑行备选词按钮（与候选栏文字共享 `visualCenterY` 与字形光学居中）
+private final class GlidePreviewWordButton: UIControl {
+    private let wordLabel = UILabel()
+    private let highlightColor: UIColor
+
+    init(word: String, font: UIFont, color: UIColor, highlightColor: UIColor) {
+        self.highlightColor = highlightColor
+        super.init(frame: .zero)
+        backgroundColor = .clear
+
+        wordLabel.text = word
+        wordLabel.font = font
+        wordLabel.textColor = color
+        wordLabel.isUserInteractionEnabled = false
+        wordLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(wordLabel)
+
+        let opticalOffset = CandidateTextOpticalMetrics.labelCenterYOffset(for: font, text: word)
+        NSLayoutConstraint.activate([
+            wordLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            wordLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            wordLabel.centerYAnchor.constraint(equalTo: topAnchor, constant: CandidateBarView.visualCenterY + opticalOffset),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet {
+            backgroundColor = isHighlighted ? highlightColor : .clear
+        }
+    }
+}
+
 /// 单个候选词单元：严格对齐安卓 CandidateItemUi.kt + FlexboxVerticalDecoration.kt
 private final class CandidateBarCell: UICollectionViewCell {
     static let reuseID = "CandidateBarCell"
@@ -1205,6 +1319,7 @@ private final class CandidateBarCell: UICollectionViewCell {
     private let textLabel = UILabel()
     private let commentLabel = UILabel()
     private let dividerView = UIView()
+    private var stackCenterYConstraint: NSLayoutConstraint?
     private var pressHighlightColor: UIColor = .clear
 
     override init(frame: CGRect) {
@@ -1232,15 +1347,21 @@ private final class CandidateBarCell: UICollectionViewCell {
         dividerView.isUserInteractionEnabled = false
         contentView.addSubview(dividerView)
 
+        let centerY = stack.centerYAnchor.constraint(
+            equalTo: contentView.topAnchor,
+            constant: CandidateBarView.visualCenterY
+        )
+        stackCenterYConstraint = centerY
+
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            centerY,
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -10),
 
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            dividerView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            dividerView.centerYAnchor.constraint(equalTo: contentView.topAnchor, constant: CandidateBarView.visualCenterY),
+            dividerView.heightAnchor.constraint(equalToConstant: 16),
             dividerView.widthAnchor.constraint(equalToConstant: 1),
         ])
     }
@@ -1259,6 +1380,8 @@ private final class CandidateBarCell: UICollectionViewCell {
 
         textLabel.text = text
         textLabel.textColor = theme.candidateText
+        let opticalOffset = CandidateTextOpticalMetrics.labelCenterYOffset(for: KeyStyle.candidateFont, text: text)
+        stackCenterYConstraint?.constant = CandidateBarView.visualCenterY + opticalOffset
 
         if let comment, !comment.isEmpty {
             commentLabel.text = comment
