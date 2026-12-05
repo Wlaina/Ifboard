@@ -291,6 +291,7 @@ final class KeyboardViewController: UIInputViewController,
         let sp = KeyboardPerfMonitor.shared.beginInterval("FirstAppear")
         super.viewWillAppear(animated)
 
+        SettingsBridge.shared.sync()
         SharedSettings.shared.reloadHotCache()
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
@@ -355,6 +356,7 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        SettingsBridge.shared.sync()
         keyboard.cancelAllInteractions()
         emojiPickerPanel.cancelInteractions()
         textEditingPanel.cancelInteractions()

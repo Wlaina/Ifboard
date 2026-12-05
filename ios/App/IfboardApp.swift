@@ -448,7 +448,7 @@ struct ContentView: View {
                         Label(signingCopiedNotice ? "签名诊断已复制" : "复制签名诊断", systemImage: "doc.on.doc")
                     }
                     if !store.appGroupAvailable {
-                        Text("通过免费账号 / Sideloadly 自签时系统不会授权共享容器，主 App 的设置无法同步到键盘扩展。请在键盘内点击顶部最左九宫格状态面板直接切换主题颜色与常用开关。")
+                        Text("自签描述文件里没有 App Group，已改用钥匙串在主 App 与键盘之间同步设置：在这里改完后切回任意输入框、重新弹出键盘即可生效。词库等大文件仍由键盘自己同步。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -605,9 +605,7 @@ struct ContentView: View {
                 } header: {
                     Text("雾凇拼音与标点（Rime）")
                 } footer: {
-                    if store.appGroupAvailable {
-                        Text("已启用 App Group，修改后重新弹出键盘或点击状态面板「重载配置」即可生效。")
-                    }
+                    Text("修改后重新弹出键盘或点击状态面板「重载配置」即可生效。")
                 }
 
                 Section("智能空格与英文辅助") {
@@ -813,14 +811,12 @@ struct ContentView: View {
                                     .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(!store.appGroupAvailable)
                             }
                         }
-                        .opacity(store.appGroupAvailable ? 1.0 : 0.45)
                     }
                     .padding(.vertical, 2)
 
-                    if store.appGroupAvailable {
+                    Group {
                         HStack {
                             ColorPicker(
                                 "自定义种子色",
@@ -830,20 +826,6 @@ struct ContentView: View {
                             Text(SharedSettings.formatHexRGB(store.customSeedARGB))
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("自定义种子色")
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text("已禁用")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text("请在键盘的状态面板 → 主题里选色")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
                         }
                     }
 
@@ -865,11 +847,7 @@ struct ContentView: View {
                 } header: {
                     Text("主题与配色")
                 } footer: {
-                    if store.appGroupAvailable {
-                        Text("已启用 App Group，修改后重新弹出键盘即可生效。")
-                    } else {
-                        Text("App Group 不可用：请在键盘的状态面板 → 主题里选色（支持 24 色色板与 HSB 连续取色，选完立即生效并保存在键盘本地）。")
-                    }
+                    Text("修改后重新弹出键盘即可生效；也可以在键盘的状态面板 → 主题里直接选色。")
                 }
 
                 Section("反馈与动画") {
@@ -1017,6 +995,7 @@ struct ContentView: View {
             .onChange(of: scenePhase) { newPhase in
                 switch newPhase {
                 case .active:
+                    SettingsBridge.shared.sync()
                     store.reload()
                     clipSyncVM.reload()
                     dictSyncVM.reload()
@@ -1034,7 +1013,11 @@ struct ContentView: View {
                         }
                     }
                 case .background:
+                    SettingsBridge.shared.sync()
                     FileTransferManager.shared.onAppEnteredBackground()
+                case .inactive:
+                    // 切到键盘所在 App 之前先把刚改的设置写进钥匙串
+                    SettingsBridge.shared.sync()
                 default:
                     break
                 }
