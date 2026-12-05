@@ -127,6 +127,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private let satSlider = ColorGradientSlider(kind: .saturation)
     private let briSlider = ColorGradientSlider(kind: .brightness)
     private let themeFooterLabel = UILabel()
+    private var hasSetupThemePicker = false
 
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
@@ -144,7 +145,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         setupPerfLogOverlay()
         setupFuzzyPinyinOverlay()
         setupDictSyncOverlay()
-        setupThemePickerOverlay()
+        // 24 色色板与 HSB 渐变取色弹层推迟至首次点击「主题」磁贴时懒创建，减少冷启动初始化耗时
         applyTheme()
     }
 
@@ -851,6 +852,10 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     }
 
     func presentThemePicker() {
+        if !hasSetupThemePicker {
+            hasSetupThemePicker = true
+            setupThemePickerOverlay()
+        }
         dismissSchemaPicker()
         dismissPerfLogOverlay()
         dismissFuzzyPinyinOverlay()
@@ -870,7 +875,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     }
 
     @objc private func dismissThemePicker() {
-        guard !themeDimView.isHidden else { return }
+        guard hasSetupThemePicker, !themeDimView.isHidden else { return }
         UIView.animate(withDuration: 0.12, animations: {
             self.themeDimView.alpha = 0
         }) { _ in
@@ -1055,7 +1060,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
     private func applyTheme() {
         collectionView.reloadData()
-        if !themeDimView.isHidden {
+        if hasSetupThemePicker && !themeDimView.isHidden {
             rebuildThemePickerContents()
         }
         if !fuzzyDimView.isHidden {

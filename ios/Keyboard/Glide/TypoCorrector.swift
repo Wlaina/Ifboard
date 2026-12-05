@@ -169,7 +169,15 @@ public final class TypoCorrector {
         return _mode
     }
 
-    /// 指向 `_touch_model/touch_model.json` 的本地文件位置并按需加载
+    /// 当前是否有未消费的触点记录（供主线程 O(1) 判断是否需要派发后台纠错）
+    public var hasPendingTaps: Bool {
+        lock.lock()
+        let v = !taps.isEmpty
+        lock.unlock()
+        return v
+    }
+
+    /// 指向 `_touch_model/touch_model.json` 的本地文件位置并按需加载（同步版，供主 App 设置页或测试使用）
     public func configureStorage(baseDirectory: URL) {
         let fileURL = baseDirectory
             .appendingPathComponent(Self.touchModelDirName, isDirectory: true)
@@ -182,6 +190,40 @@ public final class TypoCorrector {
         }
         ensureLoadedLocked()
         lock.unlock()
+    }
+
+    /// 异步配置并从磁盘加载 `_touch_model/touch_model.json`（避免键盘扩展在主线程做同步文件读取）
+    public func configureStorageAsync(baseDirectory: URL) {
+        let fileURL = baseDirectory
+            .appendingPathComponent(Self.touchModelDirName, isDirectory: true)
+            .appendingPathComponent(Self.touchModelFileName)
+        lock.lock()
+        let needsLoad = (storageFileURL != fileURL) || !hasLoadedFromDisk
+        storageFileURL = fileURL
+        if !needsLoad {
+            lock.unlock()
+            return
+        }
+        hasLoadedFromDisk = true
+        lock.unlock()
+
+        ioQueue.async { [weak self] in
+            guard let self,
+                  let text = try? String(contentsOf: fileURL, encoding: .utf8),
+                  let parsed = Self.parsePayload(text) else {
+                return
+            }
+            self.lock.lock()
+            // 仅当当前尚未被本次会话的新学习或重置覆盖时应用磁盘快照
+            if self.storageFileURL == fileURL && self.learnedTotal == 0 && self.updatedAt == 0 && self.resetAt == 0 {
+                self.offX = parsed.offX
+                self.offY = parsed.offY
+                self.learnedTotal = parsed.samples
+                self.updatedAt = parsed.updatedAt
+                self.resetAt = parsed.resetAt
+            }
+            self.lock.unlock()
+        }
     }
 
     /// 重新从本地 `touch_model.json` 读取（供主 App 展示最新学习状态）
@@ -198,14 +240,13 @@ public final class TypoCorrector {
 
     public func prepare(mode: GlideTyping.Mode, sharedDataDir: URL, storageBaseDir: URL? = nil) {
         if let storageBaseDir {
-            configureStorage(baseDirectory: storageBaseDir)
+            configureStorageAsync(baseDirectory: storageBaseDir)
         }
         lock.lock()
         if _mode != mode {
             taps.removeAll(keepingCapacity: true)
             _mode = mode
         }
-        ensureLoadedLocked()
         lock.unlock()
         glide.prepare(mode: mode, sharedDataDir: sharedDataDir)
     }
@@ -338,6 +379,78 @@ public final class TypoCorrector {
     }
 
     // MARK: - 确认上屏学习（在线 EMA + 限幅防漂移）
+
+    /// 异步版选词学习：在主线程仅做 O(1) 触点快照与截断（保证紧邻的下一键立即对齐），
+    /// 将反查词典建表与 EMA 更新全部移至 `ioQueue`，避免首次选词阻塞主线程 10~30ms。
+    public func onEngineCandidateSelectedAsync(word: String) {
+        guard !word.isEmpty else { return }
+        lock.lock()
+        guard !taps.isEmpty else {
+            lock.unlock()
+            return
+        }
+        let snapshotTaps = taps
+        let snapshotMode = _mode
+        let snapshotGeom = lastGeometry
+        if snapshotMode == .pinyin {
+            taps.removeAll(keepingCapacity: true)
+        } else {
+            let drop = word.count * 2
+            if drop >= taps.count {
+                taps.removeAll(keepingCapacity: true)
+            } else {
+                taps.removeFirst(drop)
+            }
+        }
+        lock.unlock()
+
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            var payloadToPersist: (SyncPayload, URL?)? = nil
+            self.lock.lock()
+            let codeToLearn: String?
+            if snapshotMode == .pinyin {
+                let dict = self.glide.dict(for: .pinyin)
+                let matched = self.findBestMatchingCodeLocked(
+                    word: word,
+                    len: snapshotTaps.count,
+                    dict: dict,
+                    customTaps: snapshotTaps,
+                    geom: snapshotGeom
+                )
+                let typed = String(snapshotTaps.map { $0.ch })
+                if let matched {
+                    codeToLearn = matched
+                } else if self.pinyinSyllableCountLocked(typed) == word.count {
+                    codeToLearn = typed
+                } else {
+                    codeToLearn = nil
+                }
+            } else {
+                let drop = word.count * 2
+                if drop <= snapshotTaps.count {
+                    let dict = self.glide.dict(for: .flypy)
+                    let matched = self.findBestMatchingCodeLocked(
+                        word: word,
+                        len: drop,
+                        dict: dict,
+                        customTaps: snapshotTaps,
+                        geom: snapshotGeom
+                    )
+                    codeToLearn = matched ?? self.validFlypyPrefixLocked(taps: snapshotTaps, len: drop)
+                } else {
+                    codeToLearn = nil
+                }
+            }
+            if let codeToLearn {
+                payloadToPersist = self.learnLocked(code: codeToLearn, customTaps: snapshotTaps, geom: snapshotGeom)
+            }
+            self.lock.unlock()
+            if let (payload, url) = payloadToPersist {
+                self.persistAsync(payload: payload, to: url)
+            }
+        }
+    }
 
     /// 选中了 Rime 原生候选：优先反查词典真实编码以兼容 Rime 自带纠错，再退回合法音节直学
     public func onEngineCandidateSelected(word: String) {
@@ -578,14 +691,18 @@ public final class TypoCorrector {
     }
 
     private func typedPrefixIfValidFlypyLocked(len: Int) -> String? {
-        guard len > 0, len <= taps.count, len % 2 == 0,
+        validFlypyPrefixLocked(taps: taps, len: len)
+    }
+
+    private func validFlypyPrefixLocked(taps sourceTaps: [Tap], len: Int) -> String? {
+        guard len > 0, len <= sourceTaps.count, len % 2 == 0,
               let valid = glide.dict(for: .flypy)?.validSyllables else {
             return nil
         }
         var out = ""
         out.reserveCapacity(len)
         for k in 0..<(len / 2) {
-            let syl = "\(taps[2 * k].ch)\(taps[2 * k + 1].ch)"
+            let syl = "\(sourceTaps[2 * k].ch)\(sourceTaps[2 * k + 1].ch)"
             if !valid.contains(syl) { return nil }
             out.append(syl)
         }
@@ -604,12 +721,19 @@ public final class TypoCorrector {
         return map
     }
 
-    private func findBestMatchingCodeLocked(word: String, len: Int, dict: GlideTyping.Dict?) -> String? {
-        guard let dict, len > 0, len <= taps.count,
+    private func findBestMatchingCodeLocked(
+        word: String,
+        len: Int,
+        dict: GlideTyping.Dict?,
+        customTaps: [Tap]? = nil,
+        geom customGeom: GlideTyping.Geometry? = nil
+    ) -> String? {
+        let sourceTaps = customTaps ?? taps
+        guard let dict, len > 0, len <= sourceTaps.count,
               let codes = reverseMapLocked(dict)[word] else {
             return nil
         }
-        let geom = lastGeometry
+        let geom = customGeom ?? lastGeometry
         var bestCode: String? = nil
         var bestDist2 = Float.greatestFiniteMagnitude
         for c in codes {
@@ -623,8 +747,8 @@ public final class TypoCorrector {
                 guard b >= 97 && b <= 122 else { valid = false; break }
                 let k = Int(b - 97)
                 let (cx, cy) = Self.center(k, geometry: geom)
-                let dx = taps[i].gx - cx
-                let dy = taps[i].gy - cy
+                let dx = sourceTaps[i].gx - cx
+                let dy = sourceTaps[i].gy - cy
                 if abs(dx) > 1.25 || abs(dy) > 1.25 {
                     valid = false
                     break
@@ -705,18 +829,23 @@ public final class TypoCorrector {
         return true
     }
 
-    private func learnLocked(code: String) -> (SyncPayload, URL?)? {
-        let geom = lastGeometry
+    private func learnLocked(
+        code: String,
+        customTaps: [Tap]? = nil,
+        geom customGeom: GlideTyping.Geometry? = nil
+    ) -> (SyncPayload, URL?)? {
+        let sourceTaps = customTaps ?? taps
+        let geom = customGeom ?? lastGeometry
         let bytes = Array(code.utf8)
-        let limit = min(bytes.count, taps.count)
+        let limit = min(bytes.count, sourceTaps.count)
         var changed = false
         for i in 0..<limit {
             let b = bytes[i]
             guard b >= 97 && b <= 122 else { continue }
             let k = Int(b - 97)
             let (cx, cy) = Self.center(k, geometry: geom)
-            let dx = taps[i].gx - cx
-            let dy = taps[i].gy - cy
+            let dx = sourceTaps[i].gx - cx
+            let dy = sourceTaps[i].gy - cy
             // 离谱落点不参与学习
             if abs(dx) > 0.9 || abs(dy) > 0.9 { continue }
             offX[k] = Self.clampOffset(offX[k] + Self.learnRate * (dx - offX[k]))

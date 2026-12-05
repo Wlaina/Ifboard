@@ -18,6 +18,7 @@ final class KeyboardViewController: UIInputViewController,
                                     OneHandedSideRailViewDelegate {
     private static let rimeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.rime", qos: .userInitiated)
     private static let glideDecodeQueue = DispatchQueue(label: "io.github.wlaina.ifboard.glide.decode", qos: .userInitiated)
+    private static let typoSuggestQueue = DispatchQueue(label: "io.github.wlaina.ifboard.typo.suggest", qos: .userInitiated)
     /// 首批仅拉取 12 条候选（约 1.5~2 屏），大幅减少每键 Lua 滤镜开销；右滑自动增量分页加载更多
     private static let initialCandidateBatch = 12
     private static let expandCandidateBatch = 48
@@ -104,6 +105,9 @@ final class KeyboardViewController: UIInputViewController,
     private var isGlidePreviewMarked: Bool = false
     private var primaryCorrectionWord: String?
     private var primaryCorrectionCode: String?
+    private var typoSuggestSeq: Int = 0
+    private var coldStartBeginTime: CFTimeInterval = 0
+    private var hasRecordedColdStartFrame: Bool = false
 
     // 退格左滑批量删字状态
     private var backspaceSwipeComposingOnly = false
@@ -114,6 +118,8 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     override func viewDidLoad() {
+        coldStartBeginTime = CACurrentMediaTime()
+        let loadSp = KeyboardPerfMonitor.shared.beginInterval("ViewDidLoad")
         super.viewDidLoad()
         GboardFont.registerIfNeeded()
 
@@ -272,6 +278,14 @@ final class KeyboardViewController: UIInputViewController,
         bindClipSyncCallbacks()
         // 首次弹出时首帧优先：Rime 在后台队列初始化，不阻塞首帧渲染
         initializeRimeIfNeeded()
+        KeyboardPerfMonitor.shared.endInterval("ViewDidLoad", loadSp)
+        let loadMs = (CACurrentMediaTime() - coldStartBeginTime) * 1000.0
+        KeyboardPerfMonitor.shared.record(
+            event: "viewDidLoad",
+            durationMs: loadMs,
+            detail: "cold",
+            enabled: SharedSettings.shared.perfLoggingEnabled
+        )
     }
 
     private func bindClipSyncCallbacks() {
@@ -352,6 +366,16 @@ final class KeyboardViewController: UIInputViewController,
         super.viewDidAppear(animated)
         disableSystemEdgeTouchDelay()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        if !hasRecordedColdStartFrame && coldStartBeginTime > 0 {
+            hasRecordedColdStartFrame = true
+            let totalMs = (CACurrentMediaTime() - coldStartBeginTime) * 1000.0
+            KeyboardPerfMonitor.shared.record(
+                event: "ColdStartToFirstFrame",
+                durationMs: totalMs,
+                detail: engineReady ? "rime_ready" : "rime_async",
+                enabled: SharedSettings.shared.perfLoggingEnabled
+            )
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -461,7 +485,7 @@ final class KeyboardViewController: UIInputViewController,
         GlideTyping.shared.evictInactiveDictionaries(keeping: currentGlideMode)
         if !isGridExpanded && loadedCandidates.count > Self.initialCandidateBatch {
             loadedCandidates = Array(loadedCandidates.prefix(Self.initialCandidateBatch))
-            displayedCandidates = buildDisplayedCandidates(from: loadedCandidates)
+            displayedCandidates = buildImmediateDisplayedCandidates(from: loadedCandidates)
             candidateBar.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: false)
         }
     }
@@ -582,7 +606,7 @@ final class KeyboardViewController: UIInputViewController,
     private func prepareGlideAndTypo() {
         guard let sharedDirURL = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil) else { return }
         let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
-        TypoCorrector.shared.configureStorage(baseDirectory: userDirURL)
+        TypoCorrector.shared.configureStorageAsync(baseDirectory: userDirURL)
         let mode = currentGlideMode
         if mode == .pinyin || mode == .flypy {
             TypoCorrector.shared.prepare(mode: mode, sharedDataDir: sharedDirURL, storageBaseDir: userDirURL)
@@ -675,6 +699,11 @@ final class KeyboardViewController: UIInputViewController,
 
     private func updateAutoCaps() {
         guard keyboard.layer_ == .letters else { return }
+        // 中文模式或未开启英文句首自动大写时直接 O(1) 返回，消除每次敲键无谓的 textDocumentProxy IPC
+        guard isAsciiMode && SharedSettings.shared.englishAutoCapitalize else {
+            keyboard.setAutoCaps(false)
+            return
+        }
         let shouldCap = englishAssist.shouldAutoCap(proxy: textDocumentProxy, isAsciiMode: isAsciiMode)
         keyboard.setAutoCaps(shouldCap)
     }
@@ -868,9 +897,8 @@ final class KeyboardViewController: UIInputViewController,
         applyRimeSnapshot(snapshot)
     }
 
-    /// 融合 Rime 原生候选 + 中文滑行备选词（`GlideAlternates`）或邻键纠错（`TypoCorrector`），
-    /// 逐条对齐安卓 `HorizontalCandidateComponent.onCandidateUpdate`。
-    private func buildDisplayedCandidates(from rimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
+    /// 立即融合 Rime 原生候选 + 中文滑行备选词（零耗时，保证每次按键 0ms 首帧上屏）
+    private func buildImmediateDisplayedCandidates(from rimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
 
@@ -893,42 +921,82 @@ final class KeyboardViewController: UIInputViewController,
             }
             return merged
         }
+        return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+    }
 
-        if !isAsciiMode {
-            let sugs = TypoCorrector.shared.suggest(
-                rimeCandidateTexts: rimeItems.map { $0.text },
-                geometry: keyboard.currentGlideGeometry()
-            )
-            if !sugs.isEmpty {
-                let sugWords = Set(sugs.map { $0.word })
-                let promote = sugs[0].promotePrimary
-                var merged: [CandidateDisplayItem] = []
-                merged.reserveCapacity(rimeItems.count + sugs.count)
-                if promote {
-                    for s in sugs {
-                        merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
-                    }
-                    for item in rimeItems where !sugWords.contains(item.text) {
-                        merged.append(CandidateDisplayItem(rimeItem: item))
-                    }
-                    primaryCorrectionWord = sugs[0].word
-                    primaryCorrectionCode = sugs[0].code
-                } else {
-                    if let first = rimeItems.first {
-                        merged.append(CandidateDisplayItem(rimeItem: first))
-                    }
-                    for s in sugs {
-                        merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
-                    }
-                    for item in rimeItems.dropFirst() where !sugWords.contains(item.text) {
-                        merged.append(CandidateDisplayItem(rimeItem: item))
-                    }
-                }
-                return merged
+    /// 合并后台邻键纠错结果到当前 Rime 候选（对齐安卓 HorizontalCandidateComponent.onCandidateUpdate）
+    private func mergeTypoSuggestions(
+        _ sugs: [TypoCorrector.Suggestion],
+        into rimeItems: [RimeCandidateItem]
+    ) -> [CandidateDisplayItem] {
+        guard !sugs.isEmpty else {
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+        }
+        let sugWords = Set(sugs.map { $0.word })
+        let promote = sugs[0].promotePrimary
+        var merged: [CandidateDisplayItem] = []
+        merged.reserveCapacity(rimeItems.count + sugs.count)
+        if promote {
+            for s in sugs {
+                merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
+            }
+            for item in rimeItems where !sugWords.contains(item.text) {
+                merged.append(CandidateDisplayItem(rimeItem: item))
+            }
+            primaryCorrectionWord = sugs[0].word
+            primaryCorrectionCode = sugs[0].code
+        } else {
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            if let first = rimeItems.first {
+                merged.append(CandidateDisplayItem(rimeItem: first))
+            }
+            for s in sugs {
+                merged.append(CandidateDisplayItem(text: s.word, source: .typoCorrection(code: s.code)))
+            }
+            for item in rimeItems.dropFirst() where !sugWords.contains(item.text) {
+                merged.append(CandidateDisplayItem(rimeItem: item))
             }
         }
+        return merged
+    }
 
-        return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+    /// 将较重的邻键纠错 Beam Search 移至后台串行队列，避免阻塞 120Hz 主线程打字帧率
+    private func scheduleAsyncTypoSuggestions(for rimeItems: [RimeCandidateItem]) {
+        typoSuggestSeq &+= 1
+        let seq = typoSuggestSeq
+        guard !isAsciiMode,
+              GlideAlternates.shared.current.isEmpty,
+              TypoCorrector.shared.hasPendingTaps else {
+            return
+        }
+        let texts = rimeItems.map { $0.text }
+        let geom = keyboard.currentGlideGeometry()
+        let perfEnabled = SharedSettings.shared.perfLoggingEnabled
+        Self.typoSuggestQueue.async { [weak self] in
+            let t0 = CACurrentMediaTime()
+            let sugs = TypoCorrector.shared.suggest(rimeCandidateTexts: texts, geometry: geom)
+            let elapsedMs = (CACurrentMediaTime() - t0) * 1000.0
+            DispatchQueue.main.async {
+                guard let self, self.typoSuggestSeq == seq, self.isComposingCached else { return }
+                if perfEnabled && elapsedMs >= 0.5 {
+                    KeyboardPerfMonitor.shared.record(
+                        event: "TypoSuggestBg",
+                        durationMs: elapsedMs,
+                        detail: sugs.isEmpty ? "empty" : "hits=\(sugs.count)",
+                        enabled: true
+                    )
+                }
+                guard !sugs.isEmpty else { return }
+                self.displayedCandidates = self.mergeTypoSuggestions(sugs, into: self.loadedCandidates)
+                self.candidateBar.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false)
+                if self.isGridExpanded {
+                    self.candidateGrid.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false)
+                }
+            }
+        }
     }
 
     private func applyRimeSnapshot(_ snapshot: RimeStateSnapshot) {
@@ -972,12 +1040,14 @@ final class KeyboardViewController: UIInputViewController,
             closeNonCandidateOverlayPanels(animated: !SharedSettings.shared.disableAnimation)
             loadedCandidates = snapshot.candidates
             hasMoreCandidates = snapshot.hasMoreCandidates
-            displayedCandidates = buildDisplayedCandidates(from: loadedCandidates)
+            displayedCandidates = buildImmediateDisplayedCandidates(from: loadedCandidates)
             candidateBar.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
             if isGridExpanded {
                 candidateGrid.updateCandidates(displayedCandidates, hasMore: hasMoreCandidates, resetScroll: true)
             }
+            scheduleAsyncTypoSuggestions(for: loadedCandidates)
         } else {
+            typoSuggestSeq &+= 1
             GlideAlternates.shared.clear()
             TypoCorrector.shared.clear()
             primaryCorrectionWord = nil
@@ -1359,7 +1429,9 @@ final class KeyboardViewController: UIInputViewController,
         if resetSingleShift && keyboard.shift == .once {
             keyboard.setManualShift(.off)
         }
-        updateAutoCaps()
+        if isAsciiMode {
+            updateAutoCaps()
+        }
 
         KeyboardPerfMonitor.shared.endInterval("KeyPress", sp)
         if SharedSettings.shared.perfLoggingEnabled {
@@ -1876,7 +1948,7 @@ final class KeyboardViewController: UIInputViewController,
             }
             if !isAsciiMode {
                 if let top = loadedCandidates.first?.text, !top.isEmpty {
-                    TypoCorrector.shared.onEngineCandidateSelected(word: top)
+                    TypoCorrector.shared.onEngineCandidateSelectedAsync(word: top)
                 } else {
                     TypoCorrector.shared.onLiteralCommitted()
                 }
@@ -2901,7 +2973,7 @@ final class KeyboardViewController: UIInputViewController,
         case .rime(let index):
             GlideAlternates.shared.clear()
             if !isAsciiMode {
-                TypoCorrector.shared.onEngineCandidateSelected(word: item.text)
+                TypoCorrector.shared.onEngineCandidateSelectedAsync(word: item.text)
             }
             selectCandidate(at: index)
 

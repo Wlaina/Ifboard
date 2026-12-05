@@ -79,7 +79,7 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
         setupCollectionView()
         setupBottomBar()
         setupSkinTonePopup()
-        rebuildData(resetScroll: true)
+        // 首次冷启动跳过全量 Emoji/符号表构建，推迟至首次打开表情面板（prepareForDisplay）时按需初始化
         applyTheme()
     }
 
