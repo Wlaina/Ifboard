@@ -293,21 +293,7 @@ public static class WebDavService
         Directory.CreateDirectory(localDeviceDir);
         await store.EnsureDirAsync(deviceId, ct);
 
-        progress?.Report($"2/5 正在经{via}上传本机词库（{deviceId}）...");
-        int uploaded = 0;
-        foreach (var file in Directory.GetFiles(localDeviceDir, "*.userdb.txt"))
-        {
-            if (new FileInfo(file).Length == 0) continue;
-            var name = Path.GetFileName(file);
-            var bytes = await File.ReadAllBytesAsync(file, ct);
-            // Cloudflare 上内容没变就不传
-            if (cloud != null && (await cloud.EntryAsync($"{deviceId}/{name}", ct))?.Sha256 == CloudStore.Sha256Hex(bytes))
-                continue;
-            await store.PutAsync($"{deviceId}/{name}", bytes, "text/plain", ct);
-            uploaded++;
-        }
-
-        progress?.Report("3/5 正在扫描并拉取其他设备词库...");
+        progress?.Report("2/5 正在扫描并拉取其他设备词库...");
         var otherDevices = new List<string>();
         int downloaded = 0;
         foreach (var dev in await store.ListDirsAsync("", ct))
@@ -336,14 +322,28 @@ public static class WebDavService
 
         if (downloaded > 0)
         {
-            progress?.Report($"4/5 已获取 {downloaded} 份云端词库，正在合并生效...");
+            progress?.Report($"3/5 已获取 {downloaded} 份云端词库，正在合并生效...");
             var mergeCode = await RimeProcessService.SyncAsync();
             if (mergeCode != 0)
                 throw new InvalidOperationException($"云端词库已拉取，但合并时返回码 {mergeCode}，请点击左侧「立即部署小狼毫」重试。");
         }
         else
         {
-            progress?.Report("4/5 云端暂无更多其他设备词库需要合并");
+            progress?.Report("3/5 云端暂无更多其他设备词库需要合并");
+        }
+
+        progress?.Report($"4/5 正在经{via}上传本机词库（已含合并结果）...");
+        int uploaded = 0;
+        foreach (var file in Directory.GetFiles(localDeviceDir, "*.userdb.txt"))
+        {
+            if (new FileInfo(file).Length == 0) continue;
+            var name = Path.GetFileName(file);
+            var bytes = await File.ReadAllBytesAsync(file, ct);
+            // Cloudflare 上内容没变就不传
+            if (cloud != null && (await cloud.EntryAsync($"{deviceId}/{name}", ct))?.Sha256 == CloudStore.Sha256Hex(bytes))
+                continue;
+            await store.PutAsync($"{deviceId}/{name}", bytes, "text/plain", ct);
+            uploaded++;
         }
 
         progress?.Report("5/5 正在同步个人设置与自定义短语...");

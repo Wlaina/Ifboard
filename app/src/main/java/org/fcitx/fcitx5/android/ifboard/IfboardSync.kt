@@ -413,18 +413,6 @@ object IfboardSync {
         val cloud = store as? CloudStore
         store.mkcol(base)
         store.mkcol("$base/$id")
-        // upload this device's snapshot（Cloudflare 上内容没变就不传）
-        val mine = File(rimeDir(ctx), "sync/$id")
-            .listFiles { f -> f.isFile && f.name.endsWith(".userdb.txt") && f.canRead() && f.length() > 0L }
-            ?: emptyArray()
-        var up = 0
-        mine.forEach {
-            val bytes = it.readBytes()
-            val path = "$base/$id/${it.name}"
-            if (cloud?.entry(path)?.sha256 == CloudStore.sha256Hex(bytes)) return@forEach
-            store.put(path, bytes)
-            up++
-        }
         // download other devices (skip internal metadata folders like _pc_profile / _touch_model)
         var down = 0
         val devices = store.list(base)
@@ -446,6 +434,19 @@ object IfboardSync {
         }
         // merge what was downloaded
         if (down > 0) rimeSync()
+
+        // upload this device's snapshot after merging, so others get the merged words this round（Cloudflare 上内容没变就不传）
+        val mine = File(rimeDir(ctx), "sync/$id")
+            .listFiles { f -> f.isFile && f.name.endsWith(".userdb.txt") && f.canRead() && f.length() > 0L }
+            ?: emptyArray()
+        var up = 0
+        mine.forEach {
+            val bytes = it.readBytes()
+            val path = "$base/$id/${it.name}"
+            if (cloud?.entry(path)?.sha256 == CloudStore.sha256Hex(bytes)) return@forEach
+            store.put(path, bytes)
+            up++
+        }
 
         // sync TypoCorrector touch model (_touch_model/touch_model.json)
         var touchSynced = false
