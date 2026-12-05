@@ -56,7 +56,11 @@ final class KeyboardViewController: UIInputViewController,
     private let rime = RimeBridge.sharedInstance()
     private let autoSpaceEngine = AutoSpaceEngine()
     private let englishAssist = EnglishAssist()
+    private let englishSuggestionProvider = EnglishSuggestionProvider()
     private let inputUndoManager = InputUndoManager()
+    private var activeEnglishSuggestionPrefix: String?
+    private var cachedEditorAllowsEnglishSuggestions = true
+    private var hasRequestedSupplementaryLexicon = false
 
     private var isEngineInitializing = false
     private var engineReady = false
@@ -314,6 +318,8 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
         englishAssist.reset()
+        clearEnglishSuggestions()
+        cachedEditorAllowsEnglishSuggestions = englishAssist.editorAllowsCorrection(textDocumentProxy)
         inputUndoManager.reset()
         passwordNumberRowCollapsed = false
         closeAllOverlayPanels(animated: false)
@@ -351,6 +357,7 @@ final class KeyboardViewController: UIInputViewController,
             ClipSyncManager.shared.onKeyboardWillAppear(hasFullAccess: allowFullAccess)
             self.checkAndShowFreshClipboardSuggestion()
             self.prepareGlideAndTypo()
+            self.requestSupplementaryLexiconIfNeeded()
         }
 
         KeyboardPerfMonitor.shared.endInterval("FirstAppear", sp)
@@ -431,6 +438,7 @@ final class KeyboardViewController: UIInputViewController,
         closeAllOverlayPanels(animated: false)
         autoSpaceEngine.reset()
         englishAssist.reset()
+        clearEnglishSuggestions()
         inputUndoManager.reset()
         clearEnglishGlideAlternatesIfNeeded()
         GlideAlternates.shared.clear()
@@ -497,7 +505,9 @@ final class KeyboardViewController: UIInputViewController,
         refreshPasswordNumberRow()
         autoSpaceEngine.reset()
         englishAssist.reset()
+        cachedEditorAllowsEnglishSuggestions = englishAssist.editorAllowsCorrection(textDocumentProxy)
         updateAutoCaps()
+        refreshEnglishSuggestions()
         if isTextEditingPanelOpen {
             let hasSel = !(textDocumentProxy.selectedText?.isEmpty ?? true)
             textEditingPanel.updateSelectionState(hasSelection: hasSel)
@@ -507,6 +517,8 @@ final class KeyboardViewController: UIInputViewController,
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         candidateBar.clearMeasurementCache()
+        englishSuggestionProvider.clearLexiconCache()
+        hasRequestedSupplementaryLexicon = false
         keyboard.clearGlideGeometryCache()
         GlideTyping.shared.evictInactiveDictionaries(keeping: currentGlideMode)
         if !isGridExpanded && loadedCandidates.count > Self.initialCandidateBatch {
@@ -669,6 +681,78 @@ final class KeyboardViewController: UIInputViewController,
         if glideAltWord != nil {
             glideAltWord = nil
             candidateBar.clearGlideCandidates()
+        }
+    }
+
+    // MARK: 英文模式单词补全与联想
+
+    private var isEffectiveEnglishMode: Bool {
+        if isAsciiMode { return true }
+        return engineReady && !isComposingCached && rime.getOption("ascii_mode")
+    }
+
+    private func requestSupplementaryLexiconIfNeeded() {
+        guard !hasRequestedSupplementaryLexicon else { return }
+        hasRequestedSupplementaryLexicon = true
+        requestSupplementaryLexicon { [weak self] lexicon in
+            self?.englishSuggestionProvider.updateSupplementaryLexicon(lexicon)
+        }
+    }
+
+    private func clearEnglishSuggestions() {
+        englishSuggestionProvider.cancelPending()
+        activeEnglishSuggestionPrefix = nil
+        candidateBar.clearEnglishSuggestions()
+    }
+
+    private func refreshEnglishSuggestions() {
+        guard isEffectiveEnglishMode,
+              !isComposingCached,
+              !isTranslatePanelOpen,
+              !isStatusPanelOpen,
+              !isClipboardPanelOpen,
+              !isEmojiPanelOpen,
+              !isTextEditingPanelOpen,
+              glideAltWord == nil,
+              cachedEditorAllowsEnglishSuggestions else {
+            clearEnglishSuggestions()
+            return
+        }
+
+        let proxy = textDocumentProxy
+        guard let prefix = EnglishAssist.extractActiveEnglishPrefix(
+            before: proxy.documentContextBeforeInput,
+            after: proxy.documentContextAfterInput,
+            selected: proxy.selectedText
+        ) else {
+            clearEnglishSuggestions()
+            return
+        }
+
+        if prefix == activeEnglishSuggestionPrefix && candidateBar.isShowingEnglishSuggestions {
+            return
+        }
+
+        activeEnglishSuggestionPrefix = prefix
+        let language = EnglishAssist.resolveEnglishLanguage(from: textInputMode?.primaryLanguage)
+        englishSuggestionProvider.requestSuggestions(prefix: prefix, language: language) { [weak self] result in
+            guard let self else { return }
+            guard self.isEffectiveEnglishMode,
+                  !self.isComposingCached,
+                  !self.isTranslatePanelOpen,
+                  !self.isStatusPanelOpen,
+                  !self.isClipboardPanelOpen,
+                  !self.isEmojiPanelOpen,
+                  !self.isTextEditingPanelOpen,
+                  self.glideAltWord == nil,
+                  self.activeEnglishSuggestionPrefix == result.prefix else {
+                return
+            }
+            if result.items.isEmpty {
+                self.candidateBar.clearEnglishSuggestions()
+            } else {
+                self.candidateBar.updateEnglishSuggestions(result.items)
+            }
         }
     }
 
@@ -1155,6 +1239,7 @@ final class KeyboardViewController: UIInputViewController,
         candidateBar.isTranslatePanelOpen = open
 
         if open {
+            clearEnglishSuggestions()
             commitCurrentCompositionIfNeeded()
             closeAllOverlayPanels(animated: false)
             translatePanel.hasFullAccess = hasFullAccess
@@ -1263,6 +1348,7 @@ final class KeyboardViewController: UIInputViewController,
         statusPanel.hideOverlays()
 
         if open {
+            clearEnglishSuggestions()
             keyboard.cancelAllInteractions()
             refreshStatusPanelItems()
             transitionPanels(from: outgoing, to: statusPanel, animated: useAnim)
@@ -1283,6 +1369,7 @@ final class KeyboardViewController: UIInputViewController,
         clipboardPanel.hideOverlays()
 
         if open {
+            clearEnglishSuggestions()
             keyboard.cancelAllInteractions()
             clipboardPanel.hasFullAccess = hasFullAccess
             ClipSyncManager.shared.refreshLocalClipboard(hasFullAccess: hasFullAccess)
@@ -1308,6 +1395,7 @@ final class KeyboardViewController: UIInputViewController,
         isEmojiPanelOpen = open
 
         if open {
+            clearEnglishSuggestions()
             keyboard.cancelAllInteractions()
             emojiPickerPanel.prepareForDisplay(mode: mode)
             transitionPanels(from: outgoing, to: emojiPickerPanel, animated: useAnim)
@@ -1329,6 +1417,7 @@ final class KeyboardViewController: UIInputViewController,
         isTextEditingPanelOpen = open
 
         if open {
+            clearEnglishSuggestions()
             keyboard.cancelAllInteractions()
             let hasSel = !(textDocumentProxy.selectedText?.isEmpty ?? true)
             textEditingPanel.updateSelectionState(hasSelection: hasSel)
@@ -1466,6 +1555,11 @@ final class KeyboardViewController: UIInputViewController,
         if isAsciiMode {
             updateAutoCaps()
         }
+        if isEffectiveEnglishMode {
+            refreshEnglishSuggestions()
+        } else {
+            clearEnglishSuggestions()
+        }
 
         KeyboardPerfMonitor.shared.endInterval("KeyPress", sp)
         if SharedSettings.shared.perfLoggingEnabled {
@@ -1515,6 +1609,7 @@ final class KeyboardViewController: UIInputViewController,
         defer {
             isUpdatingProxy = false
             updateAutoCaps()
+            refreshEnglishSuggestions()
         }
         for _ in 0..<action.deleteCount {
             proxy.deleteBackward()
@@ -1537,6 +1632,7 @@ final class KeyboardViewController: UIInputViewController,
         }
         isAsciiMode.toggle()
         englishAssist.reset()
+        clearEnglishSuggestions()
         clearEnglishGlideAlternatesIfNeeded()
         GlideAlternates.shared.clear()
         TypoCorrector.shared.clear()
@@ -1557,6 +1653,7 @@ final class KeyboardViewController: UIInputViewController,
 
     /// 切换到指定输入模式/方案（空格或语言键长按气泡 / 状态面板方案切换）
     private func applyInputModeChoice(_ choice: InputModeChoice) {
+        clearEnglishSuggestions()
         clearEnglishGlideAlternatesIfNeeded()
         GlideAlternates.shared.clear()
         TypoCorrector.shared.clear()
@@ -1818,6 +1915,7 @@ final class KeyboardViewController: UIInputViewController,
             }
 
         case .english:
+            clearEnglishSuggestions()
             let word = applyShiftToEnglishWord(best.output, shift: shift)
             var alts: [String] = []
             var seenLower = Set<String>([word.lowercased()])
@@ -1895,6 +1993,7 @@ final class KeyboardViewController: UIInputViewController,
             insertProcessedText(text, allowAutoSpace: true)
             if keyboard.shift == .once { keyboard.setManualShift(.off) }
             updateAutoCaps()
+            refreshEnglishSuggestions()
         } else {
             sendCharacterThroughRime(text, resetSingleShift: true)
         }
@@ -1921,6 +2020,7 @@ final class KeyboardViewController: UIInputViewController,
         commitCurrentCompositionIfNeeded()
         insertProcessedText(text, allowAutoSpace: true)
         updateAutoCaps()
+        refreshEnglishSuggestions()
     }
 
     func keyboardViewDidTapShift(_ view: KeyboardView) {
@@ -1965,6 +2065,7 @@ final class KeyboardViewController: UIInputViewController,
         defer {
             isUpdatingProxy = false
             updateAutoCaps()
+            refreshEnglishSuggestions()
         }
         if englishAssist.handleBackspace(proxy: textDocumentProxy, isAsciiMode: isAsciiMode) {
             return
@@ -1984,6 +2085,7 @@ final class KeyboardViewController: UIInputViewController,
     private func performSpace() {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
+        clearEnglishSuggestions()
         if engineReady && isComposingCached {
             if let word = primaryCorrectionWord {
                 let code = primaryCorrectionCode ?? ""
@@ -2053,6 +2155,7 @@ final class KeyboardViewController: UIInputViewController,
     func keyboardViewDidTapReturn(_ view: KeyboardView) {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
+        clearEnglishSuggestions()
         TypoCorrector.shared.clear()
         autoSpaceEngine.reset()
         englishAssist.onOtherKeyInput()
@@ -2117,6 +2220,7 @@ final class KeyboardViewController: UIInputViewController,
             textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
             isUpdatingProxy = false
             updateAutoCaps()
+            refreshEnglishSuggestions()
         }
     }
 
@@ -2125,6 +2229,7 @@ final class KeyboardViewController: UIInputViewController,
         backspaceSwipeComposingOnly = engineReady && isComposingCached
         autoSpaceEngine.reset()
         englishAssist.reset()
+        clearEnglishSuggestions()
     }
 
     func keyboardView(_ view: KeyboardView, didStepBackspaceSwipe delta: Int) {
@@ -2168,6 +2273,7 @@ final class KeyboardViewController: UIInputViewController,
         backspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = false
         updateAutoCaps()
+        refreshEnglishSuggestions()
     }
 
     func keyboardViewDidSwipeUpBackspaceToClearAll(_ view: KeyboardView) {
@@ -2179,6 +2285,7 @@ final class KeyboardViewController: UIInputViewController,
         backspaceSwipeComposingOnly = false
         autoSpaceEngine.reset()
         englishAssist.reset()
+        clearEnglishSuggestions()
 
         if engineReady && isComposingCached {
             GlideAlternates.shared.clear()
@@ -2212,6 +2319,52 @@ final class KeyboardViewController: UIInputViewController,
 
     func candidateBar(_ bar: CandidateBarView, didSelectCandidate item: CandidateDisplayItem) {
         selectDisplayCandidate(item)
+    }
+
+    func candidateBar(_ bar: CandidateBarView, didSelectEnglishSuggestion item: EnglishSuggestionItem) {
+        triggerKeyPressFeedback()
+        let expectedPrefix = activeEnglishSuggestionPrefix
+        clearEnglishSuggestions()
+        guard !isTranslatePanelOpen else { return }
+
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput ?? ""
+        let currentPrefix = EnglishAssist.extractActiveEnglishPrefix(
+            before: before,
+            after: proxy.documentContextAfterInput,
+            selected: proxy.selectedText
+        )
+        let prefixToReplace: String
+        if let cur = currentPrefix, expectedPrefix == nil || cur == expectedPrefix {
+            prefixToReplace = cur
+        } else if let exp = expectedPrefix, before.hasSuffix(exp) {
+            prefixToReplace = exp
+        } else {
+            return
+        }
+
+        // 重置 EnglishAssist 与 AutoSpaceEngine，避免与后续空格双击转句号或域名追踪打架
+        englishAssist.onOtherKeyInput()
+        autoSpaceEngine.reset()
+
+        isUpdatingProxy = true
+        defer {
+            isUpdatingProxy = false
+            keyboard.refreshReturnKey()
+            updateAutoCaps()
+        }
+
+        if item.word == prefixToReplace {
+            proxy.insertText(" ")
+            inputUndoManager.recordInsert(" ")
+        } else {
+            for _ in 0..<prefixToReplace.count {
+                proxy.deleteBackward()
+            }
+            let inserted = item.word + " "
+            proxy.insertText(inserted)
+            inputUndoManager.recordReplace(old: prefixToReplace, new: inserted)
+        }
     }
 
     func candidateBarDidToggleExpand(_ bar: CandidateBarView) {
@@ -2515,6 +2668,7 @@ final class KeyboardViewController: UIInputViewController,
         textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
         isUpdatingProxy = false
         updateAutoCaps()
+        refreshEnglishSuggestions()
     }
 
     private func moveCursorVertically(up: Bool) {

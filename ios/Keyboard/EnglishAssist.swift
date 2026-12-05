@@ -221,12 +221,409 @@ final class EnglishAssist {
     }
 
     private func isWordChar(_ c: Character) -> Bool {
-        isAsciiLetter(c) || c == "'"
+        Self.isWordChar(c)
     }
 
     private func isAsciiLetter(_ c: Character) -> Bool {
+        Self.isAsciiLetter(c)
+    }
+
+    // MARK: 英文单词联想公共辅助（纯函数）
+
+    /// 按当前输入模式主语言解析 `UITextChecker` 可用的英文语言标识（优先匹配 `en-*`，默认回退 `"en_US"`）
+    static func resolveEnglishLanguage(from primaryLanguage: String?) -> String {
+        let available = UITextChecker.availableLanguages
+        if let raw = primaryLanguage, !raw.isEmpty {
+            let normalized = raw.replacingOccurrences(of: "-", with: "_")
+            if normalized.lowercased().hasPrefix("en") {
+                if let exact = available.first(where: { $0.caseInsensitiveCompare(normalized) == .orderedSame }) {
+                    return exact
+                }
+            }
+        }
+        if available.contains("en_US") {
+            return "en_US"
+        }
+        return available.first(where: { $0.lowercased().hasPrefix("en") }) ?? "en_US"
+    }
+
+    /// 提取光标前正在输入的英文单词前缀（1~31 字符，仅含 ASCII 字母与撇号，首字符为字母）：
+    /// - 存在选区、光标位于单词中间、或当前 token 像邮箱/URL/域名/路径时返回 `nil`。
+    static func extractActiveEnglishPrefix(before: String?, after: String?, selected: String?) -> String? {
+        if let selected, !selected.isEmpty {
+            return nil
+        }
+        if let afterFirst = after?.first, isWordChar(afterFirst) {
+            return nil
+        }
+        guard let before, !before.isEmpty else { return nil }
+
+        let scan = String(before.suffix(64))
+        // 检查当前空白后 token 是否像邮箱、URL 或路径
+        var tokenChars: [Character] = []
+        for ch in scan.reversed() {
+            if ch.isWhitespace { break }
+            tokenChars.append(ch)
+        }
+        let token = String(tokenChars.reversed())
+        if token.contains(where: { $0 == "@" || $0 == "/" || $0 == ":" || $0 == "\\" }) {
+            return nil
+        }
+        let lowerToken = token.lowercased()
+        if lowerToken.hasPrefix("www.") || lowerToken.hasPrefix("http") {
+            return nil
+        }
+
+        // 从末尾收集当前单词
+        let chars = Array(scan)
+        var wordChars: [Character] = []
+        var idx = chars.count - 1
+        while idx >= 0 && isWordChar(chars[idx]) {
+            wordChars.append(chars[idx])
+            if wordChars.count > 31 {
+                return nil
+            }
+            idx -= 1
+        }
+        guard !wordChars.isEmpty else { return nil }
+
+        // 若当前单词紧跟在 `<字母/数字>.` 之后（如 `example.com`），跳过英文词联想，避免与域名输入打架
+        if idx >= 0 {
+            let prev = chars[idx]
+            if prev == "." && idx >= 1 && (chars[idx - 1].isLetter || chars[idx - 1].isNumber) {
+                return nil
+            }
+            if prev.isNumber || prev == "_" {
+                return nil
+            }
+        }
+
+        let word = String(wordChars.reversed())
+        guard let first = word.first, isAsciiLetter(first) else { return nil }
+        return word
+    }
+
+    /// 按用户输入的大小写风格格式化候选词（保留 `iPhone` / `iOS` / `URL` 等词典专有大小写）
+    static func matchCase(of candidate: String, to prefix: String) -> String {
+        guard !candidate.isEmpty, !prefix.isEmpty else { return candidate }
+        let lettersOnly = prefix.filter { isAsciiLetter($0) }
+        guard !lettersOnly.isEmpty else { return candidate }
+
+        // 若候选词自身已含非首字母大写（如 iPhone / iOS / McDonald's），保留原样
+        let tailHasUpper = candidate.dropFirst().contains { $0.isUppercase }
+        if tailHasUpper && !lettersOnly.allSatisfy({ $0.isUppercase }) {
+            return candidate
+        }
+
+        if lettersOnly.count >= 2 && lettersOnly.allSatisfy({ $0.isUppercase }) {
+            return candidate.uppercased()
+        }
+        if let firstPrefix = prefix.first, firstPrefix.isUppercase,
+           let firstCand = candidate.first, firstCand.isLowercase {
+            return String(firstCand).uppercased() + candidate.dropFirst()
+        }
+        return candidate
+    }
+
+    /// 判断两个词是否为等长换位错（如 `teh` ↔ `the`、`adn` ↔ `and`）
+    private static func isSameLengthTransposition(_ a: String, _ b: String) -> Bool {
+        let la = a.lowercased()
+        let lb = b.lowercased()
+        guard la.count == lb.count, la.count >= 2, la != lb else { return false }
+        return la.sorted() == lb.sorted()
+    }
+
+    /// 组装原生 3 槽位英文联想结果（左槽原样输入，中槽最可能候选，右槽次优候选）。
+    /// 无任何有效补全/纠错词时返回空数组，候选栏自动退回快捷栏。
+    static func assembleSlots(
+        prefix: String,
+        completions: [String],
+        guesses: [String],
+        lexiconExact: [String],
+        lexiconPrefixes: [String],
+        isMisspelled: Bool
+    ) -> [EnglishSuggestionItem] {
+        var ranked: [String] = []
+        var seenExact = Set<String>([prefix])
+        var seenLower = Set<String>()
+
+        func appendCandidate(_ raw: String, allowSameLower: Bool = false) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= 40, !trimmed.contains("\n") else { return }
+            let formatted = matchCase(of: trimmed, to: prefix)
+            guard !seenExact.contains(formatted) else { return }
+            let lower = formatted.lowercased()
+            if !allowSameLower && lower == prefix.lowercased() && formatted == prefix {
+                return
+            }
+            if seenLower.insert(lower).inserted {
+                seenExact.insert(formatted)
+                ranked.append(formatted)
+            }
+        }
+
+        // 1. 文本替换（Text Replacement）精确匹配最高优先级（如 omw -> On my way!）
+        for item in lexiconExact {
+            appendCandidate(item, allowSameLower: true)
+            if ranked.count >= 2 { break }
+        }
+
+        // 2. 换位拼错（如 teh -> the）或无任何前缀补全时，优先把拼写纠错首选放中槽
+        let preferGuessFirst = isMisspelled && !guesses.isEmpty && (
+            completions.isEmpty || isSameLengthTransposition(prefix, guesses[0])
+        )
+        if preferGuessFirst {
+            for g in guesses {
+                appendCandidate(g, allowSameLower: true)
+                if ranked.count >= 2 { break }
+            }
+        }
+
+        // 3. 系统 UITextChecker 前缀补全（按系统词频排序）
+        if ranked.count < 2 {
+            for c in completions {
+                appendCandidate(c, allowSameLower: true)
+                if ranked.count >= 2 { break }
+            }
+        }
+
+        // 4. 通讯录/补充词库前缀匹配
+        if ranked.count < 2 {
+            for l in lexiconPrefixes {
+                appendCandidate(l, allowSameLower: true)
+                if ranked.count >= 2 { break }
+            }
+        }
+
+        // 5. 拼写纠错兜底补位
+        if ranked.count < 2 && isMisspelled {
+            for g in guesses {
+                appendCandidate(g, allowSameLower: true)
+                if ranked.count >= 2 { break }
+            }
+        }
+
+        guard let primary = ranked.first else {
+            return []
+        }
+
+        var items: [EnglishSuggestionItem] = [
+            EnglishSuggestionItem(
+                word: prefix,
+                displayText: "\"\(prefix)\"",
+                isVerbatim: true,
+                isPrimary: false
+            ),
+            EnglishSuggestionItem(
+                word: primary,
+                displayText: primary,
+                isVerbatim: false,
+                isPrimary: true
+            ),
+        ]
+        if ranked.count >= 2 {
+            let secondary = ranked[1]
+            items.append(
+                EnglishSuggestionItem(
+                    word: secondary,
+                    displayText: secondary,
+                    isVerbatim: false,
+                    isPrimary: false
+                )
+            )
+        }
+        return items
+    }
+
+    static func isWordChar(_ c: Character) -> Bool {
+        isAsciiLetter(c) || c == "'"
+    }
+
+    static func isAsciiLetter(_ c: Character) -> Bool {
         guard let scalar = c.unicodeScalars.first, c.unicodeScalars.count == 1 else { return false }
         let v = scalar.value
         return (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+    }
+}
+
+/// 英文联想单个槽位数据（左原词 / 中最可能 / 右次优）
+struct EnglishSuggestionItem: Equatable {
+    let word: String
+    let displayText: String
+    let isVerbatim: Bool
+    let isPrimary: Bool
+}
+
+/// 英文联想一次异步查询结果
+struct EnglishSuggestionResult: Equatable {
+    let prefix: String
+    let items: [EnglishSuggestionItem]
+}
+
+/// 轻量级补充词库条目（来自 `UIInputViewController.requestSupplementaryLexicon`，内存占用极低）
+struct SupplementaryLexiconEntry: Equatable {
+    let userInput: String
+    let documentText: String
+    let userInputLower: String
+    let documentTextLower: String
+}
+
+/// 后台异步英文单词补全/联想引擎：
+/// - 仅在专属后台串行队列内持有并访问独立 `UITextChecker` 实例（避免跨线程竞争且不常驻大词库）；
+/// - 结合 `requestSupplementaryLexicon`（通讯录人名、用户文本替换短语，上限 2000 条轻量缓存）；
+/// - 单调递增序列号丢弃快速连打产生的过期查询，保证零卡键。
+final class EnglishSuggestionProvider {
+    private static let maxLexiconEntries = 2000
+
+    private let queue = DispatchQueue(label: "io.github.wlaina.ifboard.english.suggest", qos: .userInitiated)
+    private let stateLock = NSLock()
+    private var requestSeq: Int = 0
+    private var lexiconEntries: [SupplementaryLexiconEntry] = []
+
+    // 仅在 `queue` 内惰性创建与访问，保证 UITextChecker 线程安全
+    private var bgTextChecker: UITextChecker?
+
+    func updateSupplementaryLexicon(_ lexicon: UILexicon) {
+        var collected: [SupplementaryLexiconEntry] = []
+        collected.reserveCapacity(min(lexicon.entries.count, Self.maxLexiconEntries))
+        for entry in lexicon.entries {
+            let doc = entry.documentText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !doc.isEmpty, doc.count <= 40, !doc.contains("\n") else { continue }
+            let input = entry.userInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveInput = input.isEmpty ? doc : input
+            collected.append(
+                SupplementaryLexiconEntry(
+                    userInput: effectiveInput,
+                    documentText: doc,
+                    userInputLower: effectiveInput.lowercased(),
+                    documentTextLower: doc.lowercased()
+                )
+            )
+            if collected.count >= Self.maxLexiconEntries {
+                break
+            }
+        }
+        stateLock.lock()
+        lexiconEntries = collected
+        stateLock.unlock()
+    }
+
+    func clearLexiconCache() {
+        stateLock.lock()
+        lexiconEntries.removeAll(keepingCapacity: false)
+        stateLock.unlock()
+    }
+
+    func cancelPending() {
+        stateLock.lock()
+        requestSeq &+= 1
+        stateLock.unlock()
+    }
+
+    private func isCurrentSeq(_ seq: Int) -> Bool {
+        stateLock.lock()
+        let ok = (requestSeq == seq)
+        stateLock.unlock()
+        return ok
+    }
+
+    func requestSuggestions(
+        prefix: String,
+        language: String,
+        completion: @escaping (EnglishSuggestionResult) -> Void
+    ) {
+        stateLock.lock()
+        requestSeq &+= 1
+        let seq = requestSeq
+        let lexiconSnapshot = lexiconEntries
+        stateLock.unlock()
+
+        queue.async { [weak self] in
+            guard let self, self.isCurrentSeq(seq) else { return }
+
+            let checker: UITextChecker
+            if let existing = self.bgTextChecker {
+                checker = existing
+            } else {
+                let created = UITextChecker()
+                self.bgTextChecker = created
+                checker = created
+            }
+
+            let nsPrefix = prefix as NSString
+            let fullRange = NSRange(location: 0, length: nsPrefix.length)
+
+            // 1. 系统词库补全
+            let rawCompletions = checker.completions(
+                forPartialWordRange: fullRange,
+                in: prefix,
+                language: language
+            ) ?? []
+            let completions = Array(rawCompletions.prefix(6))
+
+            guard self.isCurrentSeq(seq) else { return }
+
+            // 2. 补充词库（文本替换精确匹配 + 通讯录前缀/大小写修正匹配）
+            let lowerPrefix = prefix.lowercased()
+            var lexiconExact: [String] = []
+            var lexiconPrefixes: [String] = []
+            if !lexiconSnapshot.isEmpty {
+                for entry in lexiconSnapshot {
+                    if lexiconExact.count < 2 &&
+                       entry.userInputLower == lowerPrefix &&
+                       entry.documentText != entry.userInput {
+                        lexiconExact.append(entry.documentText)
+                    } else if lexiconPrefixes.count < 3 &&
+                              lowerPrefix.count >= 2 &&
+                              entry.documentTextLower.hasPrefix(lowerPrefix) &&
+                              entry.documentText != prefix {
+                        lexiconPrefixes.append(entry.documentText)
+                    }
+                    if lexiconExact.count >= 2 && lexiconPrefixes.count >= 3 {
+                        break
+                    }
+                }
+            }
+
+            // 3. 拼写纠错候选（仅在 >= 2 字符时检查，兼顾拼错词纠偏与补位）
+            var isMisspelled = false
+            var guesses: [String] = []
+            if prefix.count >= 2 {
+                let misspelledRange = checker.rangeOfMisspelledWord(
+                    in: prefix,
+                    range: fullRange,
+                    startingAt: 0,
+                    wrap: false,
+                    language: language
+                )
+                if misspelledRange.location != NSNotFound && misspelledRange.length == nsPrefix.length {
+                    isMisspelled = true
+                    if let rawGuesses = checker.guesses(
+                        forWordRange: misspelledRange,
+                        in: prefix,
+                        language: language
+                    ) {
+                        guesses = Array(rawGuesses.prefix(3))
+                    }
+                }
+            }
+
+            guard self.isCurrentSeq(seq) else { return }
+
+            let items = EnglishAssist.assembleSlots(
+                prefix: prefix,
+                completions: completions,
+                guesses: guesses,
+                lexiconExact: lexiconExact,
+                lexiconPrefixes: lexiconPrefixes,
+                isMisspelled: isMisspelled
+            )
+            let result = EnglishSuggestionResult(prefix: prefix, items: items)
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isCurrentSeq(seq) else { return }
+                completion(result)
+            }
+        }
     }
 }

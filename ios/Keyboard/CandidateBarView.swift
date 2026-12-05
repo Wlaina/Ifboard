@@ -37,6 +37,7 @@ struct CandidateDisplayItem: Equatable {
 
 protocol CandidateBarViewDelegate: AnyObject {
     func candidateBar(_ bar: CandidateBarView, didSelectCandidate item: CandidateDisplayItem)
+    func candidateBar(_ bar: CandidateBarView, didSelectEnglishSuggestion item: EnglishSuggestionItem)
     func candidateBarDidToggleExpand(_ bar: CandidateBarView)
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView)
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView)
@@ -157,6 +158,13 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private var glideAlternateHandler: ((String) -> Void)?
     private var isShowingGlideBar: Bool { !glidePreviewWords.isEmpty }
 
+    // 英文模式 3 槽位原生联想条（左原样词 / 中最可能 / 右次优）
+    private let englishSuggestionBar = UIView()
+    private let englishSuggestionStack = UIStackView()
+    private var englishSuggestionButtons: [EnglishSuggestionSlotButton] = []
+    private var englishSuggestions: [EnglishSuggestionItem] = []
+    var isShowingEnglishSuggestions: Bool { !englishSuggestions.isEmpty && !englishSuggestionBar.isHidden }
+
     // 剪贴板快捷粘贴条状态
     private var clipboardSuggestionText: String?
     private var clipboardSuggestionTimer: Timer?
@@ -214,6 +222,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         backgroundColor = .clear
 
         setupCandidateViews()
+        setupEnglishSuggestionBar()
         setupIdleBarViews()
         setupPasswordNumberRow()
         setupPickerTabsBar()
@@ -278,6 +287,76 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
         updateModeButtonTitle()
         updateExpandButtonRotation(animated: false)
+    }
+
+    private func setupEnglishSuggestionBar() {
+        englishSuggestionBar.backgroundColor = .clear
+        englishSuggestionBar.isHidden = true
+        englishSuggestionBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(englishSuggestionBar)
+
+        englishSuggestionStack.axis = .horizontal
+        englishSuggestionStack.alignment = .fill
+        englishSuggestionStack.distribution = .fillEqually
+        englishSuggestionStack.spacing = 0
+        englishSuggestionStack.translatesAutoresizingMaskIntoConstraints = false
+        englishSuggestionBar.addSubview(englishSuggestionStack)
+
+        englishSuggestionButtons = (0..<3).map { idx in
+            let btn = EnglishSuggestionSlotButton(showTrailingDivider: idx < 2)
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(handleEnglishSuggestionTap(_:)), for: .touchUpInside)
+            englishSuggestionStack.addArrangedSubview(btn)
+            return btn
+        }
+
+        NSLayoutConstraint.activate([
+            englishSuggestionBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            englishSuggestionBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            englishSuggestionBar.topAnchor.constraint(equalTo: topAnchor),
+            englishSuggestionBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            englishSuggestionStack.leadingAnchor.constraint(equalTo: englishSuggestionBar.leadingAnchor, constant: 4),
+            englishSuggestionStack.trailingAnchor.constraint(equalTo: englishSuggestionBar.trailingAnchor, constant: -4),
+            englishSuggestionStack.topAnchor.constraint(equalTo: englishSuggestionBar.topAnchor),
+            englishSuggestionStack.bottomAnchor.constraint(equalTo: englishSuggestionBar.bottomAnchor),
+        ])
+    }
+
+    /// 更新英文模式 3 栏联想候选（空数组退回空闲快捷栏）
+    func updateEnglishSuggestions(_ items: [EnglishSuggestionItem]) {
+        if items.isEmpty && englishSuggestions.isEmpty {
+            return
+        }
+        englishSuggestions = Array(items.prefix(3))
+        applyEnglishSuggestionItems()
+        updateVisibility(animated: false)
+    }
+
+    func clearEnglishSuggestions() {
+        guard !englishSuggestions.isEmpty || !englishSuggestionBar.isHidden else { return }
+        englishSuggestions = []
+        applyEnglishSuggestionItems()
+        updateVisibility(animated: false)
+    }
+
+    private func applyEnglishSuggestionItems() {
+        for (idx, btn) in englishSuggestionButtons.enumerated() {
+            if idx < englishSuggestions.count {
+                let item = englishSuggestions[idx]
+                // 仅在相邻右槽存在内容时显示分隔线（2 词时 0-1 显示分隔线，1-2 不显示多余竖线）
+                let showDivider = idx < 2 && (idx + 1 < englishSuggestions.count)
+                btn.configure(item: item, showDivider: showDivider, theme: currentTheme)
+            } else {
+                btn.configure(item: nil, showDivider: false, theme: currentTheme)
+            }
+        }
+    }
+
+    @objc private func handleEnglishSuggestionTap(_ sender: UIControl) {
+        let idx = sender.tag
+        guard idx >= 0 && idx < englishSuggestions.count else { return }
+        delegate?.candidateBar(self, didSelectEnglishSuggestion: englishSuggestions[idx])
     }
 
     private func setupIdleBarViews() {
@@ -797,6 +876,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         if isShowingGlideBar && !isAnyOverlayPanelOpen {
             collectionView.isHidden = true
             expandButton.isHidden = true
+            englishSuggestionBar.isHidden = true
             idleBarView.isHidden = true
             passwordNumberRow.isHidden = true
             pickerTabsBar.isHidden = true
@@ -811,6 +891,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         case .pickerTabs:
             collectionView.isHidden = true
             expandButton.isHidden = true
+            englishSuggestionBar.isHidden = true
             idleBarView.isHidden = true
             passwordNumberRow.isHidden = true
             titleBar.isHidden = true
@@ -820,6 +901,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         case .titleBar:
             collectionView.isHidden = true
             expandButton.isHidden = true
+            englishSuggestionBar.isHidden = true
             idleBarView.isHidden = true
             passwordNumberRow.isHidden = true
             pickerTabsBar.isHidden = true
@@ -832,12 +914,14 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
 
         let hasCandidates = !candidates.isEmpty && !isAnyOverlayPanelOpen
-        let showNumRow = !hasCandidates && !isAnyOverlayPanelOpen && showPasswordNumberRow
+        let hasEnglishSuggestions = !hasCandidates && !englishSuggestions.isEmpty && !isAnyOverlayPanelOpen
+        let showNumRow = !hasCandidates && !hasEnglishSuggestions && !isAnyOverlayPanelOpen && showPasswordNumberRow
         let changed = (hasCandidates != wasShowingCandidates)
         wasShowingCandidates = hasCandidates
 
         modeButton.isHidden = true
         if hasCandidates {
+            englishSuggestionBar.isHidden = true
             passwordNumberRow.isHidden = true
             idleBarView.isHidden = true
             if animated && changed {
@@ -875,10 +959,16 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
                 expandButton.alpha = 0
             }
 
-            if showNumRow {
+            if hasEnglishSuggestions {
+                englishSuggestionBar.isHidden = false
+                passwordNumberRow.isHidden = true
+                idleBarView.isHidden = true
+            } else if showNumRow {
+                englishSuggestionBar.isHidden = true
                 passwordNumberRow.isHidden = false
                 idleBarView.isHidden = true
             } else {
+                englishSuggestionBar.isHidden = true
                 passwordNumberRow.isHidden = true
                 idleBarView.isHidden = false
                 updateIdleCenterVisibility()
@@ -948,6 +1038,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         statusLabel.textColor = theme.candidateComment
         if !glidePreviewWords.isEmpty {
             rebuildGlidePreviewRow(interactive: glideAlternateHandler != nil)
+        }
+        if !englishSuggestions.isEmpty {
+            applyEnglishSuggestionItems()
         }
         if !candidates.isEmpty {
             collectionView.reloadData()
@@ -1288,6 +1381,99 @@ enum CandidateTextOpticalMetrics {
         let lineBoxMidAboveBaseline = (ascent - descent) * 0.5
         let rawOffset = glyphMidAboveBaseline - lineBoxMidAboveBaseline
         return min(4.0, max(-4.0, rawOffset))
+    }
+}
+
+/// 英文联想单个等宽槽位按钮（左原词 / 中最可能 / 右次优）：
+/// 文字采用与拼音候选一致的 `visualCenterY` 与 `CandidateTextOpticalMetrics` 光学垂直居中。
+private final class EnglishSuggestionSlotButton: UIControl {
+    private static let slotFont: UIFont = GboardFont.font(ofSize: 18)
+
+    private let backdropView = UIView()
+    private let titleLabel = UILabel()
+    private let dividerView = UIView()
+    private let supportsDivider: Bool
+    private var defaultBackdropColor: UIColor = .clear
+    private var highlightColor: UIColor = .clear
+
+    init(showTrailingDivider: Bool) {
+        self.supportsDivider = showTrailingDivider
+        super.init(frame: .zero)
+        backgroundColor = .clear
+
+        backdropView.layer.cornerRadius = 6
+        backdropView.isUserInteractionEnabled = false
+        backdropView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(backdropView)
+
+        titleLabel.font = Self.slotFont
+        titleLabel.textAlignment = .center
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.72
+        titleLabel.isUserInteractionEnabled = false
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleLabel)
+
+        dividerView.isUserInteractionEnabled = false
+        dividerView.isHidden = true
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(dividerView)
+
+        let opticalOffset = CandidateTextOpticalMetrics.labelCenterYOffset(for: Self.slotFont, isCJK: false)
+        NSLayoutConstraint.activate([
+            backdropView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            backdropView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            backdropView.centerYAnchor.constraint(equalTo: topAnchor, constant: CandidateBarView.visualCenterY),
+            backdropView.heightAnchor.constraint(equalToConstant: 22),
+
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            titleLabel.centerYAnchor.constraint(
+                equalTo: topAnchor,
+                constant: CandidateBarView.visualCenterY + opticalOffset
+            ),
+
+            dividerView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dividerView.centerYAnchor.constraint(equalTo: topAnchor, constant: CandidateBarView.visualCenterY),
+            dividerView.heightAnchor.constraint(equalToConstant: 16),
+            dividerView.widthAnchor.constraint(equalToConstant: 1),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet {
+            guard isEnabled else { return }
+            backdropView.backgroundColor = isHighlighted ? highlightColor : defaultBackdropColor
+        }
+    }
+
+    func configure(item: EnglishSuggestionItem?, showDivider: Bool, theme: IfboardTheme) {
+        highlightColor = theme.keyPressHighlight
+        dividerView.backgroundColor = theme.divider.withAlphaComponent(theme.isDark ? 0.65 : 0.85)
+        dividerView.isHidden = !(supportsDivider && showDivider)
+
+        guard let item else {
+            isEnabled = false
+            titleLabel.text = nil
+            defaultBackdropColor = .clear
+            backdropView.backgroundColor = .clear
+            accessibilityLabel = nil
+            return
+        }
+
+        isEnabled = true
+        titleLabel.text = item.displayText
+        titleLabel.textColor = item.isVerbatim
+            ? theme.candidateText.withAlphaComponent(0.76)
+            : theme.candidateText
+        defaultBackdropColor = item.isPrimary
+            ? theme.keyBackground.withAlphaComponent(theme.isDark ? 0.42 : 0.58)
+            : .clear
+        backdropView.backgroundColor = isHighlighted ? highlightColor : defaultBackdropColor
+        accessibilityLabel = item.word
     }
 }
 
