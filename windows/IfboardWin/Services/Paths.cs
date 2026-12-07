@@ -5,7 +5,9 @@ namespace IfboardWin.Services;
 
 public static class Paths
 {
-    public const string AppVersion = "1.3.9";
+    // 取自 IfboardWin.csproj 的 <Version>，发版只需改 csproj 和 IfboardSetup.iss
+    public static readonly string AppVersion =
+        (typeof(Paths).Assembly.GetName().Version ?? new Version(0, 0, 0)).ToString(3);
     public static string UserAgent => $"Ifboard-Windows/{AppVersion}";
 
     public static string RimeUserDir =>
