@@ -458,6 +458,7 @@ enum LanClipClient {
                 "s": sNonce,
                 "c": cNonce,
                 "from": deviceId,
+                "host": SharedSettings.shared.clipHostDeviceId,
                 "name": deviceName,
                 "last": lastPcClipId,
                 "xfer": 0,

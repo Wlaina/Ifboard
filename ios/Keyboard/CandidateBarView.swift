@@ -69,11 +69,10 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         case titleBar(title: String, showClipboard: Bool)
     }
 
-    /// iOS 27 液态玻璃键盘在 `UIInputViewController.view` 上方自带约 16~17.5pt 系统顶部留白，
-    /// 整个视觉顶栏（面板顶缘到第一排按键顶缘）总高约 52~53.5pt；
-    /// 视觉中线换算到 32pt `CandidateBarView` 内落在 y ≈ 11.0pt（相对几何中线 16pt 上移 5pt），
-    /// 同时保证 20pt 候选文字与 22pt 图标/底圆顶缘均 >= 0pt，不被跨进程扩展窗口边界裁切。
-    static let visualCenterY: CGFloat = 11.0
+    /// 候选栏内容（图标、候选文字、底圆）的垂直中线：取 32pt 栏的几何中线。
+    /// 早先按「系统在键盘视图上方另留约 16pt 玻璃」把中线上移到 11pt，但真机（12 mini 等）上键盘视图顶边就是
+    /// 玻璃圆角顶边，没有那段留白，图标贴着顶边像被切掉一截。居中后上下各留 5pt，任何宿主下都不会贴边。
+    static let visualCenterY: CGFloat = 16.0
 
     weak var delegate: CandidateBarViewDelegate?
 

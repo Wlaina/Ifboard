@@ -1054,6 +1054,13 @@ final class SharedSettings {
         if defaults.string(forKey: key) != id { defaults.set(id, forKey: key) }
     }
 
+    /// 对外代表这台 iPhone 的设备号：主 App 的号（键盘读经钥匙串同步过来的那份；主 App 还没打开过就用自己的）。
+    /// 握手时作为 host 发给电脑，电脑把主 App 和键盘两条连接合并成一台设备显示，发文件也只发给这个号。
+    var clipHostDeviceId: String {
+        if let v = defaults.string(forKey: Key.clipDevApp), !v.isEmpty { return v }
+        return clipSyncDeviceId
+    }
+
     /// 本机（主 App + 键盘）用过的设备号
     var clipOwnDeviceIds: Set<String> {
         var ids: Set<String> = [clipSyncDeviceId]
