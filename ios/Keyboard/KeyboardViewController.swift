@@ -1038,14 +1038,42 @@ final class KeyboardViewController: UIInputViewController,
                 isAsciiMode: isAsciiMode
             )
             if let textToInsert = final, !textToInsert.isEmpty {
-                proxy.insertText(textToInsert)
+                writeCommitToHost(textToInsert)
                 inputUndoManager.recordInsert(textToInsert)
+            } else if hasMarkedText {
+                clearHostMarkedText()
             }
         } else {
             autoSpaceEngine.reset()
-            proxy.insertText(raw)
+            writeCommitToHost(raw)
             inputUndoManager.recordInsert(raw)
         }
+    }
+
+    /// 真正写入宿主。宿主里还挂着 marked text（拼音预编辑）时，用「setMarkedText(上屏文本) + unmarkText」原地替换，
+    /// 不依赖宿主在 insertText 时自动替换 marked text——小黑盒等自绘输入框不会替换，导致拼音字母残留、候选词插在后面。
+    /// 系统原生 UITextView 对两种写法表现一致。
+    private func writeCommitToHost(_ text: String) {
+        let proxy = textDocumentProxy
+        if hasMarkedText {
+            let utf16Len = (text as NSString).length
+            proxy.setMarkedText(text, selectedRange: NSRange(location: utf16Len, length: 0))
+            proxy.unmarkText()
+            hasMarkedText = false
+            isGlidePreviewMarked = false
+        } else {
+            proxy.insertText(text)
+        }
+    }
+
+    /// 撤掉宿主里的 marked text（不上屏任何内容）
+    private func clearHostMarkedText() {
+        guard hasMarkedText else { return }
+        let proxy = textDocumentProxy
+        proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+        proxy.unmarkText()
+        hasMarkedText = false
+        isGlidePreviewMarked = false
     }
 
     private func syncRimeState() {
@@ -1167,9 +1195,12 @@ final class KeyboardViewController: UIInputViewController,
         }
 
         if let commit = snapshot.commitText, !commit.isEmpty {
-            hasMarkedText = false
-            isGlidePreviewMarked = false
+            // hasMarkedText 由 writeCommitToHost 负责清掉：它需要知道宿主里还有 marked text 才能原地替换
             insertProcessedText(commit, allowAutoSpace: true)
+            if !isTranslatePanelOpen {
+                hasMarkedText = false
+                isGlidePreviewMarked = false
+            }
         }
 
         let composing = snapshot.isComposing
@@ -3193,15 +3224,13 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func commitCustomWordAndResetRime(_ word: String) {
-        let proxy = textDocumentProxy
-        isUpdatingProxy = true
-        if hasMarkedText {
-            proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
-            proxy.unmarkText()
-            hasMarkedText = false
-            isGlidePreviewMarked = false
+        // 宿主里的 marked text 留给 insertProcessedText 原地替换成 word（见 writeCommitToHost）；
+        // 翻译条开着时上屏走翻译原文区，这里先撤掉 marked text
+        if isTranslatePanelOpen || word.isEmpty {
+            isUpdatingProxy = true
+            clearHostMarkedText()
+            isUpdatingProxy = false
         }
-        isUpdatingProxy = false
         if engineReady {
             rime.clearComposition()
         }
