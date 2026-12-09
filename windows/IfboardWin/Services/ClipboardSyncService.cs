@@ -102,6 +102,8 @@ public sealed partial class ClipboardSyncService : IDisposable
         public string CNonce { get; set; } = "";
         public string PeerName { get; set; } = "手机";
         public string DeviceId { get; set; } = "";
+        /// <summary>这条连接自己的设备号。iOS 的主 App 和键盘各有一个，握手带 host 时 DeviceId 是主 App 的号（两者合并成一台设备显示）</summary>
+        public string ConnId { get; set; } = "";
         public SemaphoreSlim WriteLock { get; } = new(1, 1);
         public ConcurrentDictionary<string, TaskCompletionSource> PendingAcks { get; } = new();
         /// <summary>主动发送文件：发送中的等待状态 / 接收中的文件</summary>
@@ -521,7 +523,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         var sent = 0;
         foreach (var s in _sessions.Keys)
         {
-            if (excludeDevice != null && s.DeviceId == excludeDevice) continue;
+            if (excludeDevice != null && (s.DeviceId == excludeDevice || s.ConnId == excludeDevice)) continue;
             // 必须收到手机回执才算送达：手机切到流量后旧连接可能已死但写入不报错
             var ack = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             s.PendingAcks[item.Id] = ack;
@@ -892,7 +894,10 @@ public sealed partial class ClipboardSyncService : IDisposable
                 return;
             ss.CNonce = first.Str("c")!;
             ss.PeerName = first.Str("name") ?? "手机";
-            ss.DeviceId = first.Str("from") ?? "";
+            ss.ConnId = first.Str("from") ?? "";
+            var host = first.Str("host");
+            ss.DeviceId = !string.IsNullOrEmpty(host) && host != ss.ConnId && host.Length <= 32 && host.All(char.IsAsciiLetterOrDigit)
+                ? host : ss.ConnId;
             ss.CanXfer = first.Long("xfer") >= 1;
             ss.Ver = (int)first.Long("ver");
             ss.Plat = first.Str("plat") ?? "android";
@@ -900,13 +905,15 @@ public sealed partial class ClipboardSyncService : IDisposable
             handshaking = false;
             Interlocked.Decrement(ref _pendingHandshakes);
             // 同一台手机的旧连接（切网后半开、还没超时）：直接关掉，免得发内容时先白等它超时
-            foreach (var old in _sessions.Keys.Where(o => o.DeviceId == ss.DeviceId && !string.IsNullOrEmpty(ss.DeviceId)).ToList())
+            foreach (var old in _sessions.Keys.Where(o => o.ConnId == ss.ConnId && !string.IsNullOrEmpty(ss.ConnId)).ToList())
             {
                 if (!old.Sending && old.Incoming.IsEmpty) try { old.Client.Dispose(); } catch { }
             }
             _sessions[ss] = 0;
             TouchLan(ss.DeviceId);
             DeviceRegistry.Upsert(ss.DeviceId, ss.PeerName, ss.Plat);
+            // iOS 键盘以前单独记成一台：并入主 App 后删掉那条
+            if (ss.ConnId != ss.DeviceId) DeviceRegistry.Remove(ss.ConnId);
             // 在任一设备上改过名：用改过的名字
             ss.PeerName = DeviceRegistry.NameOf(ss.DeviceId) ?? ss.PeerName;
             Log($"lan session from {(client.Client.RemoteEndPoint as IPEndPoint)?.Address} v{ss.Ver}");
@@ -924,7 +931,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                     ? _history.Skip(idx + 1).ToList()
                     : (_history.Count > 0 && _history[^1].Id != last ? [_history[^1]] : []);
             }
-            foreach (var it in pending.Where(it => it.From != peerFrom))
+            foreach (var it in pending.Where(it => it.From != peerFrom && it.From != ss.DeviceId))
             {
                 await SendClipAsync(ss, it, ct);
                 await Task.Delay(60, ct); // 让手机逐条写入剪贴板历史
@@ -967,7 +974,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                             var idx = _history.FindIndex(h => h.Id == lastId);
                             missed = idx >= 0 ? _history.Skip(idx + 1).ToList() : _history.TakeLast(1).ToList();
                         }
-                        foreach (var it in missed.Where(it => it.From != ss.DeviceId))
+                        foreach (var it in missed.Where(it => it.From != ss.DeviceId && it.From != ss.ConnId))
                         {
                             await SendClipAsync(ss, it, ct);
                             await Task.Delay(60, ct);

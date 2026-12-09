@@ -157,7 +157,8 @@ public sealed partial class ClipboardSyncService
         // 每台设备只用一条连接发；只发给声明支持收文件的手机（旧版收不了，会白等超时）
         foreach (var g in _sessions.Keys.Where(s => s.CanXfer).GroupBy(s => s.DeviceId))
         {
-            var s = g.FirstOrDefault(x => x.Sending) ?? g.First();
+            // iOS 主 App 和键盘合并成一台：优先交给主 App 的连接（键盘扩展内存紧，不适合收大文件）
+            var s = g.FirstOrDefault(x => x.Sending) ?? g.FirstOrDefault(x => x.ConnId == x.DeviceId) ?? g.First();
             if (!pending.Any(p => Matches(p, s))) continue;
             started = true;
             // 「任意一台手机」的项只交给第一台手机
@@ -382,7 +383,7 @@ public sealed partial class ClipboardSyncService
         if (s.Incoming.TryRemove(id, out var old)) CloseIncoming(old);
         // 网络闪断后手机已用新连接续传，旧连接还没超时、仍占着同一个 .part：先把它关掉
         foreach (var other in _sessions.Keys)
-            if (other != s && other.DeviceId == s.DeviceId && other.Incoming.TryRemove(id, out var stale)) CloseIncoming(stale);
+            if (other != s && other.ConnId == s.ConnId && other.Incoming.TryRemove(id, out var stale)) CloseIncoming(stale);
         try
         {
             var dir = PartDir();
