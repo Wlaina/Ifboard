@@ -14,7 +14,7 @@ Warm Paper · Liquid Glass 风格的 Windows 小狼毫（Weasel `0.17.4`）一�
   - 同步个人输入方案设置（`_settings/windows/`：`default.custom.yaml`、`double_pinyin_flypy.custom.yaml`、`rime_ice.custom.yaml`）与两端共用自定义短语（`_settings/shared/`：`custom_phrase.txt`、`custom_phrase_double.txt`），按修改时间较新者为准并在本地保留备份，禁止空文件或公开默认配置覆盖云端，拉取后自动补全支撑规则并重新部署小狼毫；
   - 使用 Windows DPAPI 加密保存云盘密码；支持手工快照备份与还原（`_pc_profile`）。
 - **全设备剪贴板面板与文件互传**：
-  - 支持局域网端到端加密直连及 OneDrive / WebDAV 跨网络加密中转；
+  - 支持局域网端到端加密直连及 OneDrive / WebDAV / Cloudflare 跨网络加密中转（填了中转地址时，文件也经云中转收发，单个文件 ≤ 100 MiB，收完即删）；
   - 按 `Alt+V` 呼出全设备剪贴板面板（纯内存保存、支持 `Tab`/`↑↓`、置顶、删除与一键同步），支持多设备选设备文件互传及资源管理器右键「发送到 → Ifboard 手机」。
 - **万象语法模型管理**：对接 `amzxyz/rime-wanxiang-data` 官方 `LTS` Release，支持断点续传、CNB 国内镜像回退、SHA-256 校验与一键检查更新。
 

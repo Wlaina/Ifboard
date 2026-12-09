@@ -113,6 +113,7 @@ public sealed partial class ClipboardSyncService
                 _relayWs = ws;
                 backoff = TimeSpan.FromSeconds(2);
                 Log("relay connected");
+                KickCf(force: true);
                 if (_sessions.IsEmpty) SetStatus($"已连接云中转（钥匙 {_keys.Fingerprint}）");
                 var lastRecv = DateTime.UtcNow;
                 _ = Task.Run(async () =>
@@ -154,6 +155,7 @@ public sealed partial class ClipboardSyncService
                         var text = Encoding.UTF8.GetString(data);
                         if (text == "replayed") replaying = false;
                         else if (text == "files") RaiseCloudFilesChanged();
+                        else if (text.StartsWith("xfer ", StringComparison.Ordinal)) KickCf(force: true);
                         continue;
                     }
                     try { OnRelayMessage(data, replaying); }

@@ -7,3 +7,5 @@ stage-public/
 installer-assets/
 *.exe
 !IfboardWin/Assets/*
+IfboardWin.Tests/bin/
+IfboardWin.Tests/obj/

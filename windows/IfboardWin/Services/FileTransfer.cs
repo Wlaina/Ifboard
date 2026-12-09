@@ -109,7 +109,13 @@ public sealed partial class ClipboardSyncService
         SaveOutbox();
         Log($"send queued {files.Count} file(s)");
         var skipped = dirs > 0 ? $"（跳过 {dirs} 个文件夹）" : "";
-        if (!cur.KickOutbox())
+        var started = cur.KickOutbox();
+        if (!started && target != null && cur.CfReady)
+        {
+            cur.KickCf();
+            RaiseNotify("已加入发送队列", $"{files.Count} 个文件{skipped}。{targetName}在局域网会直接发；不在的话几秒后经云中转发出，对方联网后自动接收。");
+        }
+        else if (!started)
             RaiseNotify("已加入发送队列", cur._sessions.Keys.Any(x => !x.CanXfer)
                 ? $"{files.Count} 个文件{skipped}。在线的手机版本太旧收不了文件，请把手机上的 Ifboard 更新到最新版。"
                 : $"{files.Count} 个文件{skipped}。{targetName}弹出键盘或打开「传输文件」页，就会自动发过去。");
@@ -456,7 +462,8 @@ public sealed partial class ClipboardSyncService
                     online ? "电脑已收下，正在转发" : $"电脑已收下，{targetName}上线后转发"));
                 var key = NewId();
                 lock (PendingSends) PendingSends.Add(new OutItem(final, to, inc.FromName, true, key, NowMs()));
-                if (!online && CloudReady) KickCloud();
+                if (!online && CfReady) KickCf();
+                else if (!online && CloudReady) KickCloud();
                 SaveOutbox();
                 RaiseXfer(new XferProgress(key, inc.Name, targetName, true, 0, inc.Size, XferState.Queued, $"转发 {inc.FromName} 的文件"));
                 KickOutbox();

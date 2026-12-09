@@ -213,6 +213,8 @@ public sealed partial class ClipboardSyncService
     /// <summary>队列里目标设备不在局域网超过 8 秒的文件：改经 OneDrive 发出</summary>
     private async Task CloudSendOfflineOutboxAsync(OneDriveService od)
     {
+        // 填了中转地址时走云中转（CloudXferSync.cs）；中转放不下的文件由那边回落到 OneDrive
+        if (CfReady) return;
         List<OutItem> items;
         var now = NowMs();
         lock (PendingSends)

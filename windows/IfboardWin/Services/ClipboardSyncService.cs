@@ -286,6 +286,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         _pollTimer?.Dispose();
         _peerTimer?.Dispose();
         StopCloud();
+        StopCfXfer();
         _http?.Dispose();
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _ui.BeginInvoke(() =>
@@ -843,6 +844,7 @@ public sealed partial class ClipboardSyncService : IDisposable
             _pollTimer = new Timer(_ => _ = PollDavAsync(), null, TimeSpan.FromSeconds(8), Timeout.InfiniteTimeSpan);
         }
         StartRelay();
+        StartCfXfer();
     }
 
     private async Task AcceptLoopAsync()
