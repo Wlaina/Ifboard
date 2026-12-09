@@ -1778,19 +1778,20 @@ final class KeyboardViewController: UIInputViewController,
     @discardableResult
     private func openHostApp(route: String) -> Bool {
         guard hasFullAccess, let url = URL(string: "ifboard://\(route)") else { return false }
+        // 只对响应链上的 UIApplication 调 openURL:options:completionHandler:。
+        // 旧写法把 Swift 的 `Any?`（多字长的存在容器）当成 C 指针参数传给 IMP，ABI 不符会让键盘扩展崩溃，
+        // 系统随即切到别的键盘（用户看到的「点传输文件直接换了键盘」）。iOS 18 起 openURL: 单参数版本在扩展里是空操作，不再兜底调用。
+        guard let appClass = NSClassFromString("UIApplication") else { return false }
         let openOptionsSelector = NSSelectorFromString("openURL:options:completionHandler:")
-        let openSelector = NSSelectorFromString("openURL:")
         var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: openOptionsSelector),
+            if current.isKind(of: appClass),
+               current.responds(to: openOptionsSelector),
                let method = class_getInstanceMethod(type(of: current), openOptionsSelector) {
-                typealias OpenWithOptionsIMP = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Any?) -> Void
+                typealias Completion = @convention(block) (Bool) -> Void
+                typealias OpenWithOptionsIMP = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Completion?) -> Void
                 let fn = unsafeBitCast(method_getImplementation(method), to: OpenWithOptionsIMP.self)
-                fn(current, openOptionsSelector, url as NSURL, [:], nil)
-                return true
-            }
-            if current.responds(to: openSelector) {
-                _ = current.perform(openSelector, with: url)
+                fn(current, openOptionsSelector, url as NSURL, NSDictionary(), nil)
                 return true
             }
             responder = current.next
