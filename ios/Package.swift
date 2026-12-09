@@ -35,6 +35,7 @@ let package = Package(
                 "ClipSyncCrypto.swift",
                 "ClipboardStore.swift",
                 "CloudStore.swift",
+                "CloudXfer.swift",
                 "EmojiModifier.swift",
                 "FileTransferProtocol.swift",
                 "InputUndoManager.swift",

@@ -190,13 +190,13 @@ struct TransferView: View {
         Section {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(manager.isLanConnected ? Color.green : (OneDriveClient.shared.isLoggedIn ? Color.blue : Color.orange))
+                    .fill(manager.isLanConnected ? Color.green : ((manager.hasCloudRelay || OneDriveClient.shared.isLoggedIn) ? Color.blue : Color.orange))
                     .frame(width: 10, height: 10)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(manager.statusMessage)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("iOS 仅在前台打开 Ifboard 时接收电脑直发文件；退到后台后电脑会自动排队，或经 OneDrive 跨网络送达。")
+                    Text("iOS 仅在前台打开 Ifboard 时接收文件；不在局域网时优先经云中转收发（单文件 ≤ 100 MB），超限时可自动回落 OneDrive。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -238,6 +238,14 @@ struct TransferView: View {
             }
 
             HStack {
+                Text("云中转跨网络")
+                Spacer()
+                Text(manager.hasCloudRelay ? (ClipSyncManager.shared.isRelayConnected ? "已连接（单文件 ≤ 100 MB）" : "已启用（单文件 ≤ 100 MB）") : "未配置")
+                    .font(.caption)
+                    .foregroundStyle(manager.hasCloudRelay ? .green : .secondary)
+            }
+
+            HStack {
                 Text("OneDrive 跨网络")
                 Spacer()
                 Text(OneDriveClient.shared.isLoggedIn ? "已登录（\(OneDriveClient.shared.account ?? "OneDrive")）" : "未登录")
@@ -252,7 +260,7 @@ struct TransferView: View {
     private var devicesSection: some View {
         Section {
             if manager.peers.isEmpty {
-                Text("还没有发现目标设备：请确认已开启「剪贴板同步」并完成配对，在同一局域网连上电脑一次后，这里会列出电脑和其他手机；或登录 OneDrive 跨网络发现设备。")
+                Text("还没有发现目标设备：请确认已开启「剪贴板同步」并完成配对，在同一局域网连上电脑一次后，这里会列出电脑和其他手机；或配置云中转 / 登录 OneDrive 跨网络发现设备。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -297,7 +305,7 @@ struct TransferView: View {
             Text("发给谁")
         } footer: {
             if !manager.peers.isEmpty {
-                Text("长按设备可改名（连着电脑时同步到所有设备）。发给其他手机时经电脑转发，不在局域网时经 OneDrive 加密发送。")
+                Text("长按设备可改名（连着电脑时同步到所有设备）。发给其他手机时经电脑转发，不在局域网时优先经云中转加密发送，超限时回落 OneDrive。")
             }
         }
     }
@@ -486,6 +494,8 @@ struct TransferView: View {
         let state: String
         if peer.online {
             state = peer.hub ? "局域网直连在线" : "在线 · 经电脑转发"
+        } else if manager.hasCloudRelay {
+            state = peer.hub ? "不在局域网 · 经云中转收发" : "离线 · 经云中转发送，对方联网后自动接收"
         } else if peer.hub && OneDriveClient.shared.isLoggedIn {
             state = "不在局域网 · 经 OneDrive 收发"
         } else if peer.hub {

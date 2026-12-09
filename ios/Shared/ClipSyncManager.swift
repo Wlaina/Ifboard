@@ -62,6 +62,10 @@ final class ClipSyncManager {
     var onHistoryChanged: (() -> Void)?
     /// 中转收到文本帧 `"files"` 时触发（仅主 App 在前台时回调；键盘扩展绝不触发）
     var onCloudFilesChanged: (() -> Void)?
+    /// 中转收到文本帧 `"xfer <xid>"` 时触发（仅主 App 在前台时回调；键盘扩展绝不触发）
+    var onCloudXferNotice: ((String) -> Void)?
+    /// 中转长连接新建立成功时触发（仅主 App 在前台时回调；键盘扩展绝不触发）
+    var onRelayConnected: (() -> Void)?
 
     typealias UnitVoid = Void
 
@@ -92,6 +96,22 @@ final class ClipSyncManager {
             self.stateLock.unlock()
             guard inForeground else { return }
             self.onCloudFilesChanged?()
+        }
+        relay.onXferNotice = { [weak self] xid in
+            guard let self, !Self.isExtension else { return }
+            self.stateLock.lock()
+            let inForeground = self.foregroundRelayWanted
+            self.stateLock.unlock()
+            guard inForeground else { return }
+            self.onCloudXferNotice?(xid)
+        }
+        relay.onConnected = { [weak self] in
+            guard let self, !Self.isExtension else { return }
+            self.stateLock.lock()
+            let inForeground = self.foregroundRelayWanted
+            self.stateLock.unlock()
+            guard inForeground else { return }
+            self.onRelayConnected?()
         }
         relay.onMessage = { [weak self] sealed, replay in
             guard let self else { return }

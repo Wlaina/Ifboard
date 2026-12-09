@@ -93,6 +93,7 @@ struct TransferTaskItem: Identifiable, Equatable {
     enum Channel: String, Equatable {
         case lan = "局域网"
         case lanRelay = "经电脑转发"
+        case cloudRelay = "经云中转"
         case oneDrive = "OneDrive"
         case webDav = "WebDAV"
     }
@@ -158,10 +159,20 @@ final class FileTransferManager: ObservableObject {
     private var transferPageVisible: Bool = false
     private var connectTask: Task<Void, Never>?
     private var cloudPollTimerTask: Task<Void, Never>?
+    private var cfPollTimerTask: Task<Void, Never>?
     private var isCloudPolling: Bool = false
+    private var isCfPolling: Bool = false
+    private var cfPendingRepoll: Bool = false
+    private var lastCfPollDate: Date = .distantPast
+    private var cfBusyXids: Set<String> = []
     private var cloudDiscoveredPeers: [String: FileTransferProtocol.Peer] = [:]
     private var activeCancelTokens: [String: TransferCancellationToken] = [:]
     private var activeStagedBatchIds: [String] = []
+
+    /// 是否已配置 Cloudflare 云中转（已配对且已填写中转地址）
+    var hasCloudRelay: Bool {
+        ClipSyncManager.shared.cloudAccess() != nil
+    }
 
     private init() {
         reloadCachedPeers()
@@ -172,6 +183,7 @@ final class FileTransferManager: ObservableObject {
     // MARK: 前台生命周期（主 App 前台 `xfer=1`，退后台断开）
 
     func onAppBecameActive() {
+        guard !ClipSyncManager.isExtension else { return }
         foregroundActive = true
         reloadCachedPeers()
         refreshReceivedFiles()
@@ -183,6 +195,10 @@ final class FileTransferManager: ObservableObject {
         }
         ensureForegroundSession(forceReconnect: false)
         startCloudPollingLoopIfNeeded()
+        startCfPollingLoopIfNeeded()
+        Task {
+            await pollCloudXfer(force: true)
+        }
     }
 
     func onAppEnteredBackground() {
@@ -191,6 +207,8 @@ final class FileTransferManager: ObservableObject {
         connectTask = nil
         cloudPollTimerTask?.cancel()
         cloudPollTimerTask = nil
+        cfPollTimerTask?.cancel()
+        cfPollTimerTask = nil
 
         if let session = activeSession {
             activeSession = nil
@@ -204,6 +222,7 @@ final class FileTransferManager: ObservableObject {
     }
 
     func onTransferPageAppear() {
+        guard !ClipSyncManager.isExtension else { return }
         transferPageVisible = true
         foregroundActive = true
         reloadCachedPeers()
@@ -216,7 +235,9 @@ final class FileTransferManager: ObservableObject {
         }
         ensureForegroundSession(forceReconnect: false)
         startCloudPollingLoopIfNeeded()
+        startCfPollingLoopIfNeeded()
         Task {
+            await pollCloudXfer(force: true)
             await pollOneDriveFiles(force: true)
         }
     }
@@ -226,6 +247,7 @@ final class FileTransferManager: ObservableObject {
     }
 
     func refreshConnectionAndCloud() {
+        guard !ClipSyncManager.isExtension else { return }
         reloadCachedPeers()
         refreshReceivedFiles()
         guard ClipSyncManager.shared.isEnabled, ClipSyncManager.shared.isPaired else {
@@ -233,8 +255,28 @@ final class FileTransferManager: ObservableObject {
             return
         }
         ensureForegroundSession(forceReconnect: true)
+        startCfPollingLoopIfNeeded()
         Task {
+            await pollCloudXfer(force: true)
             await pollOneDriveFiles(force: true)
+        }
+    }
+
+    /// 中转收到文本帧 `"xfer <xid>"` 时由主 App 回调：立即查待收文件
+    func onCloudXferNotice(_ xid: String) {
+        guard !ClipSyncManager.isExtension, foregroundActive else { return }
+        Task {
+            await pollCloudXfer(force: true)
+        }
+    }
+
+    /// 中转长连接建立成功时由主 App 回调：立即查待收文件并刷新状态
+    func onRelayConnected() {
+        guard !ClipSyncManager.isExtension, foregroundActive else { return }
+        refreshStatusMessage()
+        startCfPollingLoopIfNeeded()
+        Task {
+            await pollCloudXfer(force: true)
         }
     }
 
@@ -591,9 +633,25 @@ final class FileTransferManager: ObservableObject {
                 return
             }
 
-            // 3. 局域网不可用但已登录 OneDrive → 走 OneDrive 跨网络加密传输
+            // 3. 局域网不可用、又填了云中转地址 → 走 Cloudflare 云中转（413 / 超限时自动回落 OneDrive / WebDAV）
+            let effectiveTarget = target ?? self.peers.first(where: { $0.hub }) ?? self.peers.first
+            if let access = ClipSyncManager.shared.cloudAccess() {
+                if let resolvedTarget = effectiveTarget {
+                    await self.sendViaCloudXfer(access: access, keys: keys, files: files, target: resolvedTarget)
+                    return
+                }
+                if !OneDriveClient.shared.isLoggedIn,
+                   (target == nil || target?.hub == true),
+                   ClipSyncManager.shared.webDavCredentials != nil {
+                    await self.sendViaWebDavFallback(files: files, targetName: target?.name ?? "电脑")
+                    return
+                }
+                self.bannerNotice = "还不知道要发给哪台设备：请先在同一网络下连上电脑一次，或等待云端发现设备"
+                return
+            }
+
+            // 4. 未填中转地址但已登录 OneDrive → 走 OneDrive 跨网络加密传输
             if OneDriveClient.shared.isLoggedIn {
-                let effectiveTarget = target ?? self.peers.first(where: { $0.hub }) ?? self.peers.first
                 guard let resolvedTarget = effectiveTarget else {
                     self.bannerNotice = "还不知道要发给哪台设备：请先在同一网络下连上电脑一次，或等待云端发现设备"
                     return
@@ -602,7 +660,7 @@ final class FileTransferManager: ObservableObject {
                 return
             }
 
-            // 4. 目标是电脑且配置了 WebDAV → 尝试 ≤ 20 MiB 兜底
+            // 5. 目标是电脑且配置了 WebDAV → 尝试 ≤ 20 MiB 兜底
             let targetingHub = (target == nil || target?.hub == true)
             if targetingHub, ClipSyncManager.shared.webDavCredentials != nil {
                 await self.sendViaWebDavFallback(files: files, targetName: target?.name ?? "电脑")
@@ -610,8 +668,8 @@ final class FileTransferManager: ObservableObject {
             }
 
             let errMsg = targetingHub
-                ? "没连上电脑：请确认同一局域网并开启电脑端 Ifboard，或登录 OneDrive 跨网络发送"
-                : "没连上电脑：发给其他手机需经电脑转发，请连同一局域网或登录 OneDrive 跨网络发送"
+                ? "没连上电脑：请确认同一局域网并开启电脑端 Ifboard，或配置云中转 / 登录 OneDrive 跨网络发送"
+                : "没连上电脑：发给其他手机需经电脑转发，请连同一局域网，或配置云中转 / 登录 OneDrive 跨网络发送"
             self.bannerNotice = errMsg
             for f in files {
                 self.upsertTask(TransferTaskItem(
@@ -753,6 +811,145 @@ final class FileTransferManager: ObservableObject {
                 if !session.isAlive {
                     break
                 }
+            }
+        }
+    }
+
+    private func sendViaCloudXfer(
+        access: CloudStoreAccess,
+        keys: ClipSyncKeys,
+        files: [TransferOutgoingFile],
+        target: FileTransferProtocol.Peer
+    ) async {
+        let xfer = CloudXfer(access: access)
+        let myName = ClipSyncManager.shared.deviceName
+        var rejected: [TransferOutgoingFile] = []
+
+        for item in files {
+            let taskId = "cf-out-\(item.id)"
+            let token = TransferCancellationToken()
+            activeCancelTokens[taskId] = token
+
+            let scoped = item.needsSecurityScope ? item.url.startAccessingSecurityScopedResource() : false
+            defer {
+                if scoped { item.url.stopAccessingSecurityScopedResource() }
+                activeCancelTokens.removeValue(forKey: taskId)
+            }
+
+            upsertTask(TransferTaskItem(
+                id: taskId,
+                fileName: item.fileName,
+                peerName: target.name,
+                outgoing: true,
+                channel: .cloudRelay,
+                transferredBytes: 0,
+                totalBytes: item.sizeBytes,
+                bytesPerSecond: 0,
+                state: .running,
+                note: "正在加密…",
+                savedURL: nil,
+                updatedAt: Date()
+            ))
+
+            var speed = FileTransferProtocol.SpeedEstimator(windowSec: 2.0)
+            speed.record(bytes: 0, at: Date().timeIntervalSinceReferenceDate)
+            var totalSentBytes = item.sizeBytes
+
+            do {
+                _ = try await xfer.send(
+                    fileURL: item.url,
+                    name: item.fileName,
+                    mime: item.mimeType,
+                    to: [target.id],
+                    fromName: myName,
+                    onProgress: { [weak self] done, size in
+                        totalSentBytes = size
+                        let rate = speed.record(bytes: done, at: Date().timeIntervalSinceReferenceDate)
+                        Task { @MainActor [weak self] in
+                            self?.upsertTask(TransferTaskItem(
+                                id: taskId,
+                                fileName: item.fileName,
+                                peerName: target.name,
+                                outgoing: true,
+                                channel: .cloudRelay,
+                                transferredBytes: done,
+                                totalBytes: size,
+                                bytesPerSecond: rate,
+                                state: .running,
+                                note: "经云中转上传",
+                                savedURL: nil,
+                                updatedAt: Date()
+                            ))
+                        }
+                    },
+                    isCancelled: { token.isCancelled }
+                )
+
+                upsertTask(TransferTaskItem(
+                    id: taskId,
+                    fileName: item.fileName,
+                    peerName: target.name,
+                    outgoing: true,
+                    channel: .cloudRelay,
+                    transferredBytes: totalSentBytes,
+                    totalBytes: totalSentBytes,
+                    bytesPerSecond: 0,
+                    state: .relayed,
+                    note: "已经云中转送出，对方联网后自动接收",
+                    savedURL: nil,
+                    updatedAt: Date()
+                ))
+            } catch CloudXfer.CloudXferError.rejected(let reason) {
+                rejected.append(item)
+                let willFallbackOneDrive = OneDriveClient.shared.isLoggedIn
+                let willFallbackDav = !willFallbackOneDrive && target.hub && ClipSyncManager.shared.webDavCredentials != nil
+                let note: String
+                if willFallbackOneDrive {
+                    note = "云中转：\(reason)，已自动回落到 OneDrive"
+                } else if willFallbackDav {
+                    note = "云中转：\(reason)，已自动回落到 WebDAV"
+                } else {
+                    note = "云中转：\(reason)"
+                }
+                upsertTask(TransferTaskItem(
+                    id: taskId,
+                    fileName: item.fileName,
+                    peerName: target.name,
+                    outgoing: true,
+                    channel: .cloudRelay,
+                    transferredBytes: 0,
+                    totalBytes: item.sizeBytes,
+                    bytesPerSecond: 0,
+                    state: .failed,
+                    note: note,
+                    savedURL: nil,
+                    updatedAt: Date()
+                ))
+            } catch CloudXfer.CloudXferError.cancelled {
+                markTaskCancelled(taskId: taskId, item: item, peerName: target.name, channel: .cloudRelay)
+            } catch {
+                upsertTask(TransferTaskItem(
+                    id: taskId,
+                    fileName: item.fileName,
+                    peerName: target.name,
+                    outgoing: true,
+                    channel: .cloudRelay,
+                    transferredBytes: 0,
+                    totalBytes: item.sizeBytes,
+                    bytesPerSecond: 0,
+                    state: .failed,
+                    note: "云中转发送失败：\(error.localizedDescription)",
+                    savedURL: nil,
+                    updatedAt: Date()
+                ))
+            }
+        }
+
+        if !rejected.isEmpty {
+            if OneDriveClient.shared.isLoggedIn {
+                await sendViaOneDrive(keys: keys, files: rejected, target: target)
+            } else if target.hub, ClipSyncManager.shared.webDavCredentials != nil {
+                await sendViaWebDavFallback(files: rejected, targetName: target.name)
             }
         }
     }
@@ -954,6 +1151,208 @@ final class FileTransferManager: ObservableObject {
             savedURL: nil,
             updatedAt: Date()
         ))
+    }
+
+    // MARK: Cloudflare 云中转跨网络接收（仅主 App 前台）
+
+    private func startCfPollingLoopIfNeeded() {
+        cfPollTimerTask?.cancel()
+        cfPollTimerTask = nil
+        guard !ClipSyncManager.isExtension,
+              foregroundActive,
+              ClipSyncManager.shared.cloudAccess() != nil else {
+            return
+        }
+        cfPollTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.foregroundActive else { break }
+                // 在线期间主要靠 WebSocket 推送 "xfer <xid>" 触发；此处低频补查一次
+                let intervalSec: UInt64 = self.transferPageVisible ? 30 : 60
+                try? await Task.sleep(nanoseconds: intervalSec * 1_000_000_000)
+                guard !Task.isCancelled, self.foregroundActive else { break }
+                await self.pollCloudXfer(force: false)
+            }
+        }
+    }
+
+    /// 查一次发给本机的云中转待收文件并逐个接收；`force = true` 表示收到 `xfer` 推送、刚连上中转或回到前台
+    func pollCloudXfer(force: Bool) async {
+        guard !ClipSyncManager.isExtension,
+              foregroundActive,
+              ClipSyncManager.shared.isEnabled,
+              ClipSyncManager.shared.cloudAccess() != nil else {
+            return
+        }
+        let now = Date()
+        if !force, now.timeIntervalSince(lastCfPollDate) < 20.0 {
+            return
+        }
+        if isCfPolling {
+            if force { cfPendingRepoll = true }
+            return
+        }
+        isCfPolling = true
+        defer { isCfPolling = false }
+
+        while foregroundActive {
+            cfPendingRepoll = false
+            lastCfPollDate = Date()
+            guard let currentAccess = ClipSyncManager.shared.cloudAccess() else { return }
+            let xfer = CloudXfer(access: currentAccess)
+            if let list = try? await xfer.pending(), !list.isEmpty {
+                for pending in list {
+                    guard foregroundActive else { break }
+                    guard !cfBusyXids.contains(pending.xid) else { continue }
+                    cfBusyXids.insert(pending.xid)
+                    await receiveCloudXfer(xfer: xfer, pending: pending)
+                    cfBusyXids.remove(pending.xid)
+                }
+            }
+            if !cfPendingRepoll {
+                break
+            }
+        }
+    }
+
+    private func receiveCloudXfer(xfer: CloudXfer, pending: CloudXfer.Pending) async {
+        guard let manifest = (try? await xfer.manifest(xid: pending.xid)) ?? nil else {
+            return
+        }
+
+        // 顺手记录云中转上发现的发送方设备，便于尚未连过局域网时也能选到对方
+        let myId = ClipSyncManager.shared.deviceId
+        if !manifest.from.isEmpty, manifest.from != myId {
+            let guessedPlat = manifest.from.hasPrefix("pc") || manifest.from.hasPrefix("win") ? "windows"
+                : (manifest.from.hasPrefix("is") ? "ios" : "android")
+            let peer = FileTransferProtocol.Peer(
+                id: manifest.from,
+                name: manifest.fromName.isEmpty ? "设备" : manifest.fromName,
+                plat: guessedPlat,
+                online: false,
+                seen: manifest.ts,
+                hub: guessedPlat == "windows"
+            )
+            if cloudDiscoveredPeers[peer.id] == nil {
+                cloudDiscoveredPeers[peer.id] = peer
+                reloadCachedPeers()
+            }
+        }
+
+        let safeName = FileTransferProtocol.safeFileName(manifest.name)
+        let fromName = manifest.fromName.isEmpty ? "设备" : manifest.fromName
+        let taskId = "cf-in-\(manifest.xid)"
+        let token = TransferCancellationToken()
+        activeCancelTokens[taskId] = token
+
+        let cacheDir = SharedSettings.shared.transferCacheDirectory()
+        let partURL = cacheDir.appendingPathComponent("\(manifest.xid).cfpart")
+        defer {
+            try? FileManager.default.removeItem(at: partURL)
+            activeCancelTokens.removeValue(forKey: taskId)
+        }
+
+        upsertTask(TransferTaskItem(
+            id: taskId,
+            fileName: safeName,
+            peerName: fromName,
+            outgoing: false,
+            channel: .cloudRelay,
+            transferredBytes: 0,
+            totalBytes: manifest.size,
+            bytesPerSecond: 0,
+            state: .running,
+            note: "经云中转下载",
+            savedURL: nil,
+            updatedAt: Date()
+        ))
+
+        do {
+            var speed = FileTransferProtocol.SpeedEstimator(windowSec: 2.0)
+            speed.record(bytes: 0, at: Date().timeIntervalSinceReferenceDate)
+
+            try await xfer.download(
+                manifest: manifest,
+                to: partURL,
+                onProgress: { [weak self] got, total in
+                    let rate = speed.record(bytes: got, at: Date().timeIntervalSinceReferenceDate)
+                    Task { @MainActor [weak self] in
+                        self?.upsertTask(TransferTaskItem(
+                            id: taskId,
+                            fileName: safeName,
+                            peerName: fromName,
+                            outgoing: false,
+                            channel: .cloudRelay,
+                            transferredBytes: got,
+                            totalBytes: total,
+                            bytesPerSecond: rate,
+                            state: .running,
+                            note: "经云中转下载",
+                            savedURL: nil,
+                            updatedAt: Date()
+                        ))
+                    }
+                },
+                isCancelled: { token.isCancelled }
+            )
+
+            let fm = FileManager.default
+            let docs = SharedSettings.shared.receivedFilesDirectory()
+            let finalURL = FileTransferProtocol.uniqueTargetURL(in: docs, fileName: safeName)
+            do {
+                try fm.moveItem(at: partURL, to: finalURL)
+            } catch {
+                try fm.copyItem(at: partURL, to: finalURL)
+                try? fm.removeItem(at: partURL)
+            }
+
+            await xfer.ack(xid: manifest.xid)
+            let finalName = finalURL.lastPathComponent
+            upsertTask(TransferTaskItem(
+                id: taskId,
+                fileName: finalName,
+                peerName: fromName,
+                outgoing: false,
+                channel: .cloudRelay,
+                transferredBytes: manifest.size,
+                totalBytes: manifest.size,
+                bytesPerSecond: 0,
+                state: .done,
+                note: "经云中转收到，已保存到「文件 → 我的 iPhone → Ifboard」",
+                savedURL: finalURL,
+                updatedAt: Date()
+            ))
+            refreshReceivedFiles()
+        } catch CloudXfer.CloudXferError.cancelled {
+            upsertTask(TransferTaskItem(
+                id: taskId,
+                fileName: safeName,
+                peerName: fromName,
+                outgoing: false,
+                channel: .cloudRelay,
+                transferredBytes: 0,
+                totalBytes: manifest.size,
+                bytesPerSecond: 0,
+                state: .cancelled,
+                note: "已取消下载",
+                savedURL: nil,
+                updatedAt: Date()
+            ))
+        } catch {
+            upsertTask(TransferTaskItem(
+                id: taskId,
+                fileName: safeName,
+                peerName: fromName,
+                outgoing: false,
+                channel: .cloudRelay,
+                transferredBytes: 0,
+                totalBytes: manifest.size,
+                bytesPerSecond: 0,
+                state: .failed,
+                note: "云中转下载失败：\(error.localizedDescription)",
+                savedURL: nil,
+                updatedAt: Date()
+            ))
+        }
     }
 
     // MARK: OneDrive 跨网络接收轮询
@@ -1332,8 +1731,8 @@ final class FileTransferManager: ObservableObject {
                 hub: true
             ), at: 0)
         }
-        // 合并 OneDrive 发现但尚未出现在局域网缓存里的设备
-        if OneDriveClient.shared.isLoggedIn {
+        // 合并云中转 / OneDrive 发现但尚未出现在局域网缓存里的设备
+        if hasCloudRelay || OneDriveClient.shared.isLoggedIn {
             for (_, cloudPeer) in cloudDiscoveredPeers where cloudPeer.id != myId {
                 if !merged.contains(where: { $0.id == cloudPeer.id }) {
                     merged.append(cloudPeer)
@@ -1357,10 +1756,12 @@ final class FileTransferManager: ObservableObject {
             statusMessage = "电脑端 Ifboard 版本太旧，请升级到 1.3.7 或更新"
         } else if isLanConnected {
             statusMessage = "已连上 \(connectedHubName ?? "电脑")（局域网 · 前台保持接收中）"
+        } else if hasCloudRelay {
+            statusMessage = "不在电脑的局域网：已启用经云中转加密收发（前台自动接收）"
         } else if OneDriveClient.shared.isLoggedIn {
             statusMessage = "不在电脑的局域网：已启用 OneDrive 加密收发"
         } else {
-            statusMessage = "未连上电脑：请确认同一局域网，或登录 OneDrive 跨网络收发"
+            statusMessage = "未连上电脑：请确认同一局域网，或配置云中转 / 登录 OneDrive 跨网络收发"
         }
     }
 

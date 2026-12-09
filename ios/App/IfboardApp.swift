@@ -1098,6 +1098,16 @@ struct ContentView: View {
                 ClipSyncManager.shared.onCloudFilesChanged = {
                     RimeDictSyncManager.shared.onCloudFilesChanged()
                 }
+                ClipSyncManager.shared.onCloudXferNotice = { xid in
+                    Task { @MainActor in
+                        FileTransferManager.shared.onCloudXferNotice(xid)
+                    }
+                }
+                ClipSyncManager.shared.onRelayConnected = {
+                    Task { @MainActor in
+                        FileTransferManager.shared.onRelayConnected()
+                    }
+                }
                 store.reload()
                 clipSyncVM.reload()
                 dictSyncVM.reload()

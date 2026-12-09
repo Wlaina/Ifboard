@@ -31,6 +31,16 @@ final class RelayClient {
         "\(base)/v1/\(room)?dev=\(dev.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? dev)"
     }
 
+    /// 解析中转文本帧：`"xfer <xid>"` 返回 `<xid>`，其余返回 `nil`
+    static func parseXferNotice(_ text: String) -> String? {
+        guard text.hasPrefix("xfer ") else { return nil }
+        let xid = text.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+        return xid.isEmpty ? nil : xid
+    }
+
+    /// 长连接建立成功（收到首次 `"replayed"`）：调用方据此立即补查待收文件等
+    var onConnected: (() -> Void)?
+
     /// 长连接断开（之前是连着的）：调用方据此重连
     var onDisconnected: (() -> Void)?
 
@@ -39,6 +49,9 @@ final class RelayClient {
 
     /// 收到中转文本帧 `"files"`：别的设备刚写入了 Cloudflare 文件存储（词库 / 设置）
     var onFilesChanged: (() -> Void)?
+
+    /// 收到中转文本帧 `"xfer <xid>"`：有设备经云中转给本机发了文件
+    var onXferNotice: ((String) -> Void)?
 
     private let lock = NSLock()
     private var session: URLSession?
@@ -105,7 +118,11 @@ final class RelayClient {
         receiveLoop(t)
         startPing(t)
         let ok = await waitReplayDone(timeout: timeout)
-        if !ok { close() }
+        if !ok {
+            close()
+        } else {
+            onConnected?()
+        }
         return ok
     }
 
@@ -143,6 +160,8 @@ final class RelayClient {
                         self.lock.unlock()
                     } else if text == "files" {
                         self.onFilesChanged?()
+                    } else if let xid = Self.parseXferNotice(text) {
+                        self.onXferNotice?(xid)
                     }
                 case .data(let data):
                     self.lock.lock()

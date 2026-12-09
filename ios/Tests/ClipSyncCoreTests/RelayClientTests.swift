@@ -25,4 +25,15 @@ final class RelayClientTests: XCTestCase {
             RelayClient.endpointURL(base: "wss://a.b", room: room, dev: "a&b=c")
         )
     }
+
+    func testParseXferNotice() {
+        let xid = "00112233445566778899aabbccddeeff"
+        XCTAssertEqual(RelayClient.parseXferNotice("xfer \(xid)"), xid)
+        XCTAssertEqual(RelayClient.parseXferNotice("xfer  \(xid)\n"), xid)
+        XCTAssertNil(RelayClient.parseXferNotice("xfer "))
+        XCTAssertNil(RelayClient.parseXferNotice("xfer"))
+        XCTAssertNil(RelayClient.parseXferNotice("replayed"))
+        XCTAssertNil(RelayClient.parseXferNotice("files"))
+        XCTAssertNil(RelayClient.parseXferNotice("pong"))
+    }
 }
