@@ -1354,6 +1354,12 @@ extension SettingDescriptions {
     static let keyCornerRadius = "调节普通按键圆角大小；选「自动」时按屏幕宽度自动匹配（6~7pt）"
     static let keyboardHeightScale = "按比例微调键盘整体高度（85% ~ 115%），竖屏与横屏均生效"
     static let hideUnsupportedEmojis = "自动过滤当前 iOS 系统字体无法单字形渲染的新版 Emoji，避免出现豆腐块或分裂符号"
+    static let expandedCandidateGridSpan = "展开多行候选词网格时每行基础列数（对齐安卓默认竖屏 6 列、横屏 8 列；长词自动跨列）"
+    static let keyBorder = "按键显示成独立的圆角块（Gboard 样式）。关闭后字母与符号按键隐藏独立底色"
+    static let keyBorderStroke = "开启按键边框时，在每个按键边缘加一圈细描边"
+    static let keyRippleEffect = "按下按键时显示水波纹动效"
+    static let clipboardListening = "记录你复制过的文字，并结合跨设备同步显示在键盘剪贴板里"
+    static let clipboardHistoryLimit = "未固定剪贴板条目最多保留多少条（超过 24 小时仍会自动清理，已固定条目不受限制）"
 }
 
 private enum PolishSettingsKey {
@@ -1372,6 +1378,14 @@ private enum PolishSettingsKey {
     static let keyCornerRadiusOverride = "ifboard.theme.key_corner_radius"
     static let keyboardHeightScalePercent = "ifboard.kb.height_scale_percent"
     static let hideUnsupportedEmojis = "ifboard.emoji.hide_unsupported"
+    static let expandedCandidateGridSpanPortrait = "ifboard.kb.expanded_grid_span_portrait"
+    static let expandedCandidateGridSpanLandscape = "ifboard.kb.expanded_grid_span_landscape"
+    static let keyBorder = "ifboard.theme.key_border"
+    static let keyBorderStroke = "ifboard.theme.key_border_stroke"
+    static let keyRippleEffect = "ifboard.theme.key_ripple_effect"
+    static let lastPickerModeRaw = "ifboard.picker.last_mode"
+    static let clipboardHistoryLimit = "ifboard.clip.history_limit"
+    static let touchModelLastSyncedRemoteAt = "ifboard.dict.touch_model_remote_ts"
 }
 
 private final class PolishHotCacheBox {
@@ -1391,6 +1405,13 @@ private final class PolishHotCacheBox {
         var keyCornerRadiusOverride: Int = 0
         var keyboardHeightScalePercent: Int = 100
         var hideUnsupportedEmojis: Bool = true
+        var expandedCandidateGridSpanPortrait: Int = 6
+        var expandedCandidateGridSpanLandscape: Int = 8
+        var keyBorder: Bool = true
+        var keyBorderStroke: Bool = false
+        var keyRippleEffect: Bool = true
+        var lastPickerModeRaw: Int = 0
+        var clipboardHistoryLimit: Int = 20
     }
 
     let lock = NSLock()
@@ -1437,6 +1458,24 @@ extension SharedSettings {
         }
         next.hideUnsupportedEmojis = (d.object(forKey: PolishSettingsKey.hideUnsupportedEmojis) != nil)
             ? d.bool(forKey: PolishSettingsKey.hideUnsupportedEmojis) : true
+        if d.object(forKey: PolishSettingsKey.expandedCandidateGridSpanPortrait) != nil {
+            next.expandedCandidateGridSpanPortrait = min(12, max(4, d.integer(forKey: PolishSettingsKey.expandedCandidateGridSpanPortrait)))
+        }
+        if d.object(forKey: PolishSettingsKey.expandedCandidateGridSpanLandscape) != nil {
+            next.expandedCandidateGridSpanLandscape = min(12, max(4, d.integer(forKey: PolishSettingsKey.expandedCandidateGridSpanLandscape)))
+        }
+        next.keyBorder = (d.object(forKey: PolishSettingsKey.keyBorder) != nil)
+            ? d.bool(forKey: PolishSettingsKey.keyBorder) : true
+        next.keyBorderStroke = (d.object(forKey: PolishSettingsKey.keyBorderStroke) != nil)
+            ? d.bool(forKey: PolishSettingsKey.keyBorderStroke) : false
+        next.keyRippleEffect = (d.object(forKey: PolishSettingsKey.keyRippleEffect) != nil)
+            ? d.bool(forKey: PolishSettingsKey.keyRippleEffect) : true
+        if d.object(forKey: PolishSettingsKey.lastPickerModeRaw) != nil {
+            next.lastPickerModeRaw = min(2, max(0, d.integer(forKey: PolishSettingsKey.lastPickerModeRaw)))
+        }
+        if d.object(forKey: PolishSettingsKey.clipboardHistoryLimit) != nil {
+            next.clipboardHistoryLimit = min(100, max(10, d.integer(forKey: PolishSettingsKey.clipboardHistoryLimit)))
+        }
 
         let box = PolishHotCacheBox.shared
         box.lock.lock()
@@ -1731,5 +1770,155 @@ extension SharedSettings {
             box.lock.unlock()
             defaults.set(newValue, forKey: PolishSettingsKey.hideUnsupportedEmojis)
         }
+    }
+
+    /// 展开多行候选词网格竖屏每行列数（默认 6，对齐安卓 `AppPrefs`，范围 4...12）
+    var expandedCandidateGridSpanPortrait: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.expandedCandidateGridSpanPortrait
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(12, max(4, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.expandedCandidateGridSpanPortrait = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.expandedCandidateGridSpanPortrait)
+        }
+    }
+
+    /// 展开多行候选词网格横屏每行列数（默认 8，对齐安卓 `AppPrefs`，范围 4...12）
+    var expandedCandidateGridSpanLandscape: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.expandedCandidateGridSpanLandscape
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(12, max(4, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.expandedCandidateGridSpanLandscape = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.expandedCandidateGridSpanLandscape)
+        }
+    }
+
+    /// 按键边框底色开关（默认开；关闭后隐藏字母/符号键独立底色，对齐安卓 `key_border`）
+    var keyBorder: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keyBorder
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keyBorder = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.keyBorder)
+        }
+    }
+
+    /// 按键边缘细描边（默认关，仅开启按键边框时生效，对齐安卓 `key_border_stroke`）
+    var keyBorderStroke: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keyBorderStroke
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keyBorderStroke = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.keyBorderStroke)
+        }
+    }
+
+    /// 按键水波纹动效开关（默认开，对齐安卓 `key_ripple_effect`）
+    var keyRippleEffect: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keyRippleEffect
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keyRippleEffect = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.keyRippleEffect)
+        }
+    }
+
+    /// 上次使用的表情/颜文字/符号子面板（0 = Emoji, 1 = 颜文字, 2 = 符号；对齐安卓 `lastPickerType`）
+    var lastPickerModeRaw: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.lastPickerModeRaw
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(2, max(0, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.lastPickerModeRaw = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.lastPickerModeRaw)
+        }
+    }
+
+    /// 未固定剪贴板历史上限（默认 20，范围 10...100，对齐安卓 `clipboard_limit`）
+    var clipboardHistoryLimit: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.clipboardHistoryLimit
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(100, max(10, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.clipboardHistoryLimit = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.clipboardHistoryLimit)
+        }
+    }
+
+    /// 触摸习惯模型上次同步时的远端 `updatedAt` 时间戳（毫秒，用于判断三方合并）
+    var touchModelLastSyncedRemoteAt: Int64 {
+        get { Int64(defaults.double(forKey: PolishSettingsKey.touchModelLastSyncedRemoteAt)) }
+        set { defaults.set(Double(newValue), forKey: PolishSettingsKey.touchModelLastSyncedRemoteAt) }
     }
 }

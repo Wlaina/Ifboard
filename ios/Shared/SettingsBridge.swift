@@ -23,6 +23,7 @@ final class SettingsBridge {
     private static let includedKeys: Set<String> = [
         "ifboard.perf.logging_enabled",
         "ifboard.clip.suggestion_enabled", "ifboard.clip.suggestion_timeout_sec", "ifboard.clip.return_after_paste",
+        "ifboard.clip.history_limit",
         "ifboard.clip.listening", "ifboard.clip.sync_enabled",
         "ifboard.clip.manual_pc_addr", "ifboard.clip.last_pc_addr", "ifboard.clip.cached_peer_addrs",
         // Cloudflare 中转地址：主 App 里填，键盘要读到；两个进程各自的设备号互相告知，补发时认出「自己另一半」发的内容
@@ -102,7 +103,10 @@ final class SettingsBridge {
         defaults.set(mergedValues, forKey: snapshotKey)
         defaults.set(mergedTimes, forKey: keyTimesKey)
 
-        if changedLocally { SharedSettings.shared.reloadHotCache() }
+        if changedLocally {
+            SharedSettings.shared.reloadHotCache()
+            SharedSettings.shared.reloadPolishHotCache()
+        }
         return changedLocally
     }
 

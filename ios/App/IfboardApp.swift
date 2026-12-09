@@ -62,6 +62,11 @@ private final class SettingsStore: ObservableObject {
     @Published var langSwitchKeyBehavior: LangSwitchKeyBehavior { didSet { settings.langSwitchKeyBehavior = langSwitchKeyBehavior } }
     @Published var punctuationPosition: PunctuationPosition { didSet { settings.punctuationPosition = punctuationPosition } }
     @Published var keyCornerRadiusOverride: Int { didSet { settings.keyCornerRadiusOverride = keyCornerRadiusOverride } }
+    @Published var keyBorder: Bool { didSet { settings.keyBorder = keyBorder } }
+    @Published var keyBorderStroke: Bool { didSet { settings.keyBorderStroke = keyBorderStroke } }
+    @Published var keyRippleEffect: Bool { didSet { settings.keyRippleEffect = keyRippleEffect } }
+    @Published var expandedCandidateGridSpanPortrait: Int { didSet { settings.expandedCandidateGridSpanPortrait = expandedCandidateGridSpanPortrait } }
+    @Published var expandedCandidateGridSpanLandscape: Int { didSet { settings.expandedCandidateGridSpanLandscape = expandedCandidateGridSpanLandscape } }
     @Published var keyboardHeightScalePercent: Double { didSet { settings.keyboardHeightScalePercent = Int(keyboardHeightScalePercent.rounded()) } }
     @Published var perfLoggingEnabled: Bool { didSet { settings.perfLoggingEnabled = perfLoggingEnabled } }
     @Published var appGroupAvailable: Bool
@@ -164,6 +169,11 @@ private final class SettingsStore: ObservableObject {
         langSwitchKeyBehavior = settings.langSwitchKeyBehavior
         punctuationPosition = settings.punctuationPosition
         keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyBorder = settings.keyBorder
+        keyBorderStroke = settings.keyBorderStroke
+        keyRippleEffect = settings.keyRippleEffect
+        expandedCandidateGridSpanPortrait = settings.expandedCandidateGridSpanPortrait
+        expandedCandidateGridSpanLandscape = settings.expandedCandidateGridSpanLandscape
         keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
         perfLoggingEnabled = settings.perfLoggingEnabled
         appGroupAvailable = settings.isAppGroupAvailable
@@ -223,6 +233,11 @@ private final class SettingsStore: ObservableObject {
         langSwitchKeyBehavior = settings.langSwitchKeyBehavior
         punctuationPosition = settings.punctuationPosition
         keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyBorder = settings.keyBorder
+        keyBorderStroke = settings.keyBorderStroke
+        keyRippleEffect = settings.keyRippleEffect
+        expandedCandidateGridSpanPortrait = settings.expandedCandidateGridSpanPortrait
+        expandedCandidateGridSpanLandscape = settings.expandedCandidateGridSpanLandscape
         keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
         perfLoggingEnabled = settings.perfLoggingEnabled
     }
@@ -819,6 +834,21 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("展开候选网格列数（竖屏）", selection: $store.expandedCandidateGridSpanPortrait) {
+                            ForEach(4...10, id: \.self) { n in
+                                Text(n == 6 ? "6 列（默认）" : "\(n) 列").tag(n)
+                            }
+                        }
+                        Picker("展开候选网格列数（横屏）", selection: $store.expandedCandidateGridSpanLandscape) {
+                            ForEach(4...12, id: \.self) { n in
+                                Text(n == 8 ? "8 列（默认）" : "\(n) 列").tag(n)
+                            }
+                        }
+                        Text(SettingDescriptions.expandedCandidateGridSpan)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     SettingToggleRow(
                         title: "工具栏显示剪贴板快捷粘贴",
                         note: SettingDescriptions.clipboardSuggestion,
@@ -994,6 +1024,23 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    SettingToggleRow(
+                        title: "按键边框",
+                        note: SettingDescriptions.keyBorder,
+                        isOn: $store.keyBorder
+                    )
+                    SettingToggleRow(
+                        title: "按键边缘细描边",
+                        note: SettingDescriptions.keyBorderStroke,
+                        isOn: $store.keyBorderStroke
+                    )
+                    .disabled(!store.keyBorder)
+                    .opacity(store.keyBorder ? 1.0 : 0.45)
+                    SettingToggleRow(
+                        title: "按键水波纹",
+                        note: SettingDescriptions.keyRippleEffect,
+                        isOn: $store.keyRippleEffect
+                    )
                 } header: {
                     Text("主题与配色")
                 } footer: {

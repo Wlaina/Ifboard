@@ -2,6 +2,7 @@ import UIKit
 
 protocol CandidateGridViewDelegate: AnyObject {
     func candidateGrid(_ grid: CandidateGridView, didSelectCandidate item: CandidateDisplayItem)
+    func candidateGrid(_ grid: CandidateGridView, didLongPressCandidate item: CandidateDisplayItem)
     func candidateGridNeedsMoreCandidates(_ grid: CandidateGridView)
 }
 
@@ -14,6 +15,16 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         didSet {
             guard oldValue != isDark else { return }
             applyTheme()
+        }
+    }
+
+    /// 每行基础列数（对齐安卓 `expandedCandidateGridSpanCount`，默认竖屏 6 / 横屏 8，范围 4...12）
+    var spanCount: Int = 6 {
+        didSet {
+            let clamped = min(12, max(4, spanCount))
+            if spanCount != clamped { spanCount = clamped }
+            guard oldValue != spanCount else { return }
+            collectionView.collectionViewLayout.invalidateLayout()
         }
     }
 
@@ -42,6 +53,9 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         collectionView.delegate = self
         collectionView.register(CandidateGridCell.self, forCellWithReuseIdentifier: CandidateGridCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleCandidateLongPress(_:)))
+        longPress.minimumPressDuration = 0.42
+        collectionView.addGestureRecognizer(longPress)
         addSubview(collectionView)
 
         NSLayoutConstraint.activate([
@@ -137,13 +151,25 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         delegate?.candidateGrid(self, didSelectCandidate: candidates[indexPath.item])
     }
 
+    @objc private func handleCandidateLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let pt = gesture.location(in: collectionView)
+        guard let ip = collectionView.indexPathForItem(at: pt),
+              ip.item >= 0, ip.item < candidates.count else { return }
+        let item = candidates[ip.item]
+        if case .rime = item.source {
+            delegate?.candidateGrid(self, didLongPressCandidate: item)
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView,
                         layout collectionViewLayout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
         let item = candidates[indexPath.item]
         let available = max(120, collectionView.bounds.width - 8)
-        // 每行基础按 5 列宽度对齐（对齐安卓 expandedCandidateGridSpanCount = 5），长词自动跨多列
-        let colUnit = floor(available / 5)
+        // 每行按配置的列数对齐（对齐安卓默认竖屏 6 列 / 横屏 8 列），长词自动跨多列
+        let colsTotal = max(4, min(12, spanCount))
+        let colUnit = floor(available / CGFloat(colsTotal))
         let needed: CGFloat
         if indexPath.item < cachedItemWidths.count {
             needed = cachedItemWidths[indexPath.item]
@@ -154,7 +180,7 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         if needed <= colUnit {
             width = colUnit
         } else {
-            let cols = min(5, max(2, ceil(needed / colUnit)))
+            let cols = min(CGFloat(colsTotal), max(2, ceil(needed / colUnit)))
             width = min(available, cols * colUnit)
         }
         return CGSize(width: width, height: 42)

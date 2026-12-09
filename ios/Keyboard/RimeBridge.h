@@ -63,6 +63,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 单锁原子化选词并立刻返回最新状态快照
 - (RimeStateSnapshot *)selectCandidateAtIndex:(NSUInteger)index candidateLimit:(NSUInteger)limit;
 
+/// 单锁原子化删除/忘记指定全局索引的用户词候选，并立刻返回最新状态快照（对齐安卓长按候选删词）
+- (RimeStateSnapshot *)deleteCandidateAtIndex:(NSUInteger)index candidateLimit:(NSUInteger)limit;
+
 /// 单锁原子化采集当前状态快照
 - (RimeStateSnapshot *)stateSnapshotWithCandidateLimit:(NSUInteger)limit;
 

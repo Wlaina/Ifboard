@@ -37,6 +37,7 @@ struct CandidateDisplayItem: Equatable {
 
 protocol CandidateBarViewDelegate: AnyObject {
     func candidateBar(_ bar: CandidateBarView, didSelectCandidate item: CandidateDisplayItem)
+    func candidateBar(_ bar: CandidateBarView, didLongPressCandidate item: CandidateDisplayItem)
     func candidateBar(_ bar: CandidateBarView, didSelectEnglishSuggestion item: EnglishSuggestionItem)
     func candidateBarDidToggleExpand(_ bar: CandidateBarView)
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView)
@@ -250,6 +251,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         collectionView.delegate = self
         collectionView.register(CandidateBarCell.self, forCellWithReuseIdentifier: CandidateBarCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
+        let candLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleCandidateLongPress(_:)))
+        candLongPress.minimumPressDuration = 0.42
+        collectionView.addGestureRecognizer(candLongPress)
         addSubview(collectionView)
 
         expandButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1060,6 +1064,17 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     @objc private func handleModeLongPress(_ gesture: UILongPressGestureRecognizer) {
         if gesture.state == .began {
             delegate?.candidateBarDidLongPressModeSwitch(self)
+        }
+    }
+
+    @objc private func handleCandidateLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let pt = gesture.location(in: collectionView)
+        guard let ip = collectionView.indexPathForItem(at: pt),
+              ip.item >= 0, ip.item < candidates.count else { return }
+        let item = candidates[ip.item]
+        if case .rime = item.source {
+            delegate?.candidateBar(self, didLongPressCandidate: item)
         }
     }
 

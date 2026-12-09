@@ -43,6 +43,14 @@ final class KeyboardViewController: UIInputViewController,
     private var backspaceSwipeInTranslate = false
     private var translateBackspaceDeletedStack: [Character] = []
 
+    // 长按候选词删词确认弹层（对齐安卓 showCandidateActionMenu）
+    private let candidateForgetBackdrop = UIControl()
+    private let candidateForgetCard = UIView()
+    private let candidateForgetTitleLabel = UILabel()
+    private let candidateForgetDeleteButton = UIButton(type: .system)
+    private let candidateForgetCancelButton = UIButton(type: .system)
+    private var pendingForgetCandidate: (text: String, rimeIndex: UInt)?
+
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
         [.left, .right, .bottom]
     }
@@ -207,6 +215,8 @@ final class KeyboardViewController: UIInputViewController,
 
         langChoicePopup.isHidden = true
         view.addSubview(langChoicePopup)
+
+        setupCandidateForgetOverlay()
 
         let translateH = translatePanel.heightAnchor.constraint(equalToConstant: 0)
         translateHeightConstraint = translateH
@@ -505,6 +515,7 @@ final class KeyboardViewController: UIInputViewController,
         textEditingPanel.cancelInteractions()
         undoMenuPopup.dismiss(animated: false)
         dismissLangChoicePopup(animated: false)
+        dismissCandidateForgetOverlay(animated: false)
         setTranslatePanelOpen(false, commitExisting: true, animated: false)
         closeAllOverlayPanels(animated: false)
         autoSpaceEngine.reset()
@@ -658,6 +669,9 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.glideTypingTrail = s.glideTypingTrail
         keyboard.punctuationPosition = s.punctuationPosition
         keyboard.keyCornerRadiusOverride = s.keyCornerRadiusOverride
+        keyboard.keyBorder = s.keyBorder
+        keyboard.keyBorderStroke = s.keyBorderStroke
+        keyboard.keyRippleEffect = s.keyRippleEffect
 
         candidateBar.expandToolbar = s.expandToolbarByDefault
         candidateBar.disableAnimation = s.disableAnimation
@@ -677,7 +691,11 @@ final class KeyboardViewController: UIInputViewController,
 
     private func updateKeyboardMetricsIfNeeded(explicitWidth: CGFloat? = nil) {
         let landscape = isLandscapeLayout(explicitWidth: explicitWidth)
-        let scalePct = SharedSettings.shared.keyboardHeightScalePercent
+        let s = SharedSettings.shared
+        let scalePct = s.keyboardHeightScalePercent
+        candidateGrid.spanCount = landscape
+            ? s.expandedCandidateGridSpanLandscape
+            : s.expandedCandidateGridSpanPortrait
         let metrics = KeyboardLayoutMetrics.metrics(isLandscape: landscape, heightScalePercent: scalePct)
         let extraH: CGFloat = isTranslatePanelOpen ? TranslatePanelView.panelHeight : 0
         let targetTotalH = metrics.totalHeight + extraH
@@ -2139,7 +2157,8 @@ final class KeyboardViewController: UIInputViewController,
     func keyboardView(_ view: KeyboardView, didSelectCommaMenu action: CommaMenuAction) {
         switch action {
         case .emoji:
-            setEmojiPanelOpen(true, mode: .emoji)
+            let savedMode = EmojiPickerMode(rawValue: SharedSettings.shared.lastPickerModeRaw) ?? .emoji
+            setEmojiPanelOpen(true, mode: savedMode)
         case .clipboard:
             setClipboardPanelOpen(!isClipboardPanelOpen)
         case .settings:
@@ -2492,6 +2511,10 @@ final class KeyboardViewController: UIInputViewController,
         selectDisplayCandidate(item)
     }
 
+    func candidateBar(_ bar: CandidateBarView, didLongPressCandidate item: CandidateDisplayItem) {
+        presentCandidateForgetConfirmation(for: item)
+    }
+
     func candidateBar(_ bar: CandidateBarView, didSelectEnglishSuggestion item: EnglishSuggestionItem) {
         triggerKeyPressFeedback()
         let expectedPrefix = activeEnglishSuggestionPrefix
@@ -2586,7 +2609,8 @@ final class KeyboardViewController: UIInputViewController,
         case .clipboard:
             setClipboardPanelOpen(!isClipboardPanelOpen)
         case .emoji:
-            setEmojiPanelOpen(!isEmojiPanelOpen, mode: .emoji)
+            let savedMode = EmojiPickerMode(rawValue: SharedSettings.shared.lastPickerModeRaw) ?? .emoji
+            setEmojiPanelOpen(!isEmojiPanelOpen, mode: savedMode)
         case .settings:
             if !openHostApp(route: "settings") {
                 candidateBar.showToast("请在 Ifboard 主 App 中打开设置")
@@ -3395,8 +3419,152 @@ final class KeyboardViewController: UIInputViewController,
         selectDisplayCandidate(item)
     }
 
+    func candidateGrid(_ grid: CandidateGridView, didLongPressCandidate item: CandidateDisplayItem) {
+        presentCandidateForgetConfirmation(for: item)
+    }
+
     func candidateGridNeedsMoreCandidates(_ grid: CandidateGridView) {
         loadMoreCandidates(batchSize: Self.expandCandidateBatch)
+    }
+
+    // MARK: 长按候选词删词确认弹层（对齐安卓 showCandidateActionMenu）
+
+    private func setupCandidateForgetOverlay() {
+        candidateForgetBackdrop.isHidden = true
+        candidateForgetBackdrop.alpha = 0
+        candidateForgetBackdrop.backgroundColor = UIColor(white: 0, alpha: 0.24)
+        candidateForgetBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        candidateForgetBackdrop.addTarget(self, action: #selector(handleCandidateForgetCancel), for: .touchUpInside)
+        view.addSubview(candidateForgetBackdrop)
+
+        candidateForgetCard.layer.cornerRadius = 18
+        candidateForgetCard.layer.borderWidth = 1.0
+        candidateForgetCard.layer.shadowColor = UIColor.black.cgColor
+        candidateForgetCard.layer.shadowOpacity = 0.25
+        candidateForgetCard.layer.shadowRadius = 10
+        candidateForgetCard.layer.shadowOffset = CGSize(width: 0, height: 3)
+        candidateForgetCard.translatesAutoresizingMaskIntoConstraints = false
+        candidateForgetBackdrop.addSubview(candidateForgetCard)
+
+        candidateForgetTitleLabel.font = GboardFont.font(ofSize: 14, weight: .semibold)
+        candidateForgetTitleLabel.textAlignment = .center
+        candidateForgetTitleLabel.numberOfLines = 2
+        candidateForgetTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        candidateForgetDeleteButton.setTitle("删除用户词", for: .normal)
+        candidateForgetDeleteButton.titleLabel?.font = GboardFont.font(ofSize: 14, weight: .semibold)
+        candidateForgetDeleteButton.layer.cornerRadius = 12
+        candidateForgetDeleteButton.translatesAutoresizingMaskIntoConstraints = false
+        candidateForgetDeleteButton.addTarget(self, action: #selector(handleCandidateForgetConfirm), for: .touchUpInside)
+
+        candidateForgetCancelButton.setTitle("取消", for: .normal)
+        candidateForgetCancelButton.titleLabel?.font = GboardFont.font(ofSize: 14, weight: .medium)
+        candidateForgetCancelButton.layer.cornerRadius = 12
+        candidateForgetCancelButton.translatesAutoresizingMaskIntoConstraints = false
+        candidateForgetCancelButton.addTarget(self, action: #selector(handleCandidateForgetCancel), for: .touchUpInside)
+
+        let btnRow = UIStackView(arrangedSubviews: [candidateForgetCancelButton, candidateForgetDeleteButton])
+        btnRow.axis = .horizontal
+        btnRow.distribution = .fillEqually
+        btnRow.spacing = 8
+        btnRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [candidateForgetTitleLabel, btnRow])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        candidateForgetCard.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            candidateForgetBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            candidateForgetBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            candidateForgetBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
+            candidateForgetBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            candidateForgetCard.centerXAnchor.constraint(equalTo: candidateForgetBackdrop.centerXAnchor),
+            candidateForgetCard.centerYAnchor.constraint(equalTo: candidateForgetBackdrop.centerYAnchor),
+            candidateForgetCard.widthAnchor.constraint(lessThanOrEqualTo: candidateForgetBackdrop.widthAnchor, constant: -36),
+            candidateForgetCard.widthAnchor.constraint(greaterThanOrEqualToConstant: 230),
+
+            stack.leadingAnchor.constraint(equalTo: candidateForgetCard.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: candidateForgetCard.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: candidateForgetCard.topAnchor, constant: 14),
+            stack.bottomAnchor.constraint(equalTo: candidateForgetCard.bottomAnchor, constant: -14),
+
+            candidateForgetDeleteButton.heightAnchor.constraint(equalToConstant: 36),
+            candidateForgetCancelButton.heightAnchor.constraint(equalToConstant: 36),
+        ])
+    }
+
+    private func presentCandidateForgetConfirmation(for item: CandidateDisplayItem) {
+        guard engineReady, isComposingCached, case .rime(let rimeIndex) = item.source else { return }
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+            selectionHaptic.selectionChanged()
+            selectionHaptic.prepare()
+        }
+        pendingForgetCandidate = (text: item.text, rimeIndex: rimeIndex)
+        let theme = KeyStyle.theme(keyboard.isDark)
+        candidateForgetCard.backgroundColor = theme.popupGlassBackground
+        candidateForgetCard.layer.borderColor = theme.popupGlassStroke.cgColor
+        candidateForgetTitleLabel.text = "删除用户词「\(item.text)」？"
+        candidateForgetTitleLabel.textColor = theme.keyText
+        candidateForgetDeleteButton.backgroundColor = theme.genericActiveBackground
+        candidateForgetDeleteButton.setTitleColor(theme.genericActiveForeground, for: .normal)
+        candidateForgetCancelButton.backgroundColor = theme.surfaceContainerHigh
+        candidateForgetCancelButton.setTitleColor(theme.keyText, for: .normal)
+
+        view.bringSubviewToFront(candidateForgetBackdrop)
+        candidateForgetBackdrop.isHidden = false
+        let useAnim = !SharedSettings.shared.disableAnimation
+        if useAnim {
+            candidateForgetBackdrop.alpha = 0
+            candidateForgetCard.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+            UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                self.candidateForgetBackdrop.alpha = 1
+                self.candidateForgetCard.transform = .identity
+            }
+        } else {
+            candidateForgetBackdrop.alpha = 1
+            candidateForgetCard.transform = .identity
+        }
+    }
+
+    @objc private func handleCandidateForgetConfirm() {
+        guard let target = pendingForgetCandidate else {
+            dismissCandidateForgetOverlay(animated: true)
+            return
+        }
+        triggerKeyPressFeedback()
+        dismissCandidateForgetOverlay(animated: !SharedSettings.shared.disableAnimation)
+        guard engineReady && isComposingCached else { return }
+        let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
+        let snapshot = rime.deleteCandidate(at: target.rimeIndex, candidateLimit: UInt(batch))
+        applyRimeSnapshot(snapshot)
+        if snapshot.handled {
+            candidateBar.showToast("已删除用户词「\(target.text)」")
+        } else {
+            candidateBar.showToast("「\(target.text)」为内置词典词条，无法删除")
+        }
+    }
+
+    @objc private func handleCandidateForgetCancel() {
+        dismissCandidateForgetOverlay(animated: !SharedSettings.shared.disableAnimation)
+    }
+
+    private func dismissCandidateForgetOverlay(animated: Bool) {
+        pendingForgetCandidate = nil
+        guard !candidateForgetBackdrop.isHidden else { return }
+        if animated {
+            UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+                self.candidateForgetBackdrop.alpha = 0
+            } completion: { [weak self] _ in
+                guard let self, self.pendingForgetCandidate == nil else { return }
+                self.candidateForgetBackdrop.isHidden = true
+            }
+        } else {
+            candidateForgetBackdrop.alpha = 0
+            candidateForgetBackdrop.isHidden = true
+        }
     }
 
     private func commitCustomWordAndResetRime(_ word: String) {
