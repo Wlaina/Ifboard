@@ -342,9 +342,11 @@ final class KeyboardViewController: UIInputViewController,
         let sp = KeyboardPerfMonitor.shared.beginInterval("FirstAppear")
         super.viewWillAppear(animated)
 
-        SettingsBridge.shared.sync()
-        SharedSettings.shared.reloadHotCache()
-        SharedSettings.shared.reloadPolishHotCache()
+        // 有变化时 sync() 自己会刷新缓存，不用再刷一遍
+        if !SettingsBridge.shared.sync() {
+            SharedSettings.shared.reloadHotCache()
+            SharedSettings.shared.reloadPolishHotCache()
+        }
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
         englishAssist.reset()
@@ -507,7 +509,7 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        SettingsBridge.shared.sync()
+        SettingsBridge.shared.syncInBackground()
         stopPasteboardPoll()
         ClipSyncManager.shared.onKeyboardWillDisappear()
         keyboard.cancelAllInteractions()
@@ -613,6 +615,7 @@ final class KeyboardViewController: UIInputViewController,
         hasRequestedSupplementaryLexicon = false
         keyboard.clearGlideGeometryCache()
         GlideTyping.shared.evictInactiveDictionaries(keeping: currentGlideMode)
+        ClipboardPanelView.purgeThumbnailCache()
         if !isGridExpanded && loadedCandidates.count > Self.initialCandidateBatch {
             loadedCandidates = Array(loadedCandidates.prefix(Self.initialCandidateBatch))
             displayedCandidates = buildImmediateDisplayedCandidates(from: loadedCandidates)
@@ -756,6 +759,7 @@ final class KeyboardViewController: UIInputViewController,
         TypoCorrector.shared.configureStorageAsync(baseDirectory: userDirURL)
         let mode = currentGlideMode
         if mode == .pinyin || mode == .flypy {
+            GlideTyping.shared.evictOtherChineseDictionary(keeping: mode)
             TypoCorrector.shared.prepare(mode: mode, sharedDataDir: sharedDirURL, storageBaseDir: userDirURL)
         }
         if SharedSettings.shared.glideTyping {
@@ -1211,6 +1215,9 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     /// 将较重的邻键纠错 Beam Search 移至后台串行队列，避免阻塞 120Hz 主线程打字帧率
+    /// 最新一次纠错请求的序号（后台队列读，所以用锁）
+    private static let typoLatestSeq = LockedValue<Int>(0)
+
     private func scheduleAsyncTypoSuggestions(for rimeItems: [RimeCandidateItem]) {
         typoSuggestSeq &+= 1
         let seq = typoSuggestSeq
@@ -1222,7 +1229,11 @@ final class KeyboardViewController: UIInputViewController,
         let texts = rimeItems.map { $0.text }
         let geom = keyboard.currentGlideGeometry()
         let perfEnabled = SharedSettings.shared.perfLoggingEnabled
-        Self.typoSuggestQueue.async { [weak self] in
+        Self.typoLatestSeq.withLock { $0 = seq }
+        // 等 50ms 再算：快速连打时中间那几次直接跳过。纠错搜索全程持有 TypoCorrector 的锁，
+        // 主线程每按一个字母都要拿这把锁记触点，搜索一跑就是十几 ms，会让下一键卡一下。
+        Self.typoSuggestQueue.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard KeyboardViewController.typoLatestSeq.withLock({ $0 }) == seq else { return }
             let t0 = CACurrentMediaTime()
             let sugs = TypoCorrector.shared.suggest(rimeCandidateTexts: texts, geometry: geom)
             let elapsedMs = (CACurrentMediaTime() - t0) * 1000.0
@@ -3647,5 +3658,18 @@ final class KeyboardViewController: UIInputViewController,
                 enabled: true
             )
         }
+    }
+}
+
+/// 简单的加锁值容器（后台队列与主线程共享一个小状态）
+final class LockedValue<T> {
+    private var value: T
+    private let lock = NSLock()
+    init(_ v: T) { value = v }
+    @discardableResult
+    func withLock<R>(_ body: (inout T) -> R) -> R {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&value)
     }
 }

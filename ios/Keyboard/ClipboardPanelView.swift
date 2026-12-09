@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 
 protocol ClipboardPanelViewDelegate: AnyObject {
@@ -812,15 +813,43 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ClipboardCardCell.reuseID, for: indexPath) as! ClipboardCardCell
         let item = sections[indexPath.section].items[indexPath.item]
         let excerpt = Self.excerptText(item.text, maxLines: 4, maxChars: 128)
-        let thumbData = item.isImage ? ClipboardStore.shared.imageData(for: item) : nil
         cell.configure(
             excerpt: excerpt,
             pinned: item.pinned,
             sourceName: item.sourceName,
-            imageData: thumbData,
+            image: item.isImage ? Self.thumbnail(for: item) : nil,
             dark: isDark
         )
         return cell
+    }
+
+    /// 卡片缩略图：用 ImageIO 只解出卡片大小（最长边 360px），不整张解码原图（一张手机截图整张解码约 10 MB）
+    private static let thumbCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 40
+        return c
+    }()
+
+    private static func thumbnail(for item: ClipboardItem) -> UIImage? {
+        let key = item.id as NSString
+        if let hit = thumbCache.object(forKey: key) { return hit }
+        guard let data = ClipboardStore.shared.imageData(for: item),
+              let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 360,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let img = UIImage(cgImage: cg)
+        thumbCache.setObject(img, forKey: key)
+        return img
+    }
+
+    /// 收到内存警告时调用：清掉缩略图缓存
+    static func purgeThumbnailCache() {
+        thumbCache.removeAllObjects()
     }
 
     func collectionView(
@@ -995,7 +1024,7 @@ private final class ClipboardCardCell: UICollectionViewCell {
         }
     }
 
-    func configure(excerpt: String, pinned: Bool, sourceName: String?, imageData: Data?, dark: Bool) {
+    func configure(excerpt: String, pinned: Bool, sourceName: String?, image: UIImage?, dark: Bool) {
         let theme = KeyStyle.theme(dark)
         cardView.backgroundColor = theme.keyBackground
         highlightOverlay.backgroundColor = theme.keyPressHighlight
@@ -1003,7 +1032,7 @@ private final class ClipboardCardCell: UICollectionViewCell {
         pinImageView.tintColor = theme.altKeyText.withAlphaComponent(0.45)
         pinImageView.isHidden = !pinned
 
-        if let data = imageData, let image = UIImage(data: data) {
+        if let image {
             thumbImageView.image = image
             thumbImageView.isHidden = false
             textLabel.isHidden = true

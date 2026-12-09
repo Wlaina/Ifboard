@@ -97,10 +97,31 @@ enum EmojiModifier {
 
     /// 检查当前系统 Apple Color Emoji 字体是否将该序列渲染为单个合成字形（非拆散/缺字豆腐块）
     static func isSupportedBySystem(_ emoji: String) -> Bool {
+        supportLock.lock()
+        if let hit = supportMemo[emoji] {
+            supportLock.unlock()
+            return hit
+        }
+        supportLock.unlock()
+        let ok = probeSystemSupport(emoji)
+        supportLock.lock()
+        supportMemo[emoji] = ok
+        supportLock.unlock()
+        return ok
+    }
+
+    /// 探测结果缓存：每个序列只排版一次（以前默认肤色不是「默认」时，每次打开表情面板都要重排几百次）
+    private static var supportMemo: [String: Bool] = [:]
+    private static let supportLock = NSLock()
+    #if canImport(UIKit)
+    private static let probeFont = UIFont.systemFont(ofSize: 28)
+    #endif
+
+    private static func probeSystemSupport(_ emoji: String) -> Bool {
         #if canImport(CoreText) && canImport(UIKit)
         let attr = NSAttributedString(
             string: emoji,
-            attributes: [.font: UIFont.systemFont(ofSize: 28)]
+            attributes: [.font: probeFont]
         )
         let line = CTLineCreateWithAttributedString(attr)
         let runs = CTLineGetGlyphRuns(line)

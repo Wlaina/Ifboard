@@ -46,6 +46,29 @@ final class SettingsBridge {
     /// 返回本进程的设置是否被对方的更新改动（调用方据此刷新界面）。
     @discardableResult
     func sync() -> Bool {
+        let changed = syncCore()
+        if changed {
+            SharedSettings.shared.reloadHotCache()
+            SharedSettings.shared.reloadPolishHotCache()
+        }
+        return changed
+    }
+
+    private let bgQueue = DispatchQueue(label: "ifboard.settings-bridge", qos: .utility)
+
+    /// 在后台合并（钥匙串读写是跨进程调用，收起键盘时不必卡主线程）；有变化时回主线程刷新缓存
+    func syncInBackground() {
+        guard !SharedSettings.shared.isAppGroupAvailable else { return }
+        bgQueue.async { [self] in
+            guard syncCore() else { return }
+            DispatchQueue.main.async {
+                SharedSettings.shared.reloadHotCache()
+                SharedSettings.shared.reloadPolishHotCache()
+            }
+        }
+    }
+
+    private func syncCore() -> Bool {
         guard !SharedSettings.shared.isAppGroupAvailable else { return false }
         lock.lock()
         defer { lock.unlock() }
@@ -102,11 +125,6 @@ final class SettingsBridge {
         if needsWrite { writeRemote(out) }
         defaults.set(mergedValues, forKey: snapshotKey)
         defaults.set(mergedTimes, forKey: keyTimesKey)
-
-        if changedLocally {
-            SharedSettings.shared.reloadHotCache()
-            SharedSettings.shared.reloadPolishHotCache()
-        }
         return changedLocally
     }
 

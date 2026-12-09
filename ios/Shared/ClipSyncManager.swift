@@ -389,8 +389,10 @@ final class ClipSyncManager {
     var webDavCredentials: WebDavCredentials? {
         let s = SharedSettings.shared
         let user = s.webDavUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 没填用户名就不去查钥匙串（每次查都是一次跨进程调用，收起键盘时会走到这里）
+        guard !user.isEmpty else { return nil }
         let pass = PairingKeychain.shared.loadString(for: .webDavPassword) ?? ""
-        guard !user.isEmpty, !pass.isEmpty else { return nil }
+        guard !pass.isEmpty else { return nil }
         return WebDavCredentials(url: s.webDavUrl, user: user, password: pass, dir: s.webDavDir)
     }
 

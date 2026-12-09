@@ -189,8 +189,6 @@ final class KeyPreviewPool {
 // MARK: - 长按背景磨砂与暗遮罩（对齐安卓 PopupComponent.showScrim + Glass.frost）
 
 final class PopupScrimFrostView: UIView {
-    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-
     private let frostImageView = UIImageView()
     private let scrimView = UIView()
     private weak var frostedSource: UIView?
@@ -203,6 +201,8 @@ final class PopupScrimFrostView: UIView {
         alpha = 0
 
         frostImageView.contentMode = .scaleToFill
+        frostImageView.layer.magnificationFilter = .linear
+        frostImageView.layer.minificationFilter = .linear
         frostImageView.isUserInteractionEnabled = false
         addSubview(frostImageView)
 
@@ -274,25 +274,18 @@ final class PopupScrimFrostView: UIView {
         frostImageView.image = nil
     }
 
-    /// 生成近似安卓 `RenderEffect.createBlurEffect(6f, 6f, CLAMP)` 的轻量高斯磨砂快照（0.5x 降采样，像素量减少 4 倍）
+    /// 近似安卓 `RenderEffect.createBlurEffect(6f, 6f, CLAMP)` 的磨砂：按 1/4 分辨率截图，再由图层双线性放大（自然变柔）。
+    /// 以前用 CIGaussianBlur + 常驻的 Metal CIContext，首次长按要编译着色器，之后一直占着十几 MB 显存，
+    /// 在 12 mini 这类内存紧的机器上不划算；这里不用 Core Image，截图只有原来的 1/4 像素。
     private func makeFrostedSnapshot(of view: UIView) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 0.5
+        format.scale = 0.25
         format.opaque = false
+        format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: view.bounds.size, format: format)
-        let snap = renderer.image { ctx in
+        return renderer.image { ctx in
             view.layer.render(in: ctx.cgContext)
         }
-        guard let ciImg = CIImage(image: snap) else { return nil }
-        let clamped = ciImg.clampedToExtent()
-        guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
-        filter.setValue(clamped, forKey: kCIInputImageKey)
-        filter.setValue(1.5, forKey: kCIInputRadiusKey)
-        guard let output = filter.outputImage?.cropped(to: ciImg.extent),
-              let cg = Self.ciContext.createCGImage(output, from: ciImg.extent) else {
-            return nil
-        }
-        return UIImage(cgImage: cg)
     }
 }
 

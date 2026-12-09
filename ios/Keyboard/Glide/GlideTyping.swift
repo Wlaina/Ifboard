@@ -217,6 +217,14 @@ public final class GlideTyping {
         stateLock.unlock()
     }
 
+    /// 全拼和双拼只会用其中一个：切到一个时丢掉另一个（各约 5 MB）；英文词典中英切换常用，保留
+    public func evictOtherChineseDictionary(keeping activeMode: Mode) {
+        stateLock.lock()
+        if activeMode == .pinyin { flypyDictStorage = nil }
+        if activeMode == .flypy { pinyinDict = nil }
+        stateLock.unlock()
+    }
+
     /// 后台预加载词典（优先读 `RimeSharedData/glide/glide_*.tsv` 预编译精简表，缺失时退回原始词典）
     public func prepare(mode: Mode, sharedDataDir: URL) {
         if isReady(mode) { return }

@@ -402,8 +402,14 @@ final class KeyboardView: UIView {
             overlayView.frame = bounds
         }
         previewContainer.frame = overlayView.bounds
-        relayout()
+        // 只在尺寸真的变了时重排：气泡、数字条等子视图变化也会触发 layoutSubviews，
+        // 以前每次都 relayout() → 整张静态键面重画（12 mini 上一次约 5~10 ms）。属性变化各自会直接调 relayout()。
+        if bounds.size != lastLayoutSize {
+            lastLayoutSize = bounds.size
+            relayout()
+        }
     }
+    private var lastLayoutSize: CGSize = .zero
 
     func relayout() {
         let top = layoutMetrics.candidateBarHeight + layoutMetrics.topInset
@@ -510,6 +516,8 @@ final class KeyboardView: UIView {
         let scale = window?.screen.scale ?? traitCollection.displayScale
         format.scale = scale > 0 ? scale : 3.0
         format.opaque = false
+        // 键面只有 sRGB 颜色：不用 P3 宽色域（16 位/通道），位图内存减半
+        format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
         let image = renderer.image { _ in
             for key in keys {
@@ -1812,6 +1820,8 @@ private final class KeyboardEffectsOverlayView: UIView {
     private var highlightColor: UIColor = .clear
     private var activeColor: UIColor = .clear
     private var wasEmpty: Bool = true
+    /// 上一帧画过的区域：下一帧只重画「上一帧 ∪ 这一帧」，不再每帧重画整块键盘
+    private var lastDirty: CGRect = .null
 
     func update(
         ripples: [KeyboardView.KeyRipple],
@@ -1836,7 +1846,17 @@ private final class KeyboardEffectsOverlayView: UIView {
         self.rippleFadeDuration = rippleFadeDuration
         self.highlightColor = highlightColor
         self.activeColor = activeColor
-        setNeedsDisplay()
+        var dirty = CGRect.null
+        for r in ripples { dirty = dirty.union(r.keyFrame.insetBy(dx: -2, dy: -2)) }
+        if slideLineAlpha > 0.01 {
+            dirty = dirty.union(CGRect(
+                x: min(slideLineStart.x, slideLineEnd.x), y: min(slideLineStart.y, slideLineEnd.y),
+                width: abs(slideLineEnd.x - slideLineStart.x), height: abs(slideLineEnd.y - slideLineStart.y)
+            ).insetBy(dx: -6, dy: -6))
+        }
+        let area = dirty.union(lastDirty)
+        lastDirty = dirty
+        if area.isNull { setNeedsDisplay() } else { setNeedsDisplay(area) }
     }
 
     override func draw(_ rect: CGRect) {
