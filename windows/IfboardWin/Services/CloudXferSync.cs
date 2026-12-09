@@ -32,6 +32,9 @@ public sealed partial class ClipboardSyncService
     /// <summary>填了中转地址并且已配对：经云中转收发文件</summary>
     private bool CfReady => CloudXfer.TryCreate(_keys, _deviceId) != null;
 
+    /// <summary>传输界面用：当前是否能经云中转收发文件</summary>
+    public static bool RelayXferReady => Current?.CfReady == true;
+
     private void StartCfXfer()
     {
         _cfTimer = new Timer(_ => CfTick(), null, TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);

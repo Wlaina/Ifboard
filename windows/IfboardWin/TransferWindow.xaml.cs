@@ -228,6 +228,8 @@ public partial class TransferWindow : Window
             TargetTitle.Text = "发送到：" + r.Name;
             TargetDetail.Text = r.Online
                 ? "对方在线，文件马上发出。"
+                : ClipboardSyncService.RelayXferReady
+                    ? "对方不在局域网：文件经云中转加密发出，对方联网后自动接收。"
                 : ClipboardSyncService.CloudReady
                     ? "对方不在局域网：文件经 OneDrive 加密发出，对方联网后自动下载。"
                     : "对方离线：文件先排队，等它连上电脑时自动发过去（已传的部分会续传）。登录 OneDrive 后可跨网络发送。";
