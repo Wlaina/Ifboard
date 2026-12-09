@@ -105,9 +105,13 @@ object ClipSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val relay by lazy {
-        ClipRelay(scope, ::onRelayMessage, { org.fcitx.fcitx5.android.ifboard.IfboardSync.onCloudFilesChanged(app) }) { connected ->
+        ClipRelay(
+            scope, ::onRelayMessage, { org.fcitx.fcitx5.android.ifboard.IfboardSync.onCloudFilesChanged(app) },
+            { scope.launch { cfXferPoll(force = true) } }
+        ) { connected ->
             if (connected) {
                 if (session == null) setStatus("已连接云中转")
+                scope.launch { cfXferPoll(force = true) }
             } else if (isEnabled() && relayWanted()) {
                 // 中转意外断开（切网等）：稍后重连
                 scope.launch {
@@ -263,6 +267,7 @@ object ClipSync {
         // 已连着就请中转重新补发（顺带检验连接是否还活着，死连接会自动重连）；没连着就连上，连上时中转会补发
         if (relay.isConnected) relay.syncOrReconnect() else ensureRelay()
         scope.launch {
+            cfXferPoll(force = false)
             if (ensureSession() == null) pullDav(force = false)
             else if (CloudDrive.isLoggedIn() && System.currentTimeMillis() - lastCloudPoll > 30_000L) cloudPoll(force = false)
         }
@@ -1233,6 +1238,8 @@ object ClipSync {
         if (relayWanted()) ensureRelay() else if (relay.isConnected && !keyboardVisible) relay.close()
         val now = System.currentTimeMillis()
         val cloudGap = if (screenOn()) 60_000L else 300_000L
+        // 云中转在线时靠推送 "xfer"；这里低频补查一次（离线期间别人发来的）
+        if (now - lastCfXferPoll >= cloudGap) cfXferPoll(force = false)
         if (session?.alive == true) {
             // 连着电脑时也低频看一眼 OneDrive：别的手机在外面经 OneDrive 直接发给本机的文件
             if (CloudDrive.isLoggedIn() && now - lastCloudPoll > cloudGap) cloudPoll(force = false)
@@ -1444,6 +1451,8 @@ object ClipSync {
             if (!isEnabled()) return@withContext SendResult(0, uris.size, "请先在键盘菜单里开启「剪贴板同步」（发送文件走同一条加密连接）")
             lastLanFailMs = 0L // 用户主动发送：马上重新找电脑
             val s = ensureSession() ?: return@withContext when {
+                cloudAccess() != null && (target ?: peers().firstOrNull { it.hub }?.id) != null ->
+                    cfSendFiles(cloudAccess()!!, uris, target ?: peers().first { it.hub }.id, progress)
                 CloudDrive.isLoggedIn() -> cloudSendFiles(uris, target ?: peers().firstOrNull { it.hub }?.id, progress)
                 target == null || peers().firstOrNull { it.id == target }?.hub == true -> fallbackDav(uris)
                 else -> SendResult(0, uris.size, "没连上电脑：发给其他手机要经电脑转发，请让手机和电脑连同一网络，或登录 OneDrive 跨网络发送")
@@ -1869,6 +1878,128 @@ object ClipSync {
         }
         return if (ok == uris.size) SendResult(ok, 0, "已经 OneDrive 发送 $ok 个文件给 $targetName（对方联网后自动下载）")
         else SendResult(ok, uris.size - ok, "成功 $ok 个，失败 ${uris.size - ok} 个：${lastErr ?: "未知错误"}")
+    }
+
+    // ------------------------------------------------------------------ Cloudflare 中转传文件（CloudXfer）
+
+    private val cfXferBusy = java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile
+    private var lastCfXferPoll = 0L
+    private val cfPollMutex = Mutex()
+
+    /** 查一次发给本机的云中转传输并逐个接收；force = 收到推送或刚连上中转 */
+    private suspend fun cfXferPoll(force: Boolean) {
+        if (!isEnabled()) return
+        val access = cloudAccess() ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastCfXferPoll < 20_000L) return
+        if (!cfPollMutex.tryLock()) return
+        try {
+            lastCfXferPoll = now
+            val x = CloudXfer(access)
+            val list = runCatching { x.pending() }.getOrElse {
+                Timber.w(it, "clip sync: cf xfer list failed")
+                return
+            }
+            for (p in list) {
+                if (!cfXferBusy.add(p.xid)) continue
+                try {
+                    cfReceive(x, p)
+                } finally {
+                    cfXferBusy.remove(p.xid)
+                }
+            }
+        } finally {
+            cfPollMutex.unlock()
+        }
+    }
+
+    private fun cfReceive(x: CloudXfer, p: CloudXfer.Pending) {
+        val m = runCatching { x.manifest(p.xid) }.getOrElse {
+            Timber.w(it, "clip sync: cf manifest failed")
+            return
+        } ?: run {
+            Timber.w("clip sync: cf manifest unreadable %s", p.xid)
+            return
+        }
+        val name = safeFileName(m.name)
+        val from = m.fromName
+        val key = "cf-${m.xid}"
+        val part = File(File(app.cacheDir, "xfer").apply { mkdirs() }, "${m.xid}.cfpart")
+        activeTransfers.incrementAndGet()
+        try {
+            xferEvent(XferEvent(key, name, from, false, 0, m.size, XferEvent.State.Running, "经云中转下载"))
+            XferNotifier.progress(app, key.hashCode(), "正在接收 $from 的文件（云中转）", name, 0)
+            x.download(m, part) { got, total ->
+                xferEvent(XferEvent(key, name, from, false, got, total, XferEvent.State.Running, "经云中转下载"))
+                XferNotifier.progress(app, key.hashCode(), "正在接收 $from 的文件（云中转）", name, (got * 100 / total.coerceAtLeast(1)).toInt())
+            }
+            val uri = publishDownload(part, name, m.mime)
+            x.ack(m.xid)
+            Timber.i("clip sync: cf received file %dB", m.size)
+            xferEvent(XferEvent(key, name, from, false, m.size, m.size, XferEvent.State.Done, "经云中转收到，已存到 下载/Ifboard", uri))
+            XferNotifier.received(app, key.hashCode(), from, name, uri, m.mime)
+        } catch (e: Exception) {
+            Timber.w(e, "clip sync: cf receive failed")
+            xferEvent(XferEvent(key, name, from, false, 0, m.size, XferEvent.State.Failed, "云中转下载失败：${e.message}"))
+            XferNotifier.failed(app, key.hashCode(), "文件接收失败", "$name：${e.message}")
+        } finally {
+            part.delete()
+            activeTransfers.decrementAndGet()
+        }
+    }
+
+    /** 连不上电脑、填了中转地址：文件加密分块经云中转发给目标设备；中转放不下的回落到 OneDrive */
+    private fun cfSendFiles(access: CloudAccess, uris: List<Uri>, target: String, progress: (Int, Int, String, Int) -> Unit): SendResult {
+        val targetName = peers().firstOrNull { it.id == target }?.name ?: "电脑"
+        val x = CloudXfer(access)
+        val cr = app.contentResolver
+        var ok = 0
+        var lastErr: String? = null
+        val rejected = ArrayList<Uri>()
+        activeTransfers.incrementAndGet()
+        try {
+            for ((i, uri) in uris.withIndex()) {
+                var rawName: String? = null
+                runCatching {
+                    cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) rawName = c.getString(0) }
+                }
+                val name = safeFileName(rawName ?: uri.lastPathSegment ?: "file")
+                val mime = cr.getType(uri) ?: "application/octet-stream"
+                val key = "out-cf-${System.nanoTime()}"
+                try {
+                    progress(i + 1, uris.size, name, 0)
+                    xferEvent(XferEvent(key, name, targetName, true, 0, 0, XferEvent.State.Running, "正在加密…"))
+                    var total = 0L
+                    x.send(name, mime, listOf(target), myName(), { cr.openInputStream(uri) ?: error("无法读取 $name") }) { done, size ->
+                        total = size
+                        progress(i + 1, uris.size, name, (done * 100 / size.coerceAtLeast(1)).toInt())
+                        xferEvent(XferEvent(key, name, targetName, true, done, size, XferEvent.State.Running, "经云中转上传"))
+                    }
+                    ok++
+                    xferEvent(XferEvent(key, name, targetName, true, total, total, XferEvent.State.Relayed, "已经云中转送出，对方联网后自动接收"))
+                } catch (e: CloudXfer.RejectedException) {
+                    rejected += uri
+                    lastErr = e.message
+                    xferEvent(XferEvent(key, name, targetName, true, 0, 0, XferEvent.State.Failed, "云中转：${e.message}"))
+                } catch (e: Exception) {
+                    lastErr = e.message
+                    Timber.w(e, "clip sync: cf send failed")
+                    xferEvent(XferEvent(key, name, targetName, true, 0, 0, XferEvent.State.Failed, "云中转发送失败：${e.message}"))
+                }
+            }
+        } finally {
+            activeTransfers.decrementAndGet()
+        }
+        if (rejected.isNotEmpty() && CloudDrive.isLoggedIn()) {
+            val r = cloudSendFiles(rejected, target, progress)
+            ok += r.ok
+            if (r.failed > 0) lastErr = r.message
+            else rejected.clear()
+        }
+        val failed = uris.size - ok
+        return if (failed == 0) SendResult(ok, 0, "已经云中转发送 $ok 个文件给 $targetName（对方联网后自动接收）")
+        else SendResult(ok, failed, "成功 $ok 个，失败 $failed 个：${lastErr ?: "未知错误"}")
     }
 
     // ------------------------------------------------------------------ 设备表与传输事件（传输页用）

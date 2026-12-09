@@ -31,6 +31,8 @@ internal class ClipRelay(
     private val onMessage: (ByteArray, Boolean) -> Unit,
     /** 中转发来文本 "files"：别的设备刚写入了文件存储（词库 / 设置） */
     private val onFilesChanged: () -> Unit,
+    /** 中转发来文本 "xfer <xid>"：有设备经云中转给本机发了文件 */
+    private val onXferNotice: (String) -> Unit,
     private val onStateChanged: (Boolean) -> Unit
 ) {
     companion object {
@@ -127,6 +129,9 @@ internal class ClipRelay(
                     c.syncCheck?.cancel()
                 } else if (text == "files") {
                     runCatching(onFilesChanged).onFailure { Timber.w(it, "clip relay: files callback failed") }
+                } else if (text.startsWith("xfer ")) {
+                    runCatching { onXferNotice(text.removePrefix("xfer ").trim()) }
+                        .onFailure { Timber.w(it, "clip relay: xfer callback failed") }
                 }
             }
 
