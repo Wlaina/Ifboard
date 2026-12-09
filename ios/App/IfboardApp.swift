@@ -53,6 +53,13 @@ private final class SettingsStore: ObservableObject {
     @Published var themeStyle: KeyboardThemeStyle { didSet { settings.themeStyle = themeStyle } }
     @Published var customSeedARGB: UInt32 { didSet { settings.themeCustomSeedARGB = customSeedARGB } }
     @Published var clipboardSuggestionEnabled: Bool { didSet { settings.clipboardSuggestionEnabled = clipboardSuggestionEnabled } }
+    @Published var clipboardListening: Bool { didSet { settings.clipboardListening = clipboardListening } }
+    @Published var clipboardHistoryLimit: Int {
+        didSet {
+            settings.clipboardHistoryLimit = clipboardHistoryLimit
+            ClipboardStore.shared.setMaxUnpinnedLimit(clipboardHistoryLimit)
+        }
+    }
     @Published var clipboardItemTimeoutSec: Int { didSet { settings.clipboardItemTimeoutSec = clipboardItemTimeoutSec } }
     @Published var clipboardReturnAfterPaste: Bool { didSet { settings.clipboardReturnAfterPaste = clipboardReturnAfterPaste } }
     @Published var defaultEmojiSkinTone: EmojiSkinTone { didSet { settings.defaultEmojiSkinTone = defaultEmojiSkinTone } }
@@ -62,6 +69,11 @@ private final class SettingsStore: ObservableObject {
     @Published var langSwitchKeyBehavior: LangSwitchKeyBehavior { didSet { settings.langSwitchKeyBehavior = langSwitchKeyBehavior } }
     @Published var punctuationPosition: PunctuationPosition { didSet { settings.punctuationPosition = punctuationPosition } }
     @Published var keyCornerRadiusOverride: Int { didSet { settings.keyCornerRadiusOverride = keyCornerRadiusOverride } }
+    @Published var keyBorder: Bool { didSet { settings.keyBorder = keyBorder } }
+    @Published var keyBorderStroke: Bool { didSet { settings.keyBorderStroke = keyBorderStroke } }
+    @Published var keyRippleEffect: Bool { didSet { settings.keyRippleEffect = keyRippleEffect } }
+    @Published var expandedCandidateGridSpanPortrait: Int { didSet { settings.expandedCandidateGridSpanPortrait = expandedCandidateGridSpanPortrait } }
+    @Published var expandedCandidateGridSpanLandscape: Int { didSet { settings.expandedCandidateGridSpanLandscape = expandedCandidateGridSpanLandscape } }
     @Published var keyboardHeightScalePercent: Double { didSet { settings.keyboardHeightScalePercent = Int(keyboardHeightScalePercent.rounded()) } }
     @Published var perfLoggingEnabled: Bool { didSet { settings.perfLoggingEnabled = perfLoggingEnabled } }
     @Published var appGroupAvailable: Bool
@@ -155,6 +167,9 @@ private final class SettingsStore: ObservableObject {
         themeStyle = settings.themeStyle
         customSeedARGB = settings.themeCustomSeedARGB
         clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        clipboardListening = settings.clipboardListening
+        clipboardHistoryLimit = settings.clipboardHistoryLimit
+        ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
         clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
         clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
@@ -164,6 +179,11 @@ private final class SettingsStore: ObservableObject {
         langSwitchKeyBehavior = settings.langSwitchKeyBehavior
         punctuationPosition = settings.punctuationPosition
         keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyBorder = settings.keyBorder
+        keyBorderStroke = settings.keyBorderStroke
+        keyRippleEffect = settings.keyRippleEffect
+        expandedCandidateGridSpanPortrait = settings.expandedCandidateGridSpanPortrait
+        expandedCandidateGridSpanLandscape = settings.expandedCandidateGridSpanLandscape
         keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
         perfLoggingEnabled = settings.perfLoggingEnabled
         appGroupAvailable = settings.isAppGroupAvailable
@@ -214,6 +234,9 @@ private final class SettingsStore: ObservableObject {
         themeStyle = settings.themeStyle
         customSeedARGB = settings.themeCustomSeedARGB
         clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        clipboardListening = settings.clipboardListening
+        clipboardHistoryLimit = settings.clipboardHistoryLimit
+        ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
         clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
         clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
@@ -223,6 +246,11 @@ private final class SettingsStore: ObservableObject {
         langSwitchKeyBehavior = settings.langSwitchKeyBehavior
         punctuationPosition = settings.punctuationPosition
         keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyBorder = settings.keyBorder
+        keyBorderStroke = settings.keyBorderStroke
+        keyRippleEffect = settings.keyRippleEffect
+        expandedCandidateGridSpanPortrait = settings.expandedCandidateGridSpanPortrait
+        expandedCandidateGridSpanLandscape = settings.expandedCandidateGridSpanLandscape
         keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
         perfLoggingEnabled = settings.perfLoggingEnabled
     }
@@ -476,6 +504,8 @@ struct ContentView: View {
     @State private var perfCopiedNotice = false
     @State private var signingCopiedNotice = false
     @State private var showTouchModelAlert = false
+    @State private var showClearClipboardConfirm = false
+    @State private var clipboardClearedNotice = false
 
     var body: some View {
         NavigationStack {
@@ -819,11 +849,50 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("展开候选网格列数（竖屏）", selection: $store.expandedCandidateGridSpanPortrait) {
+                            ForEach(4...10, id: \.self) { n in
+                                Text(n == 6 ? "6 列（默认）" : "\(n) 列").tag(n)
+                            }
+                        }
+                        Picker("展开候选网格列数（横屏）", selection: $store.expandedCandidateGridSpanLandscape) {
+                            ForEach(4...12, id: \.self) { n in
+                                Text(n == 8 ? "8 列（默认）" : "\(n) 列").tag(n)
+                            }
+                        }
+                        Text(SettingDescriptions.expandedCandidateGridSpan)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    SettingToggleRow(
+                        title: "记录剪贴板历史",
+                        note: SettingDescriptions.clipboardListening,
+                        isOn: $store.clipboardListening
+                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("剪贴板历史保留条数", selection: $store.clipboardHistoryLimit) {
+                            Text("10 条").tag(10)
+                            Text("20 条（默认）").tag(20)
+                            Text("30 条").tag(30)
+                            Text("50 条").tag(50)
+                            Text("100 条").tag(100)
+                        }
+                        Text(SettingDescriptions.clipboardHistoryLimit)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .disabled(!store.clipboardListening)
+                    .opacity(store.clipboardListening ? 1.0 : 0.45)
                     SettingToggleRow(
                         title: "工具栏显示剪贴板快捷粘贴",
                         note: SettingDescriptions.clipboardSuggestion,
                         isOn: $store.clipboardSuggestionEnabled
                     )
+                    Button(role: .destructive) {
+                        showClearClipboardConfirm = true
+                    } label: {
+                        Text(clipboardClearedNotice ? "已清空未固定剪贴板记录" : "清空未固定剪贴板记录")
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Picker("快捷粘贴提示保留时间", selection: $store.clipboardItemTimeoutSec) {
                             Text("15 秒").tag(15)
@@ -994,6 +1063,23 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    SettingToggleRow(
+                        title: "按键边框",
+                        note: SettingDescriptions.keyBorder,
+                        isOn: $store.keyBorder
+                    )
+                    SettingToggleRow(
+                        title: "按键边缘细描边",
+                        note: SettingDescriptions.keyBorderStroke,
+                        isOn: $store.keyBorderStroke
+                    )
+                    .disabled(!store.keyBorder)
+                    .opacity(store.keyBorder ? 1.0 : 0.45)
+                    SettingToggleRow(
+                        title: "按键水波纹",
+                        note: SettingDescriptions.keyRippleEffect,
+                        isOn: $store.keyRippleEffect
+                    )
                 } header: {
                     Text("主题与配色")
                 } footer: {
@@ -1137,6 +1223,18 @@ struct ContentView: View {
                 Button("关闭", role: .cancel) {}
             } message: {
                 Text(store.touchModelDetailText)
+            }
+            .alert("清空未固定剪贴板记录？", isPresented: $showClearClipboardConfirm) {
+                Button("清空", role: .destructive) {
+                    _ = ClipboardStore.shared.clearUnpinned()
+                    clipboardClearedNotice = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        clipboardClearedNotice = false
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将删除所有未固定的本机剪贴板历史，已固定条目会保留。")
             }
             .sheet(isPresented: $showPerfLogSheet) {
                 NavigationStack {

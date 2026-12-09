@@ -198,6 +198,7 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
     func switchMode(_ newMode: EmojiPickerMode) {
         guard mode != newMode else { return }
         mode = newMode
+        SharedSettings.shared.lastPickerModeRaw = newMode.rawValue
         dismissSkinTonePopup(animated: false)
         rebuildData(resetScroll: true)
         applyBottomBarTheme()

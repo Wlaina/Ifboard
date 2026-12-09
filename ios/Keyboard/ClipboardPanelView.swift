@@ -109,6 +109,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     // MARK: 公开刷新与弹层控制
 
     func reloadData() {
+        ClipboardStore.shared.setMaxUnpinnedLimit(SharedSettings.shared.clipboardHistoryLimit)
         ClipboardStore.shared.reloadIfChanged()
         let recent = ClipboardStore.shared.recentItems()
         let pinned = ClipboardStore.shared.pinnedItems()

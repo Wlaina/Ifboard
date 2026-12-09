@@ -94,4 +94,34 @@ final class KeyboardLayoutMetricsTests: XCTestCase {
         XCTAssertEqual(KeyboardLayoutMetrics.statusPanelColumns(forWidth: 667), 3)
         XCTAssertEqual(KeyboardLayoutMetrics.statusPanelColumns(forWidth: 844), 3)
     }
+
+    func testVerticalChoiceMenuPlacementMatchesAndroidAndNeverClips() {
+        // 翻译面板展开后的竖屏（375×331）与横屏（844×283）
+        let canvases: [CGRect] = [
+            CGRect(x: 0, y: 0, width: 375, height: 331),
+            CGRect(x: 0, y: 0, width: 393, height: 331),
+            CGRect(x: 0, y: 0, width: 430, height: 331),
+            CGRect(x: 0, y: 0, width: 844, height: 283),
+        ]
+        for bounds in canvases {
+            // 原语言 / 目标语言胶囊位于翻译面板顶部第一行
+            let srcTrigger = CGRect(x: bounds.midX - 96, y: 4, width: 64, height: 30)
+            let dstTrigger = CGRect(x: bounds.midX + 32, y: 4, width: 64, height: 30)
+            for trigger in [srcTrigger, dstTrigger] {
+                let p = KeyboardLayoutMetrics.verticalChoiceMenuPlacement(
+                    itemCount: 9,
+                    maxTextWidth: 56,
+                    triggerFrame: trigger,
+                    in: bounds
+                )
+                XCTAssertTrue(p.belowTrigger)
+                XCTAssertGreaterThanOrEqual(p.rowHeight, 24)
+                XCTAssertLessThanOrEqual(p.rowHeight, 32)
+                XCTAssertGreaterThanOrEqual(p.frame.minX, 4)
+                XCTAssertLessThanOrEqual(p.frame.maxX, bounds.width - 4 + 0.5)
+                XCTAssertGreaterThanOrEqual(p.frame.minY, trigger.maxY + 4 - 0.5)
+                XCTAssertLessThanOrEqual(p.frame.maxY, bounds.height - 4 + 0.5)
+            }
+        }
+    }
 }

@@ -872,6 +872,374 @@ final class PopupCandidatesView: UIView {
     }
 }
 
+// MARK: - 竖向滑选语言气泡（对齐安卓 PopupChoiceMenuUi.kt + PopupComponent.kt）
+
+/// 竖向长按滑选弹窗：用于翻译「原语言 / 目标语言」长按后上下滑动切换，
+/// 也支持长按抬手未滑入列表时保留在点选态，点击任意语言即选中。
+final class PopupChoiceMenuView: UIView {
+    private final class RowView: UIView {
+        let badgeView = UIView()
+        let label = UILabel()
+        let index: Int
+
+        init(index: Int, title: String) {
+            self.index = index
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+
+            badgeView.isUserInteractionEnabled = false
+            badgeView.isHidden = true
+            addSubview(badgeView)
+
+            label.text = title
+            label.font = GboardFont.font(ofSize: 14)
+            label.textAlignment = .center
+            label.numberOfLines = 1
+            label.lineBreakMode = .byTruncatingTail
+            label.isUserInteractionEnabled = false
+            addSubview(label)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let savedBadge = badgeView.transform
+            badgeView.transform = .identity
+            badgeView.bounds = bounds
+            badgeView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            badgeView.layer.cornerRadius = bounds.height / 2
+            badgeView.transform = savedBadge
+
+            let savedLabel = label.transform
+            label.transform = .identity
+            label.frame = bounds.insetBy(dx: 8, dy: 0)
+            label.transform = savedLabel
+        }
+
+        func applyFocused(_ focused: Bool, theme: IfboardTheme, animated: Bool) {
+            badgeView.backgroundColor = theme.genericActiveBackground
+            badgeView.isHidden = !focused
+            label.textColor = focused ? theme.genericActiveForeground : theme.keyText
+
+            layer.removeAllAnimations()
+            if focused {
+                transform = .identity
+                if animated {
+                    // 对齐安卓 PopupChoiceMenuUi.markFocus：scaleX 0.88->1, scaleY 0.84->1, 150ms Decelerate(2)
+                    let sx = AndroidMotion.decelerateKeyframes(from: 0.88, to: 1.0, factor: 2.0)
+                    let sy = AndroidMotion.decelerateKeyframes(from: 0.84, to: 1.0, factor: 2.0)
+                    let group = CAAnimationGroup()
+                    group.duration = 0.15
+                    group.animations = [
+                        AndroidMotion.keyframeAnimation(keyPath: "transform.scale.x", values: sx, duration: 0.15),
+                        AndroidMotion.keyframeAnimation(keyPath: "transform.scale.y", values: sy, duration: 0.15),
+                    ]
+                    layer.add(group, forKey: "choiceFocus")
+                }
+            } else {
+                if animated {
+                    UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                        self.transform = .identity
+                    }
+                } else {
+                    transform = .identity
+                }
+            }
+        }
+    }
+
+    private let contentContainer = UIView()
+    private var rowViews: [RowView] = []
+    private var items: [String] = []
+    private var currentTheme: IfboardTheme = .light
+    private var placement: KeyboardLayoutMetrics.VerticalChoiceMenuPlacement?
+    private var triggerFrameInOverlay: CGRect = .zero
+    private var isDismissing: Bool = false
+    private var tapSelectHandler: ((Int) -> Void)?
+
+    private(set) var focusedIndex: Int = 0
+    /// 手指在长按弹出后是否已滑入列表区域（对齐安卓 `PopupChoiceMenuUi.hasEnteredList`）
+    private(set) var hasEnteredList: Bool = false
+    /// 是否处于长按松手未滑入后的「点选态」
+    private(set) var isTapSelectionMode: Bool = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isHidden = true
+        layer.masksToBounds = false
+
+        contentContainer.isUserInteractionEnabled = false
+        contentContainer.clipsToBounds = true
+        addSubview(contentContainer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(
+        items: [String],
+        initialIndex: Int,
+        triggerFrame: CGRect,
+        dark: Bool,
+        in bounds: CGRect,
+        animated: Bool = true
+    ) {
+        guard !items.isEmpty else {
+            dismiss(animated: false)
+            return
+        }
+
+        isDismissing = false
+        isTapSelectionMode = false
+        tapSelectHandler = nil
+        isUserInteractionEnabled = false
+        layer.removeAllAnimations()
+        transform = .identity
+        alpha = 1
+
+        for rv in rowViews { rv.removeFromSuperview() }
+        rowViews.removeAll()
+
+        self.items = items
+        self.triggerFrameInOverlay = triggerFrame
+        let theme = KeyStyle.theme(dark)
+        self.currentTheme = theme
+        self.focusedIndex = min(max(0, initialIndex), items.count - 1)
+        self.hasEnteredList = false
+
+        let font = GboardFont.font(ofSize: 14)
+        let maxTextW = items.reduce(CGFloat(40)) { acc, s in
+            let w = (s as NSString).size(withAttributes: [.font: font]).width
+            return max(acc, ceil(w))
+        }
+
+        let p = KeyboardLayoutMetrics.verticalChoiceMenuPlacement(
+            itemCount: items.count,
+            maxTextWidth: maxTextW,
+            triggerFrame: triggerFrame,
+            in: bounds
+        )
+        self.placement = p
+
+        let targetFrame = p.frame
+        let cornerRadius: CGFloat = 18
+
+        contentContainer.frame = CGRect(origin: .zero, size: targetFrame.size)
+        contentContainer.backgroundColor = theme.popupGlassBackground
+        contentContainer.layer.cornerRadius = cornerRadius
+        contentContainer.layer.borderWidth = 1.0
+        contentContainer.layer.borderColor = theme.popupGlassStroke.cgColor
+
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = dark ? 0.38 : 0.20
+        layer.shadowRadius = 4.0
+        layer.shadowOffset = CGSize(width: 0, height: 2.0)
+        layer.shadowPath = UIBezierPath(roundedRect: contentContainer.bounds, cornerRadius: cornerRadius).cgPath
+
+        for (idx, title) in items.enumerated() {
+            let rv = RowView(index: idx, title: title)
+            rv.frame = CGRect(
+                x: p.padX,
+                y: p.padY + CGFloat(idx) * p.rowHeight,
+                width: p.rowWidth,
+                height: p.rowHeight
+            )
+            rv.layoutIfNeeded()
+            rv.applyFocused(idx == focusedIndex, theme: theme, animated: false)
+            contentContainer.addSubview(rv)
+            rowViews.append(rv)
+        }
+
+        let anchorX = min(max((triggerFrame.midX - targetFrame.minX) / max(1, targetFrame.width), 0), 1)
+        let anchorY: CGFloat = p.belowTrigger ? 0.0 : 1.0
+        setAnchorPoint(CGPoint(x: anchorX, y: anchorY), frame: targetFrame)
+
+        isHidden = false
+        if animated {
+            animateIn(belowTrigger: p.belowTrigger)
+        }
+    }
+
+    /// 切换为点选态（当用户长按呼出语言选择栏但未滑入列表即抬手时，允许直接点选任意语言）
+    func enableTapSelection(onPick: @escaping (Int) -> Void) {
+        guard !isHidden, !isDismissing else { return }
+        isTapSelectionMode = true
+        tapSelectHandler = onPick
+        isUserInteractionEnabled = true
+    }
+
+    /// 根据 overlay 坐标系下的手指位置更新当前焦点；返回 `(dismissed, changed)`
+    func updateSelection(at pointInOverlay: CGPoint, animated: Bool = true) -> (dismissed: Bool, changed: Bool) {
+        guard !isHidden, !isDismissing, !items.isEmpty, let p = placement else {
+            return (true, false)
+        }
+        let baseOrigin = CGPoint(
+            x: center.x - bounds.width * layer.anchorPoint.x,
+            y: center.y - bounds.height * layer.anchorPoint.y
+        )
+        let x = pointInOverlay.x - baseOrigin.x
+        let y = pointInOverlay.y - baseOrigin.y
+        let containerWidth = bounds.width
+        let containerHeight = bounds.height
+
+        // 对齐安卓 PopupChoiceMenuUi.onChangeFocus
+        let horizPad: CGFloat = 96
+        if x < -horizPad || x > containerWidth + horizPad {
+            return (true, false)
+        }
+        if p.belowTrigger {
+            if y < -(triggerFrameInOverlay.height + 48) || y > containerHeight + 56 {
+                return (true, false)
+            }
+            if !hasEnteredList && y < 0 {
+                return (false, false)
+            }
+            if y >= 0 {
+                hasEnteredList = true
+            }
+        } else {
+            if y > containerHeight + triggerFrameInOverlay.height + 48 || y < -56 {
+                return (true, false)
+            }
+            if !hasEnteredList && y > containerHeight {
+                return (false, false)
+            }
+            if y <= containerHeight {
+                hasEnteredList = true
+            }
+        }
+
+        let rawRow = min(items.count - 1, max(0, Int(floor((y - p.padY) / p.rowHeight))))
+        if rawRow != focusedIndex {
+            let old = focusedIndex
+            focusedIndex = rawRow
+            if old >= 0 && old < rowViews.count {
+                rowViews[old].applyFocused(false, theme: currentTheme, animated: animated)
+            }
+            if rawRow >= 0 && rawRow < rowViews.count {
+                rowViews[rawRow].applyFocused(true, theme: currentTheme, animated: animated)
+            }
+            return (false, true)
+        }
+        return (false, false)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isTapSelectionMode, let touch = touches.first else { return }
+        highlightRow(atLocalY: touch.location(in: self).y)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isTapSelectionMode, let touch = touches.first else { return }
+        highlightRow(atLocalY: touch.location(in: self).y)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isTapSelectionMode, let touch = touches.first else { return }
+        let local = touch.location(in: self)
+        guard bounds.insetBy(dx: -8, dy: -8).contains(local) else { return }
+        highlightRow(atLocalY: local.y)
+        let picked = focusedIndex
+        let handler = tapSelectHandler
+        tapSelectHandler = nil
+        isTapSelectionMode = false
+        isUserInteractionEnabled = false
+        handler?(picked)
+    }
+
+    private func highlightRow(atLocalY y: CGFloat) {
+        guard let p = placement, !items.isEmpty else { return }
+        let rawRow = min(items.count - 1, max(0, Int(floor((y - p.padY) / p.rowHeight))))
+        guard rawRow != focusedIndex else { return }
+        let old = focusedIndex
+        focusedIndex = rawRow
+        let anim = !SharedSettings.shared.disableAnimation
+        if old >= 0 && old < rowViews.count {
+            rowViews[old].applyFocused(false, theme: currentTheme, animated: anim)
+        }
+        if rawRow >= 0 && rawRow < rowViews.count {
+            rowViews[rawRow].applyFocused(true, theme: currentTheme, animated: anim)
+        }
+    }
+
+    func dismiss(animated: Bool = true) {
+        isTapSelectionMode = false
+        tapSelectHandler = nil
+        isUserInteractionEnabled = false
+        guard !isHidden else {
+            isDismissing = false
+            resetState()
+            return
+        }
+        if !animated {
+            isDismissing = false
+            layer.removeAllAnimations()
+            transform = .identity
+            alpha = 1
+            isHidden = true
+            resetState()
+            return
+        }
+        guard !isDismissing else { return }
+        isDismissing = true
+        let finalScale = CGAffineTransform(scaleX: 0.85, y: 0.80)
+        UIView.animate(
+            withDuration: 0.11,
+            delay: 0,
+            options: [.beginFromCurrentState, .curveEaseIn]
+        ) {
+            self.alpha = 0
+            self.transform = finalScale
+        } completion: { [weak self] _ in
+            guard let self, self.isDismissing else { return }
+            self.isDismissing = false
+            self.isHidden = true
+            self.transform = .identity
+            self.alpha = 1
+            self.resetState()
+        }
+    }
+
+    private func animateIn(belowTrigger: Bool) {
+        // 对齐安卓 PopupComponent.animateContainerIn：230ms Overshoot(1.4)
+        let duration: CFTimeInterval = 0.23
+        let startY: CGFloat = belowTrigger ? -10.0 : 10.0
+        let sx = AndroidMotion.overshootKeyframes(from: 0.70, to: 1.0, tension: 1.4)
+        let sy = AndroidMotion.overshootKeyframes(from: 0.55, to: 1.0, tension: 1.4)
+        let ty = AndroidMotion.overshootKeyframes(from: startY, to: 0.0, tension: 1.4)
+        let op = AndroidMotion.overshootKeyframes(from: 0.0, to: 1.0, tension: 1.4, clampToUnit: true)
+
+        let group = CAAnimationGroup()
+        group.duration = duration
+        group.animations = [
+            AndroidMotion.keyframeAnimation(keyPath: "transform.scale.x", values: sx, duration: duration),
+            AndroidMotion.keyframeAnimation(keyPath: "transform.scale.y", values: sy, duration: duration),
+            AndroidMotion.keyframeAnimation(keyPath: "transform.translation.y", values: ty, duration: duration),
+            AndroidMotion.keyframeAnimation(keyPath: "opacity", values: op, duration: duration),
+        ]
+        layer.add(group, forKey: "choicePopupEnter")
+    }
+
+    private func setAnchorPoint(_ anchor: CGPoint, frame targetFrame: CGRect) {
+        transform = .identity
+        layer.anchorPoint = anchor
+        bounds = CGRect(origin: .zero, size: targetFrame.size)
+        center = CGPoint(
+            x: targetFrame.minX + targetFrame.width * anchor.x,
+            y: targetFrame.minY + targetFrame.height * anchor.y
+        )
+    }
+
+    private func resetState() {
+        for rv in rowViews { rv.removeFromSuperview() }
+        rowViews.removeAll()
+        items.removeAll()
+        placement = nil
+        hasEnteredList = false
+    }
+}
+
 // MARK: - 数字层左侧跨 3 行可滚动符号条（对齐安卓 NumberKeyboard.strip）
 
 final class NumberStripView: UIView {

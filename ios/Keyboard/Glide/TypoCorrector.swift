@@ -648,6 +648,58 @@ public final class TypoCorrector {
         return Self.serializePayload(p)
     }
 
+    /// 与远端 `_touch_model/touch_model.json` 执行三方合并并落盘（对齐安卓 `TypoCorrector.mergeFromSyncJson`）：
+    /// - 若合并结果更新了本地模型，立即更新内存并持久化到 `touch_model.json`；
+    /// - 返回 `(outcome, toPushJson, syncedRemoteAt)` 供 `RimeDictSyncManager` 上传并记录已同步时间戳。
+    public func mergeFromSyncJson(
+        _ remoteJson: String,
+        lastSyncedRemoteAt: Int64,
+        nowMs: Int64? = nil
+    ) -> (outcome: SyncMergeOutcome, toPushJson: String?, syncedRemoteAt: Int64?) {
+        guard let remote = Self.parsePayload(remoteJson) else {
+            return (.noChange, nil, nil)
+        }
+        lock.lock()
+        ensureLoadedLocked()
+        let local = currentPayloadLocked()
+        let res = Self.mergePayloads(
+            local: local,
+            remote: remote,
+            lastSyncedRemoteAt: lastSyncedRemoteAt,
+            nowMs: nowMs
+        )
+        var persistPayload: SyncPayload?
+        var persistURL: URL?
+        if res.outcome == .updatedLocal {
+            offX = res.merged.offX
+            offY = res.merged.offY
+            learnedTotal = res.merged.samples
+            updatedAt = res.merged.updatedAt
+            resetAt = res.merged.resetAt
+            persistPayload = res.merged
+            persistURL = storageFileURL
+        }
+        lock.unlock()
+
+        if let payload = persistPayload, let url = persistURL {
+            let json = Self.serializePayload(payload)
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data(json.utf8).write(to: url, options: .atomic)
+        }
+
+        let toPush = res.pushNeeded ? Self.serializePayload(res.merged) : nil
+        let nextRemoteTs: Int64
+        if res.pushNeeded {
+            nextRemoteTs = res.merged.updatedAt
+        } else if res.outcome == .updatedLocal {
+            nextRemoteTs = remote.updatedAt
+        } else {
+            nextRemoteTs = max(lastSyncedRemoteAt, remote.updatedAt)
+        }
+        return (res.outcome, toPush, nextRemoteTs)
+    }
+
     // MARK: - 内部实现
 
     private func ensureLoadedLocked() {

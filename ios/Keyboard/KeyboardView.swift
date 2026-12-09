@@ -153,6 +153,19 @@ final class KeyboardView: UIView {
             invalidateStaticKeys()
         }
     }
+    var keyBorder: Bool = true {
+        didSet {
+            guard oldValue != keyBorder else { return }
+            invalidateStaticKeys()
+        }
+    }
+    var keyBorderStroke: Bool = false {
+        didSet {
+            guard oldValue != keyBorderStroke else { return }
+            invalidateStaticKeys()
+        }
+    }
+    var keyRippleEffect: Bool = true
     var swipeSymbolDirection: SwipeSymbolDirection = .down
     var keepLettersUppercase: Bool = false {
         didSet {
@@ -560,6 +573,7 @@ final class KeyboardView: UIView {
     }
 
     private func spawnRipple(for key: Key, at point: CGPoint) -> Int {
+        guard keyRippleEffect else { return -1 }
         let id = allocEffectId()
         let corner = cornerRadius(for: key)
         let clamped = CGPoint(
@@ -718,8 +732,22 @@ final class KeyboardView: UIView {
         let r = key.frame
         let radius = cornerRadius(for: key)
 
+        let drawsKeyBackground: Bool
+        if keyBorder {
+            drawsKeyBackground = true
+        } else {
+            switch key.kind {
+            case .space, .ret:
+                drawsKeyBackground = true
+            case .shift:
+                drawsKeyBackground = (shift != .off)
+            default:
+                drawsKeyBackground = false
+            }
+        }
+
         // 浅色主题 1pt 柔和底影，深色纯平无阴影（对齐安卓 Theme.Monet + shadowedKeyBackgroundDrawable）
-        if !theme.isDark {
+        if drawsKeyBackground && !theme.isDark {
             theme.keyShadow.setFill()
             UIBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 1), cornerRadius: radius).fill()
         }
@@ -730,8 +758,16 @@ final class KeyboardView: UIView {
             fill = blue
             fg = .white
         }
-        fill.setFill()
-        UIBezierPath(roundedRect: r, cornerRadius: radius).fill()
+        if drawsKeyBackground {
+            fill.setFill()
+            let path = UIBezierPath(roundedRect: r, cornerRadius: radius)
+            path.fill()
+            if keyBorder && keyBorderStroke {
+                theme.divider.withAlphaComponent(theme.isDark ? 0.55 : 0.72).setStroke()
+                path.lineWidth = 0.75
+                path.stroke()
+            }
+        }
 
         switch key.kind {
         case .letter(let ch, _):
@@ -1668,7 +1704,7 @@ final class KeyboardView: UIView {
         previewPool.dismiss(id: state.previewId, immediate: true)
         state.mode = .popupActive(context)
         delegate?.keyboardViewDidTriggerSelectionHaptic(self)
-        scrimFrostView.show(frosting: frostSourceView ?? self, in: overlayView.bounds)
+        showPopupScrim()
         let frameInOverlay = convert(state.keyFrame, to: overlayView)
         popupView.show(
             items: items,
@@ -1677,6 +1713,23 @@ final class KeyboardView: UIView {
             dark: isDark,
             in: overlayView.bounds
         )
+    }
+
+    /// 展示底层磨砂暗遮罩（对齐 `frostSourceView` 的精确区域，供按键弹窗、工具栏撤销菜单及翻译语言选择栏共用）
+    func showPopupScrim() {
+        let source = frostSourceView ?? self
+        let targetFrame: CGRect
+        if let superV = source.superview {
+            targetFrame = superV.convert(source.frame, to: overlayView)
+        } else {
+            targetFrame = overlayView.bounds
+        }
+        scrimFrostView.show(frosting: source, in: targetFrame)
+    }
+
+    /// 收起底层磨砂暗遮罩
+    func hidePopupScrim() {
+        scrimFrostView.hide()
     }
 
     private func dismissActivePopup(animated: Bool) {

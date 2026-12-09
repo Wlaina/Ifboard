@@ -427,6 +427,27 @@ static void IfboardRimeNotificationHandler(void *context_object,
     }
 }
 
+- (RimeStateSnapshot *)deleteCandidateAtIndex:(NSUInteger)index candidateLimit:(NSUInteger)limit {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) {
+            return [[RimeStateSnapshot alloc] initWithHandled:NO commitText:nil isComposing:NO preedit:nil candidates:@[] hasMoreCandidates:NO];
+        }
+        BOOL ok = NO;
+        if (RIME_API_AVAILABLE(_api, delete_candidate)) {
+            ok = _api->delete_candidate(_sessionId, (size_t)index) ? YES : NO;
+        } else if (RIME_API_AVAILABLE(_api, delete_candidate_on_current_page)) {
+            ok = _api->delete_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
+        }
+        if (ok) {
+            _hasPendingUserDictChanges = YES;
+        }
+        return [self collectSnapshotLockedWithHandled:ok candidateLimit:limit];
+    } @finally {
+        [_lock unlock];
+    }
+}
+
 - (RimeStateSnapshot *)stateSnapshotWithCandidateLimit:(NSUInteger)limit {
     [_lock lock];
     @try {

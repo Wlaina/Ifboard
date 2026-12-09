@@ -47,6 +47,27 @@ public final class ClipboardStore {
     private let imagesDir: URL
     private var items: [ClipboardItem] = []
     private var lastLoadedModDate: Date?
+    private var unpinnedLimit: Int = ClipboardStore.maxUnpinnedCount
+
+    /// 当前生效的未固定条目数量上限（默认 20，范围 10...100，对齐安卓 `clipboard_limit`）
+    public var maxUnpinnedLimit: Int {
+        lock.lock()
+        let v = unpinnedLimit
+        lock.unlock()
+        return v
+    }
+
+    public func setMaxUnpinnedLimit(_ limit: Int, nowMs: Int64 = ClipboardStore.nowMs()) {
+        let clamped = min(100, max(10, limit))
+        lock.lock()
+        defer { lock.unlock() }
+        guard unpinnedLimit != clamped else { return }
+        unpinnedLimit = clamped
+        reloadIfChangedLocked(nowMs: nowMs)
+        if pruneLocked(nowMs: nowMs) {
+            saveLocked()
+        }
+    }
 
     public init(storageDirectory: URL) {
         self.storageDir = storageDirectory
@@ -290,7 +311,7 @@ public final class ClipboardStore {
         var keptUnpinned: [ClipboardItem] = []
         var dropped: [ClipboardItem] = []
         for item in unpinned {
-            if item.timestampMs >= cutoff && keptUnpinned.count < Self.maxUnpinnedCount {
+            if item.timestampMs >= cutoff && keptUnpinned.count < unpinnedLimit {
                 keptUnpinned.append(item)
             } else {
                 dropped.append(item)
