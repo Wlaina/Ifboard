@@ -8,6 +8,7 @@ struct RimeDictSyncResult {
     let otherDevices: [String]
     let settingsUploaded: Int
     let settingsDownloaded: Int
+    let touchSynced: Bool
     let modeDescription: String
     let viaLabel: String
 
@@ -23,6 +24,9 @@ struct RimeDictSyncResult {
         }
         if settingsUploaded > 0 || settingsDownloaded > 0 {
             parts.append("设置/短语 ↑\(settingsUploaded) ↓\(settingsDownloaded)")
+        }
+        if touchSynced {
+            parts.append("触摸习惯已同步")
         }
         return parts.joined(separator: "，")
     }
@@ -135,6 +139,7 @@ final class RimeDictSyncManager {
         let otherDevices: [String]
         let settingsUploaded: Int
         let settingsDownloaded: Int
+        let touchSynced: Bool
     }
 
     private let syncLock = NSLock()
@@ -577,6 +582,7 @@ final class RimeDictSyncManager {
             otherDevices: outcome.otherDevices,
             settingsUploaded: outcome.settingsUploaded,
             settingsDownloaded: outcome.settingsDownloaded,
+            touchSynced: outcome.touchSynced,
             modeDescription: modeDescription,
             viaLabel: viaLabel
         )
@@ -694,7 +700,57 @@ final class RimeDictSyncManager {
             }
         }
 
-        // 4. 同步个人设置（`_settings/ios/`）与跨平台共享自定义短语（`_settings/shared/`）
+        // 4. 同步触摸习惯模型（`_touch_model/touch_model.json`，对齐安卓 IfboardSync.kt）
+        var touchSynced = false
+        do {
+            TypoCorrector.shared.reloadFromStorage(baseDirectory: userDataURL)
+            let touchDir = RimeSyncLayout.remoteTouchModelDir(baseDir: base)
+            let touchPath = RimeSyncLayout.remoteTouchModelPath(baseDir: base)
+            try await store.mkcol(touchDir)
+            let remoteBlob = try await store.getWithMeta(touchPath)
+            if let remoteData = remoteBlob?.data,
+               !remoteData.isEmpty,
+               let remoteStr = String(data: remoteData, encoding: .utf8) {
+                let merged = TypoCorrector.shared.mergeFromSyncJson(
+                    remoteStr,
+                    lastSyncedRemoteAt: SharedSettings.shared.touchModelLastSyncedRemoteAt
+                )
+                if let pushJson = merged.toPushJson, let pushData = pushJson.data(using: .utf8) {
+                    var skipPut = false
+                    if let cloudStore,
+                       let remoteSha = try await cloudStore.entry(touchPath)?.sha256,
+                       !remoteSha.isEmpty,
+                       remoteSha == CloudStore.sha256Hex(pushData) {
+                        skipPut = true
+                    }
+                    if !skipPut {
+                        try await store.put(touchPath, data: pushData, contentType: "application/json; charset=utf-8")
+                    }
+                    if let ts = merged.syncedRemoteAt {
+                        SharedSettings.shared.touchModelLastSyncedRemoteAt = ts
+                    }
+                    touchSynced = true
+                } else if merged.outcome == .updatedLocal {
+                    if let ts = merged.syncedRemoteAt {
+                        SharedSettings.shared.touchModelLastSyncedRemoteAt = ts
+                    }
+                    touchSynced = true
+                }
+            } else if TypoCorrector.shared.snapshot().samples > 0 {
+                let json = TypoCorrector.shared.exportSyncJson()
+                if let pushData = json.data(using: .utf8) {
+                    try await store.put(touchPath, data: pushData, contentType: "application/json; charset=utf-8")
+                    if let ts = TypoCorrector.parsePayload(json)?.updatedAt {
+                        SharedSettings.shared.touchModelLastSyncedRemoteAt = ts
+                    }
+                    touchSynced = true
+                }
+            }
+        } catch {
+            // 触摸习惯同步失败不阻断词库与设置主同步流程
+        }
+
+        // 5. 同步个人设置（`_settings/ios/`）与跨平台共享自定义短语（`_settings/shared/`）
         let stateFile = userDataURL.appendingPathComponent(settingsStateFileName)
         let settingsOutcome = try await RimeSettingsSync.syncAll(
             rimeDir: userDataURL,
@@ -710,7 +766,8 @@ final class RimeDictSyncManager {
             downloadedDicts: downloadedDicts,
             otherDevices: otherDevices,
             settingsUploaded: settingsOutcome.uploaded,
-            settingsDownloaded: settingsOutcome.downloaded
+            settingsDownloaded: settingsOutcome.downloaded,
+            touchSynced: touchSynced
         )
     }
 }

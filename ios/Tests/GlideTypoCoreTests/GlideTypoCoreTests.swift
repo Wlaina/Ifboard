@@ -391,5 +391,29 @@ final class GlideTypoCoreTests: XCTestCase {
         let loadedSnap = diskTC.snapshot()
         XCTAssertEqual(loadedSnap.samples, 42)
         XCTAssertEqual(loadedSnap.offX[Int(Character("g").asciiValue! - 97)], 0.145, accuracy: 0.001)
+
+        // 实例级 mergeFromSyncJson：合并远端更新并原子落盘
+        var remoteOffX = [Float](repeating: 0, count: 26)
+        remoteOffX[Int(Character("g").asciiValue! - 97)] = 0.045
+        let remotePayload = TypoCorrector.SyncPayload(
+            version: 1,
+            updatedAt: 1763160000000,
+            resetAt: 0,
+            samples: 42,
+            offX: remoteOffX,
+            offY: [Float](repeating: 0, count: 26)
+        )
+        let mergeOutcome = diskTC.mergeFromSyncJson(
+            TypoCorrector.serializePayload(remotePayload),
+            lastSyncedRemoteAt: 1763140000000,
+            nowMs: 1763170000000
+        )
+        XCTAssertEqual(mergeOutcome.outcome, .updatedLocal)
+        XCTAssertNotNil(mergeOutcome.toPushJson)
+        XCTAssertEqual(mergeOutcome.syncedRemoteAt, 1763170000000)
+        // 验证落盘后重新加载一致（(0.145 + 0.045) / 2 = 0.095）
+        let diskTC2 = TypoCorrector(glide: Self.realGlide)
+        diskTC2.reloadFromStorage(baseDirectory: tmpDir)
+        XCTAssertEqual(diskTC2.snapshot().offX[Int(Character("g").asciiValue! - 97)], 0.095, accuracy: 0.003)
     }
 }

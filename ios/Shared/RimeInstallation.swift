@@ -194,6 +194,16 @@ public enum RimeSyncLayout {
         "\(remoteDeviceDir(baseDir: baseDir, installationId: installationId))/\(fileName)"
     }
 
+    /// 触摸习惯模型云端目录：`<baseDir>/_touch_model`
+    public static func remoteTouchModelDir(baseDir: String) -> String {
+        "\(normalizedBaseDir(baseDir))/_touch_model"
+    }
+
+    /// 触摸习惯模型云端路径：`<baseDir>/_touch_model/touch_model.json`
+    public static func remoteTouchModelPath(baseDir: String) -> String {
+        "\(remoteTouchModelDir(baseDir: baseDir))/touch_model.json"
+    }
+
     /// 本地某台设备的同步快照目录：`<userDataDir>/sync/<installationId>`
     public static func localDeviceSyncDir(userDataDir: URL, installationId: String) -> URL {
         userDataDir

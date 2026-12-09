@@ -79,4 +79,24 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertTrue(store.recentItems(nowMs: baseTs + 3000).isEmpty)
         XCTAssertEqual(store.pinnedItems(nowMs: baseTs + 3000).count, 1)
     }
+
+    func testConfigurableUnpinnedHistoryLimit() {
+        let store = ClipboardStore(storageDirectory: tempDir)
+        let baseTs: Int64 = 1_700_000_000_000
+        store.setMaxUnpinnedLimit(30, nowMs: baseTs)
+        XCTAssertEqual(store.maxUnpinnedLimit, 30)
+
+        for i in 1...35 {
+            let ts = baseTs + Int64(i * 1000)
+            store.addText("clip-\(i)", timestampMs: ts, nowMs: ts)
+        }
+        XCTAssertEqual(store.recentItems(nowMs: baseTs + 40_000).count, 30)
+
+        // 调低上限后立刻按新上限裁剪最旧条目
+        store.setMaxUnpinnedLimit(12, nowMs: baseTs + 40_000)
+        let trimmed = store.recentItems(nowMs: baseTs + 40_000)
+        XCTAssertEqual(trimmed.count, 12)
+        XCTAssertEqual(trimmed.first?.text, "clip-35")
+        XCTAssertEqual(trimmed.last?.text, "clip-24")
+    }
 }
