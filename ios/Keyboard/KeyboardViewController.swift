@@ -425,13 +425,23 @@ final class KeyboardViewController: UIInputViewController,
     /// 宿主仍按旧高度布局。发现宿主与视图高度不一致时，把高度约束抖动一下，逼系统重新按约束算一次。
     /// 每次弹出最多抖 3 次，避免和系统来回拉扯；开了性能日志时记录前后尺寸，便于排查。
     private var hostHeightNudges = 0
+    private var lastHostHeightNudgeTime: CFTimeInterval = 0
 
     private func reassertHostHeightIfNeeded(reason: String) {
         guard let hc = heightConstraint, let host = view.superview, view.window != nil else { return }
         let hostH = host.bounds.height
         let viewH = view.bounds.height
-        let mismatch = hostH - viewH > 0.5 || abs(viewH - hc.constant) > 0.5
-        guard mismatch else { return }
+        // 两个方向都要处理：宿主比视图高（工具栏上方多一条空玻璃），
+        // 或宿主比视图矮 / 视图被推到宿主顶边之外（工具栏顶部被裁掉一截，常见于搜索框等宿主）
+        let mismatch = abs(hostH - viewH) > 0.5 || abs(viewH - hc.constant) > 0.5 || view.frame.minY < -0.5
+        guard mismatch else {
+            // 已对齐且稳定 1 秒以上：清零计数，键盘不收起时宿主后来再缩/再撑（打字中途也见过）仍能重新纠正；
+            // 1 秒门槛防止和系统来回拉扯成死循环
+            if hostHeightNudges > 0 && CACurrentMediaTime() - lastHostHeightNudgeTime > 1.0 {
+                hostHeightNudges = 0
+            }
+            return
+        }
         KeyboardPerfMonitor.shared.record(
             event: "HostHeightMismatch",
             durationMs: 0,
@@ -441,6 +451,7 @@ final class KeyboardViewController: UIInputViewController,
         )
         guard hostHeightNudges < 3 else { return }
         hostHeightNudges += 1
+        lastHostHeightNudgeTime = CACurrentMediaTime()
         let target = hc.constant
         hc.constant = target + 1
         view.setNeedsLayout()
