@@ -180,6 +180,7 @@ class TransferActivity : AppCompatActivity() {
             val ok = ClipSync.holdForTransferPage()
             statusText.text = if (ok) "已连上 ${ClipSync.connectedHubName() ?: "电脑"}。本页打开时保持连接，电脑排队的文件会自动收下。"
             else if (ClipSync.pcTooOld) "找到了电脑，但电脑上的 Ifboard 版本太旧（新版改用配对码加密，旧版无法互通）：请把电脑端升级到 1.3.7 或更新，再在电脑上「剪贴板同步配对」里生成配对码，输入到本机。"
+            else if (ClipSync.cloudAccess() != null) "没连上电脑（不在同一网络）：剪贴板和文件经云中转加密收发，对方在线时几秒内送达。"
             else if (CloudDrive.isLoggedIn()) "没连上电脑（不在同一网络）：剪贴板和文件经 OneDrive 加密收发，约 20 秒内送达。"
             else "没连上电脑：请确认手机和电脑在同一网络、电脑上的 Ifboard 已开启剪贴板同步。登录 OneDrive 后不在同一网络也能收发。"
             renderDevices()
@@ -343,8 +344,10 @@ class TransferActivity : AppCompatActivity() {
         val kind = if (peer.hub) "电脑" else "手机"
         val state = when {
             peer.online -> "在线"
+            peer.hub && ClipSync.cloudAccess() != null -> "不在局域网 · 经云中转收发"
             peer.hub && CloudDrive.isLoggedIn() -> "不在局域网 · 经 OneDrive 收发"
             peer.hub -> "未连接"
+            ClipSync.cloudAccess() != null -> "离线 · 经云中转发送，对方联网后自动接收"
             CloudDrive.isLoggedIn() -> "离线 · 经 OneDrive 发送，对方联网后自动下载"
             else -> "离线 · 电脑会先收下，对方上线后转发"
         }
