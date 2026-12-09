@@ -56,7 +56,7 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBar(_ bar: CandidateBarView, didSelectPickerTab index: Int)
 }
 
-/// 键盘顶部栏（保持 32pt 高度不变，对齐安卓 KawaiiBarComponent / IdleUi / ButtonsBarUi / ClipboardSuggestionUi / NumberRow / TitleUi / PickerTabsUi）：
+/// 键盘顶部栏（44pt 高，与安卓竖屏一致，对齐安卓 KawaiiBarComponent / IdleUi / ButtonsBarUi / ClipboardSuggestionUi / NumberRow / TitleUi / PickerTabsUi）：
 /// - 扩展面板顶栏态：表情面板显示 `←` + 分类标签（`PickerTabsUi`）；文本编辑面板显示 `← 文本编辑` + 剪贴板快捷按钮（`TitleUi`）；
 /// - 候选非空时：横向滚动候选词（带宽度缓存与增量分页插入）+ 右侧 `expand_more` 按钮（150ms 旋转 0°↔180°，支持下滑收起键盘）；
 /// - 密码框快捷数字行：显示 `1`~`0` 数字按钮 + 收起按钮，支持右滑收起与收起键左滑唤出；
@@ -69,10 +69,10 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         case titleBar(title: String, showClipboard: Bool)
     }
 
-    /// 候选栏内容（图标、候选文字、底圆）的垂直中线：取 32pt 栏的几何中线。
+    /// 候选栏内容（图标、候选文字、底圆）的垂直中线：取 44pt 栏的几何中线。
     /// 早先按「系统在键盘视图上方另留约 16pt 玻璃」把中线上移到 11pt，但真机（12 mini 等）上键盘视图顶边就是
-    /// 玻璃圆角顶边，没有那段留白，图标贴着顶边像被切掉一截。居中后上下各留 5pt，任何宿主下都不会贴边。
-    static let visualCenterY: CGFloat = 16.0
+    /// 玻璃圆角顶边，没有那段留白，图标贴着顶边像被切掉一截。
+    static let visualCenterY: CGFloat = KeyStyle.candidateBarHeight / 2
 
     weak var delegate: CandidateBarViewDelegate?
 
@@ -1257,7 +1257,7 @@ private final class PickerTabButton: UIControl {
 }
 
 /// 对齐安卓 ToolButton：圆形按下高亮（keyPressHighlightColor）+ 可选常驻底圆 + 可独立旋转的 Material Symbols 图标。
-/// 触摸热区覆盖完整 32pt 栏高，图标与底圆按 `CandidateBarView.visualCenterY` 视觉居中（不超出顶缘裁切）。
+/// 触摸热区覆盖完整 44pt 栏高，图标与底圆按 `CandidateBarView.visualCenterY` 视觉居中（不超出顶缘裁切）。
 private final class ToolCircleButton: UIControl {
     let iconImageView = UIImageView()
     var contentCenterY: CGFloat = CandidateBarView.visualCenterY

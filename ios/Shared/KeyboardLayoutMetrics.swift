@@ -22,14 +22,17 @@ public struct KeyboardMetrics: Equatable {
         4 * rowHeight + 3 * rowGap
     }
 
-    /// 键盘总高度（含 32pt 候选栏）
+    /// 键盘总高度（含 44pt 候选栏）
     public var totalHeight: CGFloat {
         candidateBarHeight + topInset + keyAreaTotalHeight + bottomInset
     }
 }
 
 public enum KeyboardLayoutMetrics {
-    public static let candidateBarHeight: CGFloat = 32
+    /// 候选栏 / 工具栏高度：与安卓竖屏 KawaiiBar 一致的 44pt。
+    /// 早先是 32pt，假设系统会在键盘视图上方再留约 16pt 玻璃；真机上并没有，结果栏比安卓矮一截：
+    /// 图标贴顶像被切掉，手指稍微偏下就点到第一排按键（「判定太严」）。
+    public static let candidateBarHeight: CGFloat = 44
     public static let portraitRowHeight: CGFloat = 45
     public static let portraitRowGap: CGFloat = 11
     public static let landscapeRowHeight: CGFloat = 36
@@ -43,8 +46,8 @@ public enum KeyboardLayoutMetrics {
     public static let numberSideInset: CGFloat = 4.8
 
     /// 根据横竖屏与用户高度缩放百分比（85 ~ 115）计算键盘几何度量：
-    /// - 竖屏 100% 时严格保持 45pt 行高 / 11pt 行距 / 249pt 总高，与真机校准完全一致；
-    /// - 横屏时自动收敛为 36pt 行高 / 7pt 行距 / 201pt 总高，避免遮挡宿主输入框。
+    /// - 竖屏 100% 时 45pt 行高 / 11pt 行距 / 261pt 总高；
+    /// - 横屏时自动收敛为 36pt 行高 / 7pt 行距 / 213pt 总高，避免遮挡宿主输入框。
     public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100) -> KeyboardMetrics {
         let clampedScale = min(115, max(85, heightScalePercent))
         let scale = CGFloat(clampedScale) / 100.0

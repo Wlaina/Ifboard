@@ -1284,24 +1284,10 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                 isPlaceholder: false
             ),
             StatusTileItem(
-                kind: .fuzzyPinyin,
-                label: fuzzyOptions.isAnyEnabled ? "模糊音·\(fuzzyOptions.shortSummary)" : "模糊音·关",
-                icon: .text("模"),
-                active: fuzzyOptions.isAnyEnabled,
-                isPlaceholder: false
-            ),
-            StatusTileItem(
                 kind: .dictSync,
                 label: "词库同步",
                 icon: .material(.sync),
                 active: false,
-                isPlaceholder: false
-            ),
-            StatusTileItem(
-                kind: .perfLog,
-                label: perfLoggingEnabled ? "性能日志·开" : "性能日志",
-                icon: .material(.tune),
-                active: perfLoggingEnabled,
                 isPlaceholder: false
             ),
         ]

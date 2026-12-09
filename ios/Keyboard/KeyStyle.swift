@@ -225,7 +225,7 @@ enum KeyStyle {
     static let sideInset: CGFloat = 6.7
     static let topInset: CGFloat = 4
     static let bottomInset: CGFloat = 0
-    static let candidateBarHeight: CGFloat = 32
+    static let candidateBarHeight: CGFloat = KeyboardLayoutMetrics.candidateBarHeight
 
     // ---- 数字层专属尺寸（对齐安卓 NumberKeyboard KeyMarginOverride.dp = 2.4f，两倍边距 = 4.8pt） ----
     // 4 行键区总高度保持 213pt（4 * 45 + 3 * 11）不变，将节省的行距全部分配给按键高度：
