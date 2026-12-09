@@ -93,5 +93,53 @@ check("超过单文件上限 413", (await fetch(`${http}/v1/${room}/f/${hex(16)}
 check("DELETE 204", (await fetch(furl, { method: "DELETE", headers: auth() })).status === 204);
 check("删除后 404", (await fetch(furl, { headers: auth() })).status === 404);
 
+// ───────────── 跨网络传文件 ─────────────
+const xid = hex(16);
+const xurl = `${http}/v1/${room}/x/${xid}`;
+const H = (dev, extra = {}) => ({ ...auth(), "X-Ifb-Dev": dev, ...extra });
+const c0 = new Uint8Array(require_random(4 * 1024 * 1024 + 28)); // 一整块（跨多个 1 MiB 行）
+const c1 = new Uint8Array(require_random(1000));
+check("传输：缺设备号 400", (await fetch(`${http}/v1/${room}/x`, { headers: auth() })).status === 400);
+check("传输：上传第 0 块", (await fetch(`${xurl}/0`, { method: "PUT", headers: H("sender"), body: c0 })).status === 204);
+check("传输：别人不能往里写", (await fetch(`${xurl}/1`, { method: "PUT", headers: H("intruder"), body: c1 })).status === 403);
+check("传输：块超过上限 413", (await fetch(`${http}/v1/${room}/x/${hex(16)}/0`, { method: "PUT", headers: H("sender"), body: new Uint8Array(4 * 1024 * 1024 + 65) })).status === 413);
+check("传输：块号超过上限 413", (await fetch(`${http}/v1/${room}/x/${hex(16)}/25`, { method: "PUT", headers: H("sender"), body: c1 })).status === 413);
+r = await fetch(xurl, { method: "POST", headers: H("sender", { "X-Ifb-To": "rx1,rx2", "X-Ifb-Chunks": "2" }), body: "manifest" });
+check("传输：缺块时完成 409", r.status === 409 && JSON.stringify((await r.json()).have) === "[0]");
+r = await fetch(`${xurl}/p`, { headers: H("sender") });
+check("传输：断点续传列表", r.status === 200 && JSON.stringify((await r.json()).have) === "[0]");
+check("传输：上传第 1 块", (await fetch(`${xurl}/1`, { method: "PUT", headers: H("sender"), body: c1 })).status === 204);
+check("传输：未完成时不能取", (await fetch(xurl, { headers: H("rx1") })).status === 409);
+const rx1 = await connect("rx1");
+const other = await connect("other");
+await sleep(200);
+rx1.got.length = 0; other.got.length = 0;
+r = await fetch(xurl, { method: "POST", headers: H("sender", { "X-Ifb-To": "rx1,rx2", "X-Ifb-Chunks": "2" }), body: "manifest" });
+check("传输：完成 204", r.status === 204);
+await sleep(300);
+check("传输：只通知目标设备", rx1.got.includes(`xfer ${xid}`) && !other.got.some((g) => g.startsWith("xfer")), JSON.stringify([rx1.got, other.got]));
+rx1.close(); other.close();
+r = await fetch(`${http}/v1/${room}/x`, { headers: H("rx1") });
+let xl = await r.json();
+check("传输：目标设备的待收列表", xl.xfers.length === 1 && xl.xfers[0].xid === xid && xl.xfers[0].chunks === 2 && xl.xfers[0].size === c0.length + c1.length, JSON.stringify(xl));
+xl = await (await fetch(`${http}/v1/${room}/x`, { headers: H("other") })).json();
+check("传输：非目标设备看不到", xl.xfers.length === 0);
+check("传输：非目标设备取不到", (await fetch(`${xurl}/0`, { headers: H("other") })).status === 403);
+check("传输：取清单", (await (await fetch(xurl, { headers: H("rx1") })).text()) === "manifest");
+const g0 = new Uint8Array(await (await fetch(`${xurl}/0`, { headers: H("rx1") })).arrayBuffer());
+check("传输：取回大块一致", Buffer.compare(Buffer.from(g0), Buffer.from(c0)) === 0, `${g0.length}`);
+check("传输：rx1 确认收完", (await fetch(xurl, { method: "DELETE", headers: H("rx1") })).status === 204);
+xl = await (await fetch(`${http}/v1/${room}/x`, { headers: H("rx1") })).json();
+check("传输：确认后 rx1 不再列出", xl.xfers.length === 0);
+check("传输：rx2 仍可取", (await fetch(`${xurl}/1`, { headers: H("rx2") })).status === 200);
+check("传输：rx2 确认收完", (await fetch(xurl, { method: "DELETE", headers: H("rx2") })).status === 204);
+check("传输：所有目标收完后删除", (await fetch(xurl, { headers: H("rx2") })).status === 404);
+const xid2 = hex(16);
+await fetch(`${http}/v1/${room}/x/${xid2}/0`, { method: "PUT", headers: H("sender"), body: c1 });
+check("传输：发送方撤回", (await fetch(`${http}/v1/${room}/x/${xid2}`, { method: "DELETE", headers: H("sender") })).status === 204
+  && (await fetch(`${http}/v1/${room}/x/${xid2}/p`, { headers: H("sender") })).status === 404);
+xl = await (await fetch(`${http}/v1/${room}/x`, { headers: H("rx1") })).json();
+check("传输：全部删除后用量归零", xl.used === 0, JSON.stringify(xl));
+
 c.close();
 process.exit(fail ? 1 : 0);

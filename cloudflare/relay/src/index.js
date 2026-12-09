@@ -26,6 +26,17 @@
  *
  *   id   = HMAC(store, 路径) 的前 32 位十六进制；meta = 加密后的 {路径, sha256, mtime, 设备}（base64）。
  *   内容 = 客户端 gzip 后再 AES-GCM 加密的密文。服务端看不到路径，也看不到内容。
+ *
+ * 三、跨网络传文件（HTTPS，鉴权同上；每个请求都要带 X-Ifb-Dev）
+ *   PUT    /v1/<room>/x/<xid>/<n>   上传第 n 块密文（n 从 0 起，≤ 4 MiB + 64 字节；重传同一块会覆盖）
+ *   GET    /v1/<room>/x/<xid>/p     发送方断点续传：{have:[已上传的块号]}
+ *   POST   /v1/<room>/x/<xid>       上传完成。body = 加密清单；X-Ifb-To = 目标设备号（逗号分隔），
+ *                                   X-Ifb-Chunks = 块数。缺块 409 {have}。之后向在线的目标设备发文本 "xfer <xid>"
+ *   GET    /v1/<room>/x             本机待收：{xfers:[{xid, ts, chunks, size}], used, quota}
+ *   GET    /v1/<room>/x/<xid>       取清单；GET …/<xid>/<n> 取第 n 块
+ *   DELETE /v1/<room>/x/<xid>       目标设备：收完确认（所有目标都确认后删除）；发送方：撤回
+ *   清理：上传完成后 7 天没人收完就删除；没传完的 24 小时后删除。
+ *   xid = 32 位十六进制随机数；清单、块的加密格式见客户端（AAD "IFBX0" / "IFBX1:<xid>:<n>"），服务端看不到文件名和内容。
  */
 
 const ROOM_RE = /^[0-9a-f]{64}$/;
@@ -44,12 +55,32 @@ const QUOTA = 50 * 1024 * 1024;     // 每个房间文件合计上限
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IDLE_MS = 180 * DAY_MS;       // 房间 180 天无人访问就整体删除
 
+const XID_RE = /^[0-9a-f]{32}$/;
+const X_CHUNK = 4 * 1024 * 1024 + 64;   // 传文件：一块密文上限（明文 4 MiB + 加密开销）
+const X_MAX_CHUNKS = 25;                // 单个文件 ≤ 100 MiB
+const X_QUOTA = 300 * 1024 * 1024;      // 房间里待收的传输合计上限
+const X_MANIFEST = 64 * 1024;
+const X_MAX_TO = 16;
+const X_KEEP_MS = 7 * DAY_MS;           // 上传完成后最多保留 7 天
+const X_PARTIAL_MS = DAY_MS;            // 没传完的最多保留 1 天
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/" || url.pathname === "/health") {
       return new Response("ifboard relay ok\n", { headers: { "content-type": "text/plain" } });
     }
+    const x = url.pathname.match(/^\/v1\/([0-9a-f]{64})\/x(?:\/([^/]+)(?:\/([^/]+))?)?$/);
+    if (x) {
+      if (x[2] !== undefined && !XID_RE.test(x[2])) return new Response("bad xid", { status: 400 });
+      if (x[3] !== undefined && x[3] !== "p" && !/^\d{1,2}$/.test(x[3])) return new Response("bad chunk", { status: 400 });
+      if (!TOKEN_RE.test(request.headers.get("Authorization") ?? "")) return new Response("unauthorized", { status: 401 });
+      if (!DEV_RE.test(request.headers.get("X-Ifb-Dev") ?? "")) return new Response("bad dev", { status: 400 });
+      const len = Number(request.headers.get("Content-Length") ?? "0");
+      if (len > X_CHUNK) return new Response("too large", { status: 413 });
+      return env.ROOMS.get(env.ROOMS.idFromName(x[1])).fetch(request);
+    }
+
     const m = url.pathname.match(/^\/v1\/([^/]+)(\/f(?:\/([^/]+))?)?$/);
     if (!m || !ROOM_RE.test(m[1])) return new Response("not found", { status: 404 });
     const stub = env.ROOMS.get(env.ROOMS.idFromName(m[1]));
@@ -100,6 +131,12 @@ export class Room {
         id TEXT PRIMARY KEY, ver INTEGER NOT NULL, ts INTEGER NOT NULL,
         size INTEGER NOT NULL, meta TEXT NOT NULL, chunks INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS chunks (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (id, n));
+      CREATE TABLE IF NOT EXISTS xfers (
+        xid TEXT PRIMARY KEY, created INTEGER NOT NULL, sender TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+        finished INTEGER NOT NULL DEFAULT 0, chunks INTEGER NOT NULL DEFAULT 0, targets TEXT NOT NULL DEFAULT '',
+        acked TEXT NOT NULL DEFAULT '', manifest BLOB);
+      CREATE TABLE IF NOT EXISTS xparts (xid TEXT NOT NULL, n INTEGER NOT NULL, k INTEGER NOT NULL, data BLOB NOT NULL,
+        PRIMARY KEY (xid, n, k));
     `);
     // 保活由运行时直接应答，不唤醒对象
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -108,6 +145,7 @@ export class Room {
   async fetch(request) {
     const url = new URL(request.url);
     if (/^\/v1\/[0-9a-f]{64}\/f(\/|$)/.test(url.pathname)) return this.files(request, url);
+    if (/^\/v1\/[0-9a-f]{64}\/x(\/|$)/.test(url.pathname)) return this.xfers(request, url);
     return this.connect(request, url);
   }
 
@@ -199,15 +237,29 @@ export class Room {
     const now = Date.now();
     if (now - Number(this.kvGet("active") ?? "0") > DAY_MS) {
       this.kvSet("active", String(now));
-      await this.ctx.storage.setAlarm(now + IDLE_MS);
+      await this.scheduleAlarm();
     }
     return true;
   }
 
+  /** 定时器取最近的一件事：房间闲置到期，或某个传输到期 */
+  async scheduleAlarm() {
+    const active = Number(this.kvGet("active") ?? String(Date.now()));
+    let at = active + IDLE_MS;
+    const r = this.sql.exec(
+      "SELECT MIN(CASE WHEN done = 1 THEN finished + ? ELSE created + ? END) AS t FROM xfers", X_KEEP_MS, X_PARTIAL_MS
+    ).one();
+    if (r.t !== null && r.t < at) at = r.t;
+    const cur = await this.ctx.storage.getAlarm();
+    if (cur === null || cur > at || cur < Date.now()) await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1000));
+  }
+
   async alarm() {
+    this.purgeXfers();
     const active = Number(this.kvGet("active") ?? "0");
     if (Date.now() - active < IDLE_MS) {
-      await this.ctx.storage.setAlarm(active + IDLE_MS);
+      await this.ctx.storage.setAlarm(active + IDLE_MS); // 先占位，再按最近的传输到期时间提前
+      await this.scheduleAlarm();
       return;
     }
     for (const ws of this.ctx.getWebSockets()) {
@@ -310,6 +362,152 @@ export class Room {
         this.notify(dev);
       }
       return new Response(null, { status: 204 });
+    }
+
+    return new Response("method not allowed", { status: 405 });
+  }
+
+  // ───────────── 跨网络传文件 ─────────────
+
+  purgeXfers() {
+    const now = Date.now();
+    const old = this.sql.exec(
+      "SELECT xid FROM xfers WHERE (done = 1 AND finished < ?) OR (done = 0 AND created < ?)",
+      now - X_KEEP_MS, now - X_PARTIAL_MS
+    ).toArray();
+    for (const r of old) this.dropXfer(r.xid);
+  }
+
+  dropXfer(xid) {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM xparts WHERE xid = ?", xid);
+      this.sql.exec("DELETE FROM xfers WHERE xid = ?", xid);
+    });
+  }
+
+  xUsed() {
+    return this.sql.exec("SELECT COALESCE(SUM(length(data)), 0) AS s FROM xparts").one().s;
+  }
+
+  xHave(xid) {
+    return this.sql.exec("SELECT DISTINCT n FROM xparts WHERE xid = ? ORDER BY n", xid).toArray().map((r) => r.n);
+  }
+
+  async xfers(request, url) {
+    if (!(await this.authorize(request))) return new Response("unauthorized", { status: 401 });
+    this.purgeXfers();
+    const dev = request.headers.get("X-Ifb-Dev");
+    const parts = url.pathname.split("/"); // ["", "v1", room, "x", xid?, n?]
+    const xid = parts[4] ?? null;
+    const sub = parts[5] ?? null;
+    const method = request.method;
+    const row = xid ? this.sql.exec("SELECT * FROM xfers WHERE xid = ?", xid).toArray()[0] : undefined;
+    const targets = row ? row.targets.split(",").filter(Boolean) : [];
+    const acked = row ? row.acked.split(",").filter(Boolean) : [];
+
+    // 待收列表
+    if (xid === null) {
+      if (method !== "GET") return new Response("method not allowed", { status: 405 });
+      const rows = this.sql.exec(
+        "SELECT xid, finished, chunks, targets, acked FROM xfers WHERE done = 1 ORDER BY finished"
+      ).toArray();
+      const list = [];
+      for (const r of rows) {
+        if (!r.targets.split(",").includes(dev) || r.acked.split(",").includes(dev)) continue;
+        const size = this.sql.exec("SELECT COALESCE(SUM(length(data)), 0) AS s FROM xparts WHERE xid = ?", r.xid).one().s;
+        list.push({ xid: r.xid, ts: r.finished, chunks: r.chunks, size });
+      }
+      return json({ xfers: list, used: this.xUsed(), quota: X_QUOTA });
+    }
+
+    // 上传一块
+    if (sub !== null && sub !== "p" && method === "PUT") {
+      const n = Number(sub);
+      if (n >= X_MAX_CHUNKS) return new Response("too many chunks", { status: 413 });
+      if (row && row.sender !== dev) return new Response("forbidden", { status: 403 });
+      if (row && row.done) return new Response("already finished", { status: 409 });
+      const body = new Uint8Array(await request.arrayBuffer());
+      if (body.byteLength === 0) return new Response("empty", { status: 400 });
+      if (body.byteLength > X_CHUNK) return new Response("too large", { status: 413 });
+      const prev = this.sql.exec("SELECT COALESCE(SUM(length(data)), 0) AS s FROM xparts WHERE xid = ? AND n = ?", xid, n).one().s;
+      if (this.xUsed() - prev + body.byteLength > X_QUOTA) return new Response("quota exceeded", { status: 413 });
+      const isNew = !row;
+      this.ctx.storage.transactionSync(() => {
+        if (isNew) this.sql.exec("INSERT INTO xfers (xid, created, sender) VALUES (?, ?, ?)", xid, Date.now(), dev);
+        this.sql.exec("DELETE FROM xparts WHERE xid = ? AND n = ?", xid, n);
+        for (let k = 0, off = 0; off < body.byteLength; k++, off += CHUNK) {
+          this.sql.exec("INSERT INTO xparts (xid, n, k, data) VALUES (?, ?, ?, ?)", xid, n, k,
+            body.slice(off, Math.min(off + CHUNK, body.byteLength)).buffer);
+        }
+      });
+      if (isNew) await this.scheduleAlarm();
+      return new Response(null, { status: 204 });
+    }
+
+    if (!row) return new Response("not found", { status: 404 });
+
+    // 断点续传：已上传的块
+    if (sub === "p") {
+      if (method !== "GET") return new Response("method not allowed", { status: 405 });
+      if (row.sender !== dev) return new Response("forbidden", { status: 403 });
+      return json({ have: this.xHave(xid), done: !!row.done });
+    }
+
+    // 上传完成
+    if (sub === null && method === "POST") {
+      if (row.sender !== dev) return new Response("forbidden", { status: 403 });
+      if (row.done) return new Response(null, { status: 204 });
+      const count = Number(request.headers.get("X-Ifb-Chunks") ?? "");
+      if (!Number.isInteger(count) || count < 1 || count > X_MAX_CHUNKS) return new Response("bad chunks", { status: 400 });
+      const to = (request.headers.get("X-Ifb-To") ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+      if (to.length === 0 || to.length > X_MAX_TO || !to.every((t) => DEV_RE.test(t))) {
+        return new Response("bad targets", { status: 400 });
+      }
+      const have = this.xHave(xid);
+      if (have.length !== count || have.some((n, i) => n !== i)) return json({ have }, 409);
+      const manifest = new Uint8Array(await request.arrayBuffer());
+      if (manifest.byteLength === 0 || manifest.byteLength > X_MANIFEST) return new Response("bad manifest", { status: 400 });
+      this.sql.exec(
+        "UPDATE xfers SET done = 1, finished = ?, chunks = ?, targets = ?, manifest = ? WHERE xid = ?",
+        Date.now(), count, [...new Set(to)].join(","), manifest.buffer, xid
+      );
+      await this.scheduleAlarm();
+      for (const ws of this.ctx.getWebSockets()) {
+        const { dev: d } = ws.deserializeAttachment() ?? {};
+        if (d && to.includes(d)) try { ws.send(`xfer ${xid}`); } catch {}
+      }
+      return new Response(null, { status: 204 });
+    }
+
+    // 撤回 / 收完确认
+    if (sub === null && method === "DELETE") {
+      if (dev === row.sender) {
+        this.dropXfer(xid);
+      } else if (targets.includes(dev)) {
+        const now = [...new Set([...acked, dev])];
+        if (targets.every((t) => now.includes(t))) this.dropXfer(xid);
+        else this.sql.exec("UPDATE xfers SET acked = ? WHERE xid = ?", now.join(","), xid);
+      } else {
+        return new Response("forbidden", { status: 403 });
+      }
+      return new Response(null, { status: 204 });
+    }
+
+    // 取清单 / 取块（只给目标设备和发送方）
+    if (method === "GET") {
+      if (!row.done) return new Response("not finished", { status: 409 });
+      if (dev !== row.sender && !targets.includes(dev)) return new Response("forbidden", { status: 403 });
+      if (sub === null) {
+        return new Response(row.manifest, { headers: { "content-type": "application/octet-stream" } });
+      }
+      const n = Number(sub);
+      const rows = this.sql.exec("SELECT data FROM xparts WHERE xid = ? AND n = ? ORDER BY k", xid, n).toArray();
+      if (rows.length === 0) return new Response("not found", { status: 404 });
+      const total = rows.reduce((a, r) => a + r.data.byteLength, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const r of rows) { out.set(new Uint8Array(r.data), off); off += r.data.byteLength; }
+      return new Response(out, { headers: { "content-type": "application/octet-stream" } });
     }
 
     return new Response("method not allowed", { status: 405 });
