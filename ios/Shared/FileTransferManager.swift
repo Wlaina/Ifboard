@@ -1198,8 +1198,18 @@ final class FileTransferManager: ObservableObject {
             cfPendingRepoll = false
             lastCfPollDate = Date()
             guard let currentAccess = ClipSyncManager.shared.cloudAccess() else { return }
-            let xfer = CloudXfer(access: currentAccess)
-            if let list = try? await xfer.pending(), !list.isEmpty {
+            // 主 App 和键盘各有一个设备号，电脑的设备表里两个都可能出现：别的设备按哪个号发来都要收。
+            // 主 App 的号排第一（中转推送 "xfer" 只发给在线的主 App 连接）。
+            var ownIds = [currentAccess.dev]
+            for id in SharedSettings.shared.clipOwnDeviceIds.sorted() where id != currentAccess.dev { ownIds.append(id) }
+            for dev in ownIds {
+                guard foregroundActive else { break }
+                let access = CloudStoreAccess(
+                    baseUrl: currentAccess.baseUrl, room: currentAccess.room,
+                    store: currentAccess.store, token: currentAccess.token, dev: dev
+                )
+                let xfer = CloudXfer(access: access)
+                guard let list = try? await xfer.pending(), !list.isEmpty else { continue }
                 for pending in list {
                     guard foregroundActive else { break }
                     guard !cfBusyXids.contains(pending.xid) else { continue }
