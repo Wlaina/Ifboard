@@ -1668,7 +1668,7 @@ final class KeyboardView: UIView {
         previewPool.dismiss(id: state.previewId, immediate: true)
         state.mode = .popupActive(context)
         delegate?.keyboardViewDidTriggerSelectionHaptic(self)
-        scrimFrostView.show(frosting: frostSourceView ?? self, in: overlayView.bounds)
+        showPopupScrim()
         let frameInOverlay = convert(state.keyFrame, to: overlayView)
         popupView.show(
             items: items,
@@ -1677,6 +1677,23 @@ final class KeyboardView: UIView {
             dark: isDark,
             in: overlayView.bounds
         )
+    }
+
+    /// 展示底层磨砂暗遮罩（对齐 `frostSourceView` 的精确区域，供按键弹窗、工具栏撤销菜单及翻译语言选择栏共用）
+    func showPopupScrim() {
+        let source = frostSourceView ?? self
+        let targetFrame: CGRect
+        if let superV = source.superview {
+            targetFrame = superV.convert(source.frame, to: overlayView)
+        } else {
+            targetFrame = overlayView.bounds
+        }
+        scrimFrostView.show(frosting: source, in: targetFrame)
+    }
+
+    /// 收起底层磨砂暗遮罩
+    func hidePopupScrim() {
+        scrimFrostView.hide()
     }
 
     private func dismissActivePopup(animated: Bool) {

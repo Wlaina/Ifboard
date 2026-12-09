@@ -36,6 +36,12 @@ final class KeyboardViewController: UIInputViewController,
     private let emojiPickerPanel = EmojiPickerPanelView()
     private let textEditingPanel = TextEditingPanelView()
     private let undoMenuPopup = PopupCandidatesView()
+    private let langChoiceDismissBackdrop = UIControl()
+    private let langChoicePopup = PopupChoiceMenuView()
+    private var langChoiceIsSource = false
+    private var langChoiceDismissedDuringSlide = false
+    private var backspaceSwipeInTranslate = false
+    private var translateBackspaceDeletedStack: [Character] = []
 
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
         [.left, .right, .bottom]
@@ -193,6 +199,15 @@ final class KeyboardViewController: UIInputViewController,
         undoMenuPopup.isHidden = true
         keyboard.overlayView.addSubview(undoMenuPopup)
 
+        langChoiceDismissBackdrop.backgroundColor = .clear
+        langChoiceDismissBackdrop.isHidden = true
+        langChoiceDismissBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        langChoiceDismissBackdrop.addTarget(self, action: #selector(handleLangChoiceBackdropTap), for: .touchUpInside)
+        view.addSubview(langChoiceDismissBackdrop)
+
+        langChoicePopup.isHidden = true
+        view.addSubview(langChoicePopup)
+
         let translateH = translatePanel.heightAnchor.constraint(equalToConstant: 0)
         translateHeightConstraint = translateH
 
@@ -244,6 +259,11 @@ final class KeyboardViewController: UIInputViewController,
             keyboard.overlayView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             keyboard.overlayView.topAnchor.constraint(equalTo: view.topAnchor),
             keyboard.overlayView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            langChoiceDismissBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            langChoiceDismissBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            langChoiceDismissBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
+            langChoiceDismissBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             candidateGrid.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
             candidateGrid.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
@@ -484,6 +504,7 @@ final class KeyboardViewController: UIInputViewController,
         emojiPickerPanel.cancelInteractions()
         textEditingPanel.cancelInteractions()
         undoMenuPopup.dismiss(animated: false)
+        dismissLangChoicePopup(animated: false)
         setTranslatePanelOpen(false, commitExisting: true, animated: false)
         closeAllOverlayPanels(animated: false)
         autoSpaceEngine.reset()
@@ -562,6 +583,16 @@ final class KeyboardViewController: UIInputViewController,
             let hasSel = !(textDocumentProxy.selectedText?.isEmpty ?? true)
             textEditingPanel.updateSelectionState(hasSelection: hasSel)
         }
+        if isTranslatePanelOpen {
+            let pending = translatePanel.currentPendingTranslation
+            if !pending.isEmpty {
+                let before = textDocumentProxy.documentContextBeforeInput ?? ""
+                if !before.hasSuffix(pending) {
+                    hasMarkedText = false
+                    translatePanel.handleExternalEditorChange()
+                }
+            }
+        }
     }
 
     override func didReceiveMemoryWarning() {
@@ -630,6 +661,7 @@ final class KeyboardViewController: UIInputViewController,
 
         candidateBar.expandToolbar = s.expandToolbarByDefault
         candidateBar.disableAnimation = s.disableAnimation
+        translatePanel.refreshSettings()
         updateKeyboardMetricsIfNeeded()
         applyOneHandedLayout(s.oneHandedMode, animated: false)
         refreshStatusPanelItems()
@@ -1318,30 +1350,54 @@ final class KeyboardViewController: UIInputViewController,
         guard isTranslatePanelOpen != open else { return }
         isTranslatePanelOpen = open
         candidateBar.isTranslatePanelOpen = open
+        dismissLangChoicePopup(animated: false)
 
+        let useAnim = animated && !SharedSettings.shared.disableAnimation
         if open {
             clearEnglishSuggestions()
             commitCurrentCompositionIfNeeded()
             closeAllOverlayPanels(animated: false)
             translatePanel.hasFullAccess = hasFullAccess
             translatePanel.activate()
+            translatePanel.layer.removeAllAnimations()
             translatePanel.isHidden = false
             translateHeightConstraint?.constant = TranslatePanelView.panelHeight
             heightConstraint?.constant = lastAppliedMetrics.totalHeight + TranslatePanelView.panelHeight
+            if useAnim {
+                // 对齐安卓 TranslatePanel.animateExpand：alpha 0->1 + scaleY 0.86->1 + translationY 10->0，190ms Decelerate(2)
+                translatePanel.alpha = 0
+                translatePanel.transform = CGAffineTransform(translationX: 0, y: 10).scaledBy(x: 1, y: 0.86)
+                UIView.animate(withDuration: 0.19, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                    self.view.layoutIfNeeded()
+                    self.translatePanel.alpha = 1
+                    self.translatePanel.transform = .identity
+                }
+            } else {
+                translatePanel.alpha = 1
+                translatePanel.transform = .identity
+                view.layoutIfNeeded()
+            }
         } else {
             translatePanel.deactivate(commitExisting: commitExisting)
             translateHeightConstraint?.constant = 0
             heightConstraint?.constant = lastAppliedMetrics.totalHeight
-            translatePanel.isHidden = true
-        }
-
-        let useAnim = animated && !SharedSettings.shared.disableAnimation
-        if useAnim {
-            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                self.view.layoutIfNeeded()
+            if useAnim {
+                UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+                    self.view.layoutIfNeeded()
+                    self.translatePanel.alpha = 0
+                    self.translatePanel.transform = CGAffineTransform(translationX: 0, y: 10).scaledBy(x: 1, y: 0.86)
+                } completion: { [weak self] _ in
+                    guard let self, !self.isTranslatePanelOpen else { return }
+                    self.translatePanel.isHidden = true
+                    self.translatePanel.alpha = 1
+                    self.translatePanel.transform = .identity
+                }
+            } else {
+                translatePanel.isHidden = true
+                translatePanel.alpha = 1
+                translatePanel.transform = .identity
+                view.layoutIfNeeded()
             }
-        } else {
-            view.layoutIfNeeded()
         }
     }
 
@@ -2307,7 +2363,9 @@ final class KeyboardViewController: UIInputViewController,
 
     func keyboardViewDidBeginBackspaceSwipe(_ view: KeyboardView) {
         backspaceDeletedStack.removeAll()
+        translateBackspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = engineReady && isComposingCached
+        backspaceSwipeInTranslate = !backspaceSwipeComposingOnly && isTranslatePanelOpen && translatePanel.hasSourceText
         autoSpaceEngine.reset()
         englishAssist.reset()
         clearEnglishSuggestions()
@@ -2315,6 +2373,21 @@ final class KeyboardViewController: UIInputViewController,
 
     func keyboardView(_ view: KeyboardView, didStepBackspaceSwipe delta: Int) {
         if backspaceSwipeComposingOnly { return }
+
+        if backspaceSwipeInTranslate {
+            if delta < 0 {
+                for _ in 0..<abs(delta) {
+                    guard let ch = translatePanel.popLastSourceCharacter() else { break }
+                    translateBackspaceDeletedStack.append(ch)
+                }
+            } else if delta > 0 {
+                for _ in 0..<delta {
+                    guard let restored = translateBackspaceDeletedStack.popLast() else { break }
+                    translatePanel.appendRestoredSourceCharacter(restored)
+                }
+            }
+            return
+        }
 
         let proxy = textDocumentProxy
         isUpdatingProxy = true
@@ -2341,6 +2414,14 @@ final class KeyboardViewController: UIInputViewController,
                 rime.clearComposition()
                 syncRimeState()
             }
+        } else if backspaceSwipeInTranslate {
+            if cancelled {
+                while let restored = translateBackspaceDeletedStack.popLast() {
+                    translatePanel.appendRestoredSourceCharacter(restored)
+                }
+            } else {
+                translatePanel.finishBackspaceSwipe()
+            }
         } else if cancelled {
             isUpdatingProxy = true
             while let restored = backspaceDeletedStack.popLast() {
@@ -2352,7 +2433,9 @@ final class KeyboardViewController: UIInputViewController,
             inputUndoManager.recordDelete(deletedInOrder)
         }
         backspaceDeletedStack.removeAll()
+        translateBackspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = false
+        backspaceSwipeInTranslate = false
         updateAutoCaps()
         refreshEnglishSuggestions()
     }
@@ -2363,7 +2446,9 @@ final class KeyboardViewController: UIInputViewController,
             haptic.prepare()
         }
         backspaceDeletedStack.removeAll()
+        translateBackspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = false
+        backspaceSwipeInTranslate = false
         autoSpaceEngine.reset()
         englishAssist.reset()
         clearEnglishSuggestions()
@@ -2373,6 +2458,11 @@ final class KeyboardViewController: UIInputViewController,
             TypoCorrector.shared.clear()
             rime.clearComposition()
             syncRimeState()
+        }
+
+        if isTranslatePanelOpen && translatePanel.hasAnyContent {
+            translatePanel.clearAllContent()
+            return
         }
 
         let proxy = textDocumentProxy
@@ -2514,6 +2604,7 @@ final class KeyboardViewController: UIInputViewController,
                 selectionHaptic.selectionChanged()
                 selectionHaptic.prepare()
             }
+            keyboard.showPopupScrim()
             undoMenuPopup.show(
                 items: [.icon(.undo), .icon(.redo)],
                 style: .iconMenu(initialFocus: 0),
@@ -2529,6 +2620,7 @@ final class KeyboardViewController: UIInputViewController,
             }
         case .ended:
             let picked = undoMenuPopup.selectedIndex
+            keyboard.hidePopupScrim()
             undoMenuPopup.dismiss(animated: true)
             if picked == 0 {
                 triggerKeyPressFeedback()
@@ -2538,6 +2630,7 @@ final class KeyboardViewController: UIInputViewController,
                 performRedo()
             }
         default:
+            keyboard.hidePopupScrim()
             undoMenuPopup.dismiss(animated: true)
         }
     }
@@ -2844,6 +2937,78 @@ final class KeyboardViewController: UIInputViewController,
 
     func translatePanelDidTriggerHaptic(_ panel: TranslatePanelView) {
         triggerKeyPressFeedback()
+    }
+
+    func translatePanel(
+        _ panel: TranslatePanelView,
+        langButtonLongPressGesture gesture: UILongPressGestureRecognizer,
+        isSource: Bool,
+        anchorFrameInPanel: CGRect
+    ) {
+        let anchorInView = panel.convert(anchorFrameInPanel, to: view)
+        let pointInView = gesture.location(in: view)
+        let useAnim = !SharedSettings.shared.disableAnimation
+
+        switch gesture.state {
+        case .began:
+            if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                selectionHaptic.selectionChanged()
+                selectionHaptic.prepare()
+            }
+            langChoiceIsSource = isSource
+            langChoiceDismissedDuringSlide = false
+            langChoiceDismissBackdrop.isHidden = true
+            keyboard.showPopupScrim()
+            langChoicePopup.show(
+                items: TranslatePanelView.languageNames,
+                initialIndex: isSource ? panel.currentSourceIndex : panel.currentTargetIndex,
+                triggerFrame: anchorInView,
+                dark: keyboard.isDark,
+                in: view.bounds,
+                animated: useAnim
+            )
+        case .changed:
+            guard !langChoiceDismissedDuringSlide else { return }
+            let result = langChoicePopup.updateSelection(at: pointInView, animated: useAnim)
+            if result.dismissed {
+                langChoiceDismissedDuringSlide = true
+                dismissLangChoicePopup(animated: useAnim)
+            } else if result.changed && hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                selectionHaptic.selectionChanged()
+                selectionHaptic.prepare()
+            }
+        case .ended:
+            guard !langChoiceDismissedDuringSlide else { return }
+            if langChoicePopup.hasEnteredList {
+                // 手指已滑入语言列表：松手即选中并关闭（完全对齐安卓 PopupChoiceMenuUi）
+                let picked = langChoicePopup.focusedIndex
+                dismissLangChoicePopup(animated: useAnim)
+                triggerKeyPressFeedback()
+                translatePanel.selectLanguage(at: picked, isSource: langChoiceIsSource)
+            } else {
+                // 长按后原地抬手未滑入列表：保留竖向语言选择栏进入点选态，可点选任意语言或点外部收起
+                langChoiceDismissBackdrop.isHidden = false
+                let targetIsSource = langChoiceIsSource
+                langChoicePopup.enableTapSelection { [weak self] picked in
+                    guard let self else { return }
+                    self.dismissLangChoicePopup(animated: !SharedSettings.shared.disableAnimation)
+                    self.triggerKeyPressFeedback()
+                    self.translatePanel.selectLanguage(at: picked, isSource: targetIsSource)
+                }
+            }
+        default:
+            dismissLangChoicePopup(animated: useAnim)
+        }
+    }
+
+    @objc private func handleLangChoiceBackdropTap() {
+        dismissLangChoicePopup(animated: !SharedSettings.shared.disableAnimation)
+    }
+
+    private func dismissLangChoicePopup(animated: Bool) {
+        langChoiceDismissBackdrop.isHidden = true
+        keyboard.hidePopupScrim()
+        langChoicePopup.dismiss(animated: animated)
     }
 
     // MARK: StatusPanelViewDelegate

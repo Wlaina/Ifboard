@@ -5,15 +5,21 @@ protocol TranslatePanelViewDelegate: AnyObject {
     func translatePanel(_ panel: TranslatePanelView, didUpdateTranslationMarkedText text: String)
     func translatePanelDidCommitTranslation(_ panel: TranslatePanelView)
     func translatePanelDidTriggerHaptic(_ panel: TranslatePanelView)
+    func translatePanel(
+        _ panel: TranslatePanelView,
+        langButtonLongPressGesture gesture: UILongPressGestureRecognizer,
+        isSource: Bool,
+        anchorFrameInPanel: CGRect
+    )
 }
 
-/// 照安卓 `input/inline/InlineTools.kt`（`TranslatePanel`）实现的内联实时翻译条：
-/// - 停靠在键盘上方（高 76pt），下方按键与候选栏保持完全可打字；
-/// - 9 种语言（中/英/日/韩/法/德/西/俄/匈），点击语言胶囊轮切，点 `⇄` 互换；
+/// 照安卓 `input/inline/InlineTools.kt`（`TranslatePanel`）与 `PopupChoiceMenuUi.kt` 实现的内联实时翻译条：
+/// - 停靠在键盘上方（高 82pt），下方按键与候选栏保持完全可打字；
+/// - 9 种语言（中/英/日/韩/法/德/西/俄/匈），点击语言胶囊轮切，长按弹出竖向语言选择栏并支持不抬指上下滑选或抬手点选，点 `⇄` 互换；
 /// - 拦截键入的原文，350ms 防抖异步请求 Google Translate 公共接口，实时以 `markedText` 写入宿主输入框，回车或关闭时定稿；
 /// - 未开启「允许完全访问」时在输入框内明确提示，绝不崩溃或阻塞主线程。
 final class TranslatePanelView: UIView {
-    static let panelHeight: CGFloat = 76
+    static let panelHeight: CGFloat = 82
 
     struct Lang: Equatable {
         let code: String
@@ -31,6 +37,10 @@ final class TranslatePanelView: UIView {
         Lang(code: "ru", name: "俄语"),
         Lang(code: "hu", name: "匈牙利语"),
     ]
+
+    static var languageNames: [String] {
+        languages.map(\.name)
+    }
 
     weak var delegate: TranslatePanelViewDelegate?
 
@@ -64,12 +74,39 @@ final class TranslatePanelView: UIView {
     private let dstButton = UIButton(type: .system)
     private let inputBox = UIView()
     private let inputLabel = UILabel()
+    private let clearButton = UIButton(type: .system)
+    private var inputLabelTrailingToBox: NSLayoutConstraint?
+    private var inputLabelTrailingToClear: NSLayoutConstraint?
+
+    private lazy var srcLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleSrcLongPress(_:)))
+    private lazy var dstLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleDstLongPress(_:)))
+
+    var currentSourceIndex: Int {
+        Self.languages.firstIndex(where: { $0.code == srcCode }) ?? 0
+    }
+
+    var currentTargetIndex: Int {
+        Self.languages.firstIndex(where: { $0.code == dstCode }) ?? 1
+    }
+
+    var hasSourceText: Bool {
+        !sourceBuffer.isEmpty
+    }
+
+    var hasAnyContent: Bool {
+        !sourceBuffer.isEmpty || !composingText.isEmpty || !lastInsertedTranslation.isEmpty
+    }
+
+    var currentPendingTranslation: String {
+        lastInsertedTranslation
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isOpaque = false
         setupUI()
+        refreshSettings()
         applyTheme()
         refreshLangLabels()
         updateInputDisplay()
@@ -87,14 +124,19 @@ final class TranslatePanelView: UIView {
         backButton.addTarget(self, action: #selector(handleCloseTap), for: .touchUpInside)
         langRow.addSubview(backButton)
 
-        for (btn, sel) in [(srcButton, #selector(handleSrcTap)), (dstButton, #selector(handleDstTap))] {
+        for (btn, sel, lp) in [
+            (srcButton, #selector(handleSrcTap), srcLongPress),
+            (dstButton, #selector(handleDstTap), dstLongPress),
+        ] {
             var cfg = UIButton.Configuration.plain()
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
             btn.configuration = cfg
-            btn.layer.cornerRadius = 13
+            btn.layer.cornerRadius = 15
             btn.clipsToBounds = true
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.addTarget(self, action: sel, for: .touchUpInside)
+            lp.allowableMovement = 20
+            btn.addGestureRecognizer(lp)
             langRow.addSubview(btn)
         }
 
@@ -103,56 +145,79 @@ final class TranslatePanelView: UIView {
         swapButton.addTarget(self, action: #selector(handleSwapTap), for: .touchUpInside)
         langRow.addSubview(swapButton)
 
-        inputBox.layer.cornerRadius = 16
+        inputBox.layer.cornerRadius = 19
         inputBox.layer.borderWidth = 1
         inputBox.translatesAutoresizingMaskIntoConstraints = false
         addSubview(inputBox)
 
-        inputLabel.font = GboardFont.font(ofSize: 14)
+        inputLabel.font = GboardFont.font(ofSize: 15)
         inputLabel.lineBreakMode = .byTruncatingHead
-        inputLabel.numberOfLines = 1
+        inputLabel.numberOfLines = 2
         inputLabel.translatesAutoresizingMaskIntoConstraints = false
         inputBox.addSubview(inputLabel)
+
+        clearButton.accessibilityLabel = "清空翻译内容"
+        clearButton.isHidden = true
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        clearButton.addTarget(self, action: #selector(handleClearTap), for: .touchUpInside)
+        inputBox.addSubview(clearButton)
+
+        let trailToBox = inputLabel.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -14)
+        let trailToClear = inputLabel.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4)
+        inputLabelTrailingToBox = trailToBox
+        inputLabelTrailingToClear = trailToClear
 
         NSLayoutConstraint.activate([
             langRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             langRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             langRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            langRow.heightAnchor.constraint(equalToConstant: 30),
+            langRow.heightAnchor.constraint(equalToConstant: 34),
 
             backButton.leadingAnchor.constraint(equalTo: langRow.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 34),
-            backButton.heightAnchor.constraint(equalToConstant: 30),
+            backButton.widthAnchor.constraint(equalToConstant: 36),
+            backButton.heightAnchor.constraint(equalToConstant: 34),
 
             swapButton.centerXAnchor.constraint(equalTo: langRow.centerXAnchor),
             swapButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
-            swapButton.widthAnchor.constraint(equalToConstant: 36),
-            swapButton.heightAnchor.constraint(equalToConstant: 30),
+            swapButton.widthAnchor.constraint(equalToConstant: 40),
+            swapButton.heightAnchor.constraint(equalToConstant: 34),
 
-            srcButton.trailingAnchor.constraint(equalTo: swapButton.leadingAnchor, constant: -6),
+            srcButton.trailingAnchor.constraint(equalTo: swapButton.leadingAnchor, constant: -4),
             srcButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
-            srcButton.heightAnchor.constraint(equalToConstant: 26),
+            srcButton.heightAnchor.constraint(equalToConstant: 30),
 
-            dstButton.leadingAnchor.constraint(equalTo: swapButton.trailingAnchor, constant: 6),
+            dstButton.leadingAnchor.constraint(equalTo: swapButton.trailingAnchor, constant: 4),
             dstButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
-            dstButton.heightAnchor.constraint(equalToConstant: 26),
+            dstButton.heightAnchor.constraint(equalToConstant: 30),
 
             inputBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             inputBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             inputBox.topAnchor.constraint(equalTo: langRow.bottomAnchor, constant: 4),
             inputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
 
-            inputLabel.leadingAnchor.constraint(equalTo: inputBox.leadingAnchor, constant: 12),
-            inputLabel.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -12),
+            clearButton.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -6),
+            clearButton.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
+            clearButton.widthAnchor.constraint(equalToConstant: 28),
+            clearButton.heightAnchor.constraint(equalToConstant: 28),
+
+            inputLabel.leadingAnchor.constraint(equalTo: inputBox.leadingAnchor, constant: 14),
+            trailToBox,
             inputLabel.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
         ])
+    }
+
+    func refreshSettings() {
+        let delay = TimeInterval(SharedSettings.shared.longPressDelayMs) / 1000.0
+        srcLongPress.minimumPressDuration = delay
+        dstLongPress.minimumPressDuration = delay
     }
 
     // MARK: 开关与文本拦截（对齐安卓 TextInterceptor）
 
     func activate() {
         isActive = true
+        refreshSettings()
         srcCode = SharedSettings.shared.translateSourceLang
         dstCode = SharedSettings.shared.translateTargetLang
         resetBuffer(commitExisting: false)
@@ -213,6 +278,63 @@ final class TranslatePanelView: UIView {
         return true
     }
 
+    /// 退格左滑期间逐步删字（暂缓网络请求，松手时由 `finishBackspaceSwipe` 触发重译或清空）
+    func popLastSourceCharacter() -> Character? {
+        guard isActive, !sourceBuffer.isEmpty else { return nil }
+        let ch = sourceBuffer.removeLast()
+        statusHint = nil
+        updateInputDisplay()
+        return ch
+    }
+
+    /// 退格左滑未松手右滑还原字符
+    func appendRestoredSourceCharacter(_ ch: Character) {
+        guard isActive else { return }
+        sourceBuffer.append(ch)
+        statusHint = nil
+        updateInputDisplay()
+    }
+
+    /// 退格左滑结束后触发重新翻译或移除空译文
+    func finishBackspaceSwipe() {
+        guard isActive else { return }
+        scheduleTranslate()
+    }
+
+    /// 清空当前翻译原文与宿主中尚未定稿的译文（对应退格上滑与输入框清空按钮）
+    func clearAllContent() {
+        guard isActive else { return }
+        debounceTimer?.invalidate()
+        debounceTimer = nil
+        currentTask?.cancel()
+        currentTask = nil
+        let hadTranslation = !lastInsertedTranslation.isEmpty
+        sourceBuffer = ""
+        composingText = ""
+        lastInsertedTranslation = ""
+        translatedForSource = ""
+        statusHint = nil
+        updateInputDisplay()
+        if hadTranslation {
+            delegate?.translatePanel(self, didUpdateTranslationMarkedText: "")
+        }
+    }
+
+    /// 宿主应用或用户外部结束了未定稿译文（发送消息、点击别处等），重置当前句状态准备下一句
+    func handleExternalEditorChange() {
+        guard isActive else { return }
+        debounceTimer?.invalidate()
+        debounceTimer = nil
+        currentTask?.cancel()
+        currentTask = nil
+        sourceBuffer = ""
+        composingText = ""
+        lastInsertedTranslation = ""
+        translatedForSource = ""
+        statusHint = nil
+        updateInputDisplay()
+    }
+
     /// 返回 true 表示本次回车已被翻译框消费（定稿译文并开始新一句）
     func onReturn() -> Bool {
         guard isActive, !sourceBuffer.isEmpty else { return false }
@@ -249,6 +371,26 @@ final class TranslatePanelView: UIView {
         translatedForSource = ""
         statusHint = nil
         updateInputDisplay()
+    }
+
+    /// 从竖向语言选择栏选中某项（若与对侧语言相同则自动互换，对齐安卓 `InlineTools.kt:179-184`）
+    func selectLanguage(at index: Int, isSource: Bool) {
+        guard index >= 0 && index < Self.languages.count else { return }
+        let picked = Self.languages[index].code
+        if isSource {
+            if picked == dstCode {
+                swap(&srcCode, &dstCode)
+            } else {
+                srcCode = picked
+            }
+        } else {
+            if picked == srcCode {
+                swap(&srcCode, &dstCode)
+            } else {
+                dstCode = picked
+            }
+        }
+        saveLangsAndRetranslate()
     }
 
     // MARK: 翻译请求
@@ -354,6 +496,21 @@ final class TranslatePanelView: UIView {
         saveLangsAndRetranslate()
     }
 
+    @objc private func handleClearTap() {
+        delegate?.translatePanelDidTriggerHaptic(self)
+        clearAllContent()
+    }
+
+    @objc private func handleSrcLongPress(_ gesture: UILongPressGestureRecognizer) {
+        let frameInPanel = srcButton.superview?.convert(srcButton.frame, to: self) ?? srcButton.frame
+        delegate?.translatePanel(self, langButtonLongPressGesture: gesture, isSource: true, anchorFrameInPanel: frameInPanel)
+    }
+
+    @objc private func handleDstLongPress(_ gesture: UILongPressGestureRecognizer) {
+        let frameInPanel = dstButton.superview?.convert(dstButton.frame, to: self) ?? dstButton.frame
+        delegate?.translatePanel(self, langButtonLongPressGesture: gesture, isSource: false, anchorFrameInPanel: frameInPanel)
+    }
+
     private func nextLang(after current: String, avoid other: String) -> String {
         let langs = Self.languages
         let idx = langs.firstIndex(where: { $0.code == current }) ?? 0
@@ -381,7 +538,7 @@ final class TranslatePanelView: UIView {
         for (btn, title) in [(srcButton, langName(srcCode)), (dstButton, langName(dstCode))] {
             var cfg = btn.configuration ?? UIButton.Configuration.plain()
             var attrs = AttributeContainer()
-            attrs.uiKit.font = GboardFont.font(ofSize: 13, weight: .medium)
+            attrs.uiKit.font = GboardFont.font(ofSize: 14, weight: .medium)
             attrs.uiKit.foregroundColor = theme.genericActiveForeground
             cfg.attributedTitle = AttributedString(title, attributes: attrs)
             btn.configuration = cfg
@@ -391,6 +548,11 @@ final class TranslatePanelView: UIView {
     private func updateInputDisplay() {
         let theme = KeyStyle.theme(isDark)
         let combined = sourceBuffer + composingText
+        let showClear = !combined.isEmpty
+        clearButton.isHidden = !showClear
+        inputLabelTrailingToBox?.isActive = !showClear
+        inputLabelTrailingToClear?.isActive = showClear
+
         if !combined.isEmpty {
             inputLabel.text = combined
             inputLabel.textColor = theme.keyText
@@ -401,7 +563,7 @@ final class TranslatePanelView: UIView {
             inputLabel.text = "需开启「允许完全访问」以使用在线翻译"
             inputLabel.textColor = theme.candidateComment
         } else {
-            inputLabel.text = "在这里输入要翻译的内容（回车定稿）"
+            inputLabel.text = "在这里输入要翻译的内容"
             inputLabel.textColor = theme.candidateComment
         }
     }
@@ -414,10 +576,11 @@ final class TranslatePanelView: UIView {
         let theme = KeyStyle.theme(isDark)
         backButton.setImage(MaterialIcons.image(.arrowBack, size: 20, color: theme.keyText), for: .normal)
         swapButton.setImage(MaterialIcons.image(.swapHoriz, size: 20, color: theme.keyText), for: .normal)
+        clearButton.setImage(MaterialIcons.image(.close, size: 16, color: theme.candidateComment), for: .normal)
         srcButton.backgroundColor = theme.genericActiveBackground
         dstButton.backgroundColor = theme.genericActiveBackground
         inputBox.backgroundColor = theme.keyBackground
-        inputBox.layer.borderColor = theme.genericActiveBackground.withAlphaComponent(0.65).cgColor
+        inputBox.layer.borderColor = theme.genericActiveBackground.withAlphaComponent(0.75).cgColor
         refreshLangLabels()
         updateInputDisplay()
     }

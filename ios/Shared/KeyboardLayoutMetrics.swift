@@ -146,4 +146,58 @@ public enum KeyboardLayoutMetrics {
     public static func statusPanelColumns(forWidth width: CGFloat) -> Int {
         width >= 540 ? 3 : 2
     }
+
+    /// 竖向滑选弹窗布局结果（对齐安卓 `PopupChoiceMenuUi.kt`）
+    public struct VerticalChoiceMenuPlacement: Equatable {
+        public let frame: CGRect
+        public let rowWidth: CGFloat
+        public let rowHeight: CGFloat
+        public let padX: CGFloat
+        public let padY: CGFloat
+        public let belowTrigger: Bool
+    }
+
+    /// 计算竖向语言滑选气泡的尺寸与不越界定位（对齐安卓 `PopupChoiceMenuUi`）
+    public static func verticalChoiceMenuPlacement(
+        itemCount: Int,
+        maxTextWidth: CGFloat,
+        triggerFrame: CGRect,
+        in bounds: CGRect,
+        padX: CGFloat = 6,
+        padY: CGFloat = 6,
+        gap: CGFloat = 4
+    ) -> VerticalChoiceMenuPlacement {
+        let count = max(1, itemCount)
+        let availBelow = (bounds.maxY - 4) - (triggerFrame.maxY + gap)
+        let availAbove = (triggerFrame.minY - gap) - (bounds.minY + 4)
+        let placeBelow = availBelow >= availAbove || availBelow >= CGFloat(count) * 24 + padY * 2
+        let availHeight = max(120, placeBelow ? availBelow : availAbove)
+
+        let rawRowH = floor((availHeight - padY * 2) / CGFloat(count))
+        let rowHeight = min(32, max(24, rawRowH))
+        let containerHeight = padY * 2 + rowHeight * CGFloat(count)
+
+        let desiredRowW = max(triggerFrame.width + 16, maxTextWidth + 28, 92)
+        let maxContainerW = max(92, bounds.width - 8)
+        let containerWidth = min(desiredRowW + padX * 2, maxContainerW)
+        let rowWidth = max(1, containerWidth - padX * 2)
+
+        let minX = bounds.minX + 4
+        let maxX = max(minX, bounds.maxX - 4 - containerWidth)
+        let x = min(max(triggerFrame.midX - containerWidth / 2, minX), maxX)
+
+        let rawY = placeBelow ? (triggerFrame.maxY + gap) : (triggerFrame.minY - gap - containerHeight)
+        let minY = bounds.minY + 4
+        let maxY = max(minY, bounds.maxY - 4 - containerHeight)
+        let y = min(max(rawY, minY), maxY)
+
+        return VerticalChoiceMenuPlacement(
+            frame: CGRect(x: round(x), y: round(y), width: round(containerWidth), height: round(containerHeight)),
+            rowWidth: round(rowWidth),
+            rowHeight: rowHeight,
+            padX: padX,
+            padY: padY,
+            belowTrigger: placeBelow
+        )
+    }
 }
