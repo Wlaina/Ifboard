@@ -45,6 +45,10 @@ enum AppTheme {
 /// 检测 Ifboard 键盘扩展是否已在系统「设置 → 通用 → 键盘」中启用
 enum KeyboardEnableStatus {
     static func isEnabled() -> Bool {
+        // 键盘弹出过就一定已启用：键盘每次弹出都会写几何诊断，经钥匙串同步过来
+        if let diag = UserDefaults.standard.stringArray(forKey: "ifboard.diag.layout"), !diag.isEmpty {
+            return true
+        }
         guard let keyboards = UserDefaults.standard.object(forKey: "AppleKeyboards") as? [String] else {
             return false
         }

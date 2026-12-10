@@ -1109,7 +1109,7 @@ struct AdvancedSettingsView: View {
                 .warmCardRow()
 
                 if !store.appGroupAvailable {
-                    Text("App Group 不可用时，键盘的按键耗时保存在键盘自身容器，可在键盘状态面板点击「性能日志」一键开启并复制到剪贴板导出。")
+                    Text("自签安装（没有 App Group）时，键盘的按键耗时记录在键盘自己的容器里，这里看不到。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .warmCardRow()
@@ -1117,6 +1117,13 @@ struct AdvancedSettingsView: View {
             }
 
             Section("故障排查") {
+                NavigationLink {
+                    KeyboardDiagnosticsView()
+                } label: {
+                    Label("键盘几何诊断（菜单栏顶部问题）", systemImage: "ruler")
+                }
+                .warmCardRow()
+
                 Button {
                     onRefreshAll()
                     reloadedNotice = true

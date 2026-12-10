@@ -255,7 +255,7 @@ final class SettingsStore: ObservableObject {
 
     var touchModelSummaryText: String {
         if touchModelSnapshot.samples == 0 {
-            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，只保存在本机。"
+            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，会随词库同步到你的其他设备。"
         }
         let pct = Int((touchModelSnapshot.averageOffsetRatio * 100.0).rounded())
         return "已学习 \(touchModelSnapshot.samples) 次输入 · 平均偏移 \(pct)% 键宽"
@@ -264,7 +264,7 @@ final class SettingsStore: ObservableObject {
     var touchModelDetailText: String {
         let m = touchModelSnapshot
         if m.samples == 0 {
-            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，只保存在本机。"
+            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，会随词库同步到你的其他设备。"
         }
         var entries: [(Character, Int, Int, Float)] = []
         for i in 0..<26 {
