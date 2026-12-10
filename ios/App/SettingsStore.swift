@@ -1,0 +1,480 @@
+import SwiftUI
+import UIKit
+
+/// 主 App 设置状态仓库：直接桥接 `SharedSettings.shared`，不改变任何存储键与默认值。
+final class SettingsStore: ObservableObject {
+    private let settings = SharedSettings.shared
+
+    @Published var schema: RimeSchema { didSet { settings.selectedSchema = schema } }
+    @Published var flypyShowRawCode: Bool { didSet { settings.flypyShowRawCode = flypyShowRawCode } }
+    @Published var fuzzyZhChSh: Bool { didSet { settings.fuzzyZhChSh = fuzzyZhChSh } }
+    @Published var fuzzyEnEng: Bool { didSet { settings.fuzzyEnEng = fuzzyEnEng } }
+    @Published var fuzzyInIng: Bool { didSet { settings.fuzzyInIng = fuzzyInIng } }
+    @Published var rimeAsciiPunct: Bool { didSet { settings.rimeAsciiPunct = rimeAsciiPunct } }
+    @Published var rimeFullShape: Bool { didSet { settings.rimeFullShape = rimeFullShape } }
+    @Published var rimeTraditionalization: Bool { didSet { settings.rimeTraditionalization = rimeTraditionalization } }
+    @Published var rimeEmoji: Bool { didSet { settings.rimeEmoji = rimeEmoji } }
+    @Published var rimeSearchSingleChar: Bool { didSet { settings.rimeSearchSingleChar = rimeSearchSingleChar } }
+
+    @Published var autoSpaceAfterPeriod: Bool { didSet { settings.autoSpaceAfterPeriod = autoSpaceAfterPeriod } }
+    @Published var englishAutoCorrect: Bool { didSet { settings.englishAutoCorrect = englishAutoCorrect } }
+    @Published var englishAutoCapitalize: Bool { didSet { settings.englishAutoCapitalize = englishAutoCapitalize } }
+    @Published var englishDoubleSpacePeriod: Bool { didSet { settings.englishDoubleSpacePeriod = englishDoubleSpacePeriod } }
+
+    @Published var expandToolbarByDefault: Bool { didSet { settings.expandToolbarByDefault = expandToolbarByDefault } }
+    @Published var toolbarNumRowOnPassword: Bool { didSet { settings.toolbarNumRowOnPassword = toolbarNumRowOnPassword } }
+    @Published var resetKeyboardOnFocusChange: Bool { didSet { settings.resetKeyboardOnFocusChange = resetKeyboardOnFocusChange } }
+    @Published var popupOnKeyPress: Bool { didSet { settings.popupOnKeyPress = popupOnKeyPress } }
+    @Published var keepLettersUppercase: Bool { didSet { settings.keepLettersUppercase = keepLettersUppercase } }
+    @Published var swipeSymbolDirection: SwipeSymbolDirection { didSet { settings.swipeSymbolDirection = swipeSymbolDirection } }
+    @Published var longPressDelayMs: Double { didSet { settings.longPressDelayMs = Int(longPressDelayMs.rounded()) } }
+    @Published var spaceSwipeMoveCursor: Bool { didSet { settings.spaceSwipeMoveCursor = spaceSwipeMoveCursor } }
+    @Published var spaceLongPressBehavior: SpaceLongPressBehavior { didSet { settings.spaceLongPressBehavior = spaceLongPressBehavior } }
+    @Published var showLangSwitchKey: Bool { didSet { settings.showLangSwitchKey = showLangSwitchKey } }
+    @Published var expandKeypressArea: Bool { didSet { settings.expandKeypressArea = expandKeypressArea } }
+    @Published var glideTyping: Bool { didSet { settings.glideTyping = glideTyping } }
+    @Published var glideTypingTrail: Bool { didSet { settings.glideTypingTrail = glideTypingTrail } }
+    @Published var oneHandedMode: OneHandedMode { didSet { settings.oneHandedMode = oneHandedMode } }
+    @Published var touchModelSnapshot: TypoCorrector.TouchModelSnapshot
+
+    @Published var hapticOnKeyPress: Bool { didSet { settings.hapticOnKeyPress = hapticOnKeyPress } }
+    @Published var hapticOnRepeat: Bool { didSet { settings.hapticOnRepeat = hapticOnRepeat } }
+    @Published var soundOnKeyPress: Bool { didSet { settings.soundOnKeyPress = soundOnKeyPress } }
+    @Published var disableAnimation: Bool { didSet { settings.disableAnimation = disableAnimation } }
+    @Published var themeAppearance: KeyboardThemeAppearance { didSet { settings.themeAppearance = themeAppearance } }
+    @Published var themeStyle: KeyboardThemeStyle { didSet { settings.themeStyle = themeStyle } }
+    @Published var customSeedARGB: UInt32 { didSet { settings.themeCustomSeedARGB = customSeedARGB } }
+    @Published var clipboardSuggestionEnabled: Bool { didSet { settings.clipboardSuggestionEnabled = clipboardSuggestionEnabled } }
+    @Published var clipboardListening: Bool { didSet { settings.clipboardListening = clipboardListening } }
+    @Published var clipboardHistoryLimit: Int {
+        didSet {
+            settings.clipboardHistoryLimit = clipboardHistoryLimit
+            ClipboardStore.shared.setMaxUnpinnedLimit(clipboardHistoryLimit)
+        }
+    }
+    @Published var clipboardItemTimeoutSec: Int { didSet { settings.clipboardItemTimeoutSec = clipboardItemTimeoutSec } }
+    @Published var clipboardReturnAfterPaste: Bool { didSet { settings.clipboardReturnAfterPaste = clipboardReturnAfterPaste } }
+    @Published var defaultEmojiSkinTone: EmojiSkinTone { didSet { settings.defaultEmojiSkinTone = defaultEmojiSkinTone } }
+    @Published var hideUnsupportedEmojis: Bool { didSet { settings.hideUnsupportedEmojis = hideUnsupportedEmojis } }
+    @Published var hapticOnKeyUp: Bool { didSet { settings.hapticOnKeyUp = hapticOnKeyUp } }
+    @Published var hapticIntensity: Double { didSet { settings.hapticIntensity = hapticIntensity } }
+    @Published var langSwitchKeyBehavior: LangSwitchKeyBehavior { didSet { settings.langSwitchKeyBehavior = langSwitchKeyBehavior } }
+    @Published var punctuationPosition: PunctuationPosition { didSet { settings.punctuationPosition = punctuationPosition } }
+    @Published var keyCornerRadiusOverride: Int { didSet { settings.keyCornerRadiusOverride = keyCornerRadiusOverride } }
+    @Published var keyBorder: Bool { didSet { settings.keyBorder = keyBorder } }
+    @Published var keyBorderStroke: Bool { didSet { settings.keyBorderStroke = keyBorderStroke } }
+    @Published var keyRippleEffect: Bool { didSet { settings.keyRippleEffect = keyRippleEffect } }
+    @Published var expandedCandidateGridSpanPortrait: Int { didSet { settings.expandedCandidateGridSpanPortrait = expandedCandidateGridSpanPortrait } }
+    @Published var expandedCandidateGridSpanLandscape: Int { didSet { settings.expandedCandidateGridSpanLandscape = expandedCandidateGridSpanLandscape } }
+    @Published var keyboardHeightScalePercent: Double { didSet { settings.keyboardHeightScalePercent = Int(keyboardHeightScalePercent.rounded()) } }
+    @Published var perfLoggingEnabled: Bool { didSet { settings.perfLoggingEnabled = perfLoggingEnabled } }
+    @Published var appGroupAvailable: Bool
+
+    var customSeedColorBinding: Binding<Color> {
+        Binding<Color>(
+            get: { Self.swiftUIColor(fromARGB: self.customSeedARGB) },
+            set: { newColor in
+                let argb = Self.argb(from: newColor)
+                if self.customSeedARGB != argb {
+                    self.customSeedARGB = argb
+                }
+                if self.themeStyle != .custom {
+                    self.themeStyle = .custom
+                }
+            }
+        )
+    }
+
+    static func swiftUIColor(fromARGB argb: UInt32) -> Color {
+        let r = Double((argb >> 16) & 0xFF) / 255.0
+        let g = Double((argb >> 8) & 0xFF) / 255.0
+        let b = Double(argb & 0xFF) / 255.0
+        return Color(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
+    }
+
+    static func argb(from color: Color) -> UInt32 {
+        let uiColor = UIColor(color)
+        if let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = uiColor.cgColor.converted(to: srgbSpace, intent: .defaultIntent, options: nil),
+           let comps = converted.components,
+           comps.count >= 3 {
+            let ri = UInt32(min(255, max(0, Int((comps[0] * 255.0).rounded()))))
+            let gi = UInt32(min(255, max(0, Int((comps[1] * 255.0).rounded()))))
+            let bi = UInt32(min(255, max(0, Int((comps[2] * 255.0).rounded()))))
+            return 0xFF000000 | (ri << 16) | (gi << 8) | bi
+        }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            let ri = UInt32(min(255, max(0, Int((r * 255.0).rounded()))))
+            let gi = UInt32(min(255, max(0, Int((g * 255.0).rounded()))))
+            let bi = UInt32(min(255, max(0, Int((b * 255.0).rounded()))))
+            return 0xFF000000 | (ri << 16) | (gi << 8) | bi
+        }
+        return 0xFFD97757
+    }
+
+    init() {
+        settings.reloadPolishHotCache()
+        schema = settings.selectedSchema
+        flypyShowRawCode = settings.flypyShowRawCode
+        fuzzyZhChSh = settings.fuzzyZhChSh
+        fuzzyEnEng = settings.fuzzyEnEng
+        fuzzyInIng = settings.fuzzyInIng
+        rimeAsciiPunct = settings.rimeAsciiPunct
+        rimeFullShape = settings.rimeFullShape
+        rimeTraditionalization = settings.rimeTraditionalization
+        rimeEmoji = settings.rimeEmoji
+        rimeSearchSingleChar = settings.rimeSearchSingleChar
+
+        autoSpaceAfterPeriod = settings.autoSpaceAfterPeriod
+        englishAutoCorrect = settings.englishAutoCorrect
+        englishAutoCapitalize = settings.englishAutoCapitalize
+        englishDoubleSpacePeriod = settings.englishDoubleSpacePeriod
+
+        expandToolbarByDefault = settings.expandToolbarByDefault
+        toolbarNumRowOnPassword = settings.toolbarNumRowOnPassword
+        resetKeyboardOnFocusChange = settings.resetKeyboardOnFocusChange
+        popupOnKeyPress = settings.popupOnKeyPress
+        keepLettersUppercase = settings.keepLettersUppercase
+        swipeSymbolDirection = settings.swipeSymbolDirection
+        longPressDelayMs = Double(settings.longPressDelayMs)
+        spaceSwipeMoveCursor = settings.spaceSwipeMoveCursor
+        spaceLongPressBehavior = settings.spaceLongPressBehavior
+        showLangSwitchKey = settings.showLangSwitchKey
+        expandKeypressArea = settings.expandKeypressArea
+        glideTyping = settings.glideTyping
+        glideTypingTrail = settings.glideTypingTrail
+        oneHandedMode = settings.oneHandedMode
+        TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
+        touchModelSnapshot = TypoCorrector.shared.snapshot()
+
+        hapticOnKeyPress = settings.hapticOnKeyPress
+        hapticOnRepeat = settings.hapticOnRepeat
+        soundOnKeyPress = settings.soundOnKeyPress
+        disableAnimation = settings.disableAnimation
+        themeAppearance = settings.themeAppearance
+        themeStyle = settings.themeStyle
+        customSeedARGB = settings.themeCustomSeedARGB
+        clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        clipboardListening = settings.clipboardListening
+        clipboardHistoryLimit = settings.clipboardHistoryLimit
+        ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
+        clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
+        clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
+        defaultEmojiSkinTone = settings.defaultEmojiSkinTone
+        hideUnsupportedEmojis = settings.hideUnsupportedEmojis
+        hapticOnKeyUp = settings.hapticOnKeyUp
+        hapticIntensity = settings.hapticIntensity
+        langSwitchKeyBehavior = settings.langSwitchKeyBehavior
+        punctuationPosition = settings.punctuationPosition
+        keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyBorder = settings.keyBorder
+        keyBorderStroke = settings.keyBorderStroke
+        keyRippleEffect = settings.keyRippleEffect
+        expandedCandidateGridSpanPortrait = settings.expandedCandidateGridSpanPortrait
+        expandedCandidateGridSpanLandscape = settings.expandedCandidateGridSpanLandscape
+        keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
+        perfLoggingEnabled = settings.perfLoggingEnabled
+        appGroupAvailable = settings.isAppGroupAvailable
+    }
+
+    func reload() {
+        appGroupAvailable = settings.reverifyAppGroupAvailability()
+        settings.reloadHotCache()
+        settings.reloadPolishHotCache()
+        schema = settings.selectedSchema
+        flypyShowRawCode = settings.flypyShowRawCode
+        fuzzyZhChSh = settings.fuzzyZhChSh
+        fuzzyEnEng = settings.fuzzyEnEng
+        fuzzyInIng = settings.fuzzyInIng
+        rimeAsciiPunct = settings.rimeAsciiPunct
+        rimeFullShape = settings.rimeFullShape
+        rimeTraditionalization = settings.rimeTraditionalization
+        rimeEmoji = settings.rimeEmoji
+        rimeSearchSingleChar = settings.rimeSearchSingleChar
+
+        autoSpaceAfterPeriod = settings.autoSpaceAfterPeriod
+        englishAutoCorrect = settings.englishAutoCorrect
+        englishAutoCapitalize = settings.englishAutoCapitalize
+        englishDoubleSpacePeriod = settings.englishDoubleSpacePeriod
+
+        expandToolbarByDefault = settings.expandToolbarByDefault
+        toolbarNumRowOnPassword = settings.toolbarNumRowOnPassword
+        resetKeyboardOnFocusChange = settings.resetKeyboardOnFocusChange
+        popupOnKeyPress = settings.popupOnKeyPress
+        keepLettersUppercase = settings.keepLettersUppercase
+        swipeSymbolDirection = settings.swipeSymbolDirection
+        longPressDelayMs = Double(settings.longPressDelayMs)
+        spaceSwipeMoveCursor = settings.spaceSwipeMoveCursor
+        spaceLongPressBehavior = settings.spaceLongPressBehavior
+        showLangSwitchKey = settings.showLangSwitchKey
+        expandKeypressArea = settings.expandKeypressArea
+        glideTyping = settings.glideTyping
+        glideTypingTrail = settings.glideTypingTrail
+        oneHandedMode = settings.oneHandedMode
+        TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
+        touchModelSnapshot = TypoCorrector.shared.snapshot()
+
+        hapticOnKeyPress = settings.hapticOnKeyPress
+        hapticOnRepeat = settings.hapticOnRepeat
+        soundOnKeyPress = settings.soundOnKeyPress
+        disableAnimation = settings.disableAnimation
+        themeAppearance = settings.themeAppearance
+        themeStyle = settings.themeStyle
+        customSeedARGB = settings.themeCustomSeedARGB
+        clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
+        clipboardListening = settings.clipboardListening
+        clipboardHistoryLimit = settings.clipboardHistoryLimit
+        ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
+        clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
+        clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
+        defaultEmojiSkinTone = settings.defaultEmojiSkinTone
+        hideUnsupportedEmojis = settings.hideUnsupportedEmojis
+        hapticOnKeyUp = settings.hapticOnKeyUp
+        hapticIntensity = settings.hapticIntensity
+        langSwitchKeyBehavior = settings.langSwitchKeyBehavior
+        punctuationPosition = settings.punctuationPosition
+        keyCornerRadiusOverride = settings.keyCornerRadiusOverride
+        keyBorder = settings.keyBorder
+        keyBorderStroke = settings.keyBorderStroke
+        keyRippleEffect = settings.keyRippleEffect
+        expandedCandidateGridSpanPortrait = settings.expandedCandidateGridSpanPortrait
+        expandedCandidateGridSpanLandscape = settings.expandedCandidateGridSpanLandscape
+        keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
+        perfLoggingEnabled = settings.perfLoggingEnabled
+    }
+
+    func resetTouchModel() {
+        TypoCorrector.shared.configureStorage(baseDirectory: settings.rimeUserDataDirectory())
+        TypoCorrector.shared.resetTouchModel()
+        touchModelSnapshot = TypoCorrector.shared.snapshot()
+    }
+
+    var touchModelSummaryText: String {
+        if touchModelSnapshot.samples == 0 {
+            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，只保存在本机。"
+        }
+        let pct = Int((touchModelSnapshot.averageOffsetRatio * 100.0).rounded())
+        return "已学习 \(touchModelSnapshot.samples) 次输入 · 平均偏移 \(pct)% 键宽"
+    }
+
+    var touchModelDetailText: String {
+        let m = touchModelSnapshot
+        if m.samples == 0 {
+            return "还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，只保存在本机。"
+        }
+        var entries: [(Character, Int, Int, Float)] = []
+        for i in 0..<26 {
+            let ox = m.offX[i]
+            let oy = m.offY[i]
+            let mag = sqrt(ox * ox + oy * oy)
+            let px = Int((ox * 100.0).rounded())
+            let py = Int((oy * 100.0).rounded())
+            if abs(px) >= 3 || abs(py) >= 3 {
+                entries.append((Character(UnicodeScalar(65 + i)!), px, py, mag))
+            }
+        }
+        entries.sort { $0.3 > $1.3 }
+        if entries.isEmpty {
+            return "你的落点基本在键中心，暂时没有需要补偿的偏移。"
+        }
+        var lines = ["落点偏离中心最多的键（占键宽 / 键高的比例）："]
+        for (ch, px, py, _) in entries.prefix(10) {
+            var parts: [String] = []
+            if abs(px) >= 3 {
+                parts.append(px > 0 ? "偏右 \(abs(px))%" : "偏左 \(abs(px))%")
+            }
+            if abs(py) >= 3 {
+                parts.append(py > 0 ? "偏下 \(abs(py))%" : "偏上 \(abs(py))%")
+            }
+            lines.append("\(ch)：\(parts.joined(separator: "、"))")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// 键盘配色浅色 / 深色双预览条（实时跟随所选方案与种子色）
+struct ThemePalettePreviewStrip: View {
+    let style: KeyboardThemeStyle
+    let seedARGB: UInt32
+
+    private struct PreviewColors {
+        let panel: Color
+        let key: Color
+        let keyText: Color
+        let altKey: Color
+        let altText: Color
+        let accentKey: Color
+        let accentText: Color
+        let active: Color
+        let activeText: Color
+    }
+
+    private func colors(dark: Bool) -> PreviewColors {
+        switch style {
+        case .nativeNeutral:
+            if dark {
+                return PreviewColors(
+                    panel: SettingsStore.swiftUIColor(fromARGB: 0xFF212121),
+                    key: SettingsStore.swiftUIColor(fromARGB: 0xFF454545),
+                    keyText: .white,
+                    altKey: SettingsStore.swiftUIColor(fromARGB: 0xFF303030),
+                    altText: SettingsStore.swiftUIColor(fromARGB: 0xFFE5E5E5),
+                    accentKey: SettingsStore.swiftUIColor(fromARGB: 0xFF5C5C5C),
+                    accentText: .white,
+                    active: SettingsStore.swiftUIColor(fromARGB: 0xFFE5E5E5),
+                    activeText: SettingsStore.swiftUIColor(fromARGB: 0xFF1C1C1C)
+                )
+            } else {
+                return PreviewColors(
+                    panel: SettingsStore.swiftUIColor(fromARGB: 0xFFE1E2E6),
+                    key: .white,
+                    keyText: .black,
+                    altKey: SettingsStore.swiftUIColor(fromARGB: 0xFFD4D4D4),
+                    altText: SettingsStore.swiftUIColor(fromARGB: 0xFF2C2C2C),
+                    accentKey: SettingsStore.swiftUIColor(fromARGB: 0xFFC8C8C8),
+                    accentText: SettingsStore.swiftUIColor(fromARGB: 0xFF1C1C1C),
+                    active: SettingsStore.swiftUIColor(fromARGB: 0xFF3A3A3A),
+                    activeText: .white
+                )
+            }
+        case .androidMonet, .custom:
+            let seed: UInt32 = (style == .androidMonet) ? 0xFF769CDF : seedARGB
+            let p = MaterialColorHct.monetPalette(seedARGB: seed, isDark: dark)
+            return PreviewColors(
+                panel: SettingsStore.swiftUIColor(fromARGB: p.surfaceContainer),
+                key: SettingsStore.swiftUIColor(fromARGB: p.surfaceBright),
+                keyText: SettingsStore.swiftUIColor(fromARGB: p.onSurface),
+                altKey: SettingsStore.swiftUIColor(fromARGB: p.secondaryContainer),
+                altText: SettingsStore.swiftUIColor(fromARGB: p.onSurfaceVariant),
+                accentKey: SettingsStore.swiftUIColor(fromARGB: p.secondaryContainer),
+                accentText: SettingsStore.swiftUIColor(fromARGB: p.onSurfaceVariant),
+                active: SettingsStore.swiftUIColor(fromARGB: p.primary),
+                activeText: SettingsStore.swiftUIColor(fromARGB: p.onPrimary)
+            )
+        }
+    }
+
+    private func card(title: String, dark: Bool) -> some View {
+        let c = colors(dark: dark)
+        return VStack(spacing: 5) {
+            HStack(spacing: 4) {
+                Text("A")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(c.keyText)
+                    .frame(maxWidth: .infinity, minHeight: 24)
+                    .background(c.key, in: RoundedRectangle(cornerRadius: 5))
+                Text("?123")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(c.altText)
+                    .frame(maxWidth: .infinity, minHeight: 24)
+                    .background(c.altKey, in: Capsule())
+                Text("↵")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(c.accentText)
+                    .frame(width: 28, height: 24)
+                    .background(c.accentKey, in: Capsule())
+                Circle()
+                    .fill(c.active)
+                    .frame(width: 22, height: 22)
+                    .overlay(
+                        Text("1")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(c.activeText)
+                    )
+            }
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(c.keyText.opacity(0.75))
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(c.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            card(title: "浅色预览", dark: false)
+            card(title: "深色预览", dark: true)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// 词库与自定义短语同步 ViewModel
+@MainActor
+final class DictSyncViewModel: ObservableObject {
+    @Published var lastSyncTimeText: String = "尚未同步"
+    @Published var lastSyncSummary: String = SharedSettings.shared.dictSyncLastSummary
+    @Published var installationId: String = "未生成"
+    @Published var isSyncing: Bool = false
+    @Published var syncConfigured: Bool = false
+    @Published var usesCloudStore: Bool = false
+    @Published var syncChannelHint: String = "未配置"
+    @Published var fullPhraseLineCount: Int = 0
+    @Published var doublePhraseLineCount: Int = 0
+
+    init() {
+        RimeDictSyncManager.shared.onSyncStateChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.reload()
+            }
+        }
+        reload()
+    }
+
+    func reload() {
+        let s = SharedSettings.shared
+        let mgr = RimeDictSyncManager.shared
+        let id = mgr.ensureInstallationId() ?? s.dictSyncInstallationId ?? "未生成"
+        installationId = id
+        lastSyncSummary = s.dictSyncLastSummary
+        usesCloudStore = mgr.usesCloudStore
+        syncConfigured = mgr.isSyncConfigured
+        syncChannelHint = mgr.syncChannelHint
+        if s.dictSyncLastTimeMs > 0 {
+            let date = Date(timeIntervalSince1970: TimeInterval(s.dictSyncLastTimeMs) / 1000.0)
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            lastSyncTimeText = df.string(from: date)
+        } else {
+            lastSyncTimeText = "尚未同步"
+        }
+
+        let userDir = s.rimeUserDataDirectory()
+        fullPhraseLineCount = Self.countActivePhraseEntries(at: userDir.appendingPathComponent("custom_phrase.txt"))
+        doublePhraseLineCount = Self.countActivePhraseEntries(at: userDir.appendingPathComponent("custom_phrase_double.txt"))
+    }
+
+    private static func countActivePhraseEntries(at url: URL) -> Int {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
+        return text.components(separatedBy: .newlines).reduce(0) { acc, raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, !line.hasPrefix("#") else { return acc }
+            return acc + (line.contains("\t") ? 1 : 0)
+        }
+    }
+
+    func syncNow() {
+        guard !isSyncing else { return }
+        isSyncing = true
+        lastSyncSummary = "正在同步词库、个人设置与自定义短语…"
+        Task {
+            defer { self.isSyncing = false }
+            do {
+                let res = try await RimeDictSyncManager.shared.syncFromMainApp()
+                self.lastSyncSummary = "同步成功：\(res.summaryText)"
+                self.reload()
+            } catch {
+                self.lastSyncSummary = error.localizedDescription
+                self.reload()
+                if !error.localizedDescription.isEmpty {
+                    self.lastSyncSummary = error.localizedDescription
+                }
+            }
+        }
+    }
+}

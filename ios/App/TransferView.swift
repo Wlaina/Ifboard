@@ -113,6 +113,7 @@ struct TransferView: View {
             }
             receivedFilesSection
         }
+        .warmFormStyle()
         .navigationTitle("传输文件")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

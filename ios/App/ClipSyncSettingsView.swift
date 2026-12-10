@@ -601,6 +601,7 @@ struct ClipSyncSettingsView: View {
                 Text("剪贴板历史")
             }
         }
+        .warmFormStyle()
         .navigationTitle("剪贴板同步")
         .onAppear {
             vm.reload()
