@@ -484,7 +484,7 @@ final class PopupCandidatesView: UIView {
     private var cellHeight: CGFloat = 48
     private var padH: CGFloat = 6
     private var padV: CGFloat = 0
-    private var currentTheme: IfboardTheme = .light
+    private var currentTheme: IfboardTheme = .current(dark: false)
     private var currentFont: UIFont = KeyStyle.popupKeyFont
     private var isDismissing: Bool = false
 
@@ -945,7 +945,7 @@ final class PopupChoiceMenuView: UIView {
     private let contentContainer = UIView()
     private var rowViews: [RowView] = []
     private var items: [String] = []
-    private var currentTheme: IfboardTheme = .light
+    private var currentTheme: IfboardTheme = .current(dark: false)
     private var placement: KeyboardLayoutMetrics.VerticalChoiceMenuPlacement?
     private var triggerFrameInOverlay: CGRect = .zero
     private var isDismissing: Bool = false
