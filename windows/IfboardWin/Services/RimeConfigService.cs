@@ -80,6 +80,10 @@ public static class RimeConfigService
             else if (txt.Contains("translator/enable_correction: true", StringComparison.Ordinal))
                 prefs.EnableCorrection = true;
         }
+        else
+        {
+            prefs.GrammarEnabled = GrammarModelService.IsLocalModelValid();
+        }
 
         if (File.Exists(Paths.FlypyCustomYaml))
         {
@@ -103,6 +107,14 @@ public static class RimeConfigService
         WriteSelectAllLua();
         WriteRimeIceCustomYaml(prefs);
         WriteFlypyCustomYaml(prefs);
+    }
+
+    /// <summary>启用或关闭万象语法模型配置（下载完成后自动启用、卸载后自动关闭，避免缺文件时引用悬挂）</summary>
+    public static void SetGrammarEnabled(bool enabled)
+    {
+        var prefs = LoadPreferences();
+        prefs.GrammarEnabled = enabled && GrammarModelService.IsLocalModelValid();
+        ApplyPreferences(prefs);
     }
 
     private const string AsciiAutoSpaceProcessor = "lua_processor@*ifb_ascii_autospace";
@@ -308,7 +320,7 @@ public static class RimeConfigService
         sb.AppendLine("patch:");
         AppendIconPatchIfPresent(sb);
 
-        if (prefs.GrammarEnabled)
+        if (prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid())
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
@@ -345,7 +357,7 @@ public static class RimeConfigService
         sb.AppendLine("patch:");
         AppendIconPatchIfPresent(sb);
 
-        if (prefs.GrammarEnabled)
+        if (prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid())
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);

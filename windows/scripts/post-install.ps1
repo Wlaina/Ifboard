@@ -34,7 +34,8 @@ $preserveIfExists = @(
     "default.custom.yaml",
     "double_pinyin_flypy.custom.yaml",
     "rime_ice.custom.yaml",
-    "weasel.custom.yaml"
+    "weasel.custom.yaml",
+    "wanxiang-lts-zh-hans.gram"
 )
 
 Write-Host "[Ifboard Setup] 同步公开版 Rime 词库与主题至 $rimeUserDir ..."
@@ -48,6 +49,7 @@ if (Test-Path $stageSrc) {
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
 
+    # 仅增量复制安装包内置的纯净词库，绝不删除或覆盖用户目录中已存在的个人配置与 wanxiang-lts-zh-hans.gram
     Get-ChildItem -Path $stageSrc -Force | ForEach-Object {
         $dest = Join-Path $rimeUserDir $_.Name
         if ($_.PSIsContainer) {
@@ -63,6 +65,13 @@ if (Test-Path $stageSrc) {
         else {
             Copy-Item -Path $_.FullName -Destination $dest -Force
         }
+    }
+
+    # 显式检查并日志确认已有用户的语法模型完整保留（安装包不再内置 .gram，升级绝不触碰）
+    $existingGram = Join-Path $rimeUserDir "wanxiang-lts-zh-hans.gram"
+    if (Test-Path $existingGram) {
+        $gramLen = (Get-Item $existingGram -ErrorAction SilentlyContinue).Length
+        Write-Host "[Ifboard Setup] 检测到已有语法模型，已完整保留 ($gramLen bytes)"
     }
 }
 

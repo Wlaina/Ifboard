@@ -144,6 +144,8 @@ public partial class App : System.Windows.Application
         OneDriveService.LoadSaved();
         TransferWindow.HookEvents();
         RegisterClipPanelHotkey();
+        // 启动空闲后静默预创建并预热 Alt+V 剪贴板面板，确保首次按下即刻弹出不闪烁
+        Dispatcher.BeginInvoke(PrewarmClipPanel, DispatcherPriority.ApplicationIdle);
         // 文件收发的托盘通知；点通知在资源管理器里选中收到的文件
         ClipboardSyncService.Notify += (title, text, path) => Dispatcher.BeginInvoke(() =>
         {
@@ -180,6 +182,7 @@ public partial class App : System.Windows.Application
     private TransferWindow? _transferWindow;
     private ClipPanelWindow? _clipPanel;
     private HotkeyHost? _hotkey;
+    private bool _clipPanelToggling;
 
     /// <summary>只收 WM_HOTKEY 的消息窗口（不初始化 WPF 渲染，常驻零开销）</summary>
     private sealed class HotkeyHost : WinForms.NativeWindow
@@ -206,13 +209,35 @@ public partial class App : System.Windows.Application
         }
     }
 
+    /// <summary>启动后在屏幕外预创建并预热剪贴板面板（不抢焦点、不闪烁）</summary>
+    private void PrewarmClipPanel()
+    {
+        if (_isExplicitExit || _clipPanel != null) return;
+        try
+        {
+            _clipPanel = new ClipPanelWindow();
+            _clipPanel.Prewarm();
+        }
+        catch
+        {
+            // 预热失败不阻塞启动，首次按 Alt+V 时按需创建
+        }
+    }
+
     /// <summary>Alt+V 呼出全设备剪贴板面板；被别的程序占用时提示一次</summary>
     private void RegisterClipPanelHotkey()
     {
         const uint MOD_ALT = 0x0001, MOD_NOREPEAT = 0x4000, VK_V = 0x56;
         try
         {
-            _hotkey = new HotkeyHost(() => Dispatcher.BeginInvoke(ShowClipPanel));
+            // HotkeyHost 在 UI 线程上创建，同步响应 WM_HOTKEY 可直接承接系统授予的前台切换权限
+            _hotkey = new HotkeyHost(() =>
+            {
+                if (Dispatcher.CheckAccess())
+                    ShowClipPanel();
+                else
+                    Dispatcher.BeginInvoke(ShowClipPanel);
+            });
             if (!HotkeyHost.RegisterHotKey(_hotkey.Handle, 1, MOD_ALT | MOD_NOREPEAT, VK_V))
                 ShowTrayNotification("Alt+V 被占用", "另一个程序已经占用了 Alt+V，剪贴板面板暂时只能从托盘菜单打开。");
         }
@@ -224,16 +249,25 @@ public partial class App : System.Windows.Application
 
     public void ShowClipPanel()
     {
-        if (_isExplicitExit) return;
-        _trimCts?.Cancel();
-        _clipPanel ??= new ClipPanelWindow();
-        // 再按一次 Alt+V：收起
-        if (_clipPanel.IsVisible)
+        if (_isExplicitExit || _clipPanelToggling) return;
+        _clipPanelToggling = true;
+        try
         {
-            _clipPanel.HidePanel();
-            return;
+            _trimCts?.Cancel();
+            AllowSetForegroundWindow(AsfwAny);
+            _clipPanel ??= new ClipPanelWindow();
+            // 按逻辑展开态切换：淡出动画期间再次按下 Alt+V 会立刻取消淡出并重新弹出
+            if (_clipPanel.IsPanelShown)
+            {
+                _clipPanel.HidePanel();
+                return;
+            }
+            _clipPanel.ShowAtCursor();
         }
-        _clipPanel.ShowAtCursor();
+        finally
+        {
+            _clipPanelToggling = false;
+        }
     }
 
     /// <summary>打开（或切到）传输文件窗口；staged 为「发送到」带来的待发文件</summary>
@@ -256,7 +290,9 @@ public partial class App : System.Windows.Application
         ForceForegroundWindow(_transferWindow);
     }
 
-    public void ShowMainWindow()
+    public void ShowMainWindow() => ShowMainWindow(startGrammarDownload: false);
+
+    public void ShowMainWindow(bool startGrammarDownload)
     {
         _trimCts?.Cancel();
         _releaseTimer?.Stop();
@@ -288,6 +324,8 @@ public partial class App : System.Windows.Application
 
         _mainWindow.ShowInTaskbar = true;
         ForceForegroundWindow(_mainWindow);
+        if (startGrammarDownload)
+            _mainWindow.NavigateToDictAndDownloadGrammar();
     }
 
     private DispatcherTimer? _releaseTimer;
@@ -319,6 +357,7 @@ public partial class App : System.Windows.Application
     public static void ForceForegroundWindow(Window window)
     {
         var hwnd = new WindowInteropHelper(window).EnsureHandle();
+        AllowSetForegroundWindow(AsfwAny);
 
         if (!window.IsVisible)
             window.Show();
@@ -337,7 +376,7 @@ public partial class App : System.Windows.Application
 
         if (foregroundThread != 0 && foregroundThread != currentThread)
         {
-            AttachThreadInput(currentThread, foregroundThread, true);
+            var attached = AttachThreadInput(currentThread, foregroundThread, true);
             try
             {
                 BringWindowToTop(hwnd);
@@ -345,7 +384,7 @@ public partial class App : System.Windows.Application
             }
             finally
             {
-                AttachThreadInput(currentThread, foregroundThread, false);
+                if (attached) AttachThreadInput(currentThread, foregroundThread, false);
             }
         }
         else
@@ -377,7 +416,7 @@ public partial class App : System.Windows.Application
                 var hasVisibleOrBusy = await Dispatcher.InvokeAsync(() =>
                     _mainWindow is { IsVisible: true } ||
                     _transferWindow is { IsVisible: true } ||
-                    _clipPanel is { IsVisible: true } ||
+                    _clipPanel is { IsPanelShown: true } ||
                     _mainWindow is { IsOperationBusy: true } ||
                     _trayMenu is { IsOpen: true } ||
                     OperationGate.CurrentCount == 0);
@@ -439,6 +478,13 @@ public partial class App : System.Windows.Application
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             _trayIcon = null;
+        }
+
+        if (_clipPanel != null)
+        {
+            _clipPanel.AllowClose = true;
+            _clipPanel.Close();
+            _clipPanel = null;
         }
 
         _mainWindow?.Close();
@@ -549,6 +595,11 @@ public partial class App : System.Windows.Application
             _ = SafeDeployFromTrayAsync();
             return;
         }
+        if (args.Any(a => string.Equals(a, "--download-grammar", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShowMainWindow(startGrammarDownload: true);
+            return;
+        }
 
         ShowMainWindow();
     }
@@ -576,6 +627,8 @@ public partial class App : System.Windows.Application
             cmd = "--theme-amber";
         else if (args.Any(a => string.Equals(a, "--deploy", StringComparison.OrdinalIgnoreCase)))
             cmd = "--deploy";
+        else if (args.Any(a => string.Equals(a, "--download-grammar", StringComparison.OrdinalIgnoreCase)))
+            cmd = "--download-grammar";
 
         // 发送文件要把路径交给正在运行的实例：管道忙时多试几次，失败要告诉用户，不能悄悄丢掉
         var attempts = IsSendCommand(args) ? 4 : 1;

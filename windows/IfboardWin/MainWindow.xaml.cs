@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     private WebDavConfig _webDav = new();
     private GrammarRemoteInfo? _cachedRemoteGrammar;
     private CancellationTokenSource? _grammarDownloadCts;
+    private bool _grammarBannerDismissed;
+    private bool _pendingAutoDownloadGrammar;
 
     private bool _isBindingUi;
     private bool _isSyncingProvider;
@@ -70,6 +72,11 @@ public partial class MainWindow : Window
             {
                 await RefreshSystemAsyncState();
                 StartGlowAnimation();
+                if (_pendingAutoDownloadGrammar)
+                {
+                    _pendingAutoDownloadGrammar = false;
+                    NavigateToDictAndDownloadGrammar();
+                }
             }, DispatcherPriority.Background);
         };
         Activated += (_, _) => _glowStoryboard?.Resume(this);
@@ -403,6 +410,7 @@ public partial class MainWindow : Window
             }
             LegacyImportBanner.Visibility = Visibility.Collapsed;
             if (LegacyImportBanner.Tag is true) LegacyImportBanner.Visibility = Visibility.Visible;
+            GrammarOptionalBanner.Visibility = GrammarOptionalBanner.Tag is true ? Visibility.Visible : Visibility.Collapsed;
             SearchEmptyText.Visibility = Visibility.Collapsed;
             NavIndicator.Opacity = 1;
             UpdateRowSeparators();
@@ -584,6 +592,7 @@ public partial class MainWindow : Window
         BackupProfileBtn.IsEnabled = enabled;
         CheckGrammarBtn.IsEnabled = enabled;
         DownloadGrammarBtn.IsEnabled = enabled;
+        BannerDownloadGrammarBtn.IsEnabled = enabled;
         DeleteGrammarBtn.IsEnabled = enabled && (GrammarModelService.IsLocalModelValid() || GrammarModelService.GetPendingPartSizeBytes() > 0);
         RemoveMsPinyinBtn.IsEnabled = enabled && RemoveMsPinyinBtn.Content as string != "已移除";
         RestartWeaselBtn.IsEnabled = enabled;
@@ -636,6 +645,17 @@ public partial class MainWindow : Window
     private void RimeControl_Changed(object sender, RoutedEventArgs e)
     {
         if (_isBindingUi || !IsLoaded) return;
+        if (ReferenceEquals(sender, GrammarEnabledCheck) &&
+            GrammarEnabledCheck.IsChecked == true &&
+            !GrammarModelService.IsLocalModelValid())
+        {
+            _isBindingUi = true;
+            try { GrammarEnabledCheck.IsChecked = false; }
+            finally { _isBindingUi = false; }
+            SetStatus("尚未安装语法模型，请先在「词库」页下载（下载后会自动启用）");
+            ShowToast("请先下载语法模型", isError: false);
+            return;
+        }
         UpdateSkinPreview(); // 候选个数会影响预览
         _rimePending = true;
         _rimeApplyTimer.Stop();
@@ -1362,10 +1382,15 @@ public partial class MainWindow : Window
         var partSize = GrammarModelService.GetPendingPartSizeBytes();
         var meta = GrammarModelService.ReadLocalMeta();
 
+        var showBanner = !valid && !_grammarBannerDismissed;
+        GrammarOptionalBanner.Tag = showBanner;
+        if (string.IsNullOrEmpty(SearchBox.Text))
+            GrammarOptionalBanner.Visibility = showBanner ? Visibility.Visible : Visibility.Collapsed;
+
         if (valid)
         {
             SetGrammarBadge($"已就绪 · {size / 1024d / 1024d:F0} MB", "WpSageSoftBrush", "WpSageBrush");
-            var shaTip = meta?.Sha256 is { Length: >= 12 } s ? $"SHA-256 {s[..12]}…" : "随安装包预置";
+            var shaTip = meta?.Sha256 is { Length: >= 12 } s ? $"SHA-256 {s[..12]}…" : "本地已安装";
             var dateTip = !string.IsNullOrWhiteSpace(meta?.UpdatedAt) ? $" · 构建于 {meta.UpdatedAt}" : "";
             GrammarDetailText.Text = $"本地模型校验通过（{shaTip}{dateTip}）。";
             DeleteGrammarBtn.IsEnabled = true;
@@ -1374,17 +1399,42 @@ public partial class MainWindow : Window
         else if (partSize > 0)
         {
             SetGrammarBadge($"已下载 {partSize / 1024d / 1024d:F0} MB", "WpAmberSoftBrush", "WpAmberBrush");
-            GrammarDetailText.Text = "有一份没下完的缓存，点「继续下载」会接着传，不用从头再来。";
+            GrammarDetailText.Text = "有一份没下完的缓存，点「继续下载语法模型」会接着传，不用从头再来。";
             DeleteGrammarBtn.IsEnabled = true;
-            DownloadGrammarBtn.Content = "继续下载";
+            DownloadGrammarBtn.Content = "继续下载语法模型";
+            BannerDownloadGrammarBtn.Content = "继续下载语法模型（已缓存，断点续传）";
         }
         else
         {
-            SetGrammarBadge("未安装", "WpErrorSoftBrush", "WpErrorBrush");
-            GrammarDetailText.Text = "还没有安装 wanxiang-lts-zh-hans.gram，可以从官方 GitHub 下载（约 398 MB）。";
+            SetGrammarBadge("未安装（可选）", "WpGlassBgBrush", "WpTextSecondaryBrush");
+            GrammarDetailText.Text = "尚未安装 wanxiang-lts-zh-hans.gram。不安装也可正常使用输入法；下载完成后会自动启用并重新部署。";
             DeleteGrammarBtn.IsEnabled = false;
-            DownloadGrammarBtn.Content = "下载语法模型";
+            DownloadGrammarBtn.Content = "下载语法模型（约 400 MB，可提升长句准确度）";
+            BannerDownloadGrammarBtn.Content = "下载语法模型（约 400 MB，可提升长句准确度）";
         }
+    }
+
+    /// <summary>跳转到「词库」页并开始可选语法模型下载（供安装后勾选项与首页横幅复用）</summary>
+    public void NavigateToDictAndDownloadGrammar()
+    {
+        if (!IsLoaded)
+        {
+            _pendingAutoDownloadGrammar = true;
+            return;
+        }
+        NavDict.IsChecked = true;
+        if (!GrammarModelService.IsLocalModelValid())
+            _ = StartGrammarDownloadAsync();
+    }
+
+    private void BannerDownloadGrammar_Click(object sender, RoutedEventArgs e) =>
+        NavigateToDictAndDownloadGrammar();
+
+    private void DismissGrammarBanner_Click(object sender, RoutedEventArgs e)
+    {
+        _grammarBannerDismissed = true;
+        GrammarOptionalBanner.Tag = false;
+        GrammarOptionalBanner.Visibility = Visibility.Collapsed;
     }
 
     private async void CheckGrammar_Click(object sender, RoutedEventArgs e)
@@ -1400,7 +1450,9 @@ public partial class MainWindow : Window
                 if (hasUpd)
                 {
                     GrammarDetailText.Text = $"有新版本：{sizeMb:F0} MB，更新于 {_cachedRemoteGrammar.UpdatedAt}（{_cachedRemoteGrammar.Source}）。";
-                    DownloadGrammarBtn.Content = "更新到最新版";
+                    DownloadGrammarBtn.Content = GrammarModelService.IsLocalModelValid()
+                        ? "更新到最新版"
+                        : "下载语法模型（约 400 MB，可提升长句准确度）";
                     SetStatus("语法模型有新版本", detail: _cachedRemoteGrammar.UpdatedAt);
                     ShowToast("有新版本");
                 }
@@ -1419,7 +1471,10 @@ public partial class MainWindow : Window
         });
     }
 
-    private async void DownloadGrammar_Click(object sender, RoutedEventArgs e)
+    private async void DownloadGrammar_Click(object sender, RoutedEventArgs e) =>
+        await StartGrammarDownloadAsync();
+
+    private async Task StartGrammarDownloadAsync()
     {
         await RunExclusiveAsync(async () =>
         {
@@ -1427,6 +1482,7 @@ public partial class MainWindow : Window
             _grammarDownloadCts = new CancellationTokenSource();
 
             DownloadGrammarBtn.IsEnabled = false;
+            BannerDownloadGrammarBtn.IsEnabled = false;
             CheckGrammarBtn.IsEnabled = false;
             DeleteGrammarBtn.IsEnabled = false;
             CancelGrammarBtn.Visibility = Visibility.Visible;
@@ -1443,11 +1499,15 @@ public partial class MainWindow : Window
                 });
 
                 await GrammarModelService.DownloadAndInstallAsync(_cachedRemoteGrammar, progress, _grammarDownloadCts.Token);
+                _rimePrefs = RimeConfigService.LoadPreferences();
+                _isBindingUi = true;
+                try { GrammarEnabledCheck.IsChecked = _rimePrefs.GrammarEnabled; }
+                finally { _isBindingUi = false; }
                 RefreshLocalGrammarCard();
-                SetStatus("语法模型已安装并生效", detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("语法模型已就绪");
+                SetStatus("语法模型已下载、自动启用并部署生效", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast("语法模型已启用");
                 if (!IsVisible && System.Windows.Application.Current is App okApp)
-                    okApp.ShowTrayNotification("万象语法模型已就绪", "下载、校验和部署都已完成。");
+                    okApp.ShowTrayNotification("万象语法模型已就绪", "下载、校验、自动启用和部署都已完成。");
             }
             catch (OperationCanceledException)
             {
@@ -1466,6 +1526,7 @@ public partial class MainWindow : Window
             finally
             {
                 DownloadGrammarBtn.IsEnabled = true;
+                BannerDownloadGrammarBtn.IsEnabled = true;
                 CheckGrammarBtn.IsEnabled = true;
                 DeleteGrammarBtn.IsEnabled = GrammarModelService.IsLocalModelValid() || GrammarModelService.GetPendingPartSizeBytes() > 0;
                 CancelGrammarBtn.Visibility = Visibility.Collapsed;
@@ -1479,7 +1540,7 @@ public partial class MainWindow : Window
     {
         var answer = System.Windows.MessageBox.Show(
             this,
-            "会暂停输入法服务，删除本地语法模型（约 398 MB）和没下完的缓存，然后重新部署。删除后整句首选会变差，需要时可以再下载。",
+            "会暂停输入法服务，删除本地语法模型（约 400 MB）和没下完的缓存，然后重新部署。删除后输入法仍可正常使用，需要时可随时再下载。",
             "卸载语法模型",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
@@ -1491,6 +1552,10 @@ public partial class MainWindow : Window
             {
                 SetStatus("正在卸载语法模型…", isBusy: true, progressPercent: -1);
                 await GrammarModelService.DeleteLocalModelAsync();
+                _rimePrefs = RimeConfigService.LoadPreferences();
+                _isBindingUi = true;
+                try { GrammarEnabledCheck.IsChecked = _rimePrefs.GrammarEnabled; }
+                finally { _isBindingUi = false; }
                 RefreshLocalGrammarCard();
                 SetStatus("语法模型已卸载");
                 ShowToast("已卸载");

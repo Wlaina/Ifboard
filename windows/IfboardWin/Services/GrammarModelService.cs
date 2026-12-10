@@ -279,7 +279,7 @@ public static class GrammarModelService
                 $"SHA-256 校验失败：期望 {info.Sha256[..12]}...，实际 {actualSha[..12]}...");
         }
 
-        progress?.Report((verifyTotal, verifyTotal, 0, "正在替换模型并重新部署小狼毫..."));
+        progress?.Report((verifyTotal, verifyTotal, 0, "正在替换模型、启用配置并重新部署小狼毫..."));
         await RimeProcessService.StopWeaselAsync();
 
         long finalLen;
@@ -294,6 +294,8 @@ public static class GrammarModelService
                 UpdatedAt = info.UpdatedAt,
                 SizeBytes = finalLen
             });
+            // 下载完成后自动启用语法模型配置，再随下方部署生效
+            RimeConfigService.SetGrammarEnabled(true);
         }
         finally
         {
@@ -301,7 +303,7 @@ public static class GrammarModelService
         }
 
         await RimeProcessService.DeployAsync();
-        progress?.Report((finalLen, finalLen, 0, "万象语法模型已就绪并部署完成"));
+        progress?.Report((finalLen, finalLen, 0, "万象语法模型已启用并部署完成"));
     }
 
     public static async Task DeleteLocalModelAsync()
@@ -314,6 +316,8 @@ public static class GrammarModelService
             var tagPath = Paths.GrammarPartFile + ".tag";
             if (File.Exists(tagPath)) File.Delete(tagPath);
             if (File.Exists(Paths.GrammarMetaFile)) File.Delete(Paths.GrammarMetaFile);
+            // 同步关闭方案里的 grammar 引用，确保缺模型文件时小狼毫部署零报错
+            RimeConfigService.SetGrammarEnabled(false);
         }
         finally
         {

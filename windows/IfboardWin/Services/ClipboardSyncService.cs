@@ -761,7 +761,13 @@ public sealed partial class ClipboardSyncService : IDisposable
                 if (e.IsFile)
                 {
                     if (!File.Exists(e.FilePath)) return false;
-                    if (svc != null) svc._suppressHash = HashOf("file", File.ReadAllBytes(e.FilePath!));
+                    // 仅对会参与同步的小文件计算去重哈希，避免超过局域网单条上限的大文件阻塞 UI 线程
+                    if (svc != null)
+                    {
+                        var fi = new FileInfo(e.FilePath!);
+                        if (fi.Length > 0 && fi.Length <= MaxLanItem)
+                            svc._suppressHash = HashOf("file", File.ReadAllBytes(e.FilePath!));
+                    }
                     WinForms.Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { e.FilePath! });
                 }
                 else if (e.IsImage)

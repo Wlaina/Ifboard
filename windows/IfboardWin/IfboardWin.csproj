@@ -25,6 +25,8 @@
     <!-- 预编译成本机代码：打开窗口、右键托盘不用再现场 JIT -->
     <PublishReadyToRun>true</PublishReadyToRun>
     <TieredPGO>true</TieredPGO>
+    <!-- 仅保留简中与英文卫星资源，剔除用不到的多国语言 .resources.dll 以减小安装包体积 -->
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>

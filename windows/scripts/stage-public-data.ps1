@@ -50,18 +50,8 @@ foreach ($f in $filesToCopy) {
 if (-not (Test-Path $RimeIceSchemaSource)) { throw "缺少 rime_ice.schema.yaml: $RimeIceSchemaSource" }
 Copy-Item -Path $RimeIceSchemaSource -Destination (Join-Path $stageDir "rime_ice.schema.yaml") -Force
 
-# 4. 复制并校验万象语法模型 LTS（确保文件头为 Rime::Grammar/）
-$gramSrc = Join-Path $RimeIceSource "wanxiang-lts-zh-hans.gram"
-if (-not (Test-Path $gramSrc)) { throw "缺少 wanxiang-lts-zh-hans.gram: $gramSrc" }
-$fs = [System.IO.File]::OpenRead($gramSrc)
-$hdrBytes = New-Object byte[] 14
-[void]$fs.Read($hdrBytes, 0, 14)
-$fs.Dispose()
-$hdrText = [System.Text.Encoding]::ASCII.GetString($hdrBytes)
-if ($hdrText -ne "Rime::Grammar/") {
-    throw "语法模型头校验失败（期望 Rime::Grammar/，实际: $hdrText）"
-}
-Copy-Item -Path $gramSrc -Destination (Join-Path $stageDir "wanxiang-lts-zh-hans.gram") -Force
+# 4. 万象语法模型（wanxiang-lts-zh-hans.gram，约 400 MB）不再内置到安装包，改为控制中心按需下载
+Write-Host "[Ifboard Stage] 跳过内置 wanxiang-lts-zh-hans.gram（安装包瘦身，改为程序内可选下载）" -ForegroundColor DarkGray
 
 # 5. 修复 default.yaml 中默认 Tab 规则，使 Tab/Shift+Tab 翻页与手机/电脑一致
 $defaultYamlPath = Join-Path $stageDir "default.yaml"
@@ -95,7 +85,7 @@ foreach ($pair in @(@('Source', 'ifb_select_all.lua'), @('FilterSource', 'ifb_se
 }
 # 7. 严格的个人隐私泄露审计
 Write-Host "[Ifboard Audit] 正在扫描公开版打包目录隐私项..." -ForegroundColor Cyan
-$forbiddenNames = @("*.userdb*", "installation.yaml", "user.yaml", "webdav*")
+$forbiddenNames = @("*.userdb*", "installation.yaml", "user.yaml", "webdav*", "*.gram", "*.gram.part")
 foreach ($pat in $forbiddenNames) {
     $hits = Get-ChildItem -Path $stageDir -Recurse -Filter $pat
     if ($hits) {

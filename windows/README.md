@@ -4,7 +4,7 @@ Warm Paper · Liquid Glass 风格的 Windows 小狼毫（Weasel `0.17.4`）一�
 
 ## 核心特性
 
-- **开箱即用一体化安装包**：单文件 `.exe` 内置小狼毫 `0.17.4`、雾凇全拼（`rime_ice` 默认）+ 小鹤双拼（`double_pinyin_flypy` 随切）、`wanxiang-lts-zh-hans.gram` 万象中文语法模型与标准词库；安装包不含任何个人词频、自定义短语或账号凭据。
+- **开箱即用轻量化安装包**：单文件 `.exe` 内置小狼毫 `0.17.4`、雾凇全拼（`rime_ice` 默认）+ 小鹤双拼（`double_pinyin_flypy` 随切）标准词库与暖纸控制中心；不再内置约 400 MB 的 `wanxiang-lts-zh-hans.gram` 语法模型（安装包大幅瘦身至 100 MB 以内），不装模型也能完全正常打字，已装过语法模型的老用户升级时原有模型与配置完整保留；安装包不含任何个人词频、自定义短语或账号凭据。
 - **双端一致的桌面外观与热换肤**：
   - 内置 **Claude 陶土橙（默认推荐）**、**跟随 Windows 系统主体色**、**暖纸琥珀** 三套浅色/深色双模小狼毫候选窗皮肤；
   - 支持后台低功耗托盘模式（`--tray`），监听 Windows 11 系统取色与浅/深色切换自动更新皮肤；
@@ -16,7 +16,7 @@ Warm Paper · Liquid Glass 风格的 Windows 小狼毫（Weasel `0.17.4`）一�
 - **全设备剪贴板面板与文件互传**：
   - 支持局域网端到端加密直连及 OneDrive / WebDAV / Cloudflare 跨网络加密中转（填了中转地址时，文件也经云中转收发，单个文件 ≤ 100 MiB，收完即删）；
   - 按 `Alt+V` 呼出全设备剪贴板面板（纯内存保存、支持 `Tab`/`↑↓`、置顶、删除与一键同步），支持多设备选设备文件互传及资源管理器右键「发送到 → Ifboard 手机」。
-- **万象语法模型管理**：对接 `amzxyz/rime-wanxiang-data` 官方 `LTS` Release，支持断点续传、CNB 国内镜像回退、SHA-256 校验与一键检查更新。
+- **万象语法模型管理（可选下载）**：对接 `amzxyz/rime-wanxiang-data` 官方 `LTS` Release，支持断点续传、CNB 国内镜像回退、SHA-256 校验与一键检查更新；可在安装向导勾选「安装后下载万象语法模型」（默认不勾），或随时在控制中心首页 /「词库」页按需下载，下载完成后自动启用并重新部署。
 
 ## 目录结构
 
@@ -37,7 +37,7 @@ windows/
 1. 安装 `.NET 8 SDK` 与 `Inno Setup 6`。
 2. 准备外部依赖：
    - 将 `weasel-0.17.4.0-installer.exe` 放入 `windows/installer-assets/`；
-   - 准备包含 `wanxiang-lts-zh-hans.gram` 的雾凇拼音数据目录（可通过 `-RimeIceSource` 或环境变量 `RIME_ICE_DIR` 指定，默认读取 `%APPDATA%\Rime`）。
+   - 准备雾凇拼音标准词库数据目录（可通过 `-RimeIceSource` 或环境变量 `RIME_ICE_DIR` 指定，默认读取 `%APPDATA%\Rime`，**无需**包含 `wanxiang-lts-zh-hans.gram`）。
 3. 在 `windows/` 目录依次执行：
 
 ```powershell

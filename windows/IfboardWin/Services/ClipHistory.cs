@@ -18,10 +18,12 @@ public sealed class ClipEntry
     public bool Pinned { get; set; }
     internal string Hash { get; init; } = "";
 
+    private string? _textCache;
+
     public bool IsText => FilePath == null && Mime.StartsWith("text/", StringComparison.Ordinal);
     public bool IsImage => FilePath == null && Mime.StartsWith("image/", StringComparison.Ordinal);
     public bool IsFile => FilePath != null;
-    public string Text => IsText ? Encoding.UTF8.GetString(Data) : "";
+    public string Text => IsText ? (_textCache ??= Encoding.UTF8.GetString(Data)) : "";
 }
 
 /// <summary>

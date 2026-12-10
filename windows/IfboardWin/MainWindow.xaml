@@ -162,6 +162,21 @@
                             <TextBlock x:Name="CommonHeader" Text="常用" Style="{StaticResource PageTitleStyle}" />
                             <TextBlock Text="输入方案与默认状态。改动会自动保存，约 1 秒后部署生效。" Style="{StaticResource PageSubtitleStyle}" />
 
+                            <Border x:Name="GrammarOptionalBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <TextBlock Text="未安装万象语法模型（输入法已可正常使用）" FontWeight="SemiBold" FontSize="13" />
+                                    <TextBlock Text="安装包已移除 400 MB 内置模型以瘦身；按需下载后会自动启用并重新部署，支持断点续传、国内镜像回退与 SHA-256 校验。"
+                                               Style="{StaticResource HintTextStyle}" Margin="0,4,0,10" />
+                                    <WrapPanel>
+                                        <Button x:Name="BannerDownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}"
+                                                Content="下载语法模型（约 400 MB，可提升长句准确度）" Margin="0,0,8,0"
+                                                Click="BannerDownloadGrammar_Click" />
+                                        <Button Style="{StaticResource TextButtonStyle}" Content="暂不需要"
+                                                Click="DismissGrammarBanner_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
                             <TextBlock Text="输入方案" Style="{StaticResource CardTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
@@ -561,11 +576,11 @@
                             </Grid>
                             <Border Style="{StaticResource CardStyle}" Padding="18,14,18,16">
                                 <StackPanel>
-                                    <TextBlock Text="约 398 MB 的中文语言模型，装上后整句和双拼的首选更准。支持断点续传。" Style="{StaticResource HintTextStyle}"
+                                    <TextBlock Text="约 400 MB 的中文语言模型（可选下载，不装也能正常使用输入法）。装上后整句和双拼的首选更准，下载完成后自动启用并重新部署，支持断点续传与国内镜像。" Style="{StaticResource HintTextStyle}"
                                                Foreground="{DynamicResource WpTextSecondaryBrush}" FontSize="13" />
                                     <TextBlock x:Name="GrammarDetailText" Text="正在读取本地模型…" Style="{StaticResource HintTextStyle}" Margin="0,6,0,14" />
                                     <WrapPanel>
-                                        <Button x:Name="DownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}" Content="下载语法模型" Margin="0,0,8,6" Click="DownloadGrammar_Click" />
+                                        <Button x:Name="DownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}" Content="下载语法模型（约 400 MB，可提升长句准确度）" Margin="0,0,8,6" Click="DownloadGrammar_Click" />
                                         <Button x:Name="CheckGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="检查更新" Margin="0,0,8,6" Click="CheckGrammar_Click" />
                                         <Button x:Name="CancelGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="暂停（保留进度）" Margin="0,0,8,6" Visibility="Collapsed" Click="CancelGrammar_Click" />
                                         <Button x:Name="DeleteGrammarBtn" Style="{StaticResource DangerButtonStyle}" Content="卸载模型" Margin="0,0,0,6" Click="DeleteGrammar_Click" />
@@ -634,7 +649,7 @@
                                         <TextBlock Text="Ifboard for Windows" Style="{StaticResource CardTitleStyle}" Margin="0" FontSize="19" />
                                         <TextBlock x:Name="AboutVersionText" Text="v1.3.4" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5"
                                                    Foreground="{DynamicResource WpMutedBrush}" Margin="0,4,0,0" />
-                                        <TextBlock x:Name="AppUpdateInfoText" Text="内置小狼毫 0.17.4、雾凇拼音、小鹤双拼与万象语法模型。" Style="{StaticResource HintTextStyle}" Margin="0,8,12,0" />
+                                        <TextBlock x:Name="AppUpdateInfoText" Text="内置小狼毫 0.17.4、雾凇拼音与小鹤双拼，可选下载万象语法模型。" Style="{StaticResource HintTextStyle}" Margin="0,8,12,0" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                                         <Button x:Name="CheckAppUpdateBtn" Style="{StaticResource BrandButtonStyle}" Content="检查更新" Margin="0,0,8,0" Click="CheckAppUpdate_Click" />
