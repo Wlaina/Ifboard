@@ -113,7 +113,10 @@ struct ContentView: View {
                 let path = url.path.lowercased()
                 if host == "transfer" || path.hasPrefix("/transfer") {
                     FileTransferManager.shared.handleOpenTransferURL(url)
-                    navPath.append(AppRoute.transfer)
+                    // 回到首页再进传输页：从键盘反复点「传输文件」不会一层层叠出好几个传输页
+                    var path = NavigationPath()
+                    path.append(AppRoute.transfer)
+                    navPath = path
                 }
             }
             .onChange(of: scenePhase) { newPhase in

@@ -328,12 +328,4 @@ enum KeyboardLayout {
         let stripH = 3 * metrics.numberRowHeight + 2 * metrics.numberRowGap
         return CGRect(x: metrics.numberSideInset, y: top, width: stripW, height: stripH)
     }
-
-    static var height: CGFloat {
-        KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100).totalHeight
-    }
-
-    static func height(isLandscape: Bool, heightScalePercent: Int) -> CGFloat {
-        KeyboardLayoutMetrics.metrics(isLandscape: isLandscape, heightScalePercent: heightScalePercent).totalHeight
-    }
 }

@@ -58,6 +58,15 @@ final class KeyboardViewController: UIInputViewController,
     private var heightConstraint: NSLayoutConstraint?
     private var translateHeightConstraint: NSLayoutConstraint?
     private var lastAppliedMetrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
+    /// 本次弹出期间使用的高度缩放：只在弹出前读取一次。主 App 改了缩放后，后台设置同步不会让已弹出的键盘中途改高度，
+    /// 下次弹出时才生效（中途改高度会让系统重排键盘容器、丢掉顶部玻璃顶冠）
+    private var sessionHeightScalePercent: Int = 100
+    /// 宿主把键盘视图顶部遮住的高度（视图被推到宿主顶边之外），以及宿主没给够的高度（视图比约束矮）。
+    /// 小黑盒、搜索框等宿主偶尔给键盘少约 16pt：以前靠把高度约束「+1pt 再改回」逼系统重排，但那会让系统丢掉顶冠。
+    /// 现在高度不动，内容整体往下让出被遮部分、按键相应压矮，菜单栏始终完整。
+    private var hostClipTop: CGFloat = 0
+    private var hostShortfall: CGFloat = 0
+    private var contentTopConstraint: NSLayoutConstraint?
     private var contentFullConstraints: [NSLayoutConstraint] = []
     private var contentLeftConstraints: [NSLayoutConstraint] = []
     private var contentRightConstraints: [NSLayoutConstraint] = []
@@ -220,6 +229,8 @@ final class KeyboardViewController: UIInputViewController,
 
         let translateH = translatePanel.heightAnchor.constraint(equalToConstant: 0)
         translateHeightConstraint = translateH
+        let contentTop = translatePanel.topAnchor.constraint(equalTo: view.topAnchor)
+        contentTopConstraint = contentTop
 
         contentFullConstraints = [
             contentContainer.leadingAnchor.constraint(equalTo: backdropHost.leadingAnchor),
@@ -241,7 +252,7 @@ final class KeyboardViewController: UIInputViewController,
         NSLayoutConstraint.activate([
             translatePanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             translatePanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            translatePanel.topAnchor.constraint(equalTo: view.topAnchor),
+            contentTop,
             translateH,
 
             backdropHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -305,9 +316,10 @@ final class KeyboardViewController: UIInputViewController,
 
         // 第一帧之前就把最终高度定好（横竖屏、用户缩放都算进去）：键盘弹出后改高度会让系统在该 App 里重排键盘容器，
         // 重排后系统常常不再画顶部那条玻璃「顶冠」，直到 App 重进（用户看到的「菜单栏顶部缺一截」）。
+        sessionHeightScalePercent = SharedSettings.shared.keyboardHeightScalePercent
         let initialMetrics = KeyboardLayoutMetrics.metrics(
             isLandscape: Self.screenLooksLandscape(),
-            heightScalePercent: SharedSettings.shared.keyboardHeightScalePercent
+            heightScalePercent: sessionHeightScalePercent
         )
         lastAppliedMetrics = initialMetrics
         keyboard.layoutMetrics = initialMetrics
@@ -354,6 +366,10 @@ final class KeyboardViewController: UIInputViewController,
         // （上次收起键盘时已在后台同步过），后台同步完若主 App 改过设置再套用一次。
         SharedSettings.shared.reloadHotCache()
         SharedSettings.shared.reloadPolishHotCache()
+        sessionHeightScalePercent = SharedSettings.shared.keyboardHeightScalePercent
+        // 遮挡量是上一个宿主的，换了宿主要重新量（出现后在 viewDidLayoutSubviews / viewDidAppear 里量）
+        hostClipTop = 0
+        hostShortfall = 0
         SettingsBridge.shared.syncInBackground { [weak self] in
             guard let self else { return }
             self.applySharedUserSettings()
@@ -420,8 +436,13 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        updateHostClipIfNeeded()
         KeyboardLayoutDiagnostics.record(controller: self, reason: "appear")
-        // 系统出现动画结束后再记一次，便于看出现后有没有被重排
+        // 系统有时在出现动画结束后才按最终尺寸摆一次：稍后再量一遍宿主遮挡并记录
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.view.window != nil else { return }
+            self.updateHostClipIfNeeded()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self, self.view.window != nil else { return }
             KeyboardLayoutDiagnostics.record(controller: self, reason: "appear+0.6")
@@ -465,6 +486,31 @@ final class KeyboardViewController: UIInputViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         disableSystemEdgeTouchDelay()
+        updateHostClipIfNeeded()
+        updateKeyboardMetricsIfNeeded()
+    }
+
+    /// 量一次宿主对键盘视图的遮挡（只读几何，不改高度约束，所以不会和系统来回拉扯）
+    private func updateHostClipIfNeeded() {
+        guard let hc = heightConstraint, view.superview != nil, view.window != nil else { return }
+        let f = view.frame
+        var top = max(0, -f.minY)
+        var short = max(0, hc.constant - f.height)
+        // 只接受合理范围（实测约 16pt）；更大的值多半是出现/旋转动画中的过渡帧，忽略
+        if top > 48 { top = 0 }
+        if short > 48 { short = 0 }
+        top = (top * 2).rounded() / 2
+        short = (short * 2).rounded() / 2
+        guard abs(top - hostClipTop) >= 0.5 || abs(short - hostShortfall) >= 0.5 else { return }
+        hostClipTop = top
+        hostShortfall = short
+        KeyboardPerfMonitor.shared.record(
+            event: "HostClip",
+            durationMs: 0,
+            detail: String(format: "top=%.1f short=%.1f frame=%.1f,%.1f %.1fx%.1f want=%.1f",
+                           top, short, f.minX, f.minY, f.width, f.height, hc.constant),
+            enabled: SharedSettings.shared.perfLoggingEnabled
+        )
         updateKeyboardMetricsIfNeeded()
     }
 
@@ -668,27 +714,33 @@ final class KeyboardViewController: UIInputViewController,
             return true
         }
         let w = explicitWidth ?? view.bounds.width
+        // 视图还没有宽度（首帧前）时按屏幕判断，避免先按竖屏定高、拿到宽度后又改高度
+        guard w > 0 else { return Self.screenLooksLandscape() }
         return w > 520
     }
 
     private func updateKeyboardMetricsIfNeeded(explicitWidth: CGFloat? = nil) {
         let landscape = isLandscapeLayout(explicitWidth: explicitWidth)
         let s = SharedSettings.shared
-        let scalePct = s.keyboardHeightScalePercent
+        let scalePct = sessionHeightScalePercent
         candidateGrid.spanCount = landscape
             ? s.expandedCandidateGridSpanLandscape
             : s.expandedCandidateGridSpanPortrait
-        // 翻译栏展开时从键盘内部让出顶部空间：总高不变，只压矮按键
+        // 翻译栏展开、宿主遮住顶部或没给够高度时，都从键盘内部让出空间：总高不变，只压矮按键
+        let clip = hostClipTop + hostShortfall
         let metrics = KeyboardLayoutMetrics.metrics(
             isLandscape: landscape,
             heightScalePercent: scalePct,
-            reservedTop: isTranslatePanelOpen ? TranslatePanelView.panelHeight : 0
+            reservedTop: clip + (isTranslatePanelOpen ? TranslatePanelView.panelHeight : 0)
         )
         if lastAppliedMetrics != metrics {
             lastAppliedMetrics = metrics
             keyboard.layoutMetrics = metrics
         }
-        let panelH = isTranslatePanelOpen ? metrics.reservedTop : 0
+        if let ct = contentTopConstraint, abs(ct.constant - hostClipTop) > 0.25 {
+            ct.constant = hostClipTop
+        }
+        let panelH = isTranslatePanelOpen ? max(0, metrics.reservedTop - clip) : 0
         if let tc = translateHeightConstraint, abs(tc.constant - panelH) > 0.5 {
             tc.constant = panelH
         }
