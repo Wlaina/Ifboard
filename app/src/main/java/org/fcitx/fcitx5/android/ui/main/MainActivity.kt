@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity() {
                     v: View,
                     savedInstanceState: Bundle?
                 ) {
-                    if (f !is PaddingPreferenceFragment && f.parentFragment === navHost) {
+                    if (f !is PaddingPreferenceFragment && f !is MainFragment && f.parentFragment === navHost) {
                         val applyTop = {
                             val h = toolbarView.height
                             if (h > 0) v.topPadding = h
@@ -106,6 +106,8 @@ class MainActivity : AppCompatActivity() {
         }
         navController.addOnDestinationChangedListener { _, dest, _ ->
             dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
+            val isHome = dest.hasRoute<SettingsRoute.Index>()
+            supportActionBar?.setDisplayHomeAsUpEnabled(!isHome)
             if (dest.hasRoute<SettingsRoute.Theme>()) {
                 viewModel.disableToolbarShadow()
             } else {
@@ -137,6 +139,16 @@ class MainActivity : AppCompatActivity() {
         promptBackgroundStart()
         if (bgStartDialog?.isShowing != true) promptGrammarModel()
         org.fcitx.fcitx5.android.ifboard.IfboardSync.maybeAutoSync(applicationContext)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        val navHost = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+        val current = navHost?.childFragmentManager?.primaryNavigationFragment
+        if (current is MainFragment) {
+            current.refreshDynamicState()
+        }
     }
 
     private var gramDialog: androidx.appcompat.app.AlertDialog? = null

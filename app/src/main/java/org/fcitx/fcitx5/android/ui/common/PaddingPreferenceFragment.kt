@@ -5,6 +5,7 @@
  */
 package org.fcitx.fcitx5.android.ui.common
 
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -22,6 +23,7 @@ import android.view.ViewGroup
 import android.widget.CompoundButton
 import android.widget.TextView
 import androidx.annotation.CallSuper
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
@@ -30,6 +32,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceGroupAdapter
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.main.modified.MyPreferenceFragment
@@ -41,6 +44,14 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
 
     private var toolbarLayoutListener: View.OnLayoutChangeListener? = null
     private var attachedToolbar: View? = null
+    private var appliedHighlight = false
+    private var activeHighlightKey: String? = null
+    private var highlightProgress = 0f
+    private var highlightAnimator: ValueAnimator? = null
+    private var highlightRunnable: Runnable? = null
+
+    /** 子类可重写此方法，指定从搜索跳入时需要滚动并短暂高亮的 Preference key */
+    protected open fun highlightTargetKey(): String? = null
 
     @CallSuper
     override fun onCreateView(
@@ -52,7 +63,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         rv.setBackgroundColor(Color.TRANSPARENT)
         rv.clipToPadding = false
         rv.overScrollMode = View.OVER_SCROLL_ALWAYS
-        rv.addItemDecoration(WarmCardDecoration(rv))
+        rv.addItemDecoration(WarmCardDecoration(rv, { activeHighlightKey }, { highlightProgress }))
 
         val baseBottom = WarmPaperUi.dp(rv.context, 20f)
         ViewCompat.setOnApplyWindowInsetsListener(rv) { _, windowInsets ->
@@ -81,8 +92,8 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                     val targetTop = tbH + extra
                     if (tbH > 0 && rv.paddingTop != targetTop) {
                         rv.topPadding = targetTop
-                        if (!userScrolled) {
-                            (rv.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)
+                        if (!userScrolled && activeHighlightKey == null && highlightTargetKey().isNullOrEmpty()) {
+                            (rv.layoutManager as? LinearLayoutManager)
                                 ?.scrollToPositionWithOffset(0, 0)
                         }
                     }
@@ -119,14 +130,59 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         super.onViewCreated(view, savedInstanceState)
         setDivider(null)
         preferenceScreen?.let { applyNotes(it) }
-        listView?.post { preferenceScreen?.let { applyNotes(it) } }
+        listView?.post {
+            preferenceScreen?.let { applyNotes(it) }
+            maybeRunHighlight()
+        }
     }
 
     override fun onDestroyView() {
+        highlightRunnable?.let { listView?.removeCallbacks(it) }
+        highlightRunnable = null
+        highlightAnimator?.cancel()
+        highlightAnimator = null
+        activeHighlightKey = null
+        highlightProgress = 0f
         toolbarLayoutListener?.let { attachedToolbar?.removeOnLayoutChangeListener(it) }
         toolbarLayoutListener = null
         attachedToolbar = null
         super.onDestroyView()
+    }
+
+    private fun maybeRunHighlight() {
+        if (appliedHighlight) return
+        val targetKey = highlightTargetKey()?.takeIf { it.isNotEmpty() } ?: return
+        val rv = listView ?: return
+        val adapter = rv.adapter as? PreferenceGroupAdapter ?: return
+        val targetPos = (0 until adapter.itemCount).firstOrNull { pos ->
+            adapter.getItem(pos)?.key == targetKey
+        } ?: return
+        appliedHighlight = true
+        activeHighlightKey = targetKey
+        highlightProgress = 1f
+
+        val offset = ((rv.height - rv.paddingTop - rv.paddingBottom) / 3)
+            .coerceAtLeast(WarmPaperUi.dp(rv.context, 48f))
+        (rv.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(targetPos, offset)
+            ?: scrollToPreference(targetKey)
+        rv.invalidateItemDecorations()
+
+        val fade = Runnable {
+            highlightAnimator?.cancel()
+            highlightAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
+                duration = 600L
+                addUpdateListener { anim ->
+                    highlightProgress = anim.animatedValue as Float
+                    rv.invalidateItemDecorations()
+                    if (highlightProgress <= 0f) {
+                        activeHighlightKey = null
+                    }
+                }
+                start()
+            }
+        }
+        highlightRunnable = fade
+        rv.postDelayed(fade, 1300L)
     }
 
     override fun setPreferenceScreen(preferenceScreen: androidx.preference.PreferenceScreen?) {
@@ -254,8 +310,12 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         }
     }
 
-    /** 将相邻设置项合并成 18dp 圆角暖纸卡片，单层轻描边 + 极简阴影减少重绘开销 */
-    private class WarmCardDecoration(list: RecyclerView) : RecyclerView.ItemDecoration() {
+    /** 将相邻设置项合并成 18dp 圆角暖纸卡片，单层轻描边 + 极简阴影减少重绘开销，并支持搜索高亮叠加 */
+    private class WarmCardDecoration(
+        list: RecyclerView,
+        private val highlightKeyProvider: () -> String?,
+        private val highlightAlphaProvider: () -> Float
+    ) : RecyclerView.ItemDecoration() {
         private val ctx = list.context
         private val p = WarmPaperUi.palette(ctx)
         private val dark = WarmPaperUi.isDark(ctx)
@@ -263,6 +323,14 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         private val side = (14f * density).toInt()
         private val radius = 20f * density
         private val dividerInset = 16f * density
+        private val highlightFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val highlightStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(1.5f, 1.4f * density)
+        }
+        private val highlightRect = RectF()
 
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -362,6 +430,33 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             val x2 = right - dividerInset
             for (y in dividers) {
                 c.drawLine(x1, y, x2, y, dividerPaint)
+            }
+        }
+
+        override fun onDrawOver(c: Canvas, parent: RecyclerView, state: RecyclerView.State) {
+            val targetKey = highlightKeyProvider() ?: return
+            val progress = highlightAlphaProvider()
+            if (progress <= 0f) return
+            val adapter = parent.adapter as? PreferenceGroupAdapter ?: return
+            val fillAlpha = ((if (dark) 92f else 62f) * progress).toInt().coerceIn(0, 255)
+            val strokeAlpha = ((if (dark) 190f else 155f) * progress).toInt().coerceIn(0, 255)
+            highlightFillPaint.color = ColorUtils.setAlphaComponent(p.brand, fillAlpha)
+            highlightStrokePaint.color = ColorUtils.setAlphaComponent(p.brand, strokeAlpha)
+            val inset = 2f * density
+            val r = 16f * density
+            for (i in 0 until parent.childCount) {
+                val child = parent.getChildAt(i)
+                val pos = parent.getChildAdapterPosition(child)
+                if (pos !in 0 until adapter.itemCount) continue
+                if (adapter.getItem(pos)?.key != targetKey) continue
+                highlightRect.set(
+                    side + inset,
+                    child.top + child.translationY + inset,
+                    parent.width - side - inset,
+                    child.bottom + child.translationY - inset
+                )
+                c.drawRoundRect(highlightRect, r, r, highlightFillPaint)
+                c.drawRoundRect(highlightRect, r, r, highlightStrokePaint)
             }
         }
     }

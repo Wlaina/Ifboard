@@ -32,6 +32,14 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.CandidatesSettingsFrag
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.ClipboardSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryAboutFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryAdvancedFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryAppearanceFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryCandidatesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryCommonFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryDictionaryFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryKeysFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategorySyncFragment
 import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
@@ -47,6 +55,32 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data object Index : SettingsRoute()
+
+    /* ========== Ifboard 8 Categories (aligned with Windows / iOS) ========== */
+
+    @Serializable
+    data class CategoryCommon(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryKeys(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryCandidates(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryAppearance(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategorySync(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryDictionary(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryAdvanced(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryAbout(val highlightKey: String? = null) : SettingsRoute()
 
     /* ========== Fcitx ========== */
 
@@ -196,6 +230,33 @@ sealed class SettingsRoute : Parcelable {
 
             fragment<MainFragment, Index> {
                 label = ctx.getString(R.string.app_name)
+            }
+
+            /* ========== Ifboard 8 Categories ========== */
+
+            fragment<CategoryCommonFragment, CategoryCommon> {
+                label = ctx.getString(R.string.ifb_cat_common)
+            }
+            fragment<CategoryKeysFragment, CategoryKeys> {
+                label = ctx.getString(R.string.ifb_cat_keys)
+            }
+            fragment<CategoryCandidatesFragment, CategoryCandidates> {
+                label = ctx.getString(R.string.ifb_cat_candidates)
+            }
+            fragment<CategoryAppearanceFragment, CategoryAppearance> {
+                label = ctx.getString(R.string.ifb_cat_appearance)
+            }
+            fragment<CategorySyncFragment, CategorySync> {
+                label = ctx.getString(R.string.ifb_cat_sync)
+            }
+            fragment<CategoryDictionaryFragment, CategoryDictionary> {
+                label = ctx.getString(R.string.ifb_cat_dictionary)
+            }
+            fragment<CategoryAdvancedFragment, CategoryAdvanced> {
+                label = ctx.getString(R.string.ifb_cat_advanced)
+            }
+            fragment<CategoryAboutFragment, CategoryAbout> {
+                label = ctx.getString(R.string.ifb_cat_about)
             }
 
             /* ========== Fcitx ========== */
