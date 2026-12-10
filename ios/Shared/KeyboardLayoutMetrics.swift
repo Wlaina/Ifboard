@@ -16,52 +16,64 @@ public struct KeyboardMetrics: Equatable {
     public let numberRowHeight: CGFloat
     public let isLandscape: Bool
     public let heightScalePercent: Int
+    /// 键盘顶部临时让出的高度（翻译栏展开时 82pt）：总高不变，键区按比例压矮
+    public var reservedTop: CGFloat = 0
 
     /// 4 行键区总高度
     public var keyAreaTotalHeight: CGFloat {
         4 * rowHeight + 3 * rowGap
     }
 
-    /// 键盘总高度（含 44pt 候选栏）
+    /// 键盘总高度（含候选栏与顶部让出的部分）。翻译栏开关时这个值不变——键盘弹出后绝不改自己的高度
     public var totalHeight: CGFloat {
-        candidateBarHeight + topInset + keyAreaTotalHeight + bottomInset
+        reservedTop + candidateBarHeight + topInset + keyAreaTotalHeight + bottomInset
     }
 }
 
 public enum KeyboardLayoutMetrics {
-    /// 候选栏 / 工具栏高度：与安卓竖屏 KawaiiBar 一致的 44pt。
-    /// 早先是 32pt，假设系统会在键盘视图上方再留约 16pt 玻璃；真机上并没有，结果栏比安卓矮一截：
-    /// 图标贴顶像被切掉，手指稍微偏下就点到第一排按键（「判定太严」）。
-    public static let candidateBarHeight: CGFloat = 44
+    /// 候选栏 / 工具栏高度。
+    /// iOS 26 起系统会在第三方键盘视图上方、键盘窗口之外画一条约 16pt 的液态玻璃「顶冠」（键盘无法检测、也无法去掉），
+    /// 少数情况下（键盘弹出后改过高度，系统在该 App 里重排键盘容器时）顶冠会消失直到 App 重进。
+    /// 布局按「有顶冠」设计：顶冠 16 + 栏 34 + 留白 2 = 52pt 到第一排键，与安卓 52dp 一致；
+    /// 图标中线放在 12.5pt（见 CandidateBarView.visualCenterY），顶冠消失时图标顶端仍离边缘约 1.5pt，不会被切。
+    public static let candidateBarHeight: CGFloat = 34
     public static let portraitRowHeight: CGFloat = 45
-    /// 候选栏加高到 44pt 后，键盘总高仍保持 249pt：多出的 12pt 从行距（11→8，三处共 9pt）和顶部留白（4→1）里挤出，按键本身不变
-    public static let portraitRowGap: CGFloat = 8
-    /// 横屏同理保持 201pt：行高 36→35、行距 7→16/3
-    public static let landscapeRowHeight: CGFloat = 35
-    public static let landscapeRowGap: CGFloat = 16.0 / 3.0
+    public static let portraitRowGap: CGFloat = 11
+    public static let landscapeRowHeight: CGFloat = 36
+    public static let landscapeRowGap: CGFloat = 7
     public static let keyGap: CGFloat = 6.3
     public static let sideInset: CGFloat = 6.7
-    public static let topInset: CGFloat = 1
+    public static let topInset: CGFloat = 2
     public static let bottomInset: CGFloat = 0
     public static let numberRowGap: CGFloat = 4.8
     public static let numberKeyGap: CGFloat = 4.8
     public static let numberSideInset: CGFloat = 4.8
 
     /// 根据横竖屏与用户高度缩放百分比（85 ~ 115）计算键盘几何度量：
-    /// - 竖屏 100% 时 45pt 行高 / 8pt 行距 / 249pt 总高（与加高候选栏之前相同）；
-    /// - 横屏时自动收敛为 35pt 行高 / 5.33pt 行距 / 201pt 总高，避免遮挡宿主输入框。
-    public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100) -> KeyboardMetrics {
+    /// - 竖屏 100% 时 45pt 行高 / 11pt 行距 / 249pt 总高；
+    /// - 横屏时自动收敛为 36pt 行高 / 7pt 行距 / 201pt 总高，避免遮挡宿主输入框。
+    /// - `reservedTop` > 0（翻译栏展开）时总高不变，四行键按比例压矮让出顶部空间。
+    public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100, reservedTop: CGFloat = 0) -> KeyboardMetrics {
         let clampedScale = min(115, max(85, heightScalePercent))
         let scale = CGFloat(clampedScale) / 100.0
         let baseRowH = isLandscape ? landscapeRowHeight : portraitRowHeight
         let baseRowGap = isLandscape ? landscapeRowGap : portraitRowGap
-        let rowH = (clampedScale == 100) ? baseRowH : round(baseRowH * scale * 2) / 2
-        let rowG = (clampedScale == 100) ? baseRowGap : round(baseRowGap * scale * 2) / 2
+        var rowH = (clampedScale == 100) ? baseRowH : round(baseRowH * scale * 2) / 2
+        var rowG = (clampedScale == 100) ? baseRowGap : round(baseRowGap * scale * 2) / 2
+        var reserved: CGFloat = 0
+        if reservedTop > 0 {
+            let full = 4 * rowH + 3 * rowG
+            // 至少留 60% 键区，避免横屏等极端情况下按键过小；实际让出的高度 = 键区缩掉的部分（总高严格不变）
+            let f = max(0.6, (full - reservedTop) / full)
+            rowH *= f
+            rowG *= f
+            reserved = full - (4 * rowH + 3 * rowG)
+        }
         let numRowGap = isLandscape ? 4.0 : numberRowGap
         let totalKeyH = 4 * rowH + 3 * rowG
         let numRowH = (totalKeyH - 3 * numRowGap) / 4
 
-        return KeyboardMetrics(
+        var m = KeyboardMetrics(
             candidateBarHeight: candidateBarHeight,
             topInset: topInset,
             bottomInset: bottomInset,
@@ -76,6 +88,8 @@ public enum KeyboardLayoutMetrics {
             isLandscape: isLandscape,
             heightScalePercent: clampedScale
         )
+        m.reservedTop = reserved
+        return m
     }
 
     /// 气泡定位结果（保证完全落在容器边界内，四边绝不裁切）

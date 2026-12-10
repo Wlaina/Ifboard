@@ -14,12 +14,13 @@ protocol TranslatePanelViewDelegate: AnyObject {
 }
 
 /// 照安卓 `input/inline/InlineTools.kt`（`TranslatePanel`）与 `PopupChoiceMenuUi.kt` 实现的内联实时翻译条：
-/// - 停靠在键盘上方（高 82pt），下方按键与候选栏保持完全可打字；
+/// - 在键盘内部顶端展开（高 72pt，键盘总高不变，按键临时压矮），下方按键与候选栏保持完全可打字；
 /// - 9 种语言（中/英/日/韩/法/德/西/俄/匈），点击语言胶囊轮切，长按弹出竖向语言选择栏并支持不抬指上下滑选或抬手点选，点 `⇄` 互换；
 /// - 拦截键入的原文，350ms 防抖异步请求 Google Translate 公共接口，实时以 `markedText` 写入宿主输入框，回车或关闭时定稿；
 /// - 未开启「允许完全访问」时在输入框内明确提示，绝不崩溃或阻塞主线程。
 final class TranslatePanelView: UIView {
-    static let panelHeight: CGFloat = 82
+    /// 展开时从键盘内部让出的高度（键盘总高不变，按键临时压矮；横屏最多让出键区的 40%）
+    static let panelHeight: CGFloat = 72
 
     struct Lang: Equatable {
         let code: String
@@ -171,25 +172,25 @@ final class TranslatePanelView: UIView {
             langRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             langRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             langRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            langRow.heightAnchor.constraint(equalToConstant: 34),
+            langRow.heightAnchor.constraint(equalToConstant: 30),
 
             backButton.leadingAnchor.constraint(equalTo: langRow.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
             backButton.widthAnchor.constraint(equalToConstant: 36),
-            backButton.heightAnchor.constraint(equalToConstant: 34),
+            backButton.heightAnchor.constraint(equalToConstant: 30),
 
             swapButton.centerXAnchor.constraint(equalTo: langRow.centerXAnchor),
             swapButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
             swapButton.widthAnchor.constraint(equalToConstant: 40),
-            swapButton.heightAnchor.constraint(equalToConstant: 34),
+            swapButton.heightAnchor.constraint(equalToConstant: 30),
 
             srcButton.trailingAnchor.constraint(equalTo: swapButton.leadingAnchor, constant: -4),
             srcButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
-            srcButton.heightAnchor.constraint(equalToConstant: 30),
+            srcButton.heightAnchor.constraint(equalToConstant: 28),
 
             dstButton.leadingAnchor.constraint(equalTo: swapButton.trailingAnchor, constant: 4),
             dstButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
-            dstButton.heightAnchor.constraint(equalToConstant: 30),
+            dstButton.heightAnchor.constraint(equalToConstant: 28),
 
             inputBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             inputBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -198,8 +199,8 @@ final class TranslatePanelView: UIView {
 
             clearButton.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -6),
             clearButton.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
-            clearButton.widthAnchor.constraint(equalToConstant: 28),
-            clearButton.heightAnchor.constraint(equalToConstant: 28),
+            clearButton.widthAnchor.constraint(equalToConstant: 24),
+            clearButton.heightAnchor.constraint(equalToConstant: 24),
 
             inputLabel.leadingAnchor.constraint(equalTo: inputBox.leadingAnchor, constant: 14),
             trailToBox,

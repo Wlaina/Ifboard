@@ -9,17 +9,27 @@ final class KeyboardLayoutMetricsTests: XCTestCase {
         // 竖屏 100% 保持原真机校准尺寸
         let p100 = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
         XCTAssertEqual(p100.rowHeight, 45)
-        XCTAssertEqual(p100.rowGap, 8)
+        XCTAssertEqual(p100.rowGap, 11)
         XCTAssertEqual(p100.totalHeight, 249)
         XCTAssertEqual(4 * p100.numberRowHeight + 3 * p100.numberRowGap, p100.keyAreaTotalHeight, accuracy: 0.01)
 
         // 横屏收敛高度，避免挤占宿主输入框
         let l100 = KeyboardLayoutMetrics.metrics(isLandscape: true, heightScalePercent: 100)
-        XCTAssertEqual(l100.rowHeight, 35)
-        XCTAssertEqual(l100.rowGap, 16.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(l100.rowHeight, 36)
+        XCTAssertEqual(l100.rowGap, 7)
         XCTAssertEqual(l100.totalHeight, 201, accuracy: 0.001)
         XCTAssertLessThan(l100.totalHeight, p100.totalHeight)
         XCTAssertEqual(4 * l100.numberRowHeight + 3 * l100.numberRowGap, l100.keyAreaTotalHeight, accuracy: 0.01)
+
+        // 翻译栏展开（让出顶部 72pt）：总高严格不变，按键压矮；横屏最多让出键区的 40%
+        for land in [false, true] {
+            let base = KeyboardLayoutMetrics.metrics(isLandscape: land, heightScalePercent: 100)
+            let open = KeyboardLayoutMetrics.metrics(isLandscape: land, heightScalePercent: 100, reservedTop: 72)
+            XCTAssertEqual(open.totalHeight, base.totalHeight, accuracy: 0.001)
+            XCTAssertGreaterThan(open.reservedTop, 0)
+            XCTAssertLessThan(open.rowHeight, base.rowHeight)
+            XCTAssertGreaterThanOrEqual(open.keyAreaTotalHeight, base.keyAreaTotalHeight * 0.6 - 0.001)
+        }
 
         // 高度缩放范围 85% ~ 115% 与边界夹紧
         let p85 = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 50)

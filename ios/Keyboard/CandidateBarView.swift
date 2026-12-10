@@ -69,10 +69,11 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         case titleBar(title: String, showClipboard: Bool)
     }
 
-    /// 候选栏内容（图标、候选文字、底圆）的垂直中线：取 44pt 栏的几何中线。
-    /// 早先按「系统在键盘视图上方另留约 16pt 玻璃」把中线上移到 11pt，但真机（12 mini 等）上键盘视图顶边就是
-    /// 玻璃圆角顶边，没有那段留白，图标贴着顶边像被切掉一截。
-    static let visualCenterY: CGFloat = KeyStyle.candidateBarHeight / 2
+    /// 候选栏内容（图标、候选文字、底圆）的垂直中线（距栏顶，栏高 34pt）。
+    /// 系统通常在键盘视图上方另画约 16pt 玻璃「顶冠」（键盘看不到它）：有顶冠时「顶冠 + 栏 + 留白」共 52pt，
+    /// 视觉正中在栏内约 10pt；没有顶冠时正中在约 18pt。取 12.5pt：有顶冠时只比正中低 2.5pt，
+    /// 没顶冠时图标（约 22pt）顶端仍离边缘 1.5pt，任何情况下都完整可见。
+    static let visualCenterY: CGFloat = 12.5
 
     weak var delegate: CandidateBarViewDelegate?
 

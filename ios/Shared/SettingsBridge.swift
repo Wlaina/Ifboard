@@ -22,6 +22,8 @@ final class SettingsBridge {
     ]
     private static let includedKeys: Set<String> = [
         "ifboard.perf.logging_enabled",
+        // 键盘几何诊断（键盘写、主 App 读，见 KeyboardLayoutDiagnostics）
+        "ifboard.diag.layout",
         "ifboard.clip.suggestion_enabled", "ifboard.clip.suggestion_timeout_sec", "ifboard.clip.return_after_paste",
         "ifboard.clip.history_limit",
         "ifboard.clip.listening", "ifboard.clip.sync_enabled",
@@ -57,13 +59,15 @@ final class SettingsBridge {
     private let bgQueue = DispatchQueue(label: "ifboard.settings-bridge", qos: .utility)
 
     /// 在后台合并（钥匙串读写是跨进程调用，收起键盘时不必卡主线程）；有变化时回主线程刷新缓存
-    func syncInBackground() {
+    /// 后台同步；有变化时在主线程刷新缓存后再调用 `onChange`（键盘用它把新设置套到界面上）
+    func syncInBackground(onChange: (() -> Void)? = nil) {
         guard !SharedSettings.shared.isAppGroupAvailable else { return }
         bgQueue.async { [self] in
             guard syncCore() else { return }
             DispatchQueue.main.async {
                 SharedSettings.shared.reloadHotCache()
                 SharedSettings.shared.reloadPolishHotCache()
+                onChange?()
             }
         }
     }

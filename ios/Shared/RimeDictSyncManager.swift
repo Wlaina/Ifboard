@@ -111,7 +111,7 @@ final class RimeDictSyncManager {
 
     /// 键盘退回模式自动同步最小间隔：30 分钟
     static let keyboardAutoSyncMinIntervalMs: Int64 = 30 * 60 * 1000
-    /// 键盘收起时用户词频快照最小刷新间隔：2 分钟
+    /// 键盘收起时用户词频快照最小刷新间隔：10 分钟
     static let dismissFlushMinIntervalSec: TimeInterval = 600.0
     /// 收到云中转 `"files"` 通知后的等待与限频参数
     static let notifySyncDelayMs: Int64 = RimeSyncSchedule.defaultNotifyDelayMs

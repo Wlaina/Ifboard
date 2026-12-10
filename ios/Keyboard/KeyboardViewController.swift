@@ -303,7 +303,15 @@ final class KeyboardViewController: UIInputViewController,
 
         applyOneHandedLayout(SharedSettings.shared.oneHandedMode, animated: false)
 
-        let h = view.heightAnchor.constraint(equalToConstant: KeyboardLayout.height)
+        // 第一帧之前就把最终高度定好（横竖屏、用户缩放都算进去）：键盘弹出后改高度会让系统在该 App 里重排键盘容器，
+        // 重排后系统常常不再画顶部那条玻璃「顶冠」，直到 App 重进（用户看到的「菜单栏顶部缺一截」）。
+        let initialMetrics = KeyboardLayoutMetrics.metrics(
+            isLandscape: Self.screenLooksLandscape(),
+            heightScalePercent: SharedSettings.shared.keyboardHeightScalePercent
+        )
+        lastAppliedMetrics = initialMetrics
+        keyboard.layoutMetrics = initialMetrics
+        let h = view.heightAnchor.constraint(equalToConstant: initialMetrics.totalHeight)
         h.priority = UILayoutPriority(999)
         h.isActive = true
         heightConstraint = h
@@ -342,10 +350,16 @@ final class KeyboardViewController: UIInputViewController,
         let sp = KeyboardPerfMonitor.shared.beginInterval("FirstAppear")
         super.viewWillAppear(animated)
 
-        // 有变化时 sync() 自己会刷新缓存，不用再刷一遍
-        if !SettingsBridge.shared.sync() {
-            SharedSettings.shared.reloadHotCache()
-            SharedSettings.shared.reloadPolishHotCache()
+        // 弹出速度：钥匙串同步（跨进程读写，10~50ms）不再挡在首帧前面。首帧用本地缓存的设置
+        // （上次收起键盘时已在后台同步过），后台同步完若主 App 改过设置再套用一次。
+        SharedSettings.shared.reloadHotCache()
+        SharedSettings.shared.reloadPolishHotCache()
+        SettingsBridge.shared.syncInBackground { [weak self] in
+            guard let self else { return }
+            self.applySharedUserSettings()
+            self.updateAppearance()
+            self.updateKeyboardMetricsIfNeeded()
+            self.refreshStatusPanelItems()
         }
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
@@ -380,6 +394,8 @@ final class KeyboardViewController: UIInputViewController,
             }
         }
         updateAutoCaps()
+        // 首帧前就把键面画好（否则首帧可能是空白玻璃，下一帧才出现按键）
+        view.layoutIfNeeded()
 
         // 流畅度关键优化：将读取 UIPasteboard 与剪贴板同步推迟到首帧提交后的下一个 runloop，
         // 避免 viewWillAppear 在主线程同步等待系统剪贴板 IPC 或磁盘读写导致弹起掉帧。
@@ -404,11 +420,11 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        hostHeightNudges = 0
-        reassertHostHeightIfNeeded(reason: "appear")
-        // 系统有时在出现动画结束后才按旧高度摆一次：稍后再查一遍
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            self?.reassertHostHeightIfNeeded(reason: "appear+0.35")
+        KeyboardLayoutDiagnostics.record(controller: self, reason: "appear")
+        // 系统出现动画结束后再记一次，便于看出现后有没有被重排
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.view.window != nil else { return }
+            KeyboardLayoutDiagnostics.record(controller: self, reason: "appear+0.6")
         }
         startPasteboardPoll()
         disableSystemEdgeTouchDelay()
@@ -450,50 +466,12 @@ final class KeyboardViewController: UIInputViewController,
         super.viewDidLayoutSubviews()
         disableSystemEdgeTouchDelay()
         updateKeyboardMetricsIfNeeded()
-        reassertHostHeightIfNeeded(reason: "layout")
     }
 
-    /// 偶尔系统给键盘留的区域比我们的视图高（多出的部分只有系统玻璃底板、工具栏上方一条空白）：
-    /// 宿主仍按旧高度布局。发现宿主与视图高度不一致时，把高度约束抖动一下，逼系统重新按约束算一次。
-    /// 每次弹出最多抖 3 次，避免和系统来回拉扯；开了性能日志时记录前后尺寸，便于排查。
-    private var hostHeightNudges = 0
-    private var lastHostHeightNudgeTime: CFTimeInterval = 0
-
-    private func reassertHostHeightIfNeeded(reason: String) {
-        guard let hc = heightConstraint, let host = view.superview, view.window != nil else { return }
-        let hostH = host.bounds.height
-        let viewH = view.bounds.height
-        // 两个方向都要处理：宿主比视图高（工具栏上方多一条空玻璃），
-        // 或宿主比视图矮 / 视图被推到宿主顶边之外（工具栏顶部被裁掉一截，常见于搜索框等宿主）
-        let mismatch = abs(hostH - viewH) > 0.5 || abs(viewH - hc.constant) > 0.5 || view.frame.minY < -0.5
-        guard mismatch else {
-            // 已对齐且稳定 1 秒以上：清零计数，键盘不收起时宿主后来再缩/再撑（打字中途也见过）仍能重新纠正；
-            // 1 秒门槛防止和系统来回拉扯成死循环
-            if hostHeightNudges > 0 && CACurrentMediaTime() - lastHostHeightNudgeTime > 1.0 {
-                hostHeightNudges = 0
-            }
-            return
-        }
-        KeyboardPerfMonitor.shared.record(
-            event: "HostHeightMismatch",
-            durationMs: 0,
-            detail: String(format: "%@ host=%.1f view=%.1f want=%.1f minY=%.1f nudge=%d",
-                           reason, hostH, viewH, hc.constant, view.frame.minY, hostHeightNudges),
-            enabled: SharedSettings.shared.perfLoggingEnabled
-        )
-        guard hostHeightNudges < 3 else { return }
-        hostHeightNudges += 1
-        lastHostHeightNudgeTime = CACurrentMediaTime()
-        let target = hc.constant
-        hc.constant = target + 1
-        view.setNeedsLayout()
-        host.setNeedsLayout()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let hc = self.heightConstraint else { return }
-            hc.constant = target
-            self.view.setNeedsLayout()
-            self.view.superview?.setNeedsLayout()
-        }
+    /// 第一帧前估计是否用横屏度量（此时视图还没有宽度）：规则与 isLandscapeLayout 一致（宽 > 520 或横屏）
+    private static func screenLooksLandscape() -> Bool {
+        let b = UIScreen.main.bounds
+        return b.width > 520 || b.width > b.height
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -700,15 +678,23 @@ final class KeyboardViewController: UIInputViewController,
         candidateGrid.spanCount = landscape
             ? s.expandedCandidateGridSpanLandscape
             : s.expandedCandidateGridSpanPortrait
-        let metrics = KeyboardLayoutMetrics.metrics(isLandscape: landscape, heightScalePercent: scalePct)
-        let extraH: CGFloat = isTranslatePanelOpen ? TranslatePanelView.panelHeight : 0
-        let targetTotalH = metrics.totalHeight + extraH
+        // 翻译栏展开时从键盘内部让出顶部空间：总高不变，只压矮按键
+        let metrics = KeyboardLayoutMetrics.metrics(
+            isLandscape: landscape,
+            heightScalePercent: scalePct,
+            reservedTop: isTranslatePanelOpen ? TranslatePanelView.panelHeight : 0
+        )
         if lastAppliedMetrics != metrics {
             lastAppliedMetrics = metrics
             keyboard.layoutMetrics = metrics
         }
-        if let hc = heightConstraint, abs(hc.constant - targetTotalH) > 0.5 {
-            hc.constant = targetTotalH
+        let panelH = isTranslatePanelOpen ? metrics.reservedTop : 0
+        if let tc = translateHeightConstraint, abs(tc.constant - panelH) > 0.5 {
+            tc.constant = panelH
+        }
+        // 只有横竖屏或用户改了键盘高度缩放时总高才会变（这两种情况系统本来就会重排）
+        if let hc = heightConstraint, abs(hc.constant - metrics.totalHeight) > 0.5 {
+            hc.constant = metrics.totalHeight
         }
     }
 
@@ -970,7 +956,11 @@ final class KeyboardViewController: UIInputViewController,
         _ = RimeDictSyncManager.shared.ensureInstallationId()
 
         isEngineInitializing = true
-        candidateBar.setPersistentStatus("词库加载中…")
+        // 冷启动时词库通常 0.2~0.4s 就绪：只有真的慢时才显示「词库加载中…」，避免一闪而过的提示条
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.isEngineInitializing, !self.engineReady else { return }
+            self.candidateBar.setPersistentStatus("词库加载中…")
+        }
 
         let initStart = CACurrentMediaTime()
         let sp = KeyboardPerfMonitor.shared.beginInterval("RimeStartup")
@@ -1391,8 +1381,7 @@ final class KeyboardViewController: UIInputViewController,
             translatePanel.activate()
             translatePanel.layer.removeAllAnimations()
             translatePanel.isHidden = false
-            translateHeightConstraint?.constant = TranslatePanelView.panelHeight
-            heightConstraint?.constant = lastAppliedMetrics.totalHeight + TranslatePanelView.panelHeight
+            updateKeyboardMetricsIfNeeded()
             if useAnim {
                 // 对齐安卓 TranslatePanel.animateExpand：alpha 0->1 + scaleY 0.86->1 + translationY 10->0，190ms Decelerate(2)
                 translatePanel.alpha = 0
@@ -1409,8 +1398,7 @@ final class KeyboardViewController: UIInputViewController,
             }
         } else {
             translatePanel.deactivate(commitExisting: commitExisting)
-            translateHeightConstraint?.constant = 0
-            heightConstraint?.constant = lastAppliedMetrics.totalHeight
+            updateKeyboardMetricsIfNeeded()
             if useAnim {
                 UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
                     self.view.layoutIfNeeded()
