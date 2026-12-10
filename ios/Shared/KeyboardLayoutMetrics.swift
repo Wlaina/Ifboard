@@ -34,20 +34,22 @@ public enum KeyboardLayoutMetrics {
     /// 图标贴顶像被切掉，手指稍微偏下就点到第一排按键（「判定太严」）。
     public static let candidateBarHeight: CGFloat = 44
     public static let portraitRowHeight: CGFloat = 45
-    public static let portraitRowGap: CGFloat = 11
-    public static let landscapeRowHeight: CGFloat = 36
-    public static let landscapeRowGap: CGFloat = 7
+    /// 候选栏加高到 44pt 后，键盘总高仍保持 249pt：多出的 12pt 从行距（11→8，三处共 9pt）和顶部留白（4→1）里挤出，按键本身不变
+    public static let portraitRowGap: CGFloat = 8
+    /// 横屏同理保持 201pt：行高 36→35、行距 7→16/3
+    public static let landscapeRowHeight: CGFloat = 35
+    public static let landscapeRowGap: CGFloat = 16.0 / 3.0
     public static let keyGap: CGFloat = 6.3
     public static let sideInset: CGFloat = 6.7
-    public static let topInset: CGFloat = 4
+    public static let topInset: CGFloat = 1
     public static let bottomInset: CGFloat = 0
     public static let numberRowGap: CGFloat = 4.8
     public static let numberKeyGap: CGFloat = 4.8
     public static let numberSideInset: CGFloat = 4.8
 
     /// 根据横竖屏与用户高度缩放百分比（85 ~ 115）计算键盘几何度量：
-    /// - 竖屏 100% 时 45pt 行高 / 11pt 行距 / 261pt 总高；
-    /// - 横屏时自动收敛为 36pt 行高 / 7pt 行距 / 213pt 总高，避免遮挡宿主输入框。
+    /// - 竖屏 100% 时 45pt 行高 / 8pt 行距 / 249pt 总高（与加高候选栏之前相同）；
+    /// - 横屏时自动收敛为 35pt 行高 / 5.33pt 行距 / 201pt 总高，避免遮挡宿主输入框。
     public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100) -> KeyboardMetrics {
         let clampedScale = min(115, max(85, heightScalePercent))
         let scale = CGFloat(clampedScale) / 100.0
