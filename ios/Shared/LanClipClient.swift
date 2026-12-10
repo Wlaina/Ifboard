@@ -17,11 +17,6 @@ enum LanClipError: Error, LocalizedError {
     case disconnected
     case invalidFrame
 
-    var isPermissionDenied: Bool {
-        if case .permissionDenied = self { return true }
-        return false
-    }
-
     var errorDescription: String? {
         switch self {
         case .pcTooOld:
@@ -325,11 +320,6 @@ enum LanClipClient {
 
             browser.start(queue: queue)
         }
-    }
-
-    /// 兼容旧签名：仅返回发现的端点数组
-    static func browseBonjour(timeout: TimeInterval = 1.2) async -> [NWEndpoint] {
-        await browseBonjourDetailed(timeout: timeout).endpoints
     }
 
     /// 解析 `host:port` 或纯 `host`（默认端口 47321）

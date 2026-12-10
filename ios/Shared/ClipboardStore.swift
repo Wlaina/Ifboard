@@ -131,16 +131,6 @@ public final class ClipboardStore {
             .sorted { $0.timestampMs > $1.timestampMs }
     }
 
-    public func allItems(nowMs: Int64 = ClipboardStore.nowMs()) -> [ClipboardItem] {
-        lock.lock()
-        defer { lock.unlock() }
-        reloadIfChangedLocked(nowMs: nowMs)
-        if pruneLocked(nowMs: nowMs) {
-            saveLocked()
-        }
-        return items.sorted { $0.timestampMs > $1.timestampMs }
-    }
-
     public var hasUnpinned: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -285,18 +275,6 @@ public final class ClipboardStore {
         }
         saveLocked()
         return removed.count
-    }
-
-    @discardableResult
-    public func prune(nowMs: Int64 = ClipboardStore.nowMs()) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        reloadIfChangedLocked(nowMs: nowMs)
-        let before = items.count
-        if pruneLocked(nowMs: nowMs) {
-            saveLocked()
-        }
-        return before - items.count
     }
 
     // MARK: 内部工具（调用方持有 lock）

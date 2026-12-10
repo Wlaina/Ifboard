@@ -296,18 +296,6 @@ public final class TypoCorrector {
         lock.unlock()
     }
 
-    public func loadOffsets(_ s: String?) {
-        guard let s else { return }
-        let parts = s.split(separator: ",", omittingEmptySubsequences: false)
-        guard parts.count == 52 else { return }
-        lock.lock()
-        for i in 0..<26 {
-            offX[i] = Self.clampOffset(Float(parts[i]) ?? 0)
-            offY[i] = Self.clampOffset(Float(parts[26 + i]) ?? 0)
-        }
-        lock.unlock()
-    }
-
     public func dumpOffsets() -> String {
         lock.lock()
         let x = offX
@@ -351,16 +339,6 @@ public final class TypoCorrector {
             gy = cy + offY[ki]
         }
         taps.append(Tap(ch: lower, gx: gx, gy: gy))
-    }
-
-    public func recordGridTap(ch: Character, gx: Float, gy: Float, geometry g: GlideTyping.Geometry?) {
-        lock.lock()
-        if let g { lastGeometry = g }
-        if taps.count >= Self.maxTaps {
-            taps.removeFirst()
-        }
-        taps.append(Tap(ch: ch, gx: gx, gy: gy))
-        lock.unlock()
     }
 
     /// 退格信号：移除最后一个触点，保持与当前 Rime 组字对齐

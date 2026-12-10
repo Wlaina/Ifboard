@@ -41,9 +41,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// 引擎和会话是否已就绪
 @property (nonatomic, readonly) BOOL isReady;
 
-/// 自上次同步/落盘以来是否有用户选词或上屏写入（用于收起键盘时按需刷新）
-@property (nonatomic, readonly) BOOL hasPendingUserDictChanges;
-
 /// 重新启动 Rime 引擎并建立会话（同步合并词库或更新自定义短语后生效）
 - (BOOL)restartWithSharedDataDir:(NSString *)sharedDataDir
                      userDataDir:(NSString *)userDataDir;
@@ -69,9 +66,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// 单锁原子化采集当前状态快照
 - (RimeStateSnapshot *)stateSnapshotWithCandidateLimit:(NSUInteger)limit;
 
-/// 当前是否处于组字状态
-- (BOOL)isComposing;
-
 /// 读取当前拼写串（preedit），用于 textDocumentProxy.setMarkedText；无组字时返回 nil
 - (nullable NSString *)preedit;
 
@@ -84,22 +78,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// 读取当前页候选词
 - (nullable RimeCandidatePage *)currentCandidatePage;
 
-/// 翻页（backward = YES 上一页，NO 下一页）
-- (BOOL)changePageBackward:(BOOL)backward;
-
 /// 按全局起始索引懒加载一段候选词，供横向滚动栏与展开网格分页拉取
 - (NSArray<RimeCandidateItem *> *)candidatesFromIndex:(NSUInteger)startIndex
                                                 limit:(NSUInteger)limit
                                               hasMore:(BOOL * _Nullable)hasMore;
-
-/// 按全局索引选中候选词
-- (BOOL)selectCandidateAtIndex:(NSUInteger)index;
-
-/// 按当前页内索引选中候选词
-- (BOOL)selectCandidateOnCurrentPageAtIndex:(NSUInteger)index;
-
-/// 读取并消费待上屏文字；无上屏文字时返回 nil
-- (nullable NSString *)consumeCommitText;
 
 /// 提交当前组字
 - (BOOL)commitComposition;
@@ -118,9 +100,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// 读取开关选项
 - (BOOL)getOption:(NSString *)option;
-
-/// 检查指定插件模块是否已注册（如 "lua"、"octagram"）
-- (BOOL)hasModule:(NSString *)moduleName;
 
 /// 释放会话并关闭引擎
 - (void)shutdown;

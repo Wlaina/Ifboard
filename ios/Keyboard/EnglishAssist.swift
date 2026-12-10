@@ -14,10 +14,6 @@ final class EnglishAssist {
         lastCorrection = nil
     }
 
-    func clearLastCorrection() {
-        lastCorrection = nil
-    }
-
     /// 任意非空格/非退格输入后重置双击空格计时与撤销记录
     func onOtherKeyInput() {
         lastSpaceTimestamp = 0

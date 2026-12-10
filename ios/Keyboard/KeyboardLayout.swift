@@ -74,13 +74,6 @@ struct Key {
     var isPill: Bool = false
     /// 对应安卓 KeyDef.Appearance.Text.textSize（可选，未指定则由 KeyboardView 按 kind 取默认字号）
     var textSize: CGFloat? = nil
-
-    var isFunction: Bool {
-        switch kind {
-        case .letter, .punct, .commit, .space: return false
-        default: return true
-        }
-    }
 }
 
 /// 长按候选与标点映射预设（严格对齐安卓 PopupComponent.kt / PopupPreset.kt / default.yaml）

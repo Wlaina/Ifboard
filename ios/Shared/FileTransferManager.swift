@@ -330,14 +330,6 @@ final class FileTransferManager: ObservableObject {
         }
     }
 
-    func addStagedFiles(_ files: [TransferOutgoingFile]) {
-        for f in files {
-            if !stagedFiles.contains(where: { $0.url == f.url && $0.fileName == f.fileName }) {
-                stagedFiles.append(f)
-            }
-        }
-    }
-
     func removeStagedFile(id: String) {
         guard let idx = stagedFiles.firstIndex(where: { $0.id == id }) else { return }
         let removed = stagedFiles.remove(at: idx)

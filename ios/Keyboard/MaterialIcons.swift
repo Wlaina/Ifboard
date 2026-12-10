@@ -48,8 +48,6 @@ enum MaterialIcon: String, Hashable {
     case firstPage
     case lastPage
     case cursorMove
-    case contentCopy
-    case tune
     case oneHanded
     case openInFull
 }
@@ -682,20 +680,6 @@ enum MaterialIcons {
                 PathLayer(data: "m17,16 l4,-4L17,8Z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
                 PathLayer(data: "m7,8 l-4,4 4,4z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
                 PathLayer(data: "m8,3v2h3v14h-3v2h8v-2h-3v-14h3v-2z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
-            ]
-        ),
-        .contentCopy: VectorSpec(
-            viewport: 24,
-            translateY: 0,
-            layers: [
-                PathLayer(data: "M16,1L4,1c-1.1,0 -2,0.9 -2,2v14h2L4,3h12L16,1zM19,5L8,5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2L21,7c0,-1.1 -0.9,-2 -2,-2zM19,21L8,21L8,7h11v14z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
-            ]
-        ),
-        .tune: VectorSpec(
-            viewport: 24,
-            translateY: 0,
-            layers: [
-                PathLayer(data: "M3,17v2h6v-2L3,17zM3,5v2h10L13,5L3,5zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2L3,11v2h4v2h2L9,9L7,9zM21,13v-2L11,11v2h10zM15,9h2L17,7h4L21,5h-4L17,3h-2v6z", filled: true, stroked: false, strokeWidth: 0, lineCap: .butt, lineJoin: .miter),
             ]
         ),
         .oneHanded: VectorSpec(

@@ -17,10 +17,8 @@ struct StatusTileItem: Equatable {
         case reloadConfig = "a:ReloadConfig"
         case virtualKeyboard = "a:Keyboard"
         case schema = "f:rime-schema"
-        case fuzzyPinyin = "a:FuzzyPinyin"
         case dictSync = "a:DictSync"
         case textEditing = "a:TextEditing"
-        case perfLog = "a:PerfLog"
     }
 
     enum Icon: Equatable {
@@ -32,7 +30,6 @@ struct StatusTileItem: Equatable {
     let label: String
     let icon: Icon
     let active: Bool
-    let isPlaceholder: Bool
 
     var orderKey: String { kind.rawValue }
 }
@@ -40,17 +37,10 @@ struct StatusTileItem: Equatable {
 protocol StatusPanelViewDelegate: AnyObject {
     func statusPanel(_ panel: StatusPanelView, didSelectTile kind: StatusTileItem.Kind)
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema)
-    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyZhChSh enabled: Bool)
-    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyEnEng enabled: Bool)
-    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyInIng enabled: Bool)
-    func statusPanel(_ panel: StatusPanelView, didToggleFlypyShowRawCode enabled: Bool)
     func statusPanelDidRequestDictSyncNow(_ panel: StatusPanelView)
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle)
     func statusPanel(_ panel: StatusPanelView, didSelectCustomSeedARGB argb: UInt32, silent: Bool)
     func statusPanelDidCycleThemeAppearance(_ panel: StatusPanelView)
-    func statusPanelDidTogglePerfLogging(_ panel: StatusPanelView)
-    func statusPanelDidCopyPerfLog(_ panel: StatusPanelView)
-    func statusPanelDidClearPerfLog(_ panel: StatusPanelView)
     func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String])
     func statusPanelDidTriggerHaptic(_ panel: StatusPanelView)
 }
@@ -80,16 +70,6 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private let schemaDimView = UIControl()
     private let schemaCardView = ShadowCardView(cornerRadius: 18)
     private let schemaStackView = UIStackView()
-
-    // 性能日志操作弹层（无 App Group 时也可在键盘内直接导出）
-    private let perfDimView = UIControl()
-    private let perfCardView = ShadowCardView(cornerRadius: 18)
-    private let perfStackView = UIStackView()
-
-    // 模糊音与双拼原始显示设置弹层（无 App Group 时也可在键盘内直接切换）
-    private let fuzzyDimView = UIControl()
-    private let fuzzyCardView = ShadowCardView(cornerRadius: 18)
-    private let fuzzyStackView = UIStackView()
 
     // 词库同步状态与手动触发弹层（无 App Group 时可在键盘内查看上次同步时间与结果）
     private let dictSyncDimView = UIControl()
@@ -142,8 +122,6 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
         setupCollectionView()
         setupSchemaPickerOverlay()
-        setupPerfLogOverlay()
-        setupFuzzyPinyinOverlay()
         setupDictSyncOverlay()
         // 24 色色板与 HSB 渐变取色弹层推迟至首次点击「主题」磁贴时懒创建，减少冷启动初始化耗时
         applyTheme()
@@ -215,71 +193,6 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             schemaStackView.trailingAnchor.constraint(equalTo: schemaCardView.trailingAnchor, constant: -10),
             schemaStackView.topAnchor.constraint(equalTo: schemaCardView.topAnchor, constant: 10),
             schemaStackView.bottomAnchor.constraint(equalTo: schemaCardView.bottomAnchor, constant: -10),
-        ])
-    }
-
-    private func setupPerfLogOverlay() {
-        perfDimView.isHidden = true
-        perfDimView.alpha = 0
-        perfDimView.translatesAutoresizingMaskIntoConstraints = false
-        perfDimView.addTarget(self, action: #selector(dismissPerfLogOverlay), for: .touchUpInside)
-        addSubview(perfDimView)
-
-        perfCardView.translatesAutoresizingMaskIntoConstraints = false
-        perfDimView.addSubview(perfCardView)
-
-        perfStackView.axis = .vertical
-        perfStackView.spacing = 6
-        perfStackView.translatesAutoresizingMaskIntoConstraints = false
-        perfCardView.addSubview(perfStackView)
-
-        NSLayoutConstraint.activate([
-            perfDimView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            perfDimView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            perfDimView.topAnchor.constraint(equalTo: topAnchor),
-            perfDimView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            perfCardView.centerXAnchor.constraint(equalTo: perfDimView.centerXAnchor),
-            perfCardView.centerYAnchor.constraint(equalTo: perfDimView.centerYAnchor),
-            perfCardView.widthAnchor.constraint(equalToConstant: 230),
-
-            perfStackView.leadingAnchor.constraint(equalTo: perfCardView.leadingAnchor, constant: 10),
-            perfStackView.trailingAnchor.constraint(equalTo: perfCardView.trailingAnchor, constant: -10),
-            perfStackView.topAnchor.constraint(equalTo: perfCardView.topAnchor, constant: 10),
-            perfStackView.bottomAnchor.constraint(equalTo: perfCardView.bottomAnchor, constant: -10),
-        ])
-    }
-
-    private func setupFuzzyPinyinOverlay() {
-        fuzzyDimView.isHidden = true
-        fuzzyDimView.alpha = 0
-        fuzzyDimView.translatesAutoresizingMaskIntoConstraints = false
-        fuzzyDimView.addTarget(self, action: #selector(dismissFuzzyPinyinOverlay), for: .touchUpInside)
-        addSubview(fuzzyDimView)
-
-        fuzzyCardView.translatesAutoresizingMaskIntoConstraints = false
-        fuzzyDimView.addSubview(fuzzyCardView)
-
-        fuzzyStackView.axis = .vertical
-        fuzzyStackView.spacing = 6
-        fuzzyStackView.translatesAutoresizingMaskIntoConstraints = false
-        fuzzyCardView.addSubview(fuzzyStackView)
-
-        NSLayoutConstraint.activate([
-            fuzzyDimView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            fuzzyDimView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            fuzzyDimView.topAnchor.constraint(equalTo: topAnchor),
-            fuzzyDimView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            fuzzyCardView.centerXAnchor.constraint(equalTo: fuzzyDimView.centerXAnchor),
-            fuzzyCardView.centerYAnchor.constraint(equalTo: fuzzyDimView.centerYAnchor),
-            fuzzyCardView.widthAnchor.constraint(lessThanOrEqualTo: fuzzyDimView.widthAnchor, constant: -24),
-            fuzzyCardView.widthAnchor.constraint(greaterThanOrEqualToConstant: 256),
-
-            fuzzyStackView.leadingAnchor.constraint(equalTo: fuzzyCardView.leadingAnchor, constant: 10),
-            fuzzyStackView.trailingAnchor.constraint(equalTo: fuzzyCardView.trailingAnchor, constant: -10),
-            fuzzyStackView.topAnchor.constraint(equalTo: fuzzyCardView.topAnchor, constant: 10),
-            fuzzyStackView.bottomAnchor.constraint(equalTo: fuzzyCardView.bottomAnchor, constant: -10),
         ])
     }
 
@@ -499,16 +412,12 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     func hideOverlays() {
         dismissSchemaPicker()
         dismissThemePicker()
-        dismissPerfLogOverlay()
-        dismissFuzzyPinyinOverlay()
         dismissDictSyncOverlay()
     }
 
     func presentDictSyncOverlay(snapshot: DictSyncStatusSnapshot) {
         dismissSchemaPicker()
         dismissThemePicker()
-        dismissPerfLogOverlay()
-        dismissFuzzyPinyinOverlay()
         lastDictSyncSnapshot = snapshot
         rebuildDictSyncOverlayContents(snapshot: snapshot)
 
@@ -620,181 +529,8 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         delegate?.statusPanelDidRequestDictSyncNow(self)
     }
 
-    func presentFuzzyPinyinOverlay() {
-        dismissSchemaPicker()
-        dismissThemePicker()
-        dismissPerfLogOverlay()
-        dismissDictSyncOverlay()
-        rebuildFuzzyPinyinOverlayContents()
-
-        fuzzyDimView.isHidden = false
-        fuzzyCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
-        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
-            self.fuzzyDimView.alpha = 1
-            self.fuzzyCardView.transform = .identity
-        }
-    }
-
-    private func rebuildFuzzyPinyinOverlayContents() {
-        let theme = KeyStyle.theme(isDark)
-        let s = SharedSettings.shared
-        fuzzyDimView.backgroundColor = theme.scrim
-        fuzzyCardView.backgroundColor = theme.popupBackground
-        fuzzyCardView.layer.borderWidth = 1
-        fuzzyCardView.layer.borderColor = theme.popupGlassStroke.cgColor
-
-        fuzzyStackView.arrangedSubviews.forEach {
-            fuzzyStackView.removeArrangedSubview($0)
-            $0.removeFromSuperview()
-        }
-
-        let headerRow = UIStackView()
-        headerRow.axis = .horizontal
-        headerRow.alignment = .center
-        headerRow.spacing = 6
-
-        let titleLabel = UILabel()
-        titleLabel.text = "模糊音与双拼显示"
-        titleLabel.font = GboardFont.font(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = theme.keyText
-        headerRow.addArrangedSubview(titleLabel)
-
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        headerRow.addArrangedSubview(spacer)
-
-        let closeBtn = UIButton(type: .system)
-        closeBtn.setImage(MaterialIcons.image(.close, size: 18, color: theme.candidateComment), for: .normal)
-        closeBtn.tintColor = theme.candidateComment
-        closeBtn.accessibilityLabel = "关闭模糊音设置"
-        closeBtn.addTarget(self, action: #selector(dismissFuzzyPinyinOverlay), for: .touchUpInside)
-        headerRow.addArrangedSubview(closeBtn)
-        fuzzyStackView.addArrangedSubview(headerRow)
-
-        let rows: [(String, Bool, Int)] = [
-            ("z = zh · c = ch · s = sh", s.fuzzyZhChSh, 0),
-            ("en = eng", s.fuzzyEnEng, 1),
-            ("in = ing", s.fuzzyInIng, 2),
-            ("双拼显示原始字母", s.flypyShowRawCode, 3),
-        ]
-        for (title, active, tag) in rows {
-            let btn = UIButton(type: .system)
-            let stateText = active ? "开" : "关"
-            btn.setTitle("\(title)  [\(stateText)]", for: .normal)
-            btn.titleLabel?.font = GboardFont.font(ofSize: 13.5, weight: active ? .semibold : .regular)
-            btn.setTitleColor(active ? theme.genericActiveForeground : theme.keyText, for: .normal)
-            btn.backgroundColor = active ? theme.genericActiveBackground : theme.surfaceContainerHigh
-            btn.layer.cornerRadius = 11
-            btn.contentHorizontalAlignment = .center
-            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
-            btn.tag = tag
-            btn.addTarget(self, action: #selector(handleFuzzyToggleTap(_:)), for: .touchUpInside)
-            fuzzyStackView.addArrangedSubview(btn)
-        }
-    }
-
-    @objc private func dismissFuzzyPinyinOverlay() {
-        guard !fuzzyDimView.isHidden else { return }
-        UIView.animate(withDuration: 0.12, animations: {
-            self.fuzzyDimView.alpha = 0
-        }) { _ in
-            self.fuzzyDimView.isHidden = true
-        }
-    }
-
-    @objc private func handleFuzzyToggleTap(_ sender: UIButton) {
-        let s = SharedSettings.shared
-        switch sender.tag {
-        case 0:
-            delegate?.statusPanel(self, didToggleFuzzyZhChSh: !s.fuzzyZhChSh)
-        case 1:
-            delegate?.statusPanel(self, didToggleFuzzyEnEng: !s.fuzzyEnEng)
-        case 2:
-            delegate?.statusPanel(self, didToggleFuzzyInIng: !s.fuzzyInIng)
-        case 3:
-            delegate?.statusPanel(self, didToggleFlypyShowRawCode: !s.flypyShowRawCode)
-        default:
-            break
-        }
-        rebuildFuzzyPinyinOverlayContents()
-    }
-
-    func presentPerfLogOverlay() {
-        dismissSchemaPicker()
-        dismissThemePicker()
-        dismissFuzzyPinyinOverlay()
-        dismissDictSyncOverlay()
-
-        let theme = KeyStyle.theme(isDark)
-        let enabled = SharedSettings.shared.perfLoggingEnabled
-        perfDimView.backgroundColor = theme.scrim
-        perfCardView.backgroundColor = theme.popupBackground
-
-        perfStackView.arrangedSubviews.forEach {
-            perfStackView.removeArrangedSubview($0)
-            $0.removeFromSuperview()
-        }
-
-        let titleLabel = UILabel()
-        titleLabel.text = enabled ? "性能日志（记录中）" : "性能日志（已关闭）"
-        titleLabel.font = GboardFont.font(ofSize: 12.5, weight: .semibold)
-        titleLabel.textColor = theme.keyText
-        titleLabel.textAlignment = .center
-        perfStackView.addArrangedSubview(titleLabel)
-
-        let entries: [(String, Selector, Bool)] = [
-            (enabled ? "关闭性能日志" : "开启性能日志", #selector(handlePerfToggleTap), enabled),
-            ("复制性能日志到剪贴板", #selector(handlePerfCopyTap), false),
-            ("清空性能日志", #selector(handlePerfClearTap), false),
-        ]
-        for (title, sel, accent) in entries {
-            let btn = UIButton(type: .system)
-            btn.setTitle(title, for: .normal)
-            btn.titleLabel?.font = GboardFont.font(ofSize: 14, weight: accent ? .semibold : .regular)
-            btn.setTitleColor(accent ? theme.genericActiveForeground : theme.keyText, for: .normal)
-            btn.backgroundColor = accent ? theme.genericActiveBackground : theme.surfaceContainerHigh
-            btn.layer.cornerRadius = 12
-            btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
-            btn.addTarget(self, action: sel, for: .touchUpInside)
-            perfStackView.addArrangedSubview(btn)
-        }
-
-        perfDimView.isHidden = false
-        perfCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
-        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
-            self.perfDimView.alpha = 1
-            self.perfCardView.transform = .identity
-        }
-    }
-
-    @objc private func dismissPerfLogOverlay() {
-        guard !perfDimView.isHidden else { return }
-        UIView.animate(withDuration: 0.12, animations: {
-            self.perfDimView.alpha = 0
-        }) { _ in
-            self.perfDimView.isHidden = true
-        }
-    }
-
-    @objc private func handlePerfToggleTap() {
-        dismissPerfLogOverlay()
-        delegate?.statusPanelDidTogglePerfLogging(self)
-    }
-
-    @objc private func handlePerfCopyTap() {
-        dismissPerfLogOverlay()
-        delegate?.statusPanelDidCopyPerfLog(self)
-    }
-
-    @objc private func handlePerfClearTap() {
-        dismissPerfLogOverlay()
-        delegate?.statusPanelDidClearPerfLog(self)
-    }
-
     func presentSchemaPicker() {
         dismissThemePicker()
-        dismissPerfLogOverlay()
-        dismissFuzzyPinyinOverlay()
         dismissDictSyncOverlay()
         let theme = KeyStyle.theme(isDark)
         schemaDimView.backgroundColor = theme.scrim
@@ -857,8 +593,6 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             setupThemePickerOverlay()
         }
         dismissSchemaPicker()
-        dismissPerfLogOverlay()
-        dismissFuzzyPinyinOverlay()
         dismissDictSyncOverlay()
         let hsb = SharedSettings.hsbFromARGB(SharedSettings.shared.themeCustomSeedARGB)
         currentH = hsb.h
@@ -1063,9 +797,6 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         if hasSetupThemePicker && !themeDimView.isHidden {
             rebuildThemePickerContents()
         }
-        if !fuzzyDimView.isHidden {
-            rebuildFuzzyPinyinOverlayContents()
-        }
         if !dictSyncDimView.isHidden, let snap = lastDictSyncSnapshot {
             rebuildDictSyncOverlayContents(snapshot: snap)
         }
@@ -1079,9 +810,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         case .began:
             dismissSchemaPicker()
             dismissThemePicker()
-            dismissPerfLogOverlay()
-            dismissFuzzyPinyinOverlay()
-            dismissDictSyncOverlay()
+                    dismissDictSyncOverlay()
             guard let indexPath = collectionView.indexPathForItem(at: point) else { return }
             draggingIndexPath = indexPath
             delegate?.statusPanelDidTriggerHaptic(self)
@@ -1125,8 +854,6 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         let item = items[indexPath.item]
         if item.kind == .schema {
             presentSchemaPicker()
-        } else if item.kind == .fuzzyPinyin {
-            presentFuzzyPinyinOverlay()
         } else {
             delegate?.statusPanel(self, didSelectTile: item.kind)
         }
@@ -1165,8 +892,6 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         emoji: Bool,
         asciiPunct: Bool,
         searchSingleChar: Bool,
-        fuzzyOptions: FuzzyPinyinOptions,
-        perfLoggingEnabled: Bool,
         schema: RimeSchema,
         savedOrder: [String]
     ) -> [StatusTileItem] {
@@ -1182,113 +907,97 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                 kind: .autoSpace,
                 label: "「. ,」后加空格",
                 icon: .material(.spaceBar),
-                active: autoSpace,
-                isPlaceholder: false
+                active: autoSpace
             ),
             StatusTileItem(
                 kind: .oneHanded,
                 label: oneHandedLabel,
                 icon: .material(.oneHanded),
-                active: oneHandedMode.isEnabled,
-                isPlaceholder: false
+                active: oneHandedMode.isEnabled
             ),
             StatusTileItem(
                 kind: .textEditing,
                 label: "文本编辑",
                 icon: .material(.cursorMove),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .transfer,
                 label: "传输文件",
                 icon: .material(.send),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .clipSync,
                 label: clipSyncEnabled ? "同步·\(clipSyncShortState)" : "剪贴板同步",
                 icon: .material(.contentPaste),
-                active: clipSyncEnabled,
-                isPlaceholder: false
+                active: clipSyncEnabled
             ),
             StatusTileItem(
                 kind: .traditionalization,
                 label: traditionalization ? "繁 → 简" : "简 → 繁",
                 icon: .text(traditionalization ? "繁" : "简"),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .fullShape,
                 label: fullShape ? "全角 → 半角" : "半角 → 全角",
                 icon: .text(fullShape ? "全" : "半"),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .emoji,
                 label: emoji ? "😄 → 💀" : "💀 → 😄",
                 icon: .text(emoji ? "😄" : "💀"),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .asciiPunct,
                 label: asciiPunct ? "$ → ¥" : "¥ → $",
                 icon: .text(asciiPunct ? "$" : "¥"),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .searchSingleChar,
                 label: searchSingleChar ? "单字 → 正常" : "正常 → 单字",
                 icon: .text(searchSingleChar ? "单" : "正"),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .theme,
                 label: "主题",
                 icon: .material(.palette),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .inputMethod,
                 label: "输入法设置",
                 icon: .material(.language),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .reloadConfig,
                 label: "重载配置",
                 icon: .material(.sync),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .virtualKeyboard,
                 label: "虚拟键盘",
                 icon: .material(.keyboard),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .schema,
                 label: schema.statusLabel,
                 icon: .material(.code),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
             StatusTileItem(
                 kind: .dictSync,
                 label: "词库同步",
                 icon: .material(.sync),
-                active: false,
-                isPlaceholder: false
+                active: false
             ),
         ]
 
@@ -1397,7 +1106,7 @@ private final class StatusTileCell: UICollectionViewCell {
 
     func configure(item: StatusTileItem, dark: Bool) {
         let theme = KeyStyle.theme(dark)
-        let fg = item.active ? theme.genericActiveForeground : (item.isPlaceholder ? theme.candidateComment : theme.keyText)
+        let fg = item.active ? theme.genericActiveForeground : theme.keyText
         let bg = item.active ? theme.genericActiveBackground : theme.keyBackground
 
         pillView.backgroundColor = bg

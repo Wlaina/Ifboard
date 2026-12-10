@@ -9,7 +9,6 @@ import UniformTypeIdentifiers
 ///   并在扩展 `hello` 中声明 `xfer=0` 避免抢收电脑排队文件。
 final class ShareViewController: UIViewController {
     private let viewModel = ShareExtensionViewModel()
-    private var hostingController: UIHostingController<ShareExtensionRootView>?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -34,7 +33,6 @@ final class ShareViewController: UIViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         host.didMove(toParent: self)
-        hostingController = host
 
         let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
         viewModel.startLoading(extensionItems: items)
@@ -46,20 +44,20 @@ final class ShareViewController: UIViewController {
     }
 
     /// 通过 Responder Chain 尝试打开主 App（严格遵守 `APPLICATION_EXTENSION_API_ONLY: YES`，不引用 `UIApplication.shared`）
+    /// 与键盘扩展同一写法：只对响应链上的 UIApplication 调用，完成回调按 block 类型传，
+    /// 不再把 Swift 的 `Any?` 当 C 指针传（ABI 不符会崩溃）；iOS 18 起单参数 openURL: 在扩展里是空操作，不再兜底。
     private func openHostApp(url: URL) -> Bool {
+        guard let appClass = NSClassFromString("UIApplication") else { return false }
         let openOptionsSelector = NSSelectorFromString("openURL:options:completionHandler:")
-        let openSelector = NSSelectorFromString("openURL:")
         var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: openOptionsSelector),
+            if current.isKind(of: appClass),
+               current.responds(to: openOptionsSelector),
                let method = class_getInstanceMethod(type(of: current), openOptionsSelector) {
-                typealias OpenWithOptionsIMP = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Any?) -> Void
+                typealias Completion = @convention(block) (Bool) -> Void
+                typealias OpenWithOptionsIMP = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Completion?) -> Void
                 let fn = unsafeBitCast(method_getImplementation(method), to: OpenWithOptionsIMP.self)
-                fn(current, openOptionsSelector, url as NSURL, [:], nil)
-                return true
-            }
-            if current.responds(to: openSelector) {
-                _ = current.perform(openSelector, with: url)
+                fn(current, openOptionsSelector, url as NSURL, NSDictionary(), nil)
                 return true
             }
             responder = current.next
@@ -98,7 +96,6 @@ private final class ShareExtensionViewModel: ObservableObject {
     @Published var statusLine: String = "正在读取分享内容…"
 
     // 进度与速度
-    @Published var currentFileIndex: Int = 0
     @Published var currentFileName: String = ""
     @Published var sentBytes: Int64 = 0
     @Published var totalBytes: Int64 = 0
@@ -327,7 +324,6 @@ private final class ShareExtensionViewModel: ObservableObject {
         let token = TransferCancellationToken()
         cancelToken = token
         phase = .sending
-        currentFileIndex = 0
         sentBytes = 0
         totalBytes = files.first?.sizeBytes ?? 0
         bytesPerSecond = 0
@@ -452,7 +448,6 @@ private final class ShareExtensionViewModel: ObservableObject {
                 phase = .failed("已取消发送")
                 return
             }
-            currentFileIndex = idx + 1
             currentFileName = item.fileName
             sentBytes = 0
             totalBytes = item.sizeBytes
@@ -517,7 +512,6 @@ private final class ShareExtensionViewModel: ObservableObject {
                 phase = .failed("已取消发送")
                 return
             }
-            currentFileIndex = idx + 1
             currentFileName = item.fileName
             sentBytes = 0
             totalBytes = item.sizeBytes

@@ -92,10 +92,6 @@ struct IfboardTheme {
     static let androidMonetLight = makeMonet(seedARGB: androidDefaultSeedARGB, isDark: false)
     static let androidMonetDark = makeMonet(seedARGB: androidDefaultSeedARGB, isDark: true)
 
-    /// 兼容旧引用名（默认指向当前激活主题对应浅/深色）
-    static var light: IfboardTheme { current(dark: false) }
-    static var dark: IfboardTheme { current(dark: true) }
-
     // 缓存当前配置生成的主题，避免 draw(_:) 每帧重复执行 HCT 求解
     private struct CacheKey: Equatable {
         let style: KeyboardThemeStyle
@@ -216,25 +212,9 @@ enum GboardFont {
     }
 }
 
-/// 尺寸常量（字母层/符号层行高、行距与顶部/底部边距保持既有真机对齐校准不变；数字层对齐安卓 NumberKeyboard 2.4dp 紧凑间距）。
+/// 样式常量。行高、行距、边距等几何尺寸统一在 Shared/KeyboardLayoutMetrics.swift（有单测覆盖）。
 enum KeyStyle {
-    // ---- 字母层 & 符号层高度与边距常量（保持不变） ----
-    static let rowHeight: CGFloat = 45
-    static let rowGap: CGFloat = 11
-    static let keyGap: CGFloat = 6.3
-    static let sideInset: CGFloat = 6.7
-    static let topInset: CGFloat = 4
-    static let bottomInset: CGFloat = 0
     static let candidateBarHeight: CGFloat = KeyboardLayoutMetrics.candidateBarHeight
-
-    // ---- 数字层专属尺寸（对齐安卓 NumberKeyboard KeyMarginOverride.dp = 2.4f，两倍边距 = 4.8pt） ----
-    // 4 行键区总高度保持 213pt（4 * 45 + 3 * 11）不变，将节省的行距全部分配给按键高度：
-    // numberRowHeight = (213 - 3 * 4.8) / 4 = 49.65pt
-    static let keyAreaTotalHeight: CGFloat = 4 * rowHeight + 3 * rowGap
-    static let numberRowGap: CGFloat = 4.8
-    static let numberKeyGap: CGFloat = 4.8
-    static let numberSideInset: CGFloat = 4.8
-    static let numberRowHeight: CGFloat = (keyAreaTotalHeight - 3 * numberRowGap) / 4
 
     // ---- 安卓对齐的圆角（ThemePrefs.keyRadius = 7dp；窄屏 <380dp 按 KeyboardLayoutMetrics 收至 6dp） ----
     static let cornerRadius: CGFloat = 7
@@ -249,8 +229,6 @@ enum KeyStyle {
     static let uppercaseLetterFont: UIFont = GboardFont.font(ofSize: 21.5)
     static let topRowHintFont: UIFont = GboardFont.font(ofSize: 10.5)
     static let symbolFont: UIFont = GboardFont.font(ofSize: 26)
-    static let gbSymbolFont: UIFont = GboardFont.font(ofSize: 26.8)
-    static let numberPadFont: UIFont = GboardFont.font(ofSize: 30)
     static let numberStripFont: UIFont = GboardFont.font(ofSize: 25.5)
     static let functionFont: UIFont = GboardFont.font(ofSize: 19.5)
     static let langSwitchFont: UIFont = GboardFont.font(ofSize: 17.5)
@@ -263,19 +241,5 @@ enum KeyStyle {
 
     static func theme(_ dark: Bool) -> IfboardTheme {
         IfboardTheme.current(dark: dark)
-    }
-
-    /// 兼容旧调用的辅助颜色接口
-    static func keyFill(_ dark: Bool, pressed: Bool) -> UIColor {
-        let t = theme(dark)
-        return pressed ? t.keyPressHighlight : t.keyBackground
-    }
-
-    static func text(_ dark: Bool) -> UIColor {
-        theme(dark).keyText
-    }
-
-    static func panel(_ dark: Bool) -> UIColor {
-        theme(dark).background
     }
 }

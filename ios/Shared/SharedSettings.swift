@@ -99,10 +99,6 @@ struct ThemeColorPreset: Equatable, Identifiable {
     let name: String
     let argb: UInt32
 
-    var hexString: String {
-        SharedSettings.formatHexRGB(argb)
-    }
-
     static let presets: [ThemeColorPreset] = [
         ThemeColorPreset(id: "terracotta", name: "陶土", argb: 0xFFD97757),
         ThemeColorPreset(id: "blue", name: "蔚蓝", argb: 0xFF769CDF),

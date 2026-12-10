@@ -134,13 +134,6 @@ static void IfboardRimeNotificationHandler(void *context_object,
     return self;
 }
 
-- (BOOL)hasPendingUserDictChanges {
-    [_lock lock];
-    BOOL dirty = _hasPendingUserDictChanges;
-    [_lock unlock];
-    return dirty;
-}
-
 - (BOOL)isReady {
     [_lock lock];
     BOOL ready = (_api != NULL && _engineInitialized && _sessionId != 0 && _api->find_session(_sessionId));
@@ -460,24 +453,6 @@ static void IfboardRimeNotificationHandler(void *context_object,
     }
 }
 
-- (BOOL)isComposing {
-    [_lock lock];
-    @try {
-        if (![self ensureSessionLocked]) {
-            return NO;
-        }
-        RIME_STRUCT(RimeStatus, status);
-        BOOL composing = NO;
-        if (_api->get_status(_sessionId, &status)) {
-            composing = status.is_composing ? YES : NO;
-            _api->free_status(&status);
-        }
-        return composing;
-    } @finally {
-        [_lock unlock];
-    }
-}
-
 - (nullable NSString *)preedit {
     [_lock lock];
     @try {
@@ -576,22 +551,6 @@ static void IfboardRimeNotificationHandler(void *context_object,
     }
 }
 
-- (BOOL)changePageBackward:(BOOL)backward {
-    [_lock lock];
-    @try {
-        if (![self ensureSessionLocked]) {
-            return NO;
-        }
-        if (RIME_API_AVAILABLE(_api, change_page)) {
-            return _api->change_page(_sessionId, backward ? True : False) ? YES : NO;
-        }
-        // 兜底：使用 PageUp / PageDown keysym
-        return _api->process_key(_sessionId, backward ? 0xff55 : 0xff56, 0) ? YES : NO;
-    } @finally {
-        [_lock unlock];
-    }
-}
-
 - (NSArray<RimeCandidateItem *> *)candidatesFromIndex:(NSUInteger)startIndex
                                                 limit:(NSUInteger)limit
                                               hasMore:(BOOL * _Nullable)hasMore {
@@ -633,64 +592,6 @@ static void IfboardRimeNotificationHandler(void *context_object,
         }
         _api->candidate_list_end(&iter);
         return results;
-    } @finally {
-        [_lock unlock];
-    }
-}
-
-- (BOOL)selectCandidateAtIndex:(NSUInteger)index {
-    [_lock lock];
-    @try {
-        if (![self ensureSessionLocked]) {
-            return NO;
-        }
-        BOOL ok = NO;
-        if (RIME_API_AVAILABLE(_api, select_candidate)) {
-            ok = _api->select_candidate(_sessionId, (size_t)index) ? YES : NO;
-        } else {
-            ok = _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
-        }
-        if (ok) {
-            _hasPendingUserDictChanges = YES;
-        }
-        return ok;
-    } @finally {
-        [_lock unlock];
-    }
-}
-
-- (BOOL)selectCandidateOnCurrentPageAtIndex:(NSUInteger)index {
-    [_lock lock];
-    @try {
-        if (![self ensureSessionLocked]) {
-            return NO;
-        }
-        BOOL ok = _api->select_candidate_on_current_page(_sessionId, (size_t)index) ? YES : NO;
-        if (ok) {
-            _hasPendingUserDictChanges = YES;
-        }
-        return ok;
-    } @finally {
-        [_lock unlock];
-    }
-}
-
-- (nullable NSString *)consumeCommitText {
-    [_lock lock];
-    @try {
-        if (![self ensureSessionLocked]) {
-            return nil;
-        }
-        RIME_STRUCT(RimeCommit, commit);
-        NSString *result = nil;
-        if (_api->get_commit(_sessionId, &commit)) {
-            if (commit.text != NULL && commit.text[0] != '\0') {
-                result = [NSString stringWithUTF8String:commit.text];
-                _hasPendingUserDictChanges = YES;
-            }
-            _api->free_commit(&commit);
-        }
-        return result;
     } @finally {
         [_lock unlock];
     }
@@ -767,18 +668,6 @@ static void IfboardRimeNotificationHandler(void *context_object,
             return NO;
         }
         return _api->get_option(_sessionId, option.UTF8String) ? YES : NO;
-    } @finally {
-        [_lock unlock];
-    }
-}
-
-- (BOOL)hasModule:(NSString *)moduleName {
-    [_lock lock];
-    @try {
-        if (!_api || moduleName.length == 0) {
-            return NO;
-        }
-        return _api->find_module(moduleName.UTF8String) != NULL;
     } @finally {
         [_lock unlock];
     }

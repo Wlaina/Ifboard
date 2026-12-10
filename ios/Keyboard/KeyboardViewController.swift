@@ -930,8 +930,6 @@ final class KeyboardViewController: UIInputViewController,
             emoji: s.rimeEmoji,
             asciiPunct: s.rimeAsciiPunct,
             searchSingleChar: s.rimeSearchSingleChar,
-            fuzzyOptions: s.fuzzyPinyinOptions,
-            perfLoggingEnabled: s.perfLoggingEnabled,
             schema: activeSchema,
             savedOrder: s.statusAreaOrder
         )
@@ -3059,9 +3057,6 @@ final class KeyboardViewController: UIInputViewController,
         case .textEditing:
             setTextEditingPanelOpen(true)
 
-        case .perfLog:
-            statusPanel.presentPerfLogOverlay()
-
         case .clipSync:
             let sync = ClipSyncManager.shared
             let next = !sync.isEnabled
@@ -3163,13 +3158,8 @@ final class KeyboardViewController: UIInputViewController,
                 syncSchemaAndOptionsToEngine(force: true)
                 syncRimeState()
             }
-            if hasFullAccess {
-                UIPasteboard.general.string = SigningInfo.report(processName: "键盘")
-                ClipSyncManager.shared.noteSelfPasteboardWrite()
-                candidateBar.showToast("配置已重载，签名诊断已复制")
-            } else {
-                candidateBar.showToast("配置已重载")
-            }
+            // 以前这里会把签名诊断写进系统剪贴板，悄悄冲掉用户刚复制的内容；签名诊断在主 App「高级」里复制
+            candidateBar.showToast("配置已重载")
 
         case .virtualKeyboard:
             if !openHostApp(route: "keyboard") {
@@ -3178,9 +3168,6 @@ final class KeyboardViewController: UIInputViewController,
 
         case .schema:
             statusPanel.presentSchemaPicker()
-
-        case .fuzzyPinyin:
-            statusPanel.presentFuzzyPinyinOverlay()
 
         case .dictSync:
             let snap = RimeDictSyncManager.shared.currentStatusSnapshot(hasFullAccess: hasFullAccess)
@@ -3191,30 +3178,6 @@ final class KeyboardViewController: UIInputViewController,
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema) {
         triggerKeyPressFeedback()
         applyInputModeChoice(schema == .rimeIce ? .rimeIce : .flypy)
-    }
-
-    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyZhChSh enabled: Bool) {
-        triggerKeyPressFeedback()
-        SharedSettings.shared.fuzzyZhChSh = enabled
-        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 z/zh·c/ch·s/sh 已开" : "模糊音 z/zh·c/ch·s/sh 已关")
-    }
-
-    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyEnEng enabled: Bool) {
-        triggerKeyPressFeedback()
-        SharedSettings.shared.fuzzyEnEng = enabled
-        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 en/eng 已开" : "模糊音 en/eng 已关")
-    }
-
-    func statusPanel(_ panel: StatusPanelView, didToggleFuzzyInIng enabled: Bool) {
-        triggerKeyPressFeedback()
-        SharedSettings.shared.fuzzyInIng = enabled
-        applyFuzzyOrPreeditSettingChange(toast: enabled ? "模糊音 in/ing 已开" : "模糊音 in/ing 已关")
-    }
-
-    func statusPanel(_ panel: StatusPanelView, didToggleFlypyShowRawCode enabled: Bool) {
-        triggerKeyPressFeedback()
-        SharedSettings.shared.flypyShowRawCode = enabled
-        applyFuzzyOrPreeditSettingChange(toast: enabled ? "双拼显示原始字母：已开" : "双拼显示原始字母：已关（展开全拼）")
     }
 
     func statusPanelDidRequestDictSyncNow(_ panel: StatusPanelView) {
@@ -3255,15 +3218,6 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    private func applyFuzzyOrPreeditSettingChange(toast: String) {
-        if engineReady {
-            syncSchemaAndOptionsToEngine(force: true)
-        } else {
-            refreshStatusPanelItems()
-        }
-        candidateBar.showToast(toast)
-    }
-
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle) {
         triggerKeyPressFeedback()
         SharedSettings.shared.themeStyle = style
@@ -3296,40 +3250,6 @@ final class KeyboardViewController: UIInputViewController,
         s.themeAppearance = next
         updateAppearance(force: true)
         candidateBar.showToast("主题外观：\(next.displayName)")
-    }
-
-    func statusPanelDidTogglePerfLogging(_ panel: StatusPanelView) {
-        triggerKeyPressFeedback()
-        let on = !SharedSettings.shared.perfLoggingEnabled
-        SharedSettings.shared.perfLoggingEnabled = on
-        refreshStatusPanelItems()
-        candidateBar.showToast(on ? "性能日志已开启（按键耗时将自动记录）" : "性能日志已关闭")
-    }
-
-    func statusPanelDidCopyPerfLog(_ panel: StatusPanelView) {
-        triggerKeyPressFeedback()
-        let text = KeyboardPerfMonitor.shared.readLogText(
-            sharedContainerURL: SharedSettings.shared.verifiedAppGroupContainerURL
-        )
-        guard !text.isEmpty else {
-            candidateBar.showToast("暂无性能日志可复制")
-            return
-        }
-        if hasFullAccess {
-            UIPasteboard.general.string = text
-            candidateBar.showToast("已复制性能日志（\(text.count) 字）到剪贴板")
-        } else {
-            ClipboardStore.shared.addText(text)
-            candidateBar.showToast("未开完全访问，已将日志存入键盘剪贴板面板")
-        }
-    }
-
-    func statusPanelDidClearPerfLog(_ panel: StatusPanelView) {
-        triggerKeyPressFeedback()
-        KeyboardPerfMonitor.shared.clearLog(
-            sharedContainerURL: SharedSettings.shared.verifiedAppGroupContainerURL
-        )
-        candidateBar.showToast("性能日志已清空")
     }
 
     func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String]) {
