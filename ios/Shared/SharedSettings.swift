@@ -422,6 +422,26 @@ final class SharedSettings {
         return d
     }
 
+    /// 键盘几何诊断记录（键盘写、主 App 读；有 App Group 时走共享容器，没有时经 SettingsBridge 钥匙串同步）
+    static let keyboardLayoutDiagnosticsKey = "ifboard.diag.layout"
+    var keyboardLayoutDiagnostics: [String] {
+        get { defaults.stringArray(forKey: Self.keyboardLayoutDiagnosticsKey) ?? [] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.keyboardLayoutDiagnosticsKey)
+            } else {
+                defaults.set(newValue, forKey: Self.keyboardLayoutDiagnosticsKey)
+            }
+        }
+    }
+
+    /// 键盘至少弹出过一次（主 App 读不到系统键盘列表时，用它判断键盘是否已启用）
+    static let keyboardSeenKey = "ifboard.kb.seen"
+    var keyboardHasBeenSeen: Bool {
+        get { defaults.bool(forKey: Self.keyboardSeenKey) }
+        set { defaults.set(newValue, forKey: Self.keyboardSeenKey) }
+    }
+
     /// 在 `viewWillAppear`、主 App 回到前台或「重载配置」时批量同步热路径内存缓存，
     /// 避免打字热路径每次按键同步访问 `UserDefaults` / `FileManager`。
     func reloadHotCache() {

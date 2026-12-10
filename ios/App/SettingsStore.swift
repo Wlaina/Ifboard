@@ -417,10 +417,14 @@ final class DictSyncViewModel: ObservableObject {
     @Published var fullPhraseLineCount: Int = 0
     @Published var doublePhraseLineCount: Int = 0
 
+    /// 词库同步完成后通知外层刷新设置（同步会顺带拉回云端个人设置）
+    var onSettingsSynced: (() -> Void)?
+
     init() {
         RimeDictSyncManager.shared.onSyncStateChanged = { [weak self] in
             Task { @MainActor [weak self] in
                 self?.reload()
+                self?.onSettingsSynced?()
             }
         }
         reload()
@@ -468,6 +472,7 @@ final class DictSyncViewModel: ObservableObject {
                 let res = try await RimeDictSyncManager.shared.syncFromMainApp()
                 self.lastSyncSummary = "同步成功：\(res.summaryText)"
                 self.reload()
+                self.onSettingsSynced?()
             } catch {
                 self.lastSyncSummary = error.localizedDescription
                 self.reload()

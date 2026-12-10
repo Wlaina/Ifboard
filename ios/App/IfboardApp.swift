@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -25,6 +26,8 @@ struct ContentView: View {
     @State private var navPath = NavigationPath()
     @State private var searchText = ""
     @State private var isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
+    /// 首页 onAppear 在每次从分类页返回时都会触发：网络与回调初始化只做一次
+    @State private var didBootstrap = false
 
     private var searchResults: [SearchableSettingItem] {
         SettingsSearchCatalog.search(searchText)
@@ -81,6 +84,18 @@ struct ContentView: View {
                 }
             }
             .onAppear {
+                guard !didBootstrap else {
+                    isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
+                    return
+                }
+                didBootstrap = true
+                // 冷启动不会触发 scenePhase 的 .active 变化：先把键盘写回钥匙串的设置拉过来再读
+                SettingsBridge.shared.sync()
+                let settingsStore = store
+                dictSyncVM.onSettingsSynced = { [weak settingsStore] in
+                    // 词库同步会顺带拉回云端的个人设置与触摸习惯，刷新界面上的值
+                    settingsStore?.reload()
+                }
                 ClipSyncManager.shared.onCloudFilesChanged = {
                     RimeDictSyncManager.shared.onCloudFilesChanged()
                 }
@@ -105,6 +120,7 @@ struct ContentView: View {
                 }
             }
             .onOpenURL { url in
+                SettingsBridge.shared.sync()
                 store.reload()
                 clipSyncVM.reload()
                 dictSyncVM.reload()
@@ -114,9 +130,18 @@ struct ContentView: View {
                 if host == "transfer" || path.hasPrefix("/transfer") {
                     FileTransferManager.shared.handleOpenTransferURL(url)
                     // 回到首页再进传输页：从键盘反复点「传输文件」不会一层层叠出好几个传输页
-                    var path = NavigationPath()
-                    path.append(AppRoute.transfer)
-                    navPath = path
+                    var newPath = NavigationPath()
+                    newPath.append(AppRoute.transfer)
+                    navPath = newPath
+                } else if host == "keyboard" || path.hasPrefix("/keyboard") {
+                    // 键盘状态面板「虚拟键盘」→「按键」分类
+                    var newPath = NavigationPath()
+                    newPath.append(AppRoute.category(CategoryRoute(.keys)))
+                    navPath = newPath
+                } else if host == "settings" || path.hasPrefix("/settings") {
+                    // 键盘工具栏「设置」→ 设置首页
+                    navPath = NavigationPath()
+                    searchText = ""
                 }
             }
             .onChange(of: scenePhase) { newPhase in
@@ -156,6 +181,10 @@ struct ContentView: View {
             }
         }
         .tint(AppTheme.brand)
+        // 在主 App 里改了设置后马上写进钥匙串：用「常用 → 试一试」直接弹键盘也能用上新设置
+        .onReceive(store.objectWillChange.debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { _ in
+            SettingsBridge.shared.syncInBackground()
+        }
     }
 
     // MARK: - 键盘未启用引导卡片

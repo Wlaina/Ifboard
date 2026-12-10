@@ -62,15 +62,16 @@ public enum KeyboardLayoutMetrics {
         var rowH = (clampedScale == 100) ? baseRowH : round(baseRowH * scale * 2) / 2
         var rowG = (clampedScale == 100) ? baseRowGap : round(baseRowGap * scale * 2) / 2
         var reserved: CGFloat = 0
+        var numRowGap: CGFloat = isLandscape ? 4.0 : numberRowGap
         if reservedTop > 0 {
             let full = 4 * rowH + 3 * rowG
             // 至少留 60% 键区，避免横屏等极端情况下按键过小；实际让出的高度 = 键区缩掉的部分（总高严格不变）
             let f = max(0.6, (full - reservedTop) / full)
             rowH *= f
             rowG *= f
+            numRowGap *= f
             reserved = full - (4 * rowH + 3 * rowG)
         }
-        let numRowGap = isLandscape ? 4.0 : numberRowGap
         let totalKeyH = 4 * rowH + 3 * rowG
         let numRowH = (totalKeyH - 3 * numRowGap) / 4
 

@@ -11,6 +11,7 @@ struct CategoryDetailRouter: View {
     let onRefreshAll: () -> Void
 
     @State private var highlightedId: String?
+    @State private var didApplyHighlight = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -18,7 +19,9 @@ struct CategoryDetailRouter: View {
                 .navigationTitle(route.category.title)
                 .navigationBarTitleDisplayMode(.large)
                 .onAppear {
-                    guard let targetId = route.highlightSettingId else { return }
+                    // 从下级页面返回时不再重复滚动和闪烁
+                    guard !didApplyHighlight, let targetId = route.highlightSettingId else { return }
+                    didApplyHighlight = true
                     highlightedId = targetId
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         withAnimation(.easeInOut(duration: 0.3)) {
@@ -830,6 +833,18 @@ struct SyncSettingsView: View {
                     .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
                 }
                 .warmCardRow()
+                if !dictSyncVM.syncConfigured {
+                    Text("还没有配置同步：先在上方「剪贴板同步与配对」里完成配对并开启云中转或 WebDAV。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .warmCardRow()
+                } else if !dictSyncVM.lastSyncSummary.isEmpty {
+                    Text(dictSyncVM.lastSyncSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .warmCardRow()
+                }
             } header: {
                 Text("词库与配置")
             } footer: {
@@ -898,6 +913,14 @@ struct SyncSettingsView: View {
             }
         }
         .warmFormStyle()
+        .onAppear {
+            // 从「剪贴板同步与配对」返回时刷新：配对 / 同步通道 / 剪贴板历史开关可能在那边改过
+            clipSyncVM.reload()
+            dictSyncVM.reload()
+            if store.clipboardListening != SharedSettings.shared.clipboardListening {
+                store.clipboardListening = SharedSettings.shared.clipboardListening
+            }
+        }
         .alert("清空未固定剪贴板记录？", isPresented: $showClearClipboardConfirm) {
             Button("清空", role: .destructive) {
                 _ = ClipboardStore.shared.clearUnpinned()
@@ -930,7 +953,7 @@ struct DictionarySettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                .settingAnchor("dictDeviceId", highlightedId: highlightedId)
+                .warmCardRow()
 
                 HStack {
                     Text("上次同步时间")
@@ -948,7 +971,7 @@ struct DictionarySettingsView: View {
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
-                .warmCardRow()
+                .settingAnchor("dictDeviceId", highlightedId: highlightedId)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("同步结果")
@@ -1122,7 +1145,7 @@ struct AdvancedSettingsView: View {
                 } label: {
                     Label("键盘几何诊断（菜单栏顶部问题）", systemImage: "ruler")
                 }
-                .warmCardRow()
+                .settingAnchor("keyboardLayoutDiagnostics", highlightedId: highlightedId)
 
                 Button {
                     onRefreshAll()

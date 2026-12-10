@@ -138,9 +138,13 @@ final class KeyboardView: UIView {
     var layoutMetrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100) {
         didSet {
             guard oldValue != layoutMetrics else { return }
-            relayout()
+            // 度量变化时视图尺寸通常也要跟着变（翻译栏开关、横竖屏）：推迟到下一次 layoutSubviews 拿到新尺寸后只排一次，
+            // 避免先按旧尺寸画一遍整张键面再按新尺寸画第二遍
+            metricsDirty = true
+            setNeedsLayout()
         }
     }
+    private var metricsDirty = false
     var punctuationPosition: PunctuationPosition = .topRight {
         didSet {
             guard oldValue != punctuationPosition else { return }
@@ -404,7 +408,7 @@ final class KeyboardView: UIView {
         previewContainer.frame = overlayView.bounds
         // 只在尺寸真的变了时重排：气泡、数字条等子视图变化也会触发 layoutSubviews，
         // 以前每次都 relayout() → 整张静态键面重画（12 mini 上一次约 5~10 ms）。属性变化各自会直接调 relayout()。
-        if bounds.size != lastLayoutSize {
+        if bounds.size != lastLayoutSize || metricsDirty {
             lastLayoutSize = bounds.size
             relayout()
         }
@@ -412,6 +416,7 @@ final class KeyboardView: UIView {
     private var lastLayoutSize: CGSize = .zero
 
     func relayout() {
+        metricsDirty = false
         let top = layoutMetrics.candidateBarHeight + layoutMetrics.topInset
         keys = KeyboardLayout.keys(
             for: layer_,
@@ -775,6 +780,19 @@ final class KeyboardView: UIView {
                 path.lineWidth = 0.75
                 path.stroke()
             }
+        }
+
+        // 键区被临时压矮（翻译栏展开、宿主遮挡）时，键帽上的文字和图标按高度等比缩小，不会溢出键帽
+        let contentScale = min(1, r.height / 36)
+        let ctx = UIGraphicsGetCurrentContext()
+        if contentScale < 0.999, let ctx {
+            ctx.saveGState()
+            ctx.translateBy(x: r.midX, y: r.midY)
+            ctx.scaleBy(x: contentScale, y: contentScale)
+            ctx.translateBy(x: -r.midX, y: -r.midY)
+        }
+        defer {
+            if contentScale < 0.999 { ctx?.restoreGState() }
         }
 
         switch key.kind {

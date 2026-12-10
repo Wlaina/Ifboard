@@ -7,8 +7,6 @@ struct KeyboardDiagnosticsView: View {
     @State private var records: [String] = []
     @State private var copied = false
 
-    private static let key = "ifboard.diag.layout"
-
     var body: some View {
         List {
             Section {
@@ -23,7 +21,7 @@ struct KeyboardDiagnosticsView: View {
                 }
                 .disabled(records.isEmpty)
                 Button(role: .destructive) {
-                    UserDefaults.standard.removeObject(forKey: Self.key)
+                    SharedSettings.shared.keyboardLayoutDiagnostics = []
                     SettingsBridge.shared.sync()
                     reload()
                 } label: {
@@ -50,7 +48,7 @@ struct KeyboardDiagnosticsView: View {
 
     private func reload() {
         _ = SettingsBridge.shared.sync()
-        records = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
+        records = SharedSettings.shared.keyboardLayoutDiagnostics
         copied = false
     }
 }

@@ -1232,7 +1232,7 @@ private final class PickerTabButton: UIControl {
                 constant: CandidateBarView.visualCenterY + CandidateTextOpticalMetrics.labelCenterYOffset(for: GboardFont.font(ofSize: 12, weight: .semibold), isCJK: true)
             ),
             indicator.centerXAnchor.constraint(equalTo: centerXAnchor),
-            indicator.topAnchor.constraint(equalTo: topAnchor, constant: 22),
+            indicator.topAnchor.constraint(equalTo: topAnchor, constant: CandidateBarView.visualCenterY + 11),
             indicator.widthAnchor.constraint(equalToConstant: 16),
             indicator.heightAnchor.constraint(equalToConstant: 2),
         ])

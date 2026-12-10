@@ -156,7 +156,9 @@ final class FileTransferManager: ObservableObject {
 
     private var activeSession: LanFileSession?
     private var foregroundActive: Bool = false
-    private var transferPageVisible: Bool = false
+    /// 传输页可见计数：两个传输页切换时（新页 onAppear 可能早于旧页 onDisappear），用计数而不是布尔，避免误判为不可见
+    private var transferPageVisibleCount: Int = 0
+    private var transferPageVisible: Bool { transferPageVisibleCount > 0 }
     private var connectTask: Task<Void, Never>?
     private var cloudPollTimerTask: Task<Void, Never>?
     private var cfPollTimerTask: Task<Void, Never>?
@@ -223,7 +225,7 @@ final class FileTransferManager: ObservableObject {
 
     func onTransferPageAppear() {
         guard !ClipSyncManager.isExtension else { return }
-        transferPageVisible = true
+        transferPageVisibleCount += 1
         foregroundActive = true
         reloadCachedPeers()
         refreshReceivedFiles()
@@ -243,7 +245,8 @@ final class FileTransferManager: ObservableObject {
     }
 
     func onTransferPageDisappear() {
-        transferPageVisible = false
+        guard !ClipSyncManager.isExtension else { return }
+        transferPageVisibleCount = max(0, transferPageVisibleCount - 1)
     }
 
     func refreshConnectionAndCloud() {

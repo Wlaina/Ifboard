@@ -371,11 +371,16 @@ final class KeyboardViewController: UIInputViewController,
         hostClipTop = 0
         hostShortfall = 0
         SettingsBridge.shared.syncInBackground { [weak self] in
-            guard let self else { return }
+            // 主 App 改过设置：和弹出时一样把新设置完整套用一遍（键位、外观、Rime 方案与开关、密码数字行、回车键）
+            guard let self, self.isViewLoaded else { return }
             self.applySharedUserSettings()
             self.updateAppearance()
-            self.updateKeyboardMetricsIfNeeded()
-            self.refreshStatusPanelItems()
+            // 正在组字时不切方案（会清掉组字），下次弹出再套用
+            if self.engineReady && !self.isComposingCached {
+                self.syncSchemaAndOptionsToEngine(force: false)
+            }
+            self.refreshPasswordNumberRow()
+            self.keyboard.refreshReturnKey()
         }
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
@@ -410,8 +415,10 @@ final class KeyboardViewController: UIInputViewController,
             }
         }
         updateAutoCaps()
-        // 首帧前就把键面画好（否则首帧可能是空白玻璃，下一帧才出现按键）
-        view.layoutIfNeeded()
+        // 首帧前就把键面画好（否则首帧可能是空白玻璃，下一帧才出现按键）；视图还没有宽度时（首次弹出）跳过
+        if view.bounds.width > 0 {
+            view.layoutIfNeeded()
+        }
 
         // 流畅度关键优化：将读取 UIPasteboard 与剪贴板同步推迟到首帧提交后的下一个 runloop，
         // 避免 viewWillAppear 在主线程同步等待系统剪贴板 IPC 或磁盘读写导致弹起掉帧。
@@ -728,10 +735,11 @@ final class KeyboardViewController: UIInputViewController,
             : s.expandedCandidateGridSpanPortrait
         // 翻译栏展开、宿主遮住顶部或没给够高度时，都从键盘内部让出空间：总高不变，只压矮按键
         let clip = hostClipTop + hostShortfall
+        if translatePanel.isCompact != landscape { translatePanel.isCompact = landscape }
         let metrics = KeyboardLayoutMetrics.metrics(
             isLandscape: landscape,
             heightScalePercent: scalePct,
-            reservedTop: clip + (isTranslatePanelOpen ? TranslatePanelView.panelHeight : 0)
+            reservedTop: clip + (isTranslatePanelOpen ? TranslatePanelView.height(compact: landscape) : 0)
         )
         if lastAppliedMetrics != metrics {
             lastAppliedMetrics = metrics

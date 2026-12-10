@@ -19,8 +19,24 @@ protocol TranslatePanelViewDelegate: AnyObject {
 /// - 拦截键入的原文，350ms 防抖异步请求 Google Translate 公共接口，实时以 `markedText` 写入宿主输入框，回车或关闭时定稿；
 /// - 未开启「允许完全访问」时在输入框内明确提示，绝不崩溃或阻塞主线程。
 final class TranslatePanelView: UIView {
-    /// 展开时从键盘内部让出的高度（键盘总高不变，按键临时压矮；横屏最多让出键区的 40%）
+    /// 展开时从键盘内部让出的高度（键盘总高不变，按键临时压矮）：竖屏两行 72pt；
+    /// 横屏键区本来就矮，改成「语言栏 + 输入框」并排的单行 40pt
     static let panelHeight: CGFloat = 72
+    static let compactPanelHeight: CGFloat = 40
+
+    static func height(compact: Bool) -> CGFloat {
+        compact ? compactPanelHeight : panelHeight
+    }
+
+    /// 横屏单行布局
+    var isCompact: Bool = false {
+        didSet {
+            guard oldValue != isCompact else { return }
+            applyLayoutMode()
+        }
+    }
+    private var regularConstraints: [NSLayoutConstraint] = []
+    private var compactConstraints: [NSLayoutConstraint] = []
 
     struct Lang: Equatable {
         let code: String
@@ -78,6 +94,7 @@ final class TranslatePanelView: UIView {
     private let clearButton = UIButton(type: .system)
     private var inputLabelTrailingToBox: NSLayoutConstraint?
     private var inputLabelTrailingToClear: NSLayoutConstraint?
+    private let langRow = UIView()
 
     private lazy var srcLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleSrcLongPress(_:)))
     private lazy var dstLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleDstLongPress(_:)))
@@ -116,7 +133,6 @@ final class TranslatePanelView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func setupUI() {
-        let langRow = UIView()
         langRow.translatesAutoresizingMaskIntoConstraints = false
         addSubview(langRow)
 
@@ -168,9 +184,27 @@ final class TranslatePanelView: UIView {
         inputLabelTrailingToBox = trailToBox
         inputLabelTrailingToClear = trailToClear
 
+        // 收起时面板高 0：输入框底边约束用 999，避免和固定的语言栏高度互相顶
+        let regularBottom = inputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
+        regularBottom.priority = UILayoutPriority(999)
+        regularConstraints = [
+            langRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            inputBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            inputBox.topAnchor.constraint(equalTo: langRow.bottomAnchor, constant: 4),
+            regularBottom,
+        ]
+        let compactBottom = inputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
+        compactBottom.priority = UILayoutPriority(999)
+        compactConstraints = [
+            langRow.widthAnchor.constraint(equalToConstant: 300),
+            inputBox.leadingAnchor.constraint(equalTo: langRow.trailingAnchor, constant: 8),
+            inputBox.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            compactBottom,
+        ]
+        NSLayoutConstraint.activate(regularConstraints)
+
         NSLayoutConstraint.activate([
             langRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            langRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             langRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             langRow.heightAnchor.constraint(equalToConstant: 30),
 
@@ -192,10 +226,7 @@ final class TranslatePanelView: UIView {
             dstButton.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
             dstButton.heightAnchor.constraint(equalToConstant: 28),
 
-            inputBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             inputBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            inputBox.topAnchor.constraint(equalTo: langRow.bottomAnchor, constant: 4),
-            inputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
 
             clearButton.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -6),
             clearButton.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
@@ -206,6 +237,28 @@ final class TranslatePanelView: UIView {
             trailToBox,
             inputLabel.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
         ])
+    }
+
+    private func applyLayoutMode() {
+        if isCompact {
+            NSLayoutConstraint.deactivate(regularConstraints)
+            NSLayoutConstraint.activate(compactConstraints)
+        } else {
+            NSLayoutConstraint.deactivate(compactConstraints)
+            NSLayoutConstraint.activate(regularConstraints)
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 输入框随可用高度收放：圆角不超过半高，矮时只显示一行
+        let h = inputBox.bounds.height
+        if h > 0 {
+            inputBox.layer.cornerRadius = min(19, h / 2)
+            let lines = h >= 40 ? 2 : 1
+            if inputLabel.numberOfLines != lines { inputLabel.numberOfLines = lines }
+        }
     }
 
     func refreshSettings() {

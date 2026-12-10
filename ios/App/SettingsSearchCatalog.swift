@@ -665,6 +665,14 @@ enum SettingsSearchCatalog {
             keywords: "性能 日志 耗时 卡顿 诊断 导出 perf log xnrz rz"
         ),
         SearchableSettingItem(
+            id: "keyboardLayoutDiagnostics",
+            category: .advanced,
+            sectionTitle: "故障排查",
+            title: "键盘几何诊断",
+            subtitle: "菜单栏顶部被切或少一条玻璃时，导出键盘尺寸记录发给开发者",
+            keywords: "键盘 几何 诊断 顶冠 玻璃 菜单栏 工具栏 被切 尺寸 jp jh zd dg bl"
+        ),
+        SearchableSettingItem(
             id: "reloadSettings",
             category: .advanced,
             sectionTitle: "故障排查",

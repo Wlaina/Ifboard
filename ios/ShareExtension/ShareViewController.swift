@@ -17,8 +17,12 @@ final class ShareViewController: UIViewController {
         viewModel.onClose = { [weak self] in
             self?.finishExtension()
         }
-        viewModel.onOpenHostURL = { [weak self] url in
-            self?.openHostApp(url: url) ?? false
+        viewModel.onOpenHostURL = { [weak self] url, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.openHostApp(url: url, completion: completion)
         }
 
         let rootView = ShareExtensionRootView(vm: viewModel)
@@ -46,8 +50,12 @@ final class ShareViewController: UIViewController {
     /// 通过 Responder Chain 尝试打开主 App（严格遵守 `APPLICATION_EXTENSION_API_ONLY: YES`，不引用 `UIApplication.shared`）
     /// 与键盘扩展同一写法：只对响应链上的 UIApplication 调用，完成回调按 block 类型传，
     /// 不再把 Swift 的 `Any?` 当 C 指针传（ABI 不符会崩溃）；iOS 18 起单参数 openURL: 在扩展里是空操作，不再兜底。
-    private func openHostApp(url: URL) -> Bool {
-        guard let appClass = NSClassFromString("UIApplication") else { return false }
+    /// `completion` 在主线程回调系统是否真的打开了主 App；找不到可用的 UIApplication 时立即回调 false
+    private func openHostApp(url: URL, completion: @escaping (Bool) -> Void) {
+        guard let appClass = NSClassFromString("UIApplication") else {
+            completion(false)
+            return
+        }
         let openOptionsSelector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let current = responder {
@@ -57,12 +65,15 @@ final class ShareViewController: UIViewController {
                 typealias Completion = @convention(block) (Bool) -> Void
                 typealias OpenWithOptionsIMP = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Completion?) -> Void
                 let fn = unsafeBitCast(method_getImplementation(method), to: OpenWithOptionsIMP.self)
-                fn(current, openOptionsSelector, url as NSURL, NSDictionary(), nil)
-                return true
+                let done: Completion = { ok in
+                    DispatchQueue.main.async { completion(ok) }
+                }
+                fn(current, openOptionsSelector, url as NSURL, NSDictionary(), done)
+                return
             }
             responder = current.next
         }
-        return false
+        completion(false)
     }
 }
 
@@ -111,7 +122,7 @@ private final class ShareExtensionViewModel: ObservableObject {
     @Published var configMessage: String? = nil
 
     var onClose: (() -> Void)?
-    var onOpenHostURL: ((URL) -> Bool)?
+    var onOpenHostURL: ((URL, @escaping (Bool) -> Void) -> Void)?
 
     private let stagingDir: URL
     private var session: LanFileSession?
@@ -302,11 +313,21 @@ private final class ShareExtensionViewModel: ObservableObject {
             statusLine = "无法写入共享暂存目录，请尝试直接发送"
             return
         }
-        if let url = URL(string: "ifboard://transfer?batch=\(batchId)"),
-           onOpenHostURL?(url) == true {
-            onClose?()
-        } else {
-            statusLine = "文件已放入待发队列，请手动切换到 Ifboard 主 App → 传输文件发送"
+        let manualHint = "文件已放入待发队列，请手动切换到 Ifboard 主 App → 传输文件发送"
+        guard let url = URL(string: "ifboard://transfer?batch=\(batchId)"), let open = onOpenHostURL else {
+            statusLine = manualHint
+            return
+        }
+        // 等系统确认主 App 已被拉起再关闭扩展；打不开时留在扩展里提示手动切换
+        open(url) { [weak self] ok in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if ok {
+                    self.onClose?()
+                } else {
+                    self.statusLine = manualHint
+                }
+            }
         }
     }
 

@@ -22,8 +22,8 @@ final class SettingsBridge {
     ]
     private static let includedKeys: Set<String> = [
         "ifboard.perf.logging_enabled",
-        // 键盘几何诊断（键盘写、主 App 读，见 KeyboardLayoutDiagnostics）
-        "ifboard.diag.layout",
+        // 键盘几何诊断与「键盘弹出过」标记（键盘写、主 App 读，见 KeyboardLayoutDiagnostics）
+        "ifboard.diag.layout", "ifboard.kb.seen",
         "ifboard.clip.suggestion_enabled", "ifboard.clip.suggestion_timeout_sec", "ifboard.clip.return_after_paste",
         "ifboard.clip.history_limit",
         "ifboard.clip.listening", "ifboard.clip.sync_enabled",
