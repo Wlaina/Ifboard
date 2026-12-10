@@ -183,7 +183,10 @@ struct ContentView: View {
         .tint(AppTheme.brand)
         // 在主 App 里改了设置后马上写进钥匙串：用「常用 → 试一试」直接弹键盘也能用上新设置
         .onReceive(store.objectWillChange.debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { _ in
-            SettingsBridge.shared.syncInBackground()
+            // 合并时若拉到了键盘那边改过的值（回调只在有变化时触发），刷新界面
+            SettingsBridge.shared.syncInBackground { [weak settingsStore = store] in
+                settingsStore?.reload()
+            }
         }
     }
 

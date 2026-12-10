@@ -18,6 +18,8 @@ public struct KeyboardMetrics: Equatable {
     public let heightScalePercent: Int
     /// 键盘顶部临时让出的高度（翻译栏展开时 82pt）：总高不变，键区按比例压矮
     public var reservedTop: CGFloat = 0
+    /// 键区被压矮的比例（未压矮为 1）：键帽上的文字和图标按它等比缩小
+    public var keyContentScale: CGFloat = 1
 
     /// 4 行键区总高度
     public var keyAreaTotalHeight: CGFloat {
@@ -62,6 +64,7 @@ public enum KeyboardLayoutMetrics {
         var rowH = (clampedScale == 100) ? baseRowH : round(baseRowH * scale * 2) / 2
         var rowG = (clampedScale == 100) ? baseRowGap : round(baseRowGap * scale * 2) / 2
         var reserved: CGFloat = 0
+        var contentScale: CGFloat = 1
         var numRowGap: CGFloat = isLandscape ? 4.0 : numberRowGap
         if reservedTop > 0 {
             let full = 4 * rowH + 3 * rowG
@@ -70,6 +73,7 @@ public enum KeyboardLayoutMetrics {
             rowH *= f
             rowG *= f
             numRowGap *= f
+            contentScale = f
             reserved = full - (4 * rowH + 3 * rowG)
         }
         let totalKeyH = 4 * rowH + 3 * rowG
@@ -91,6 +95,7 @@ public enum KeyboardLayoutMetrics {
             heightScalePercent: clampedScale
         )
         m.reservedTop = reserved
+        m.keyContentScale = contentScale
         return m
     }
 

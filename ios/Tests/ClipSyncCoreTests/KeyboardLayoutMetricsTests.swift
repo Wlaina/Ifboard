@@ -29,7 +29,12 @@ final class KeyboardLayoutMetricsTests: XCTestCase {
             XCTAssertGreaterThan(open.reservedTop, 0)
             XCTAssertLessThan(open.rowHeight, base.rowHeight)
             XCTAssertGreaterThanOrEqual(open.keyAreaTotalHeight, base.keyAreaTotalHeight * 0.6 - 0.001)
+            XCTAssertEqual(base.keyContentScale, 1)
+            XCTAssertEqual(open.keyContentScale, open.rowHeight / base.rowHeight, accuracy: 0.001)
+            XCTAssertEqual(4 * open.numberRowHeight + 3 * open.numberRowGap, open.keyAreaTotalHeight, accuracy: 0.01)
         }
+        // 只调高度缩放、不压矮时，键帽内容不缩放
+        XCTAssertEqual(KeyboardLayoutMetrics.metrics(isLandscape: true, heightScalePercent: 85).keyContentScale, 1)
 
         // 高度缩放范围 85% ~ 115% 与边界夹紧
         let p85 = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 50)

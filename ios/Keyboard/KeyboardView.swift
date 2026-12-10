@@ -783,7 +783,7 @@ final class KeyboardView: UIView {
         }
 
         // 键区被临时压矮（翻译栏展开、宿主遮挡）时，键帽上的文字和图标按高度等比缩小，不会溢出键帽
-        let contentScale = min(1, r.height / 36)
+        let contentScale = min(1, layoutMetrics.keyContentScale)
         let ctx = UIGraphicsGetCurrentContext()
         if contentScale < 0.999, let ctx {
             ctx.saveGState()
