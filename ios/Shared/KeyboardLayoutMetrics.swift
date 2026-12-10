@@ -34,13 +34,14 @@ public enum KeyboardLayoutMetrics {
     /// 候选栏 / 工具栏高度。
     /// iOS 26 起系统会在第三方键盘视图上方、键盘窗口之外画一条约 16pt 的液态玻璃「顶冠」（键盘无法检测、也无法去掉），
     /// 少数情况下（键盘弹出后改过高度，系统在该 App 里重排键盘容器时）顶冠会消失直到 App 重进。
-    /// 布局按「有顶冠」设计：顶冠 16 + 栏 34 + 留白 2 = 52pt 到第一排键，与安卓 52dp 一致；
-    /// 图标中线放在 12.5pt（见 CandidateBarView.visualCenterY），顶冠消失时图标顶端仍离边缘约 1.5pt，不会被切。
-    public static let candidateBarHeight: CGFloat = 34
+    /// 栏高 40pt（可点区域够大，不会「判定太严」）；图标中线 17pt（见 CandidateBarView.visualCenterY）：
+    /// 有顶冠时只比「顶冠 + 栏」的正中低约 4pt，没顶冠时比正中高约 4pt、图标顶边离玻璃边缘约 6pt——两种状态都完整、都接近居中。
+    /// 总高仍是 249pt：行距 11→9（三处共 6pt）让给栏。
+    public static let candidateBarHeight: CGFloat = 40
     public static let portraitRowHeight: CGFloat = 45
-    public static let portraitRowGap: CGFloat = 11
+    public static let portraitRowGap: CGFloat = 9
     public static let landscapeRowHeight: CGFloat = 36
-    public static let landscapeRowGap: CGFloat = 7
+    public static let landscapeRowGap: CGFloat = 5
     public static let keyGap: CGFloat = 6.3
     public static let sideInset: CGFloat = 6.7
     public static let topInset: CGFloat = 2
@@ -50,8 +51,8 @@ public enum KeyboardLayoutMetrics {
     public static let numberSideInset: CGFloat = 4.8
 
     /// 根据横竖屏与用户高度缩放百分比（85 ~ 115）计算键盘几何度量：
-    /// - 竖屏 100% 时 45pt 行高 / 11pt 行距 / 249pt 总高；
-    /// - 横屏时自动收敛为 36pt 行高 / 7pt 行距 / 201pt 总高，避免遮挡宿主输入框。
+    /// - 竖屏 100% 时 45pt 行高 / 9pt 行距 / 249pt 总高；
+    /// - 横屏时自动收敛为 36pt 行高 / 5pt 行距 / 201pt 总高，避免遮挡宿主输入框。
     /// - `reservedTop` > 0（翻译栏展开）时总高不变，四行键按比例压矮让出顶部空间。
     public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100, reservedTop: CGFloat = 0) -> KeyboardMetrics {
         let clampedScale = min(115, max(85, heightScalePercent))

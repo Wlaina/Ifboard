@@ -56,7 +56,7 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBar(_ bar: CandidateBarView, didSelectPickerTab index: Int)
 }
 
-/// 键盘顶部栏（44pt 高，与安卓竖屏一致，对齐安卓 KawaiiBarComponent / IdleUi / ButtonsBarUi / ClipboardSuggestionUi / NumberRow / TitleUi / PickerTabsUi）：
+/// 键盘顶部栏（40pt 高，对齐安卓 KawaiiBarComponent / IdleUi / ButtonsBarUi / ClipboardSuggestionUi / NumberRow / TitleUi / PickerTabsUi）：
 /// - 扩展面板顶栏态：表情面板显示 `←` + 分类标签（`PickerTabsUi`）；文本编辑面板显示 `← 文本编辑` + 剪贴板快捷按钮（`TitleUi`）；
 /// - 候选非空时：横向滚动候选词（带宽度缓存与增量分页插入）+ 右侧 `expand_more` 按钮（150ms 旋转 0°↔180°，支持下滑收起键盘）；
 /// - 密码框快捷数字行：显示 `1`~`0` 数字按钮 + 收起按钮，支持右滑收起与收起键左滑唤出；
@@ -69,11 +69,11 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         case titleBar(title: String, showClipboard: Bool)
     }
 
-    /// 候选栏内容（图标、候选文字、底圆）的垂直中线（距栏顶，栏高 34pt）。
-    /// 系统通常在键盘视图上方另画约 16pt 玻璃「顶冠」（键盘看不到它）：有顶冠时「顶冠 + 栏 + 留白」共 52pt，
-    /// 视觉正中在栏内约 10pt；没有顶冠时正中在约 18pt。取 12.5pt：有顶冠时只比正中低 2.5pt，
-    /// 没顶冠时图标（约 22pt）顶端仍离边缘 1.5pt，任何情况下都完整可见。
-    static let visualCenterY: CGFloat = 12.5
+    /// 候选栏内容（图标、候选文字、底圆）的垂直中线（距栏顶，栏高 40pt）。
+    /// 系统通常在键盘视图上方另画约 16pt 玻璃「顶冠」（键盘看不到它）：有顶冠时「顶冠 + 栏 + 留白」共 58pt，
+    /// 视觉正中在栏内约 13pt；没有顶冠时正中在约 21pt。取 17pt：两种状态各偏约 4pt，
+    /// 没顶冠时图标（约 22pt）顶端仍离玻璃边缘约 6pt（圆角处也不会被切），任何情况下都完整可见。
+    static let visualCenterY: CGFloat = 17
 
     weak var delegate: CandidateBarViewDelegate?
 
@@ -1258,7 +1258,7 @@ private final class PickerTabButton: UIControl {
 }
 
 /// 对齐安卓 ToolButton：圆形按下高亮（keyPressHighlightColor）+ 可选常驻底圆 + 可独立旋转的 Material Symbols 图标。
-/// 触摸热区覆盖完整 44pt 栏高，图标与底圆按 `CandidateBarView.visualCenterY` 视觉居中（不超出顶缘裁切）。
+/// 触摸热区覆盖完整 40pt 栏高，图标与底圆按 `CandidateBarView.visualCenterY` 视觉居中（不超出顶缘裁切）。
 private final class ToolCircleButton: UIControl {
     let iconImageView = UIImageView()
     var contentCenterY: CGFloat = CandidateBarView.visualCenterY
