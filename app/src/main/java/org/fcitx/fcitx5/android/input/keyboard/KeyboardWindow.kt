@@ -4,6 +4,8 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -84,9 +86,28 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private val currentKeyboard: BaseKeyboard? get() = keyboards[currentKeyboardName]
 
     private val englishAssist by lazy { EnglishAssist(service) }
+    private val autoCapsHandler = Handler(Looper.getMainLooper())
+    private var autoCapsScheduled = false
+    private var pendingSelStart = -1
+    private var pendingSelEnd = -1
+    private val autoCapsRunnable = Runnable {
+        autoCapsScheduled = false
+        val s = pendingSelStart
+        val e = pendingSelEnd
+        pendingSelStart = -1
+        pendingSelEnd = -1
+        (currentKeyboard as? TextKeyboard)?.setAutoCaps(englishAssist.shouldAutoCap(s, e))
+    }
 
-    private fun updateAutoCaps() {
-        (currentKeyboard as? TextKeyboard)?.setAutoCaps(englishAssist.shouldAutoCap())
+    private fun scheduleUpdateAutoCaps(selStart: Int = -1, selEnd: Int = -1) {
+        if (selStart >= 0 && selEnd >= 0) {
+            pendingSelStart = selStart
+            pendingSelEnd = selEnd
+        }
+        if (!autoCapsScheduled) {
+            autoCapsScheduled = true
+            autoCapsHandler.post(autoCapsRunnable)
+        }
     }
 
     private val keyActionListener = KeyActionListener { it, source ->
@@ -212,17 +233,18 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             glideAltWord = null
             bar.clearGlideCandidates()
         }
-        ContextCompat.getMainExecutor(service).execute { updateAutoCaps() }
+        englishAssist.onStartInput(info)
+        scheduleUpdateAutoCaps()
     }
 
     override fun onSelectionUpdate(start: Int, end: Int) {
-        updateAutoCaps()
+        scheduleUpdateAutoCaps(start, end)
     }
 
     override fun onImeUpdate(ime: InputMethodEntry) {
         englishAssist.onImeUpdate(ime)
         currentKeyboard?.onInputMethodUpdate(ime)
-        updateAutoCaps()
+        scheduleUpdateAutoCaps()
     }
 
     override fun onPunctuationUpdate(mapping: Map<String, String>) {
@@ -241,10 +263,14 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             it.onAttach()
         }
         notifyBarLayoutChanged()
-        updateAutoCaps()
+        scheduleUpdateAutoCaps()
     }
 
     override fun onDetached() {
+        autoCapsHandler.removeCallbacks(autoCapsRunnable)
+        autoCapsScheduled = false
+        pendingSelStart = -1
+        pendingSelEnd = -1
         preedit.showGlidePreview("")
         glideAltWord = null
         bar.clearGlideCandidates()
