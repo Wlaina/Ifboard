@@ -1060,6 +1060,7 @@ class InputView(
             }
             is FcitxEvent.StatusAreaEvent -> {
                 punctuation.updatePunctuationMapping(it.data.actions)
+                org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.cacheRimeSchemasFromActions(it.data.actions)
                 broadcaster.onStatusAreaUpdate(it.data.actions)
             }
             else -> {}
