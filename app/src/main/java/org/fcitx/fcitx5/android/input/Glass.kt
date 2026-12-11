@@ -16,6 +16,7 @@ import androidx.core.graphics.ColorUtils
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import timber.log.Timber
+import java.lang.reflect.Method
 
 object Glass {
 
@@ -28,6 +29,37 @@ object Glass {
         ColorUtils.setAlphaComponent(color, (alpha * 255).toInt())
 
     private var exempted = false
+    private var cachedBlurClass: Class<*>? = null
+    private var mSetBlurRadius: Method? = null
+    private var mSetColor: Method? = null
+    private var mSetCornerRadius1: Method? = null
+    private var mSetCornerRadius4: Method? = null
+    private var mInvalidateBlurRegion: Method? = null
+    private var mGetViewRootImpl: Method? = null
+    private var cachedVriClass: Class<*>? = null
+    private var mCreateBackgroundBlurDrawable: Method? = null
+
+    private fun ensureBlurMethods(d: Drawable): Boolean {
+        val cached = cachedBlurClass
+        if (cached != null) return cached.isInstance(d)
+        val cls = d.javaClass
+        if (!cls.name.endsWith("BackgroundBlurDrawable")) return false
+        mSetBlurRadius = runCatching { cls.getMethod("setBlurRadius", Int::class.javaPrimitiveType) }.getOrNull()
+        mSetColor = runCatching { cls.getMethod("setColor", Int::class.javaPrimitiveType) }.getOrNull()
+        mSetCornerRadius1 = runCatching { cls.getMethod("setCornerRadius", Float::class.javaPrimitiveType) }.getOrNull()
+        mSetCornerRadius4 = runCatching {
+            cls.getMethod(
+                "setCornerRadius",
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType
+            )
+        }.getOrNull()
+        mInvalidateBlurRegion = runCatching { cls.getMethod("invalidateBlurRegion") }.getOrNull()
+        cachedBlurClass = cls
+        return true
+    }
 
     /**
      * Put a BackgroundBlurDrawable (blurs other windows behind exactly this view) on [view].
@@ -51,33 +83,34 @@ object Glass {
             }
             val density = view.resources.displayMetrics.density
             val existing = view.background
-            val d = if (existing != null && existing.javaClass.name.endsWith("BackgroundBlurDrawable")) {
+            val d = if (existing != null && ensureBlurMethods(existing)) {
                 existing
             } else {
-                val vri = View::class.java.getMethod("getViewRootImpl").invoke(host)
-                    ?: return false
-                vri.javaClass.getMethod("createBackgroundBlurDrawable").invoke(vri) as Drawable
+                val getVri = mGetViewRootImpl ?: View::class.java.getMethod("getViewRootImpl").also { mGetViewRootImpl = it }
+                val vri = getVri.invoke(host) ?: return false
+                val vriCls = vri.javaClass
+                val createBlur = if (cachedVriClass === vriCls && mCreateBackgroundBlurDrawable != null) {
+                    mCreateBackgroundBlurDrawable!!
+                } else {
+                    vriCls.getMethod("createBackgroundBlurDrawable").also {
+                        cachedVriClass = vriCls
+                        mCreateBackgroundBlurDrawable = it
+                    }
+                }
+                (createBlur.invoke(vri) as Drawable).also { ensureBlurMethods(it) }
             }
             val px = (radiusDp * density).toInt()
-            d.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(d, px)
-            d.javaClass.getMethod("setColor", Int::class.javaPrimitiveType).invoke(d, tint(color))
-            if (topCornerRadiusDp != null) {
+            mSetBlurRadius?.invoke(d, px)
+            mSetColor?.invoke(d, tint(color))
+            if (topCornerRadiusDp != null && mSetCornerRadius4 != null) {
                 val topPx = topCornerRadiusDp * density
                 runCatching {
-                    d.javaClass.getMethod(
-                        "setCornerRadius",
-                        Float::class.javaPrimitiveType,
-                        Float::class.javaPrimitiveType,
-                        Float::class.javaPrimitiveType,
-                        Float::class.javaPrimitiveType
-                    ).invoke(d, topPx, topPx, 0f, 0f)
+                    mSetCornerRadius4!!.invoke(d, topPx, topPx, 0f, 0f)
                 }.onFailure {
-                    d.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType)
-                        .invoke(d, cornerRadiusDp * density)
+                    mSetCornerRadius1?.invoke(d, cornerRadiusDp * density)
                 }
             } else {
-                d.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType)
-                    .invoke(d, cornerRadiusDp * density)
+                mSetCornerRadius1?.invoke(d, cornerRadiusDp * density)
             }
             if (view.background !== d) {
                 view.background = d
@@ -90,11 +123,11 @@ object Glass {
     /** Update blur corner radius in place when switching between docked and floating mode */
     fun updateCornerRadius(view: View, cornerRadiusDp: Float) {
         val d = view.background ?: return
-        if (!d.javaClass.name.endsWith("BackgroundBlurDrawable")) return
+        if (!ensureBlurMethods(d)) return
         runCatching {
             val px = cornerRadiusDp * view.resources.displayMetrics.density
-            d.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(d, px)
-            d.javaClass.getMethod("invalidateBlurRegion").invoke(d)
+            mSetCornerRadius1?.invoke(d, px)
+            mInvalidateBlurRegion?.invoke(d)
             view.invalidate()
         }
     }
@@ -102,9 +135,9 @@ object Glass {
     /** Force SurfaceFlinger blur region to resync immediately (used while dragging floating keyboard) */
     fun invalidateBlur(view: View) {
         val d = view.background ?: return
-        if (!d.javaClass.name.endsWith("BackgroundBlurDrawable")) return
+        if (!ensureBlurMethods(d)) return
         runCatching {
-            d.javaClass.getMethod("invalidateBlurRegion").invoke(d)
+            mInvalidateBlurRegion?.invoke(d)
         }
         view.invalidate()
     }

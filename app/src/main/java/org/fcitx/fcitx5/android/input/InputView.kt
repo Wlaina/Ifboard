@@ -558,8 +558,9 @@ class InputView(
             })
         }
 
-        keyboardView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        keyboardView.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (!isFloating) return@addOnLayoutChangeListener
+            if (l == oldL && t == oldT && r == oldR && b == oldB) return@addOnLayoutChangeListener
             Glass.invalidateBlur(keyboardView)
             if (preedit.ui.root.isShown) {
                 Glass.invalidateBlur(preedit.ui.root)

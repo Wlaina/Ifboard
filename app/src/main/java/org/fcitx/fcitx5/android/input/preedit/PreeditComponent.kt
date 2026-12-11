@@ -54,7 +54,8 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
             }
             root.clipToOutline = true
             root.visibility = View.INVISIBLE
-            root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            root.addOnLayoutChangeListener { v, l, t, r, b, oldL, oldT, oldR, oldB ->
+                if (l == oldL && t == oldT && r == oldR && b == oldB) return@addOnLayoutChangeListener
                 if (v.visibility == View.VISIBLE) {
                     v.invalidateOutline()
                     Glass.invalidateBlur(v)
@@ -68,8 +69,9 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
 
     private fun syncRootVisibility() {
         val visible = ui.visible
+        val wasVisible = ui.root.visibility == View.VISIBLE
         ui.root.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-        if (visible) {
+        if (visible && !wasVisible) {
             ui.root.invalidateOutline()
             Glass.invalidateBlur(ui.root)
         }
