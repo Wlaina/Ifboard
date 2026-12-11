@@ -14,6 +14,7 @@ import android.text.TextPaint
 import androidx.annotation.RequiresApi
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
+import java.util.concurrent.ConcurrentHashMap
 
 object EmojiModifier {
 
@@ -96,12 +97,20 @@ object EmojiModifier {
         UnicodeSet("[:RGI_Emoji:]").freeze()
     }
 
+    private val validEmojiCache = ConcurrentHashMap<String, Boolean>(2560)
+
     fun isValidEmoji(emoji: String): Boolean {
+        validEmojiCache[emoji]?.let { return it }
         // UProperty.RGI_EMOJI is available on 34+
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            if (!RGIEmojiSet.contains(emoji)) return false
+        val valid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            !RGIEmojiSet.contains(emoji)
+        ) {
+            false
+        } else {
+            DefaultTextPaint.hasGlyph(emoji)
         }
-        return DefaultTextPaint.hasGlyph(emoji)
+        validEmojiCache[emoji] = valid
+        return valid
     }
 
     fun getPreferredTone(emoji: String, tone: SkinTone): String {

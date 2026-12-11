@@ -30,13 +30,16 @@ class PickerListAdapter(
         var recent = false
     }
 
-    private class Row(val items: List<String>, val recent: Boolean)
+    private data class Row(val items: List<String>, val recent: Boolean)
 
     private val columns = density.columnCount
 
     private val recentlyUsed = RecentlyUsed.of(recentlyUsedFileName, columns * RecentRows)
 
     private val rows = mutableListOf<Row>()
+    private val categoryRows = mutableListOf<Row>()
+    private val categoryOffsets = mutableListOf<Pair<PickerData.Category, Int>>()
+    private var recentRowCount = 0
 
     /** category list, index 0 is "recently used", with the first row of every category */
     private val categories = mutableListOf<Pair<PickerData.Category, Int>>()
@@ -44,26 +47,80 @@ class PickerListAdapter(
     private var lastInvalidateKey = policy.invalidateKey()
 
     init {
-        rebuild()
+        rebuildCategories()
+        rebuildAllRows()
     }
 
-    private fun rebuild() {
-        rows.clear()
-        categories.clear()
-        categories.add(PickerData.RecentlyUsedCategory to 0)
-        recentlyUsed.items.chunked(columns).forEach { rows.add(Row(it, true)) }
+    private fun rebuildCategories() {
+        categoryRows.clear()
+        categoryOffsets.clear()
         rawData.forEach { (cat, arr) ->
-            categories.add(cat to rows.size)
-            arr.filter(policy::filter).chunked(columns).forEach { rows.add(Row(it, false)) }
+            categoryOffsets.add(cat to categoryRows.size)
+            arr.filter(policy::filter).chunked(columns).forEach { categoryRows.add(Row(it, false)) }
         }
     }
 
-    /** rebuild rows (recently used may have changed) */
+    private fun updateCategoryStarts(recentCount: Int) {
+        categories.clear()
+        categories.add(PickerData.RecentlyUsedCategory to 0)
+        categoryOffsets.forEach { (cat, offset) ->
+            categories.add(cat to (offset + recentCount))
+        }
+    }
+
+    private fun rebuildAllRows() {
+        val recentRows = recentlyUsed.items.chunked(columns).map { Row(it, true) }
+        recentRowCount = recentRows.size
+        rows.clear()
+        rows.addAll(recentRows)
+        rows.addAll(categoryRows)
+        updateCategoryStarts(recentRowCount)
+    }
+
+    /** rebuild rows (recently used may have changed; full rebuild only when policy changed) */
     @SuppressLint("NotifyDataSetChanged")
     fun refresh() {
-        lastInvalidateKey = policy.invalidateKey()
-        rebuild()
-        notifyDataSetChanged()
+        val newKey = policy.invalidateKey()
+        if (newKey != lastInvalidateKey) {
+            lastInvalidateKey = newKey
+            rebuildCategories()
+            rebuildAllRows()
+            notifyDataSetChanged()
+            return
+        }
+        val newRecent = recentlyUsed.items.chunked(columns).map { Row(it, true) }
+        val oldCount = recentRowCount
+        val newCount = newRecent.size
+        if (oldCount == newCount) {
+            var unchanged = true
+            for (i in 0 until newCount) {
+                if (rows[i] != newRecent[i]) {
+                    unchanged = false
+                    break
+                }
+            }
+            if (unchanged) return
+            for (i in 0 until newCount) {
+                rows[i] = newRecent[i]
+            }
+            if (newCount > 0) notifyItemRangeChanged(0, newCount)
+            return
+        }
+        if (oldCount > 0) {
+            rows.subList(0, oldCount).clear()
+        }
+        if (newCount > 0) {
+            rows.addAll(0, newRecent)
+        }
+        recentRowCount = newCount
+        updateCategoryStarts(newCount)
+        val common = minOf(oldCount, newCount)
+        if (common > 0) notifyItemRangeChanged(0, common)
+        if (newCount > oldCount) {
+            notifyItemRangeInserted(oldCount, newCount - oldCount)
+        } else {
+            notifyItemRangeRemoved(newCount, oldCount - newCount)
+        }
     }
 
     fun insertRecent(text: String) = recentlyUsed.insert(text)
