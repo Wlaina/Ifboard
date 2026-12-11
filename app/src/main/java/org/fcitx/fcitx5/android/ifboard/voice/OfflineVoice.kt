@@ -45,7 +45,9 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.log10
 import kotlin.math.sqrt
 
@@ -80,8 +82,16 @@ object OfflineVoiceModel {
     fun dir(ctx: Context) = File(root(ctx), NAME)
     private fun part(ctx: Context) = File(root(ctx), "$NAME.tar.bz2.part")
 
+    @Volatile
+    private var installedCache: Boolean? = null
+
     /** 模型文件齐全（编码器 / 解码器 / 连接器 / 词表） */
-    fun installed(ctx: Context) = files(ctx) != null
+    fun installed(ctx: Context): Boolean {
+        installedCache?.let { return it }
+        return (files(ctx) != null).also { installedCache = it }
+    }
+
+    internal fun installedCachedOrNull(): Boolean? = installedCache
 
     fun enabled(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(PREF_ENABLED, true)
 
@@ -140,7 +150,8 @@ object OfflineVoiceModel {
 
     fun delete(ctx: Context) {
         if (busy) cancel()
-        OfflineAsr.release()
+        installedCache = false
+        OfflineAsr.releaseAsync(force = true)
         root(ctx).deleteRecursively()
         _state.value = State.Idle
     }
@@ -218,7 +229,8 @@ object OfflineVoiceModel {
             throw e
         }
         part.delete()
-        if (!installed(ctx)) error("压缩包里缺少模型文件")
+        installedCache = files(ctx) != null
+        if (installedCache != true) error("压缩包里缺少模型文件")
     }
 
     private fun sha256(f: File): String {
@@ -253,44 +265,77 @@ object OfflineAsr {
     private const val SAMPLE_RATE = 16000
     /** 键盘收起后多久释放模型内存（约 200 MB） */
     private const val RELEASE_DELAY_MS = 5 * 60_000L
+    private const val PREF_USED = "ifb_offline_voice_used"
 
     @Volatile
     private var preloading = false
 
+    @Volatile
+    private var usedCached: Boolean? = null
+
+    private val releaseToken = AtomicInteger(0)
+
+    private val bgExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ifb-offline-asr-bg").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+
+    private fun hasUsedOfflineVoice(ctx: Context): Boolean {
+        usedCached?.let { return it }
+        return PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(PREF_USED, false)
+            .also { usedCached = it }
+    }
+
+    private fun markUsedOfflineVoice(ctx: Context) {
+        if (usedCached == true) return
+        usedCached = true
+        PreferenceManager.getDefaultSharedPreferences(ctx).edit().putBoolean(PREF_USED, true).apply()
+    }
+
     /**
      * 弹出键盘时在后台预先加载模型（首次约 5 秒），按麦克风时就能立即开始听。
-     * 只在已下载并开启离线语音时加载。
+     * 只在用户真正用过离线语音、已下载且开启离线语音时加载，且所有文件探测均在后台线程完成。
      */
     fun preload(ctx: Context) {
         main.removeCallbacks(releaseRunnable)
-        if (recognizer != null || preloading || !OfflineVoiceModel.usable(ctx)) return
+        releaseToken.incrementAndGet()
+        if (recognizer != null || preloading) return
+        if (OfflineVoiceModel.installedCachedOrNull() == false) return
+        if (!hasUsedOfflineVoice(ctx) || !OfflineVoiceModel.enabled(ctx)) return
         preloading = true
         val app = ctx.applicationContext
-        Thread({
+        bgExecutor.execute {
             try {
+                if (!OfflineVoiceModel.usable(app)) return@execute
                 load(app)
             } catch (e: Throwable) {
                 Timber.w(e, "offline asr preload failed")
             } finally {
                 preloading = false
             }
-        }, "ifb-offline-asr-preload").apply { priority = Thread.MIN_PRIORITY; start() }
+        }
     }
 
     /** 键盘收起：一段时间不用就释放模型 */
     fun onKeyboardHidden() {
         main.removeCallbacks(releaseRunnable)
+        if (recognizer == null && !preloading) return
         main.postDelayed(releaseRunnable, RELEASE_DELAY_MS)
     }
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
+    @Volatile
     private var recognizer: OnlineRecognizer? = null
     @Volatile
     private var generation = 0
     @Volatile
     private var worker: Thread? = null
-    private val releaseRunnable = Runnable { if (worker == null) release() }
+    private val releaseRunnable = Runnable {
+        if (worker == null) releaseAsync(force = false)
+    }
 
     val running get() = worker != null
 
@@ -332,6 +377,8 @@ object OfflineAsr {
         val prev = worker
         stop()
         main.removeCallbacks(releaseRunnable)
+        releaseToken.incrementAndGet()
+        markUsedOfflineVoice(ctx)
         val gen = ++generation
         val app = ctx.applicationContext
         worker = Thread({
@@ -349,7 +396,23 @@ object OfflineAsr {
         main.postDelayed(releaseRunnable, RELEASE_DELAY_MS)
     }
 
-    fun release() = synchronized(lock) {
+    internal fun releaseAsync(force: Boolean = false) {
+        val token = releaseToken.get()
+        bgExecutor.execute {
+            if (!force && (worker != null || releaseToken.get() != token)) return@execute
+            releaseLocked()
+        }
+    }
+
+    fun release() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            releaseAsync(force = true)
+            return
+        }
+        releaseLocked()
+    }
+
+    private fun releaseLocked() = synchronized(lock) {
         runCatching { recognizer?.release() }
         recognizer = null
     }
