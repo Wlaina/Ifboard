@@ -43,7 +43,7 @@ public static class SettingsSyncEngine
     public static readonly ScopeSpec[] Scopes =
     [
         new("windows", ["default.custom.yaml", "double_pinyin_flypy.custom.yaml", "rime_ice.custom.yaml"]),
-        new("shared", ["custom_phrase.txt", "custom_phrase_double.txt"])
+        new("shared", ["custom_phrase.txt", "custom_phrase_double.txt", LearnLua.CompletionsFile])
     ];
 
     public sealed record RemoteBlob(byte[] Bytes, long LastModifiedMs);
@@ -92,7 +92,8 @@ public static class SettingsSyncEngine
         var text = StripBomUtf8(bytes);
         if (string.IsNullOrWhiteSpace(text)) return true;
 
-        if (fileName.StartsWith("custom_phrase", StringComparison.OrdinalIgnoreCase) &&
+        if ((fileName.StartsWith("custom_phrase", StringComparison.OrdinalIgnoreCase) ||
+             fileName.Equals(LearnLua.CompletionsFile, StringComparison.OrdinalIgnoreCase)) &&
             fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
         {
             foreach (var rawLine in text.Split('\n'))

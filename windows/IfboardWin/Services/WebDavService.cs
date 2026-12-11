@@ -28,7 +28,8 @@ public static class WebDavService
         "rime_ice.custom.yaml",
         "weasel.custom.yaml",
         "custom_phrase.txt",
-        "custom_phrase_double.txt"
+        "custom_phrase_double.txt",
+        LearnLua.CompletionsFile
     ];
 
     #region DPAPI Credential Storage

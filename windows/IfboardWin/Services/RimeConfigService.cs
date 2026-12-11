@@ -105,6 +105,7 @@ public static class RimeConfigService
         PatchDefaultYamlTabBinding(prefs.TabPageFlip);
         WriteAsciiAutoSpaceLua();
         WriteSelectAllLua();
+        WriteLearnLua();
         WriteRimeIceCustomYaml(prefs);
         WriteFlypyCustomYaml(prefs);
     }
@@ -169,8 +170,27 @@ public static class RimeConfigService
     {
         sb.AppendLine("  # 打拼音时 Ctrl+A 全选拼音，退格一次删光");
         sb.AppendLine(SelectAllLua.PatchLine);
-        sb.AppendLine(SelectAllLua.FilterPatchLine);
+        sb.AppendLine("  # 自学习新词（英文模式下打的词也学）+ 个人补全词条 ifb_completions.txt");
+        sb.AppendLine(LearnLua.ProcessorPatchLine);
+        sb.AppendLine(CombinedFilterPatchLine);
     }
+
+    /// <summary>engine/filters/+ 只能有一行：自学习过滤器排在前面，全选拼音的显示过滤器也能作用到补全候选上</summary>
+    private const string CombinedFilterPatchLine =
+        "  engine/filters/+: [ " + LearnLua.Filter + ", " + SelectAllLua.Filter + " ]";
+
+    /// <summary>写出自学习的 Lua（过滤器 + 英文模式处理器）和个人补全词条占位文件</summary>
+    private static void WriteLearnLua()
+    {
+        var dir = Path.Combine(Paths.RimeUserDir, "lua");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, LearnLua.FileName), LearnLua.Source, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource, new UTF8Encoding(false));
+        LearnLua.EnsureCompletionsPlaceholder();
+    }
+
+    private static bool FileDiffers(string path, string content) =>
+        !File.Exists(path) || File.ReadAllText(path, Encoding.UTF8).Replace("\r\n", "\n") != content;
 
     /// <summary>
     /// 启动时自愈：Lua 文件缺失 / 过期就重写；方案补丁里没有这个处理器就在 patch: 下补一行。
@@ -185,21 +205,54 @@ public static class RimeConfigService
                          || !File.Exists(filterPath) || File.ReadAllText(filterPath, Encoding.UTF8) != SelectAllLua.FilterSource;
         if (luaChanged) WriteSelectAllLua();
 
+        var luaDir = Path.Combine(Paths.RimeUserDir, "lua");
+        if (FileDiffers(Path.Combine(luaDir, LearnLua.FileName), LearnLua.Source) ||
+            FileDiffers(Path.Combine(luaDir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource))
+        {
+            WriteLearnLua();
+            luaChanged = true;
+        }
+        LearnLua.EnsureCompletionsPlaceholder();
+        // 英文模式自动空格的脚本也要和自学习配合（吞掉的字母要告诉它）：已经装了的就更新
+        var autoSpacePath = Path.Combine(luaDir, "ifb_ascii_autospace.lua");
+        if (File.Exists(autoSpacePath) && FileDiffers(autoSpacePath, AsciiAutoSpaceLua.Source.Replace("\r\n", "\n")))
+        {
+            WriteAsciiAutoSpaceLua();
+            luaChanged = true;
+        }
+
         var patched = false;
         foreach (var yaml in new[] { Paths.RimeIceCustomYaml, Paths.FlypyCustomYaml })
         {
             if (!File.Exists(yaml)) continue;
             var txt = File.ReadAllText(yaml, Encoding.UTF8);
             if (txt.Contains(SelectAllLua.Processor, StringComparison.Ordinal) &&
-                txt.Contains(SelectAllLua.Filter, StringComparison.Ordinal)) continue;
+                txt.Contains(SelectAllLua.Filter, StringComparison.Ordinal) &&
+                txt.Contains(LearnLua.Processor, StringComparison.Ordinal) &&
+                txt.Contains(LearnLua.Filter, StringComparison.Ordinal)) continue;
             var m = System.Text.RegularExpressions.Regex.Match(txt, @"^patch:[ \t]*\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline);
             if (!m.Success) continue;
             var nl = txt.Contains("\r\n") ? "\r\n" : "\n";
             var add = "";
             if (!txt.Contains(SelectAllLua.Processor, StringComparison.Ordinal))
                 add += "  # 打拼音时 Ctrl+A 全选拼音，退格一次删光" + nl + SelectAllLua.PatchLine + nl;
-            if (!txt.Contains(SelectAllLua.Filter, StringComparison.Ordinal))
-                add += SelectAllLua.FilterPatchLine + nl;
+            if (!txt.Contains(LearnLua.Processor, StringComparison.Ordinal))
+                add += "  # 自学习新词（英文模式下打的词也学）+ 个人补全词条 ifb_completions.txt" + nl + LearnLua.ProcessorPatchLine + nl;
+            // engine/filters/+ 只能出现一次：已有这一行就把缺的过滤器插进列表，没有就补一整行
+            var filtersLine = System.Text.RegularExpressions.Regex.Match(txt, @"^([ \t]*engine/filters/\+:[ \t]*\[)[ \t]*",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+            var missing = new List<string>();
+            if (!txt.Contains(LearnLua.Filter, StringComparison.Ordinal)) missing.Add(LearnLua.Filter);
+            if (!txt.Contains(SelectAllLua.Filter, StringComparison.Ordinal)) missing.Add(SelectAllLua.Filter);
+            if (missing.Count > 0)
+            {
+                if (filtersLine.Success)
+                    txt = txt.Remove(filtersLine.Index, filtersLine.Length)
+                        .Insert(filtersLine.Index, filtersLine.Groups[1].Value + " " + string.Join(", ", missing) + ", ");
+                else
+                    add += "  engine/filters/+: [ " + string.Join(", ", missing) + " ]" + nl;
+            }
+            m = System.Text.RegularExpressions.Regex.Match(txt, @"^patch:[ \t]*\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline);
             txt = txt.Insert(m.Index + m.Length, add);
             File.WriteAllText(yaml, txt, new UTF8Encoding(false));
             patched = true;
@@ -217,6 +270,7 @@ public static class RimeConfigService
 
     public static void EnsureCustomPhrasePlaceholders()
     {
+        if (Directory.Exists(Paths.RimeUserDir)) LearnLua.EnsureCompletionsPlaceholder();
         foreach (var fileName in new[] { "custom_phrase.txt", "custom_phrase_double.txt" })
         {
             var p = Path.Combine(Paths.RimeUserDir, fileName);

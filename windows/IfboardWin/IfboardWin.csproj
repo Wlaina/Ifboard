@@ -34,6 +34,9 @@
     <Using Remove="System.Windows.Forms" />
     <Resource Include="Assets\ifboard.ico" />
     <Resource Include="Assets\ifboard_preview.png" />
+    <!-- 自学习新词 / 个人补全词条：和安卓共用的 Lua -->
+    <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn.lua" LogicalName="IfboardWin.Lua.ifb_learn.lua" />
+    <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn_processor.lua" LogicalName="IfboardWin.Lua.ifb_learn_processor.lua" />
   </ItemGroup>
 
 </Project>

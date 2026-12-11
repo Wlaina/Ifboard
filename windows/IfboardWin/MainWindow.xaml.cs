@@ -1578,6 +1578,8 @@ public partial class MainWindow : Window
 
     private void EditDoublePhrase_Click(object sender, RoutedEventArgs e) => OpenPhraseFile("custom_phrase_double.txt");
 
+    private void EditCompletions_Click(object sender, RoutedEventArgs e) => OpenPhraseFile(LearnLua.CompletionsFile);
+
     private static void OpenPhraseFile(string fileName)
     {
         RimeConfigService.EnsureCustomPhrasePlaceholders();

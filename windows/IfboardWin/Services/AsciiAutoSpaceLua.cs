@@ -67,6 +67,9 @@ local function func(key, env)
       if not env.pending_dot or (not lowerish and not env.pending_url) then
         env.tok = ch
         env.engine:commit_text(" " .. ch)
+        -- 这个字母被这里直接上屏了，告诉自学习（ifb_learn_processor）它是新词的第一个字母
+        local learn = package.loaded["ifb_learn"]
+        if learn and learn.on_swallowed_letter then pcall(learn.on_swallowed_letter, ch) end
         return 1
       end
       -- 句点后接小写字母 / 明显是网址：不补空格，这串字符继续（example.c…）
