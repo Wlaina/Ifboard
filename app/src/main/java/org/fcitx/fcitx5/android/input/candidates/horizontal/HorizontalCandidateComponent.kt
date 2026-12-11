@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.core.FormattedText
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import org.fcitx.fcitx5.android.input.keyboard.GlideAlternates
 import org.fcitx.fcitx5.android.input.keyboard.GlideTyping
@@ -225,6 +226,7 @@ class HorizontalCandidateComponent :
     // maps displayed position -> engine candidate index (-1 for injected corrections, -2 for Flypy typos)
     private var engineIdx: IntArray = IntArray(0)
     private var lastEngineData: FcitxEvent.CandidateListEvent.Data? = null
+    private var cachedClientPreedit: FormattedText = FormattedText.Empty
 
     fun commitPrimaryCorrection(): Boolean {
         val word = primaryCorrectionWord ?: return false
@@ -261,9 +263,13 @@ class HorizontalCandidateComponent :
         if (!english) spell.close()
     }
 
+    override fun onClientPreeditUpdate(data: FormattedText) {
+        cachedClientPreedit = data
+    }
+
     override fun onInputPanelUpdate(data: FcitxEvent.InputPanelEvent.Data) {
         if (typoCorrection) {
-            val clientEmpty = fcitx.runImmediately { clientPreeditCached.isEmpty() }
+            val clientEmpty = cachedClientPreedit.isEmpty()
             if (data.preedit.isEmpty() && data.auxUp.isEmpty() && clientEmpty) {
                 TypoCorrector.clear()
             }
@@ -273,6 +279,7 @@ class HorizontalCandidateComponent :
     override fun onPreeditEmptyStateUpdate(empty: Boolean) {
         GlideAlternates.composing = !empty
         if (empty) {
+            cachedClientPreedit = FormattedText.Empty
             GlideAlternates.clear()
             primaryCorrectionWord = null
             lastEngineData = null
@@ -342,7 +349,7 @@ class HorizontalCandidateComponent :
         }
         // 英文键盘：学到的词与个人补全词条插在首选之后（像 Gboard 那样补全整个词）
         val allowLearn = WordLearner.allowedFor(service.currentInputEditorInfo)
-        val typed = if (allowLearn) fcitx.runImmediately { clientPreeditCached }.toString().trim() else ""
+        val typed = if (allowLearn) cachedClientPreedit.toString().trim() else ""
         val comps = if (typed.isNotEmpty()) WordLearner.complete(typed) else emptyList()
         val baseCands = ArrayList<CandidateWord>(data.candidates.size + comps.size)
         val baseIdx = ArrayList<Int>(data.candidates.size + comps.size)
