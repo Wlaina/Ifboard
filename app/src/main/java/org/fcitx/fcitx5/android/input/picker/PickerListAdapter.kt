@@ -34,7 +34,7 @@ class PickerListAdapter(
 
     private val columns = density.columnCount
 
-    private val recentlyUsed = RecentlyUsed(recentlyUsedFileName, columns * RecentRows)
+    private val recentlyUsed = RecentlyUsed.of(recentlyUsedFileName, columns * RecentRows)
 
     private val rows = mutableListOf<Row>()
 

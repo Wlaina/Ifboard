@@ -196,6 +196,9 @@ object ClipSync {
 
     fun isEnabled(): Boolean = sp.getBoolean(PREF_ENABLED, false)
 
+    /** 给界面显示的状态：已开启但后台还没来得及连上时显示「连接中…」而不是初始值「未开启」 */
+    val displayStatus: String get() = if (isEnabled() && status == "未开启") "连接中…" else status
+
     fun setEnabled(on: Boolean) {
         sp.edit().putBoolean(PREF_ENABLED, on).apply()
         if (on) startBackgroundLoop() else stopBackgroundLoop()

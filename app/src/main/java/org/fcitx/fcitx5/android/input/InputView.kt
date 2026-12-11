@@ -137,6 +137,7 @@ class InputView(
     private val preedit = PreeditComponent()
     private val commonKeyActionListener = CommonKeyActionListener()
     private val windowManager = InputWindowManager()
+    private val quickActions = org.fcitx.fcitx5.android.input.status.QuickActionComponent()
     private val kawaiiBar = KawaiiBarComponent()
 
     override fun onAttachedToWindow() {
@@ -202,6 +203,7 @@ class InputView(
         scope += preedit
         scope += commonKeyActionListener
         scope += windowManager
+        scope += quickActions
         scope += kawaiiBar
         scope += horizontalCandidate
         broadcaster.onScopeSetupFinished(scope)
@@ -295,6 +297,87 @@ class InputView(
         if (keyboardSizePrefs.any { it.key == key }) {
             updateKeyboardSize()
         }
+    }
+
+    // ---------------------------------------------------------------- 单手模式（Gboard 式）
+
+    private val oneHandedPref = internalPrefs.oneHandedMode
+
+    /** 当前生效的单手模式：left / right；悬浮键盘和横屏时不生效 */
+    private val oneHandedSide: String?
+        get() {
+            if (isFloating || isLandscape) return null
+            return oneHandedPref.getValue().takeIf { it == "left" || it == "right" }
+        }
+
+    /** 单手模式下空出来那一侧的宽度（放「展开」「换边」两个按钮） */
+    private fun oneHandedGapPx(): Int = maxOf(dp(56), (availableWidthPx * 0.17f).toInt())
+
+    private fun oneHandedButton(icon: Int, desc: String, onClick: () -> Unit) =
+        org.fcitx.fcitx5.android.input.bar.ui.ToolButton(context, icon, theme).apply {
+            contentDescription = desc
+            setOnClickListener { onClick() }
+        }
+
+    private val oneHandedExpandButton by lazy {
+        oneHandedButton(R.drawable.ic_gb_open_in_full, "退出单手模式") {
+            oneHandedPref.setValue("off")
+        }
+    }
+
+    private val oneHandedSwapButton by lazy {
+        oneHandedButton(R.drawable.ic_baseline_keyboard_arrow_left_24, "移到另一侧") {
+            val next = if (oneHandedPref.getValue() == "left") "right" else "left"
+            internalPrefs.oneHandedLastSide.setValue(next)
+            oneHandedPref.setValue(next)
+        }
+    }
+
+    private val oneHandedPanel by lazy {
+        android.widget.LinearLayout(context).apply {
+            id = View.generateViewId()
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            visibility = GONE
+            // 吃掉空白处的点按，免得误触到旁边的按键
+            isClickable = true
+            addView(oneHandedExpandButton, android.widget.LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(oneHandedSwapButton, android.widget.LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                topMargin = dp(20)
+            })
+        }
+    }
+
+    private fun applyOneHandedPanel(side: String?, leftW: Int, rightW: Int) {
+        val panel = oneHandedPanel
+        if (side == null) {
+            panel.visibility = GONE
+            return
+        }
+        // 键盘靠右时空白在左边，换边箭头指向左；反之亦然
+        oneHandedSwapButton.setIcon(
+            if (side == "right") R.drawable.ic_baseline_keyboard_arrow_left_24
+            else R.drawable.ic_baseline_keyboard_arrow_right_24
+        )
+        panel.visibility = VISIBLE
+        panel.updateLayoutParams<LayoutParams> {
+            width = if (side == "right") leftW else rightW
+            startToStart = unset
+            endToEnd = unset
+            if (side == "right") startOfParent() else endOfParent()
+            // 和键区上下对齐
+            topToBottom = unset
+            bottomToTop = unset
+            topToTop = windowManager.view.id
+            bottomToBottom = windowManager.view.id
+        }
+    }
+
+    @Keep
+    private val onOneHandedChangedListener = ManagedPreference.OnChangeListener<String> { _, _ ->
+        val from = captureKeyboardRect()
+        updateKeyboardSize()
+        if (from != null) animateKeyboardFrom(from)
     }
 
     @Keep
@@ -468,6 +551,11 @@ class InputView(
                 endOfParent()
                 bottomOfParent()
             })
+            add(oneHandedPanel, lParams(dp(56), 0) {
+                startOfParent()
+                below(topPaddingSpace)
+                bottomOfParent()
+            })
         }
 
         keyboardView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -514,6 +602,7 @@ class InputView(
         keyboardPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
         advancedPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
         floatingKeyboardPref.registerOnChangeListener(onFloatingChangedListener)
+        oneHandedPref.registerOnChangeListener(onOneHandedChangedListener)
     }
 
     private var navBarBottomInsetPx = 0
@@ -599,6 +688,9 @@ class InputView(
         applyBottomInsetMode()
         val floating = isFloating
         val sidePadding = currentSidePaddingPx(floating)
+        val oneHanded = oneHandedSide
+        val leftPad = if (oneHanded == "right") oneHandedGapPx() else sidePadding
+        val rightPad = if (oneHanded == "left") oneHandedGapPx() else sidePadding
         val barHeightPx = currentBarHeightPx(floating)
         kawaiiBar.view.layoutParams?.let { lp ->
             if (lp.height != barHeightPx) {
@@ -619,7 +711,7 @@ class InputView(
                 topPaddingSpace.layoutParams = lp
             }
         }
-        if (sidePadding == 0) {
+        if (leftPad == 0 && rightPad == 0) {
             // hide side padding space views when unnecessary
             leftPaddingSpace.visibility = GONE
             rightPaddingSpace.visibility = GONE
@@ -633,10 +725,10 @@ class InputView(
             leftPaddingSpace.visibility = VISIBLE
             rightPaddingSpace.visibility = VISIBLE
             leftPaddingSpace.updateLayoutParams {
-                width = sidePadding
+                width = leftPad
             }
             rightPaddingSpace.updateLayoutParams {
-                width = sidePadding
+                width = rightPad
             }
             windowManager.view.updateLayoutParams<LayoutParams> {
                 startToStart = unset
@@ -645,7 +737,9 @@ class InputView(
                 endToStartOf(rightPaddingSpace)
             }
         }
-        kawaiiBar.view.setPadding(sidePadding, 0, sidePadding, 0)
+        // 单手模式下菜单栏也跟着键盘缩到同一侧（和 Gboard 一样）
+        kawaiiBar.view.setPadding(leftPad, 0, rightPad, 0)
+        applyOneHandedPanel(oneHanded, leftPad, rightPad)
 
         if (keyboardView.layoutParams is LayoutParams && preedit.ui.root.layoutParams is LayoutParams) {
             if (floating) {
@@ -983,6 +1077,7 @@ class InputView(
 
     override fun onDetachedFromWindow() {
         floatingKeyboardPref.unregisterOnChangeListener(onFloatingChangedListener)
+        oneHandedPref.unregisterOnChangeListener(onOneHandedChangedListener)
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         // clear DynamicScope, implies that InputView should not be attached again after detached.

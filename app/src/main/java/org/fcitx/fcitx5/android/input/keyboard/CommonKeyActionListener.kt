@@ -81,12 +81,9 @@ class CommonKeyActionListener :
         reset()
     }
 
+    /** 在键盘内展开「切换输入法」面板（不再弹系统对话框） */
     private fun showInputMethodPicker() {
-        fcitx.launchOnReady {
-            service.lifecycleScope.launch {
-                service.showDialog(InputMethodPickerDialog.build(it, service, context))
-            }
-        }
+        windowManager.attachWindow(org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow())
     }
 
     val listener by lazy {

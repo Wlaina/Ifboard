@@ -95,9 +95,11 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
                 }
                 lastSpaceTime = now
                 lastCorrection = null
-                if (prefs.englishAutoCorrect.getValue() && editorAllowsCorrection()) {
+                val correct = prefs.englishAutoCorrect.getValue() && editorAllowsCorrection()
+                val learn = org.fcitx.fcitx5.android.ifboard.WordLearner.allowedFor(service.currentInputEditorInfo)
+                if (correct || learn) {
                     // let the engine commit the word first, then check it
-                    handler.postDelayed({ checkLastWord() }, 80)
+                    handler.postDelayed({ checkLastWord(correct, learn) }, 80)
                 }
                 return false
             }
@@ -108,6 +110,11 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
                 val (orig, fixed) = corr
                 val before = ic.getTextBeforeCursor(fixed.length + 1, 0)?.toString()
                 if (before == "$fixed ") {
+                    // 撤回了自动纠错：这个词是用户有意打的，直接记成熟词，下次不再改它
+                    if (org.fcitx.fcitx5.android.ifboard.WordLearner.allowedFor(service.currentInputEditorInfo)) {
+                        org.fcitx.fcitx5.android.ifboard.WordLearner.learn(orig)
+                        org.fcitx.fcitx5.android.ifboard.WordLearner.learn(orig)
+                    }
                     ic.beginBatchEdit()
                     ic.deleteSurroundingText(fixed.length + 1, 0)
                     ic.commitText(orig, 1)
@@ -154,11 +161,15 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
         lastCorrection = word to fixed
     }
 
-    private fun checkLastWord() {
+    private fun checkLastWord(correct: Boolean, learn: Boolean) {
         if (!enabled) return
         val ic = service.currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(40, 0)?.toString() ?: return
         val word = wordBeforeSpace.find(before)?.groupValues?.get(1) ?: return
+        // 自学习：先看是不是用户常打的词（是就不纠错），再把这次也记上
+        val known = org.fcitx.fcitx5.android.ifboard.WordLearner.isKnown(word)
+        if (learn) org.fcitx.fcitx5.android.ifboard.WordLearner.learn(word)
+        if (!correct || known) return
         val s = session ?: runCatching {
             val tsm = service.getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE) as TextServicesManager
             tsm.newSpellCheckerSession(null, Locale.US, listener, false)

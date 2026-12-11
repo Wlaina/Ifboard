@@ -70,6 +70,9 @@ import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.inputView
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.editing.TextEditingWindow
+import org.fcitx.fcitx5.android.input.status.QuickActionComponent
+import org.fcitx.fcitx5.android.input.status.QuickActionLayout
+import org.fcitx.fcitx5.android.input.status.StatusAreaEntry
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
@@ -375,6 +378,98 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         }
     }
 
+    // ---------------------------------------------------------------- 可编辑的菜单栏
+
+    private val quickActions: QuickActionComponent by manager.must()
+
+    private var lastStatusActions: Array<org.fcitx.fcitx5.android.core.Action> = emptyArray()
+
+    /** 按 [QuickActionLayout] 重新生成菜单栏按钮（顺序没变时只刷新图标和开关状态） */
+    private fun refreshToolbar() {
+        if (lastStatusActions.isEmpty()) lastStatusActions = quickActions.cachedActions()
+        val all = quickActions.allEntries(lastStatusActions)
+        val layout = QuickActionLayout.resolve(all.keys.toList())
+        idleUi.buttonsUi.setEntries(layout.toolbar.mapNotNull { all[it] }) { btn, entry ->
+            if (entry is StatusAreaEntry.Android && entry.type == StatusAreaEntry.Android.Type.Undo) {
+                bindUndoButton(btn)
+            } else {
+                btn.setOnClickListener { v ->
+                    // 按当前条目执行（开关类条目的状态可能已经变了）
+                    val current = quickActions.allEntries(lastStatusActions)[entry.orderKey] ?: entry
+                    quickActions.perform(current, v)
+                }
+            }
+        }
+    }
+
+    private val onQuickLayoutChanged: () -> Unit = { refreshToolbar() }
+
+    override fun onStatusAreaUpdate(actions: Array<org.fcitx.fcitx5.android.core.Action>) {
+        lastStatusActions = actions
+        refreshToolbar()
+    }
+
+    /** 撤销键：点按撤销，长按弹出「回退 / 前进」菜单并可滑动选择 */
+    private fun bindUndoButton(btn: ToolButton) = btn.apply {
+        if (id == View.NO_ID) id = View.generateViewId()
+        val undoMenu = KeyDef.Popup.Menu(
+            arrayOf(
+                KeyDef.Popup.Menu.Item("回退", R.drawable.ic_gb_undo, KeyAction.UndoAction),
+                KeyDef.Popup.Menu.Item("前进", R.drawable.ic_gb_redo, KeyAction.RedoAction)
+            )
+        )
+        var menuShown = false
+        var menuWasShown = false
+        val triggerRect = Rect()
+        val loc = intArrayOf(0, 0)
+        setOnClickListener {
+            commonKeyActionListener.listener.onKeyAction(
+                KeyAction.UndoAction, KeyActionListener.Source.Keyboard
+            )
+        }
+        longPressEnabled = true
+        swipeEnabled = true
+        setOnLongClickListener { v ->
+            v.getLocationInWindow(loc)
+            triggerRect.set(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
+            menuShown = true
+            menuWasShown = true
+            popup.listener.onPopupAction(PopupAction.ShowMenuAction(v.id, undoMenu, triggerRect))
+            false
+        }
+        onGestureListener = CustomGestureView.OnGestureListener { v, event ->
+            when (event.type) {
+                CustomGestureView.GestureType.Down -> {
+                    menuShown = false
+                    menuWasShown = false
+                    false
+                }
+                CustomGestureView.GestureType.Move -> if (menuShown) {
+                    val dismissed = PopupAction.ChangeFocusAction(v.id, event.x, event.y)
+                        .also { popup.listener.onPopupAction(it) }.outResult
+                    if (dismissed) menuShown = false
+                    true
+                } else false
+                CustomGestureView.GestureType.Up -> if (menuWasShown) {
+                    if (menuShown) {
+                        val trigger = PopupAction.TriggerAction(v.id).also {
+                            popup.listener.onPopupAction(it)
+                        }
+                        popup.listener.onPopupAction(PopupAction.DismissAction(v.id))
+                        trigger.outAction?.let { act ->
+                            commonKeyActionListener.listener.onKeyAction(
+                                act, KeyActionListener.Source.Popup
+                            )
+                        }
+                    }
+                    menuShown = false
+                    menuWasShown = false
+                    true
+                } else false
+            }
+        }
+    }
+
     private val idleUi: IdleUi by lazy {
         IdleUi(context, theme, popup, commonKeyActionListener).apply {
             menuButton.setOnClickListener {
@@ -389,77 +484,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 swipeThresholdX = swipeThresholdY
                 onGestureListener = swipeHideKeyboardCallback
             }
-            buttonsUi.apply {
-                translateButton.setOnClickListener { inputView.translatePanel.toggle() }
-                undoButton.apply {
-                    if (id == View.NO_ID) id = View.generateViewId()
-                    val undoMenu = KeyDef.Popup.Menu(
-                        arrayOf(
-                            KeyDef.Popup.Menu.Item("回退", R.drawable.ic_gb_undo, KeyAction.UndoAction),
-                            KeyDef.Popup.Menu.Item("前进", R.drawable.ic_gb_redo, KeyAction.RedoAction)
-                        )
-                    )
-                    var menuShown = false
-                    var menuWasShown = false
-                    val triggerRect = Rect()
-                    val loc = intArrayOf(0, 0)
-                    setOnClickListener {
-                        commonKeyActionListener.listener.onKeyAction(
-                            KeyAction.UndoAction, KeyActionListener.Source.Keyboard
-                        )
-                    }
-                    longPressEnabled = true
-                    swipeEnabled = true
-                    setOnLongClickListener { v ->
-                        v.getLocationInWindow(loc)
-                        triggerRect.set(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
-                        menuShown = true
-                        menuWasShown = true
-                        popup.listener.onPopupAction(PopupAction.ShowMenuAction(v.id, undoMenu, triggerRect))
-                        false
-                    }
-                    onGestureListener = CustomGestureView.OnGestureListener { v, event ->
-                        when (event.type) {
-                            CustomGestureView.GestureType.Down -> {
-                                menuShown = false
-                                menuWasShown = false
-                                false
-                            }
-                            CustomGestureView.GestureType.Move -> if (menuShown) {
-                                val dismissed = PopupAction.ChangeFocusAction(v.id, event.x, event.y)
-                                    .also { popup.listener.onPopupAction(it) }.outResult
-                                if (dismissed) menuShown = false
-                                true
-                            } else false
-                            CustomGestureView.GestureType.Up -> if (menuWasShown) {
-                                if (menuShown) {
-                                    val trigger = PopupAction.TriggerAction(v.id).also {
-                                        popup.listener.onPopupAction(it)
-                                    }
-                                    popup.listener.onPopupAction(PopupAction.DismissAction(v.id))
-                                    trigger.outAction?.let { act ->
-                                        commonKeyActionListener.listener.onKeyAction(
-                                            act, KeyActionListener.Source.Popup
-                                        )
-                                    }
-                                }
-                                menuShown = false
-                                menuWasShown = false
-                                true
-                            } else false
-                        }
-                    }
-                }
-                clipboardButton.setOnClickListener {
-                    windowManager.attachWindow(ClipboardWindow())
-                }
-                emojiButton.setOnClickListener {
-                    windowManager.attachWindow(PickerWindow.Key.Emoji)
-                }
-                settingsButton.setOnClickListener {
-                    AppUtil.launchMain(context)
-                }
-            }
+            // 中间的功能按钮按用户编辑的布局生成，见 refreshToolbar()
             clipboardUi.suggestionView.apply {
                 setOnClickListener {
                     val otp = quickPasteOtp
@@ -717,15 +742,20 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.addListener(onOtpListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
+        QuickActionLayout.addListener(onQuickLayoutChanged)
+        quickActions.addEntriesListener(onQuickLayoutChanged)
+        refreshToolbar()
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
         // Ifboard: inline tools never carry over to another input field
         inputView.translatePanel.setActive(false)
         inputView.voiceBar.stop()
-        inputView.translatePanel.onActiveChanged = { on ->
-            idleUi.buttonsUi.translateButton.setCircleBackground(if (on) theme.keyBackgroundColor else null)
+        inputView.translatePanel.onActiveChanged = { _ ->
+            quickActions.notifyEntriesChanged()
         }
+        // 自动填充服务、剪贴板同步状态等可能在键盘收起期间变了
+        refreshToolbar()
         // 异步补查最新截屏与短信验证码，防止未在键盘展开时错过系统事件
         service.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.queryLatestInboxOtp(context, 90_000L)

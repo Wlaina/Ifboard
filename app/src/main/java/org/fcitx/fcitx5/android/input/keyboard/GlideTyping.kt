@@ -13,6 +13,7 @@ package org.fcitx.fcitx5.android.input.keyboard
 import android.content.Context
 import timber.log.Timber
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.PriorityQueue
@@ -61,7 +62,11 @@ object GlideTyping {
         val validSyllables: HashSet<String>? = null,
         /** all codes sorted, for "is this a prefix of some word" lookups (全拼 typo correction) */
         val sortedCodes: Array<String>? = null
-    )
+    ) {
+        /** 个人习惯加分（与 freq 同单位，按词 id 对齐）；null 表示没有 */
+        @Volatile @JvmField var user: FloatArray? = null
+        fun prior(id: Int): Float = freq[id] + (user?.get(id) ?: 0f)
+    }
 
     /** scoring weights of the fine pass; tuned offline with GlideBenchmarkTest */
     internal class Weights {
@@ -130,9 +135,80 @@ object GlideTyping {
             val t = System.currentTimeMillis()
             runCatching {
                 loadBlocking(mode) { app.assets.open("usr/share/rime-data/$it") }
+                ensureUserLoaded(app)
+                applyUser(mode)
             }.onFailure { Timber.w(it, "glide dictionary $mode failed to load") }
             Timber.d("glide dictionary $mode loaded in ${System.currentTimeMillis() - t}ms")
             synchronized(loading) { loading.remove(mode) }
+        }
+    }
+
+    // ---------------------------------------------------------------- 个人习惯
+    // 滑行猜错、你点了另一个候选时，记下那个编码；下次同样的手势就更偏向它（Gboard 式个人适应）。
+
+    /** 每点选一次加的先验（freq 是对数词频，常见词约 12~15，相邻候选常差 1~2） */
+    private const val USER_STEP = 2.5f
+    private const val USER_MAX = 7.5f
+    private const val USER_FILE = "glide_user.txt"
+    private val userBoost = HashMap<Mode, HashMap<String, Float>>()
+    @Volatile private var userDir: File? = null
+    @Volatile private var userLoaded = false
+
+    private fun ensureUserLoaded(context: Context) {
+        if (userLoaded) return
+        synchronized(userBoost) {
+            if (userLoaded) return
+            val dir = context.applicationContext.filesDir
+            userDir = dir
+            runCatching {
+                val f = File(dir, USER_FILE)
+                if (f.exists()) f.forEachLine { line ->
+                    val p = line.split('\t')
+                    if (p.size != 3) return@forEachLine
+                    val m = runCatching { Mode.valueOf(p[0]) }.getOrNull() ?: return@forEachLine
+                    val v = p[2].toFloatOrNull() ?: return@forEachLine
+                    userBoost.getOrPut(m) { HashMap() }[p[1]] = v.coerceIn(0f, USER_MAX)
+                }
+            }.onFailure { Timber.w(it, "glide user file") }
+            userLoaded = true
+        }
+    }
+
+    private fun applyUser(mode: Mode) {
+        val d = dictFor(mode) ?: return
+        val map = synchronized(userBoost) { userBoost[mode]?.toMap() }
+        if (map.isNullOrEmpty()) { d.user = null; return }
+        val arr = FloatArray(d.codes.size)
+        var any = false
+        val idx = d.codeToIdx
+        if (idx != null) {
+            for ((code, v) in map) idx[code]?.let { arr[it] = v; any = true }
+        } else {
+            for (i in d.codes.indices) map[d.codes[i]]?.let { arr[i] = it; any = true }
+        }
+        d.user = if (any) arr else null
+    }
+
+    /** 用户在滑行之后改选了 [code]（同一手势的另一个候选）：以后更偏向它 */
+    fun recordChoice(context: Context, mode: Mode, code: String) {
+        if (code.isEmpty()) return
+        ensureUserLoaded(context)
+        synchronized(userBoost) {
+            val m = userBoost.getOrPut(mode) { HashMap() }
+            m[code] = ((m[code] ?: 0f) + USER_STEP).coerceAtMost(USER_MAX)
+        }
+        executor.execute {
+            applyUser(mode)
+            val dir = userDir ?: return@execute
+            runCatching {
+                val sb = StringBuilder()
+                synchronized(userBoost) {
+                    for ((m, map) in userBoost) for ((c, v) in map) sb.append(m.name).append('\t').append(c).append('\t').append(v).append('\n')
+                }
+                val tmp = File(dir, "$USER_FILE.tmp")
+                tmp.writeText(sb.toString())
+                tmp.renameTo(File(dir, USER_FILE))
+            }.onFailure { Timber.w(it, "glide user save") }
         }
     }
 
@@ -262,7 +338,10 @@ object GlideTyping {
             }
         }
         add(singles, 4000, isSingle = true)
-        add(words, 60000, isSingle = false)
+        // 两字词全部收录（约 15 万；以前只取前 6 万个词，像「神了」这种常用口语词会被截掉，
+        // 滑行时只能匹配到别的更长的词）；三、四字词仍取最常用的 6 万个
+        add(words.filter { it.syllables.size == 2 }, Int.MAX_VALUE, isSingle = false)
+        add(words.filter { it.syllables.size > 2 }, 60000, isSingle = false)
 
         val codes = bestPrior.keys.toTypedArray()
         val outputs = Array(codes.size) { bestWord[codes[it]] ?: codes[it] }
@@ -341,7 +420,7 @@ object GlideTyping {
         return buildDict(codes, Array(codes.size) { outputs[codes[it]]!! }, freq)
     }
 
-    private fun englishCode(w: String) = buildString { for (c in w.lowercase()) if (c in 'a'..'z') append(c) }
+    internal fun englishCode(w: String) = buildString { for (c in w.lowercase()) if (c in 'a'..'z') append(c) }
 
     private fun buildDict(
         codes: Array<String>,
@@ -646,7 +725,7 @@ object GlideTyping {
                     val mono = monotonicMiss(ideal.kpts, L, gs, h, 0.30f, dpCur, dpNext)
                     val avgMono = mono / max(L - 1, 1)
                     val lenRatio = abs(iLen - gLen) / max(gLen, 1.5f)
-                    val score1 = -2.2f * avgMono - 2.4f * traceCoarse * traceCoarse - 1.8f * endPen - 1.8f * lenRatio * lenRatio + w.coarseFreq * dict.freq[id]
+                    val score1 = -2.2f * avgMono - 2.4f * traceCoarse * traceCoarse - 1.8f * endPen - 1.8f * lenRatio * lenRatio + w.coarseFreq * dict.prior(id)
                     if (coarseHeap.size < coarseLimit) {
                         coarseHeap.add(Coarse(id, ideal, endPen, score1))
                     } else if (score1 > coarseHeap.peek()!!.coarseScore) {
@@ -701,13 +780,142 @@ object GlideTyping {
                 }
             } else 0f
             val score = -w.loc * a * a - w.shp * b * b - w.trace * traceErr * traceErr - w.miss * missAvg -
-                w.end * c.endPen - w.len * lenMis * lenMis - chordDev - repeatPen + freqW * dict.freq[c.id]
+                w.end * c.endPen - w.len * lenMis * lenMis - chordDev - repeatPen + freqW * dict.prior(c.id)
 
             if (fineHeap.size < limit) fineHeap.add(Result(rawCode, dict.outputs[c.id], score))
             else if (score > fineHeap.peek()!!.score) {
                 fineHeap.poll(); fineHeap.add(Result(dict.codes[c.id], dict.outputs[c.id], score))
             }
         }
-        return fineHeap.sortedByDescending { it.score }
+        val sorted = fineHeap.sortedByDescending { it.score }.toMutableList()
+
+        // 小鹤双拼：按轨迹的起点、拐点、终点直接读出一串键（例如 u→f→l→e 读出 ufle），
+        // 词典里没有、或词典候选都贴合得不好时，把它交给 Rime 自己组词（ufle → 神了）
+        if (mode == Mode.Flypy) {
+            val literal = literalFlypyCode(observedTurnKeys(pts, n, g, h), dict)
+            if (literal != null && sorted.none { it.code == literal } && dict.codeToIdx?.containsKey(literal) != true) {
+                val ideal = g.cache[literal] ?: buildIdealPath(literal, g)?.also { g.cache[literal] = it }
+                if (ideal != null) {
+                    val L = ideal.keys.size
+                    val dtwLoc = bandedDtw(gs, ideal.us, dpCur, dpNext)
+                    val dtwShp = bandedDtw(gn, ideal.un, dpCur, dpNext)
+                    val traceErr = traceToIdealErr(gs, ideal.soft, L, step = 1)
+                    val missAvg = monotonicMiss(ideal.kpts, L, gs, h, 0.45f, dpCur, dpNext) / max(L - 1, 1)
+                    val iLen = max(ideal.iLen, 0.5f)
+                    val lenMis = max(gLen / iLen, iLen / max(gLen, 0.5f)) - 1.0f
+                    val a = dtwLoc / 0.50f
+                    val b = dtwShp / 0.17f
+                    val k0 = ideal.keys[0]; val k1 = ideal.keys[L - 1]
+                    val dsx = g.normCx[k0] - sx0; val dsy = (g.normCy[k0] - sy0) / h
+                    val dex = g.normCx[k1] - ex0; val dey = (g.normCy[k1] - ey0) / h
+                    val endPen = dsx * dsx + dsy * dsy + dex * dex + dey * dey
+                    val score = -w.loc * a * a - w.shp * b * b - w.trace * traceErr * traceErr - w.miss * missAvg -
+                        w.end * endPen - w.len * lenMis * lenMis + freqW * LITERAL_PRIOR
+                    // 只在它胜过所有词典候选时采用（输出留空：真正的字由 Rime 根据编码给出）
+                    if (sorted.isEmpty() || score > sorted[0].score) {
+                        sorted.add(0, Result(literal, "", score))
+                        if (sorted.size > limit) sorted.removeAt(sorted.size - 1)
+                    }
+                }
+            }
+        }
+        return sorted
+    }
+
+    /** 词典外的「按拐点读出的编码」的先验：低于词典里最冷门的单字，只有词典候选都明显不贴合时才会胜出 */
+    private const val LITERAL_PRIOR = 7.0f
+
+    /**
+     * 从轨迹读出「起点键 + 各个明显拐点（≥ 45°）的键 + 终点键」，同一个键上连续的只算一次。
+     * @param pts 以键宽为单位的原始轨迹
+     */
+    /** 轨迹上的拐点：keys 为起点键 + 拐点键 + 终点键（去重），cx / cy 为中间各拐点的坐标（键宽为单位） */
+    internal class Turns(val keys: IntArray, val cx: FloatArray, val cy: FloatArray)
+
+    private fun observedTurnKeys(pts: FloatArray, n: Int, g: Geometry, h: Float): Turns? {
+        val total = pathLength(pts, n)
+        if (total < 0.9f) return null
+        // 按弧长每 0.12 键宽取一个点
+        val step = 0.12f
+        val m = (total / step).toInt().coerceIn(8, 600)
+        val rs = FloatArray(2 * m)
+        run {
+            rs[0] = pts[0]; rs[1] = pts[1]
+            val seg = total / (m - 1)
+            var k = 1; var acc = 0f
+            var px = pts[0]; var py = pts[1]
+            var i = 1
+            while (i < n && k < m) {
+                val qx = pts[2 * i]; val qy = pts[2 * i + 1]
+                val d = hypot(qx - px, qy - py)
+                if (d > 0f && acc + d >= seg) {
+                    val t = (seg - acc) / d
+                    px += t * (qx - px); py += t * (qy - py)
+                    rs[2 * k] = px; rs[2 * k + 1] = py
+                    k++; acc = 0f
+                } else {
+                    acc += d; px = qx; py = qy; i++
+                }
+            }
+            while (k < m) { rs[2 * k] = pts[2 * n - 2]; rs[2 * k + 1] = pts[2 * n - 1]; k++ }
+        }
+        // 每个点前后各约 0.36 键宽的方向夹角
+        val win = 3
+        val angle = FloatArray(m)
+        for (i in win until m - win) {
+            val ax = rs[2 * i] - rs[2 * (i - win)]; val ay = (rs[2 * i + 1] - rs[2 * (i - win) + 1]) / h
+            val bx = rs[2 * (i + win)] - rs[2 * i]; val by = (rs[2 * (i + win) + 1] - rs[2 * i + 1]) / h
+            val la = hypot(ax, ay); val lb = hypot(bx, by)
+            if (la < 1e-4f || lb < 1e-4f) continue
+            val cos = ((ax * bx + ay * by) / (la * lb)).coerceIn(-1f, 1f)
+            angle[i] = Math.toDegrees(kotlin.math.acos(cos).toDouble()).toFloat()
+        }
+        // 夹角超过 45° 的一段里取最大的那个点
+        val cornerIdx = ArrayList<Int>()
+        var i = win
+        while (i < m - win) {
+            if (angle[i] >= 45f) {
+                var best = i
+                var j = i
+                while (j < m - win && angle[j] >= 45f) { if (angle[j] > angle[best]) best = j; j++ }
+                cornerIdx.add(best)
+                i = j
+            } else i++
+        }
+        if (cornerIdx.size > 12) return null
+
+        fun nearestKey(x: Float, y: Float): Int {
+            var bestK = -1; var bestD = Float.MAX_VALUE
+            for (k in 0 until 26) {
+                if (!g.present[k]) continue
+                val dx = g.normCx[k] - x; val dy = (g.normCy[k] - y) / h
+                val d = dx * dx + dy * dy
+                if (d < bestD) { bestD = d; bestK = k }
+            }
+            return bestK
+        }
+        val keys = ArrayList<Int>(cornerIdx.size + 2)
+        keys.add(nearestKey(rs[0], rs[1]))
+        cornerIdx.forEach { keys.add(nearestKey(rs[2 * it], rs[2 * it + 1])) }
+        keys.add(nearestKey(rs[2 * m - 2], rs[2 * m - 1]))
+        if (keys.any { it < 0 }) return null
+        val dedup = ArrayList<Int>(keys.size)
+        keys.forEach { if (dedup.isEmpty() || dedup.last() != it) dedup.add(it) }
+        if (dedup.size < 2) return null
+        return Turns(
+            dedup.toIntArray(),
+            FloatArray(cornerIdx.size) { rs[2 * cornerIdx[it]] },
+            FloatArray(cornerIdx.size) { rs[2 * cornerIdx[it] + 1] }
+        )
+    }
+
+    /** 小鹤双拼：拐点读出的键数是偶数、且每两键都是合法音节时，当作一个编码 */
+    private fun literalFlypyCode(turns: Turns?, dict: Dict): String? {
+        val valid = dict.validSyllables ?: return null
+        val sig = turns?.keys
+        if (sig == null || sig.size < 2 || sig.size % 2 != 0) return null
+        val code = String(CharArray(sig.size) { ('a' + sig[it]) })
+        for (p in code.indices step 2) if (code.substring(p, p + 2) !in valid) return null
+        return code
     }
 }

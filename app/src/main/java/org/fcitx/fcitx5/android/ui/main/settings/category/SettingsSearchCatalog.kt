@@ -1014,6 +1014,15 @@ object SettingsSearchCatalog {
             keywords = "快速短语 快捷短语 缩写 quickphrase ksdy dy"
         ),
         SearchableSettingItem(
+            id = "dict_completions",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "短语与词典",
+            title = "个人补全词条",
+            subtitle = "邮箱、地址等打到前 4 个字母就提示；常打的新词自动学习",
+            targetKey = "ifb_dict_completions",
+            keywords = "补全 邮箱 自学习 新词 学习 个人词条 completions bq yx zxx"
+        ),
+        SearchableSettingItem(
             id = "dict_custom_phrase",
             category = SettingsCategory.Dictionary,
             sectionTitle = "短语与词典",

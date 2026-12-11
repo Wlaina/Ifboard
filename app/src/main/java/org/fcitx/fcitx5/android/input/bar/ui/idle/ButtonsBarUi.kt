@@ -5,48 +5,62 @@
 package org.fcitx.fcitx5.android.input.bar.ui.idle
 
 import android.content.Context
-import androidx.annotation.DrawableRes
 import com.google.android.flexbox.AlignItems
 import com.google.android.flexbox.FlexboxLayout
 import com.google.android.flexbox.JustifyContent
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
+import org.fcitx.fcitx5.android.input.status.StatusAreaEntry
 import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.view
 
+/**
+ * 顶栏中间的功能按钮（Gboard 式均匀分布）。放哪些、什么顺序由用户在「编辑菜单栏与磁贴」里决定，
+ * 见 [org.fcitx.fcitx5.android.input.status.QuickActionLayout]。
+ */
 class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
 
-    // Gboard style: evenly spaced icons
     override val root = view(::FlexboxLayout) {
         alignItems = AlignItems.CENTER
         justifyContent = JustifyContent.SPACE_EVENLY
     }
 
-    private fun toolButton(@DrawableRes icon: Int) = ToolButton(ctx, icon, theme).also {
-        val size = ctx.dp(40)
-        root.addView(it, FlexboxLayout.LayoutParams(size, size))
+    private val buttons = LinkedHashMap<String, ToolButton>()
+    private var lastKeys: List<String> = emptyList()
+
+    /**
+     * 按给定顺序显示按钮。顺序没变时只更新图标和开关状态，不重建按钮（避免打断按压动画）。
+     * @param bind 新建按钮时绑定点击等行为
+     */
+    fun setEntries(entries: List<StatusAreaEntry>, bind: (ToolButton, StatusAreaEntry) -> Unit) {
+        val keys = entries.map { it.orderKey }
+        if (keys != lastKeys) {
+            lastKeys = keys
+            root.removeAllViews()
+            buttons.clear()
+            val size = ctx.dp(40)
+            entries.forEach { e ->
+                val btn = ToolButton(ctx, iconOf(e), theme).apply {
+                    contentDescription = e.label
+                }
+                bind(btn, e)
+                buttons[e.orderKey] = btn
+                root.addView(btn, FlexboxLayout.LayoutParams(size, size))
+            }
+        }
+        entries.forEach { e ->
+            buttons[e.orderKey]?.apply {
+                setIcon(iconOf(e))
+                contentDescription = e.label
+                // 开着的功能（翻译、单手模式、悬浮键盘……）加一个圆形底色，和 Gboard 一致
+                setCircleBackground(if (e.active) theme.keyBackgroundColor else null)
+            }
+        }
     }
 
-    val translateButton = toolButton(R.drawable.ic_gb_g_translate).apply {
-        contentDescription = "翻译"
-    }
+    fun button(key: String): ToolButton? = buttons[key]
 
-    val undoButton = toolButton(R.drawable.ic_gb_undo).apply {
-        contentDescription = ctx.getString(R.string.undo)
-    }
-
-    val clipboardButton = toolButton(R.drawable.ic_gb_content_paste).apply {
-        contentDescription = ctx.getString(R.string.clipboard)
-    }
-
-    val emojiButton = toolButton(R.drawable.ic_gb_sentiment_satisfied).apply {
-        contentDescription = ctx.getString(R.string.emoji_and_symbols)
-    }
-
-    val settingsButton = toolButton(R.drawable.ic_gb_settings).apply {
-        contentDescription = "设置"
-    }
-
+    private fun iconOf(e: StatusAreaEntry) = if (e.icon != 0) e.icon else R.drawable.ic_baseline_code_24
 }

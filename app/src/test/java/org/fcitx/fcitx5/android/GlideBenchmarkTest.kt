@@ -241,6 +241,81 @@ class GlideBenchmarkTest {
         }
     }
 
+    /**
+     * 小鹤双拼「神了」ufle：途中两次转弯。以前「神了」不在滑行词表里（只收了前 6 万个词），
+     * 永远滑不出来，只能落到别的长词上。合成轨迹在折返处切角很重（l 会被拉回 k 附近），
+     * 所以这里只检查它在词表里，排名仅供参考。
+     */
+    @Test
+    fun flypy_shenle() {
+        assumeTrue(ready())
+        load(GlideTyping.Mode.Flypy)
+        val d = GlideTyping.dictFor(GlideTyping.Mode.Flypy)!!
+        org.junit.Assert.assertNotNull("神了 在滑行词表里", d.codeToIdx!!["ufle"])
+        val g = KeyboardGeometryForTest.qwerty()
+        val rnd = Random(5)
+        var top1 = 0; var top5 = 0
+        repeat(40) {
+            val xy = KeyboardGeometryForTest.synthGlide("ufle", g, rnd, 0.15f) ?: return@repeat
+            val res = GlideTyping.decode(xy, xy.size / 2, g, GlideTyping.Mode.Flypy, limit = 6)
+            val rank = res.indexOfFirst { it.code == "ufle" }
+            if (rank == 0) top1++
+            if (rank in 0..4) top5++
+        }
+        println("[shenle] top1=$top1/40 top5=$top5/40")
+        for (c in listOf("pifu", "souo", "ybdu", "ciuu", "tigcle")) {
+            val xy = KeyboardGeometryForTest.synthGlide(c, g, Random(1), 0f)!!
+            val res = GlideTyping.decode(xy, xy.size / 2, g, GlideTyping.Mode.Flypy, limit = 4)
+            println("[probe] $c -> " + res.joinToString(" ") { "${it.code}/${it.output.length}/${"%.2f".format(it.score)}" })
+        }
+        // 合成轨迹切角太重，排名只打印不断言；真机按键位滑行已验证
+    }
+
+    /** 给真机测试导出一批词：IFB_DUMP=输出文件，每行「模式\t编码\t词」 */
+    @Test
+    fun dump_device_words() {
+        assumeTrue(ready())
+        val out = System.getenv("IFB_DUMP") ?: return
+        val sb = StringBuilder()
+        for ((mode, tag, n) in listOf(Triple(GlideTyping.Mode.Flypy, "flypy", 60), Triple(GlideTyping.Mode.English, "english", 30))) {
+            load(mode)
+            val d = GlideTyping.dictFor(mode)!!
+            for (id in sample(mode, 3000, n, 2026)) sb.append(tag).append('\t').append(d.codes[id]).append('\t').append(d.outputs[id]).append('\n')
+        }
+        File(out).writeText(sb.toString(), Charsets.UTF_8)
+    }
+
+    /** 个人习惯加分：猜错后改选一次，同一手势能不能纠正；会不会连累别的词 */
+    @Test
+    fun user_boost_sweep() {
+        assumeTrue(ready() && System.getenv("IFB_TUNE") != null)
+        val g = KeyboardGeometryForTest.qwerty()
+        for (mode in listOf(GlideTyping.Mode.Flypy, GlideTyping.Mode.English)) {
+            load(mode)
+            val d = GlideTyping.dictFor(mode)!!
+            val rnd = Random(9)
+            val cases = sample(mode, 4000, 250, 33).mapNotNull { id ->
+                KeyboardGeometryForTest.synthGlide(d.codes[id], g, rnd, 0.25f)?.let { id to it }
+            }
+            fun top(xy: FloatArray) = GlideTyping.decode(xy, xy.size / 2, g, mode, limit = 3).firstOrNull()?.code
+            d.user = null
+            val base = cases.map { (id, xy) -> top(xy) == d.codes[id] }
+            val misses = cases.indices.filter { !base[it] }
+            for (step in floatArrayOf(1.5f, 2.5f, 4f)) {
+                var fixed = 0; var broken = 0
+                for (mi in misses.take(25)) {
+                    val (id, xy) = cases[mi]
+                    d.user = FloatArray(d.codes.size).also { it[id] = step }
+                    if (top(xy) == d.codes[id]) fixed++
+                    // 连累：其他原本对的词里，有多少被这个加分抢走
+                    for (j in cases.indices) if (base[j] && j != mi && top(cases[j].second) == d.codes[id]) broken++
+                }
+                println("[boost] $mode step=$step misses=${misses.size} fixed=$fixed/${minOf(25, misses.size)} brokenOthers=$broken")
+            }
+            d.user = null
+        }
+    }
+
     @Test
     fun glide_benchmark() {
         assumeTrue(ready())

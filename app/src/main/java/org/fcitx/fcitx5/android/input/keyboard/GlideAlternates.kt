@@ -22,11 +22,16 @@ object GlideAlternates {
     var bestCode: String = ""
         private set
 
+    /** 这次滑行用的词表（全拼 / 小鹤） */
+    @Volatile
+    var mode: GlideTyping.Mode? = null
+        private set
+
     /** Rime already has a composition (kept up to date by the candidate bar) */
     @Volatile
     var composing = false
 
-    fun set(best: GlideTyping.Result, results: List<GlideTyping.Result>, max: Int = 3) {
+    fun set(best: GlideTyping.Result, results: List<GlideTyping.Result>, max: Int = 3, mode: GlideTyping.Mode? = null) {
         // picking an alternate replaces the whole composition: only offer them for a fresh one
         if (composing) {
             clear()
@@ -36,11 +41,13 @@ object GlideAlternates {
         seen.add(best.output)
         val alts = ArrayList<Alt>(max)
         for (r in results) {
-            if (r === best || r.code == best.code || !seen.add(r.output)) continue
+            // 输出为空的是「按拐点读出的编码」，没有现成的词可以直接上屏
+            if (r === best || r.code == best.code || r.output.isEmpty() || !seen.add(r.output)) continue
             alts.add(Alt(r.output, r.code))
             if (alts.size >= max) break
         }
         bestCode = best.code
+        this.mode = mode
         current = alts
     }
 

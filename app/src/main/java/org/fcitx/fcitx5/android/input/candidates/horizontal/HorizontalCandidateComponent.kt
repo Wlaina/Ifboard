@@ -18,7 +18,9 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import org.fcitx.fcitx5.android.input.keyboard.GlideAlternates
+import org.fcitx.fcitx5.android.input.keyboard.GlideTyping
 import org.fcitx.fcitx5.android.input.keyboard.GboardSpell
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.CandidateWord
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
@@ -104,10 +106,17 @@ class HorizontalCandidateComponent :
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
                     if (engineIndex >= 0) {
                         if (typoCorrection) TypoCorrector.onEngineCandidateSelected(holder.candidate.text)
+                        if (english && WordLearner.allowedFor(service.currentInputEditorInfo)) WordLearner.learn(holder.candidate.text)
+                        org.fcitx.fcitx5.android.data.RecentlyUsed.recordEmojiCandidate(holder.candidate.text)
                         fcitx.launchOnReady { it.select(engineIndex) }
                     } else if (engineIndex == -3) {
                         // 滑行输入的备选词：直接上屏并清空当前 Rime 输入
                         val word = holder.candidate.text
+                        val glideMode = GlideAlternates.mode
+                        GlideAlternates.current.firstOrNull { it.word == word }?.let { alt ->
+                            // 滑行猜错被改选：记住，下次同样的手势更偏向这个词
+                            if (glideMode != null) GlideTyping.recordChoice(context, glideMode, alt.code)
+                        }
                         GlideAlternates.clear()
                         primaryCorrectionWord = null
                         TypoCorrector.clear()
@@ -119,6 +128,12 @@ class HorizontalCandidateComponent :
                         primaryCorrectionWord = null
                         TypoCorrector.onCorrectionSelected(correctionCodes[word].orEmpty())
                         service.commitText(word)
+                        fcitx.launchOnReady { it.reset() }
+                    } else if (engineIndex == -4) {
+                        // 学到的词 / 个人补全词条：整个替换正在打的词
+                        val word = holder.candidate.text
+                        WordLearner.learn(word)
+                        service.currentInputConnection?.commitText("$word ", 1)
                         fcitx.launchOnReady { it.reset() }
                     } else {
                         // Gboard style correction from the system spell checker
@@ -235,6 +250,7 @@ class HorizontalCandidateComponent :
 
     override fun onImeUpdate(ime: InputMethodEntry) {
         english = ime.uniqueName.startsWith("keyboard-")
+        if (english) WordLearner.prepare(context)
         // 邻键纠错覆盖 Rime 的小鹤双拼与全拼（其他双拼方案没有对应词典），与 TextKeyboard.glideMode 的判定一致
         typoCorrection = ime.uniqueName == "rime" && ime.subMode.run {
             val s = "$name $label"
@@ -320,23 +336,47 @@ class HorizontalCandidateComponent :
                 return
             }
         }
-        show(data.candidates, data.total)
-        if (!english) return
+        if (!english) {
+            show(data.candidates, data.total)
+            return
+        }
+        // 英文键盘：学到的词与个人补全词条插在首选之后（像 Gboard 那样补全整个词）
+        val allowLearn = WordLearner.allowedFor(service.currentInputEditorInfo)
+        val typed = if (allowLearn) fcitx.runImmediately { clientPreeditCached }.toString().trim() else ""
+        val comps = if (typed.isNotEmpty()) WordLearner.complete(typed) else emptyList()
+        val baseCands = ArrayList<CandidateWord>(data.candidates.size + comps.size)
+        val baseIdx = ArrayList<Int>(data.candidates.size + comps.size)
+        if (comps.isNotEmpty()) {
+            val compSet = comps.mapTo(HashSet()) { it.lowercase() }
+            var start = 0
+            if (data.candidates.isNotEmpty() && data.candidates[0].text.lowercase() !in compSet) {
+                baseCands.add(data.candidates[0]); baseIdx.add(0); start = 1
+            }
+            comps.forEach { baseCands.add(CandidateWord("", it, "")); baseIdx.add(-4) }
+            for (i in start until data.candidates.size) {
+                val c = data.candidates[i]
+                if (c.text.lowercase() !in compSet) { baseCands.add(c); baseIdx.add(i) }
+            }
+            engineIdx = baseIdx.toIntArray()
+            show(baseCands.toTypedArray(), if (data.total < 0) -1 else data.total + comps.size)
+        } else {
+            data.candidates.forEachIndexed { i, c -> baseCands.add(c); baseIdx.add(i) }
+            show(data.candidates, data.total)
+        }
         val word = data.candidates.firstOrNull()?.text ?: return
         if (word.length < 2 || !word.all { it.isLetter() || it == '\'' }) return
+        // 用户自己常打的词不当成拼错
+        if (WordLearner.isKnown(word)) return
         spell.query(word) { r ->
             if (lastEngineData !== data || !r.looksLikeTypo || r.suggestions.isEmpty()) return@query
-            val sugs = r.suggestions.take(3)
-            val merged = mutableListOf(data.candidates[0])
-            val idx = mutableListOf(0)
+            val sugs = r.suggestions.take(3).filter { s -> baseCands.none { it.text.equals(s, ignoreCase = true) } }
+            if (sugs.isEmpty() || baseCands.isEmpty()) return@query
+            val merged = mutableListOf(baseCands[0])
+            val idx = mutableListOf(baseIdx[0])
             sugs.forEach { merged.add(CandidateWord("", it, "")); idx.add(-1) }
-            data.candidates.forEachIndexed { i, c ->
-                if (i > 0 && sugs.none { it.equals(c.text, ignoreCase = true) }) {
-                    merged.add(c); idx.add(i)
-                }
-            }
+            for (i in 1 until baseCands.size) { merged.add(baseCands[i]); idx.add(baseIdx[i]) }
             engineIdx = idx.toIntArray()
-            show(merged.toTypedArray(), if (data.total < 0) -1 else data.total + sugs.size)
+            show(merged.toTypedArray(), if (data.total < 0) -1 else data.total + comps.size + sugs.size)
         }
     }
 

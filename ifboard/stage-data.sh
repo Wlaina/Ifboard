@@ -36,6 +36,9 @@ rm -f $R/*.gram
 if [ ! -f "$RIME_ICE_DIR/rime_ice.schema.yaml" ]; then
   cp ifboard/data/rime_ice.schema.yaml $R/ || { echo "rime_ice.schema.yaml not found" >&2; exit 1; }
 fi
+# Ifboard 自学习新词 / 个人补全词条（安卓与 Windows 共用的 Lua，Windows 端由 App 写进用户目录）
+mkdir -p $R/lua
+cp ifboard/data/lua/*.lua $R/lua/
 # English word frequencies for glide typing (AOSP LatinIME en_US list, Apache-2.0, see ifboard/data/NOTICE.LatinIME)
 cp ifboard/data/ifb_en_freq.tsv $R/en_dicts/
 # 3. first-run import (unified public defaults; personal settings/phrases/userdb sync via WebDAV)
@@ -46,7 +49,7 @@ for s in rime_ice double_pinyin_flypy; do
     '    language: wanxiang-lts-zh-hans' '    collocation_max_length: 6' \
     '    collocation_min_length: 3' '    collocation_penalty: -14' '    non_collocation_penalty: -6' \
     '    weak_collocation_penalty: -100' '    rear_penalty: -20' '  translator/contextual_suggestions: false' \
-    '  translator/max_homophones: 8' > $U/rime/$s.custom.yaml
+    '  translator/max_homophones: 8' '  engine/filters/+: [ lua_filter@*ifb_learn ]' > $U/rime/$s.custom.yaml
 done
 printf '%s\n' '[Groups/0]' 'Name=Default' 'Default Layout=us' 'DefaultIM=rime' '' \
   '[Groups/0/Items/0]' 'Name=rime' 'Layout=' '' \

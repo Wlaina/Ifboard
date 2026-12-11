@@ -169,7 +169,7 @@ class TextKeyboard(
             }
             val cands = results.map { r ->
                 if (mode == GlideTyping.Mode.English) applyCapsToEnglishWord(r.output, caps) else r.output
-            }.distinct()
+            }.filter { it.isNotEmpty() }.distinct()
             post {
                 if (seq == glidePreviewSeq.get()) {
                     keyActionListener?.onKeyAction(
@@ -204,7 +204,7 @@ class TextKeyboard(
         when (mode) {
             GlideTyping.Mode.Pinyin, GlideTyping.Mode.Flypy -> {
                 // runner-ups are merged into Rime's candidates once it has the best code
-                GlideAlternates.set(best, results)
+                GlideAlternates.set(best, results, mode = mode)
                 best.code.forEach {
                     // bypass caps handling: Rime always gets lowercase key presses
                     super.onAction(KeyAction.FcitxKeyAction(it.toString()), KeyActionListener.Source.Keyboard)
@@ -310,6 +310,9 @@ class TextKeyboard(
     override fun onInputMethodUpdate(ime: InputMethodEntry) {
         imeName = ime.uniqueName
         imeSubMode = ime.subMode.run { "$name $label" }
+        if (ime.uniqueName == "rime" && ime.subMode.name.isNotBlank()) {
+            org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.lastRimeSchema = ime.subMode.name
+        }
         TypoCorrector.clear()
         prepareGlide()
         // Gboard style space bar label, plus a small signature so it is not mistaken for Gboard:

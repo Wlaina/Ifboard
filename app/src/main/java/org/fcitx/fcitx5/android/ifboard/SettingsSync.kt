@@ -40,7 +40,8 @@ object SettingsSync {
         "translator/contextual_suggestions: false",
         "translator/max_homophones: 8",
         "translator/enable_correction: true",
-        "translator/enable_correction: false"
+        "translator/enable_correction: false",
+        "engine/filters/+: [ lua_filter@*ifb_learn ]"
     )
 
     enum class Scope(val subdir: String, val files: List<String>) {
@@ -56,7 +57,8 @@ object SettingsSync {
             "shared",
             listOf(
                 "custom_phrase.txt",
-                "custom_phrase_double.txt"
+                "custom_phrase_double.txt",
+                WordLearner.MANUAL_FILE
             )
         )
     }
@@ -118,7 +120,8 @@ object SettingsSync {
         if (bytes.isEmpty()) return true
         val text = stripBomUtf8(bytes)
         if (text.isBlank()) return true
-        if (fileName.startsWith("custom_phrase", ignoreCase = true) && fileName.endsWith(".txt", ignoreCase = true)) {
+        if ((fileName.startsWith("custom_phrase", ignoreCase = true) || fileName.equals(WordLearner.MANUAL_FILE, ignoreCase = true)) &&
+            fileName.endsWith(".txt", ignoreCase = true)) {
             val hasDataLine = text.lineSequence()
                 .map { it.trim() }
                 .any { it.isNotEmpty() && !it.startsWith("#") }

@@ -194,9 +194,18 @@ class MainFragment : Fragment() {
         updateSearchView(currentQuery)
     }
 
+    // 剪贴板同步的连接状态是异步建立的：首页停留时随状态变化刷新，免得一直显示刚启动时的「未开启」
+    private val clipStatusListener: (String) -> Unit = { if (isResumed) refreshDynamicState() }
+
     override fun onResume() {
         super.onResume()
+        ClipSync.onStatusChanged = clipStatusListener
         refreshDynamicState()
+    }
+
+    override fun onPause() {
+        if (ClipSync.onStatusChanged === clipStatusListener) ClipSync.onStatusChanged = null
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -248,7 +257,7 @@ class MainFragment : Fragment() {
             else -> "待选为默认输入法"
         }
         if (ClipSync.isEnabled()) {
-            statusParts += "剪贴板：${ClipSync.status}"
+            statusParts += "剪贴板：${ClipSync.displayStatus}"
         }
         brandStatusText.text = statusParts.joinToString(" · ")
 
@@ -303,7 +312,7 @@ class MainFragment : Fragment() {
             }
             SettingsCategory.Sync -> {
                 if (ClipSync.isEnabled()) {
-                    "${ClipSync.status} · 传文件与网盘"
+                    "${ClipSync.displayStatus} · 传文件与网盘"
                 } else {
                     val last = PreferenceManager.getDefaultSharedPreferences(ctx).getLong("ifb_webdav_last", 0L)
                     if (last > 0L) {

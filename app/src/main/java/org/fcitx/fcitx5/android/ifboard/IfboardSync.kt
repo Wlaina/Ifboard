@@ -486,7 +486,9 @@ object IfboardSync {
             baseDir = base,
             deviceId = id
         )
-        if (settingsOutcome.downloaded > 0) {
+        // 别的设备同步来的方案补丁可能没挂自学习过滤器：补上再部署
+        val learnPatched = Bootstrap.ensureLearnFilter(rimeDir(ctx))
+        if (settingsOutcome.downloaded > 0 || learnPatched) {
             rimeDeploy()
         }
 

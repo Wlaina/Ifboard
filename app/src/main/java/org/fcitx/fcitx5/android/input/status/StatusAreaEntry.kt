@@ -24,7 +24,20 @@ sealed class StatusAreaEntry(
             FloatingKeyboard,
             AutoSpace,
             ClipSync,
-            Transfer
+            Transfer,
+            // 原来写死在菜单栏上的按钮，现在和磁贴一样可以自由摆放
+            Translate,
+            Undo,
+            Clipboard,
+            Emoji,
+            Settings,
+            // 新功能
+            SyncDict,
+            OneHanded,
+            TextEditing,
+            PasswordManager,
+            // 磁贴页末尾固定的「编辑」格子（不参与排序，也不能放到菜单栏）
+            EditLayout
         }
     }
 

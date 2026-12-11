@@ -328,7 +328,11 @@ abstract class BaseKeyboard(
                         onGestureListener = OnGestureListener { view, event ->
                             when (event.type) {
                                 GestureType.Up -> {
-                                    if (!event.consumed && swipeSymbolDirection.checkY(event.totalY)) {
+                                    // 被取消的触摸（如滑行输入接管了这次手势）不能再出下滑符号，
+                                    // 否则从首行键往下滑行会先上屏一个数字（o→9、p→0）
+                                    if (!event.consumed && !(view as CustomGestureView).lastGestureCancelled &&
+                                        swipeSymbolDirection.checkY(event.totalY)
+                                    ) {
                                         onAction(it.action)
                                         true
                                     } else {

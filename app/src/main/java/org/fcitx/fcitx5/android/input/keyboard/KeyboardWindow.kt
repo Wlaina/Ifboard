@@ -143,6 +143,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         ic.deleteSurroundingText(old.length, 0)
         ic.commitText(alt, 1)
         ic.endBatchEdit()
+        // 滑行猜错被改选：记住，下次同样的手势更偏向这个词
+        GlideTyping.recordChoice(context, GlideTyping.Mode.English, GlideTyping.englishCode(alt))
     }
 
     private val popupActionListener: PopupActionListener by lazy {

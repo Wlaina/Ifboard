@@ -43,6 +43,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Ifboard：磁贴「打开 Bitwarden」要能看到系统设置的自动填充服务 -->
+        <intent>
+            <action android:name="android.service.autofill.AutofillService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />
@@ -194,6 +198,11 @@
             </intent-filter>
         </provider>
 
+        <activity
+            android:name=".ifboard.CompletionsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Ifboard.Page" />
         <activity
             android:name=".ifboard.IfboardActivity"
             android:exported="false"

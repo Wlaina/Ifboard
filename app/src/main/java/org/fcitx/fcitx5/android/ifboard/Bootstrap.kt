@@ -18,6 +18,16 @@ object Bootstrap {
     fun run(ctx: Context) {
         val ext = ctx.getExternalFilesDir(null) ?: return
         ensureSharedLunarDb(ctx, ext)
+        try {
+            importOnUpdate(ctx, ext)
+        } finally {
+            // 自学习新词 / 个人补全词条（ifb_learn.lua）：每次启动都检查（在首次导入之后，
+            // 免得抢先建出只有一行的补丁文件），同步回来的配置缺了也会补上
+            ensureLearnFilter(File(ext, "data/rime"))
+        }
+    }
+
+    private fun importOnUpdate(ctx: Context, ext: File) {
         val marker = File(ext, MARKER)
         val stamp = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString() }
             .getOrDefault("0")
@@ -34,6 +44,41 @@ object Bootstrap {
             }
             marker.writeText(stamp)
         }.onFailure { Timber.w(it, "Ifboard bootstrap failed") }
+    }
+
+    private const val LEARN_FILTER = "lua_filter@*ifb_learn"
+
+    /**
+     * 在两个方案的补丁里挂上 ifb_learn 过滤器（学英文新词 + 个人补全词条）。
+     * 已经有 engine/filters/+ 列表的就插进列表里，否则补一行；只处理常规的「patch:」写法。
+     * @return 是否改了文件（改了的话 Rime 下次启动会自己重新部署）
+     */
+    internal fun ensureLearnFilter(rimeDir: File): Boolean {
+        var changed = false
+        runCatching {
+            rimeDir.mkdirs()
+            WordLearner.ensureManualPlaceholder(rimeDir)
+            for (schema in listOf("rime_ice", "double_pinyin_flypy")) {
+                val f = File(rimeDir, "$schema.custom.yaml")
+                if (!f.exists()) {
+                    f.writeText("patch:\n  engine/filters/+: [ $LEARN_FILTER ]\n")
+                    changed = true
+                    continue
+                }
+                val text = f.readText()
+                if (text.contains(LEARN_FILTER)) continue
+                val list = Regex("(?m)^(\\s*engine/filters/\\+:\\s*\\[)\\s*").find(text)
+                val updated = when {
+                    list != null -> text.replaceRange(list.range, list.groupValues[1] + " $LEARN_FILTER, ")
+                    Regex("(?m)^patch:\\s*$").containsMatchIn(text) ->
+                        text + (if (text.endsWith("\n")) "" else "\n") + "  engine/filters/+: [ $LEARN_FILTER ]\n"
+                    else -> null
+                } ?: continue
+                f.writeText(updated)
+                changed = true
+            }
+        }.onFailure { Timber.w(it, "enable ifb_learn failed") }
+        return changed
     }
 
     private const val CORRECTION_MARKER = ".ifboard_correction_v1"

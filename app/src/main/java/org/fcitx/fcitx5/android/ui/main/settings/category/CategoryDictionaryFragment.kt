@@ -142,6 +142,13 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
 
         screen.addSection("短语与词典") {
             addKeyedPreference(
+                key = "ifb_dict_completions",
+                title = "个人补全词条",
+                summary = "邮箱、地址等常打的内容：打到前 4 个字母就出现在候选里，和电脑端同步。常打的新词（如 Ifboard）会自动学习"
+            ) {
+                ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.CompletionsActivity::class.java))
+            }
+            addKeyedPreference(
                 key = "ifb_dict_quick_phrase",
                 titleRes = R.string.quickphrase_editor,
                 summary = "管理快捷短语缩写展开条目"

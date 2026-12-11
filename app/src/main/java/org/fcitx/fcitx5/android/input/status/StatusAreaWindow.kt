@@ -57,165 +57,18 @@ import splitties.views.recyclerview.gridLayoutManager
 class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
     InputBroadcastReceiver {
 
-    private val service: FcitxInputMethodService by manager.inputMethodService()
-    private val fcitx: FcitxConnection by manager.fcitx()
     private val theme by manager.theme()
     private val windowManager: InputWindowManager by manager.must()
+    private val quickActions: QuickActionComponent by manager.must()
 
     private val editorInfoInspector by AppPrefs.getInstance().internal.editorInfoInspector
-    private val floatingKeyboard = AppPrefs.getInstance().keyboard.floatingKeyboard
-    private val autoSpaceAfterPeriod = AppPrefs.getInstance().keyboard.autoSpaceAfterPeriod
-
-    private val orderPrefs by lazy {
-        context.getSharedPreferences("ifboard_status_area", Context.MODE_PRIVATE)
-    }
 
     private var lastActions: Array<Action> = arrayOf()
-
-    private fun buildStaticEntries(): Array<StatusAreaEntry> = arrayOf(
-        StatusAreaEntry.Android(
-            context.getString(R.string.floating_keyboard),
-            R.drawable.ic_gb_floating_keyboard,
-            FloatingKeyboard,
-            active = floatingKeyboard.getValue()
-        ),
-        StatusAreaEntry.Android(
-            context.getString(R.string.theme),
-            R.drawable.ic_baseline_palette_24,
-            ThemeList
-        ),
-        StatusAreaEntry.Android(
-            context.getString(R.string.input_method_options),
-            R.drawable.ic_baseline_language_24,
-            InputMethod
-        ),
-        StatusAreaEntry.Android(
-            context.getString(R.string.reload_config),
-            R.drawable.ic_baseline_sync_24,
-            ReloadConfig
-        ),
-        StatusAreaEntry.Android(
-            "「. ,」后加空格",
-            R.drawable.ic_baseline_space_bar_24,
-            AutoSpace,
-            active = autoSpaceAfterPeriod.getValue()
-        ),
-        StatusAreaEntry.Android(
-            // 菜单里直接显示同步状态：已连电脑 / 网盘中转 / 待机 / 缺账号
-            if (ClipSync.isEnabled()) "同步·${ClipSync.shortState()}" else "剪贴板同步",
-            R.drawable.ic_gb_content_paste,
-            ClipSyncType,
-            active = ClipSync.isEnabled()
-        ),
-        StatusAreaEntry.Android(
-            "传输文件",
-            R.drawable.ic_baseline_send_24,
-            StatusAreaEntry.Android.Type.Transfer
-        ),
-        StatusAreaEntry.Android(
-            context.getString(R.string.virtual_keyboard),
-            R.drawable.ic_baseline_keyboard_24,
-            Keyboard
-        )
-    )
-
-    private fun activateAction(action: Action) {
-        fcitx.launchOnReady {
-            it.activateAction(action.id)
-        }
-    }
-
-    var popupMenu: PopupMenu? = null
 
     private val adapter: StatusAreaAdapter by lazy {
         object : StatusAreaAdapter() {
             override fun onItemClick(view: View, entry: StatusAreaEntry) {
-                when (entry) {
-                    is StatusAreaEntry.Fcitx -> {
-                        val actions = entry.action.menu
-                        if (actions.isNullOrEmpty()) {
-                            activateAction(entry.action)
-                            return
-                        }
-                        val popup = PopupMenu(context, view)
-                        val menu = popup.menu
-                        val hasDivider =
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !DeviceUtil.isHMOS && !DeviceUtil.isHonorMagicOS) {
-                                menu.setGroupDividerEnabled(true)
-                                true
-                            } else {
-                                false
-                            }
-                        var groupId = 0 // Menu.NONE; ungrouped
-                        actions.forEach {
-                            if (it.isSeparator) {
-                                if (hasDivider) {
-                                    groupId++
-                                } else {
-                                    val dividerString = buildSpannedString {
-                                        color(context.styledColorCompat(android.R.attr.colorForeground).alpha(0.4f)) {
-                                            append("──────────")
-                                        }
-                                    }
-                                    menu.add(groupId, 0, 0, dividerString).apply {
-                                        isEnabled = false
-                                    }
-                                }
-                            } else {
-                                menu.add(groupId, 0, 0, it.shortText).apply {
-                                    setOnMenuItemClickListener { _ ->
-                                        activateAction(it)
-                                        true
-                                    }
-                                }
-                            }
-                        }
-                        popupMenu?.dismiss()
-                        popupMenu = popup
-                        popup.show()
-                    }
-                    is StatusAreaEntry.Android -> when (entry.type) {
-                        InputMethod -> fcitx.runImmediately { inputMethodEntryCached }.let {
-                            AppUtil.launchMainToInputMethodConfig(
-                                context, it.uniqueName, it.displayName
-                            )
-                        }
-                        ReloadConfig -> fcitx.launchOnReady { f ->
-                            f.reloadConfig()
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                SubtypeManager.syncWith(f.enabledIme())
-                            }
-                            service.lifecycleScope.launch {
-                                Toast.makeText(service, R.string.done, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        Keyboard -> AppUtil.launchMainToKeyboard(context)
-                        ThemeList -> AppUtil.launchMainToThemeList(context)
-                        FloatingKeyboard -> {
-                            floatingKeyboard.setValue(!floatingKeyboard.getValue())
-                            windowManager.attachWindow(KeyboardWindow)
-                        }
-                        ClipSyncType -> {
-                            val on = !ClipSync.isEnabled()
-                            // 开启时由 ClipSync 在连接完成后提示结果（已连接电脑 / 网盘中转 / 缺少账号），避免连弹两条
-                            ClipSync.setEnabled(on)
-                            onStatusAreaUpdate(lastActions)
-                            if (!on) Toast.makeText(service, "剪贴板同步已关闭", Toast.LENGTH_SHORT).show()
-                        }
-                        StatusAreaEntry.Android.Type.Transfer ->
-                            org.fcitx.fcitx5.android.ifboard.clipsync.TransferActivity.open(context)
-                        AutoSpace -> {
-                            val on = !autoSpaceAfterPeriod.getValue()
-                            autoSpaceAfterPeriod.setValue(on)
-                            onStatusAreaUpdate(lastActions)
-                            Toast.makeText(
-                                service,
-                                if (on) "已开启：输入「.」「,」后自动加空格" else "已关闭：输入「.」「,」后自动加空格",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                }
+                quickActions.perform(entry, view)
             }
 
             override val theme = this@StatusAreaWindow.theme
@@ -253,11 +106,16 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
         ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
             ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0
         ) {
+            override fun getMovementFlags(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int =
+                if (isEditTile(viewHolder.bindingAdapterPosition)) 0
+                else super.getMovementFlags(recyclerView, viewHolder)
+
             override fun onMove(
                 recyclerView: RecyclerView,
                 viewHolder: RecyclerView.ViewHolder,
                 target: RecyclerView.ViewHolder
             ): Boolean {
+                if (isEditTile(target.bindingAdapterPosition)) return false
                 adapter.move(viewHolder.bindingAdapterPosition, target.bindingAdapterPosition)
                 return true
             }
@@ -267,7 +125,7 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
                 super.onSelectedChanged(viewHolder, actionState)
                 if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
-                    popupMenu?.dismiss()
+                    quickActions.dismissMenus()
                     viewHolder?.itemView?.apply {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         animate().scaleX(1.06f).scaleY(1.06f).setDuration(120).start()
@@ -278,35 +136,29 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
                 super.clearView(recyclerView, viewHolder)
                 viewHolder.itemView.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-                saveOrder()
+                QuickActionLayout.saveTileOrder(adapter.entries.filterIndexed { i, _ -> !isEditTile(i) }.map { it.orderKey })
             }
         })
     }
 
-    private fun saveOrder() {
-        orderPrefs.edit()
-            .putString(OrderKey, adapter.entries.joinToString(",") { it.orderKey })
-            .apply()
+    /** 按保存的布局只显示「磁贴」区的功能（菜单栏上的和隐藏的不在这里） */
+    private fun refresh() {
+        val all = quickActions.allEntries(lastActions)
+        val layout = QuickActionLayout.resolve(all.keys.toList())
+        adapter.entries = (layout.tiles.mapNotNull { all[it] } + editTile).toTypedArray()
     }
 
-    private fun applyOrder(entries: Array<StatusAreaEntry>): Array<StatusAreaEntry> {
-        val saved = orderPrefs.getString(OrderKey, null)?.split(',') ?: return entries
-        val rank = saved.withIndex().associate { it.value to it.index }
-        // 新出现的条目（例如新增功能）排在已保存顺序之后，保持原有相对位置
-        return entries.withIndex()
-            .sortedWith(compareBy({ rank[it.value.orderKey] ?: Int.MAX_VALUE }, { it.index }))
-            .map { it.value }
-            .toTypedArray()
+    // Gboard：磁贴最后固定一个「编辑」，进入「编辑菜单栏与磁贴」
+    private val editTile by lazy {
+        StatusAreaEntry.Android("编辑", R.drawable.ic_baseline_edit_24, StatusAreaEntry.Android.Type.EditLayout)
     }
+
+    private fun isEditTile(pos: Int) =
+        (adapter.entries.getOrNull(pos) as? StatusAreaEntry.Android)?.type == StatusAreaEntry.Android.Type.EditLayout
 
     override fun onStatusAreaUpdate(actions: Array<Action>) {
         lastActions = actions
-        adapter.entries = applyOrder(
-            arrayOf(
-                *buildStaticEntries(),
-                *Array(actions.size) { StatusAreaEntry.fromAction(actions[it]) }
-            )
-        )
+        refresh()
     }
 
     override fun onCreateView() = view
@@ -321,10 +173,11 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
         }
     }
 
-    private val settingsButton by lazy {
-        ToolButton(context, R.drawable.ic_baseline_settings_24, theme).apply {
-            contentDescription = context.getString(R.string.open_input_method_settings)
-            setOnClickListener { AppUtil.launchMain(context) }
+    // Gboard：磁贴面板右上角的铅笔，进入「编辑菜单栏与磁贴」
+    private val editButton by lazy {
+        ToolButton(context, R.drawable.ic_baseline_edit_24, theme).apply {
+            contentDescription = "编辑菜单栏与磁贴"
+            setOnClickListener { windowManager.attachWindow(QuickActionEditWindow()) }
         }
     }
 
@@ -333,13 +186,20 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             if (editorInfoInspector) {
                 add(editorInfoButton, lParams(dp(40), dp(40)))
             }
-            add(settingsButton, lParams(dp(40), dp(40)))
+            add(editButton, lParams(dp(40), dp(40)))
         }
     }
 
     override fun onCreateBarExtension() = barExtension
 
+    private val onLayoutChanged: () -> Unit = { refresh() }
+    private val onEntriesChanged: () -> Unit = { refresh() }
+
     override fun onAttached() {
+        lastActions = quickActions.cachedActions()
+        refresh()
+        QuickActionLayout.addListener(onLayoutChanged)
+        quickActions.addEntriesListener(onEntriesChanged)
         fcitx.launchOnReady {
             val data = it.statusArea()
             service.lifecycleScope.launch {
@@ -348,12 +208,12 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
         }
     }
 
-    companion object {
-        private const val OrderKey = "order"
+    override fun onDetached() {
+        quickActions.dismissMenus()
+        QuickActionLayout.removeListener(onLayoutChanged)
+        quickActions.removeEntriesListener(onEntriesChanged)
     }
 
-    override fun onDetached() {
-        popupMenu?.dismiss()
-        popupMenu = null
-    }
+    private val service: FcitxInputMethodService by manager.inputMethodService()
+    private val fcitx: FcitxConnection by manager.fcitx()
 }

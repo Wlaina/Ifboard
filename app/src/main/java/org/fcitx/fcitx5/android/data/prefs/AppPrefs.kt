@@ -41,6 +41,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val floatingXLandscape = int("floating_x_landscape", -1)
         val floatingYLandscape = int("floating_y_landscape", -1)
         val layoutMetricsVersion = int("layout_metrics_version", 0)
+        /** 单手模式：off / left / right（键盘靠哪一侧） */
+        val oneHandedMode = string("one_handed_mode", "off")
+        /** 上次单手模式用的那一侧，再次开启时回到这一侧 */
+        val oneHandedLastSide = string("one_handed_last_side", "right")
     }
 
     inner class Advanced : ManagedPreferenceCategory(R.string.advanced, sharedPreferences) {

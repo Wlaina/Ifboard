@@ -346,7 +346,7 @@ class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().c
     }
 
     private fun clipSyncSummary(): String =
-        if (ClipSync.isEnabled()) "状态：${ClipSync.status}" else "未开启 · 开启后与配对的电脑、手机互通文字与图片"
+        if (ClipSync.isEnabled()) "状态：${ClipSync.displayStatus}" else "未开启 · 开启后与配对的电脑、手机互通文字与图片"
 
     private fun pairingSummary(): String =
         ClipSync.fingerprint()?.let { "已配对 · 钥匙指纹 $it（各设备一致才能互通）" }

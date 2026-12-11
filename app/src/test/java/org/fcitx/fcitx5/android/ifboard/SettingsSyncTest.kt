@@ -73,7 +73,7 @@ class SettingsSyncTest {
         val out = SettingsSync.syncAll(rimeDir, stateFile, store, "Ifboard", "Android-test", nowMs = 1000L)
         assertEquals(2, out.uploaded)
         assertEquals(0, out.downloaded)
-        assertEquals(3, out.skipped)
+        assertEquals(4, out.skipped) // 含不存在的 ifb_completions.txt
         assertTrue(store.files.containsKey("Ifboard/_settings/android/default.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/double_pinyin_flypy.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/rime_ice.custom.yaml"))
