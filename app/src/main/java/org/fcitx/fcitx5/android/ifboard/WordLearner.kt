@@ -15,6 +15,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 object WordLearner {
 
@@ -25,6 +27,10 @@ object WordLearner {
     private const val MIN_PREFIX = 2
     private const val MIN_PREFIX_MANUAL = 4
     private const val MAX_WORDS = 3000
+    private const val TRIM_HYSTERESIS = 200
+    private const val MAX_REMOTE_WORDS = 10_000
+    private const val RELOAD_COOLDOWN_MS = 30_000L
+    private val COUNT_REGEX = Regex("c=(-?\\d+)")
 
     const val MANUAL_HEADER =
         "# Ifboard 个人补全词条（安卓与电脑共用，随设置同步）\n" +
@@ -45,8 +51,11 @@ object WordLearner {
 
     private class Entry(var word: String, var count: Int, var last: Long)
     private class Manual(val trigger: String, val value: String, val alias: Boolean)
+    private class Cand(val key: String, val word: String, val count: Int)
 
     private val local = HashMap<String, Entry>()        // 键：小写
+    @Volatile private var localCounts = ConcurrentHashMap<String, Int>()
+    @Volatile private var prefixBuckets = ConcurrentHashMap<String, List<Cand>>()
     @Volatile private var remote: Map<String, Pair<String, Int>> = emptyMap()
     @Volatile private var manual: List<Manual> = emptyList()
     @Volatile private var blocked: Set<String> = emptySet()
@@ -55,6 +64,8 @@ object WordLearner {
     private var manualStamp = 0L
     private var remoteStamp = 0L
     private var blockStamp = 0L
+    @Volatile private var lastAsyncReloadMs = 0L
+    private val asyncReloadPending = AtomicBoolean(false)
 
     private val thread by lazy { HandlerThread("ifb-learn").apply { start() } }
     private val handler by lazy { Handler(thread.looper) }
@@ -73,19 +84,83 @@ object WordLearner {
         }
     }
 
-    private fun load(d: File) = synchronized(local) {
-        local.clear()
+    private fun load(d: File) {
+        // 磁盘读取与解析全部在锁外完成，避免阻塞其他线程
+        val parsedLocal = HashMap<String, Entry>()
         File(d, LEARN_FILE).takeIf { it.isFile }?.readLines()?.forEach { line ->
             val p = line.split('\t')
             if (p.size >= 2) {
                 val w = p[0].trim()
                 val c = p[1].trim().toIntOrNull() ?: return@forEach
-                if (w.isNotEmpty()) local[w.lowercase()] = Entry(w, c, p.getOrNull(2)?.toLongOrNull() ?: 0L)
+                if (w.isNotEmpty()) parsedLocal[w.lowercase()] = Entry(w, c, p.getOrNull(2)?.toLongOrNull() ?: 0L)
             }
         }
         reloadManual(d, force = true)
         reloadBlocked(d, force = true)
-        reloadRemote(d, force = true)
+        reloadRemoteNoRebuild(d, force = true)
+        synchronized(local) {
+            local.clear()
+            local.putAll(parsedLocal)
+            rebuildAllIndexesLocked()
+        }
+        lastAsyncReloadMs = System.currentTimeMillis()
+    }
+
+    private fun rebuildAllIndexesLocked() {
+        val counts = ConcurrentHashMap<String, Int>(local.size)
+        local.forEach { (k, e) -> counts[k] = e.count }
+        localCounts = counts
+        rebuildPrefixBucketsLocked()
+    }
+
+    private fun rebuildPrefixBucketsLocked() {
+        val merged = HashMap<String, Cand>(local.size + remote.size)
+        local.forEach { (k, e) ->
+            if (k.length >= 4) merged[k] = Cand(k, e.word, e.count)
+        }
+        remote.forEach { (k, v) ->
+            if (k.length >= 4) {
+                val prev = merged[k]
+                if (prev == null) merged[k] = Cand(k, v.first, v.second)
+                else if (v.second > prev.count) merged[k] = Cand(k, prev.word, v.second)
+            }
+        }
+        val grouped = HashMap<String, ArrayList<Cand>>()
+        merged.values.forEach { cand ->
+            if (cand.count >= MIN_SHOW) {
+                grouped.getOrPut(cand.key.substring(0, 3)) { ArrayList() }.add(cand)
+            }
+        }
+        val next = ConcurrentHashMap<String, List<Cand>>(grouped.size)
+        grouped.forEach { (prefix, list) ->
+            if (list.size > 1) list.sortByDescending { it.count }
+            next[prefix] = list
+        }
+        prefixBuckets = next
+    }
+
+    private fun updateSingleBucketLocked(key: String) {
+        if (key.length < 4) return
+        val prefix = key.substring(0, 3)
+        val merged = HashMap<String, Cand>()
+        local.forEach { (k, e) ->
+            if (k.length >= 4 && k.startsWith(prefix)) merged[k] = Cand(k, e.word, e.count)
+        }
+        remote.forEach { (k, v) ->
+            if (k.length >= 4 && k.startsWith(prefix)) {
+                val prev = merged[k]
+                if (prev == null) merged[k] = Cand(k, v.first, v.second)
+                else if (v.second > prev.count) merged[k] = Cand(k, prev.word, v.second)
+            }
+        }
+        val list = ArrayList<Cand>(merged.size)
+        merged.values.forEach { if (it.count >= MIN_SHOW) list.add(it) }
+        if (list.isEmpty()) {
+            prefixBuckets.remove(prefix)
+        } else {
+            if (list.size > 1) list.sortByDescending { it.count }
+            prefixBuckets[prefix] = list
+        }
     }
 
     internal fun parseBlocked(text: String): Set<String> = text.lineSequence()
@@ -125,16 +200,22 @@ object WordLearner {
     }.toList()
 
     /** 其他设备学到的词：Rime 同步快照里的 ifb_learn.userdb.txt（格式：编码 \t词\tc=次数 …） */
-    private fun reloadRemote(d: File, force: Boolean) {
+    private fun reloadRemoteNoRebuild(d: File, force: Boolean): Boolean {
         val syncDir = File(d, "sync")
         val files = syncDir.listFiles()?.mapNotNull { sub ->
             File(sub, "ifb_learn.userdb.txt").takeIf { it.isFile }
         }.orEmpty()
         val stamp = files.sumOf { it.lastModified() xor it.length() }
-        if (!force && stamp == remoteStamp) return
+        if (!force && stamp == remoteStamp) return false
         remoteStamp = stamp
-        val map = parseSyncSnapshots(files)
-        remote = map
+        remote = parseSyncSnapshots(files)
+        return true
+    }
+
+    private fun reloadRemote(d: File, force: Boolean) {
+        if (reloadRemoteNoRebuild(d, force)) {
+            synchronized(local) { rebuildPrefixBucketsLocked() }
+        }
     }
 
     private fun parseSyncSnapshots(files: List<File>): HashMap<String, Pair<String, Int>> {
@@ -146,13 +227,20 @@ object WordLearner {
                     val p = line.split('\t')
                     if (p.size < 3) return@forEachLine
                     val word = p[1]
-                    val c = Regex("c=(-?\\d+)").find(p[2])?.groupValues?.get(1)?.toIntOrNull() ?: return@forEachLine
+                    val c = COUNT_REGEX.find(p[2])?.groupValues?.get(1)?.toIntOrNull() ?: return@forEachLine
                     if (c <= 0) return@forEachLine
                     val key = word.lowercase()
                     val prev = map[key]
                     if (prev == null || c > prev.second) map[key] = word to c
                 }
             }
+        }
+        if (map.size > MAX_REMOTE_WORDS) {
+            val trimmed = HashMap<String, Pair<String, Int>>(MAX_REMOTE_WORDS)
+            map.entries.sortedByDescending { it.value.second }.take(MAX_REMOTE_WORDS).forEach {
+                trimmed[it.key] = it.value
+            }
+            return trimmed
         }
         return map
     }
@@ -163,7 +251,6 @@ object WordLearner {
         if (word.lowercase() in blocked) return
         handler.post {
             if (!loaded) return@post
-            dir?.let { reloadBlocked(it, false) }
             val added = synchronized(local) { learnLocked(word) }
             if (added) {
                 handler.removeCallbacks(saveTask)
@@ -177,17 +264,24 @@ object WordLearner {
         val key = word.lowercase()
         if (key in blocked) return false
         val e = local[key]
+        val newCount: Int
         if (e == null) {
+            newCount = 1
             local[key] = Entry(word, 1, System.currentTimeMillis())
         } else {
             e.count = (e.count + 1).coerceAtMost(9999)
             e.last = System.currentTimeMillis()
             // 用最近一次的写法（打成 Ifboard 后就一直显示 Ifboard）
             if (word != e.word && (word.any { it.isUpperCase() } || e.count <= 2)) e.word = word
+            newCount = e.count
         }
-        if (local.size > MAX_WORDS) {
+        if (local.size > MAX_WORDS + TRIM_HYSTERESIS) {
             local.entries.sortedBy { it.value.count * 1_000_000_000_000L + it.value.last / 1000 }
                 .take(local.size - MAX_WORDS).forEach { local.remove(it.key) }
+            rebuildAllIndexesLocked()
+        } else {
+            localCounts[key] = newCount
+            updateSingleBucketLocked(key)
         }
         return true
     }
@@ -207,10 +301,11 @@ object WordLearner {
 
     /** 自动纠错前问一句：这个词是不是用户自己常打的 */
     fun isKnown(word: String): Boolean {
+        if (!loaded) return false
         val key = word.lowercase()
         if (manual.any { !it.alias && it.trigger == key }) return true
         if (key in blocked) return false
-        val c = (synchronized(local) { local[key]?.count } ?: 0).coerceAtLeast(remote[key]?.second ?: 0)
+        val c = (localCounts[key] ?: 0).coerceAtLeast(remote[key]?.second ?: 0)
         return c >= MIN_SHOW
     }
 
@@ -225,10 +320,18 @@ object WordLearner {
         if (!loaded || prefix.length < MIN_PREFIX) return emptyList()
         val d = dir
         if (asyncReload && d != null) {
-            handler.post {
-                reloadManual(d, false)
-                reloadBlocked(d, false)
-                reloadRemote(d, false)
+            val now = System.currentTimeMillis()
+            if (now - lastAsyncReloadMs >= RELOAD_COOLDOWN_MS && asyncReloadPending.compareAndSet(false, true)) {
+                handler.post {
+                    try {
+                        reloadManual(d, false)
+                        reloadBlocked(d, false)
+                        reloadRemote(d, false)
+                        lastAsyncReloadMs = System.currentTimeMillis()
+                    } finally {
+                        asyncReloadPending.set(false)
+                    }
+                }
             }
         }
         val p = prefix.lowercase()
@@ -241,22 +344,15 @@ object WordLearner {
             if (out.size >= limit) return out
         }
         if (p.length < 3) return out
+        val bucket = prefixBuckets[p.substring(0, 3)] ?: return out
         val blockedNow = blocked
-        val cands = HashMap<String, Pair<String, Int>>()
-        synchronized(local) {
-            local.forEach { (k, e) ->
-                if (k !in blockedNow && k.length > p.length && k.startsWith(p)) cands[k] = e.word to e.count
+        for (cand in bucket) {
+            if (cand.key !in blockedNow && cand.key.length > p.length && cand.key.startsWith(p)) {
+                if (seen.add(cand.word.lowercase())) {
+                    out.add(cand.word)
+                    if (out.size >= limit) break
+                }
             }
-        }
-        remote.forEach { (k, v) ->
-            if (k !in blockedNow && k.length > p.length && k.startsWith(p)) {
-                val prev = cands[k]
-                if (prev == null) cands[k] = v
-                else cands[k] = prev.first to maxOf(prev.second, v.second)
-            }
-        }
-        cands.values.filter { it.second >= MIN_SHOW }.sortedByDescending { it.second }.forEach {
-            if (out.size < limit && seen.add(it.first.lowercase())) out.add(it.first)
         }
         return out
     }
@@ -375,6 +471,7 @@ object WordLearner {
         if (loaded && dir != null && sameDir(dir!!, rimeDir)) {
             remote = syncMap
             remoteStamp = syncFiles.sumOf { it.lastModified() xor it.length() }
+            synchronized(local) { rebuildPrefixBucketsLocked() }
         }
 
         val keys = (localMap.keys + syncMap.keys).filter { it !in blockedSet }
@@ -413,6 +510,7 @@ object WordLearner {
         if (loaded && dir != null && sameDir(dir!!, rimeDir)) {
             val snapshot = synchronized(local) {
                 keys.forEach { local.remove(it) }
+                rebuildAllIndexesLocked()
                 local.values.map { Entry(it.word, it.count, it.last) }
             }
             writeLocalEntriesToDisk(rimeDir, snapshot)
@@ -432,7 +530,10 @@ object WordLearner {
         if (all.isEmpty()) return 0
         blockAndDelete(rimeDir, all.map { it.word })
         if (loaded && dir != null && sameDir(dir!!, rimeDir)) {
-            synchronized(local) { local.clear() }
+            synchronized(local) {
+                local.clear()
+                rebuildAllIndexesLocked()
+            }
         }
         val learnFile = File(rimeDir, LEARN_FILE)
         if (learnFile.isFile) {
