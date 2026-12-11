@@ -600,6 +600,9 @@
                                     <theme:SettingRow Title="个人补全词条" Hint="ifb_completions.txt：邮箱、地址等，打到前 4 个字母就出现在候选里；也可写「缩写 = 内容」。和手机共用，保存即生效。" Keywords="补全 邮箱 自学习 个人词条 completions">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditCompletions_Click" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow Title="学到的词" Hint="查看或清除自动学到的新词；删除后写入共享屏蔽表 ifb_learn_block.txt，跨设备同步不会恢复。" Keywords="学到的词 自学习 新词 屏蔽 删除 清除 learned block">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="管理" Click="ManageLearnedWords_Click" />
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="Rime 用户目录" Hint="词库、方案和日志都在这里。" Keywords="目录 文件夹 rime 用户">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开" Click="OpenRimeFolder_Click" />
                                     </theme:SettingRow>

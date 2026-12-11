@@ -58,7 +58,8 @@ object SettingsSync {
             listOf(
                 "custom_phrase.txt",
                 "custom_phrase_double.txt",
-                WordLearner.MANUAL_FILE
+                WordLearner.MANUAL_FILE,
+                WordLearner.BLOCK_FILE
             )
         )
     }
@@ -120,7 +121,9 @@ object SettingsSync {
         if (bytes.isEmpty()) return true
         val text = stripBomUtf8(bytes)
         if (text.isBlank()) return true
-        if ((fileName.startsWith("custom_phrase", ignoreCase = true) || fileName.equals(WordLearner.MANUAL_FILE, ignoreCase = true)) &&
+        if ((fileName.startsWith("custom_phrase", ignoreCase = true) ||
+                fileName.equals(WordLearner.MANUAL_FILE, ignoreCase = true) ||
+                fileName.equals(WordLearner.BLOCK_FILE, ignoreCase = true)) &&
             fileName.endsWith(".txt", ignoreCase = true)) {
             val hasDataLine = text.lineSequence()
                 .map { it.trim() }

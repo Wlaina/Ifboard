@@ -73,7 +73,7 @@ class SettingsSyncTest {
         val out = SettingsSync.syncAll(rimeDir, stateFile, store, "Ifboard", "Android-test", nowMs = 1000L)
         assertEquals(2, out.uploaded)
         assertEquals(0, out.downloaded)
-        assertEquals(4, out.skipped) // 含不存在的 ifb_completions.txt
+        assertEquals(5, out.skipped) // 含不存在的 ifb_completions.txt 与 ifb_learn_block.txt
         assertTrue(store.files.containsKey("Ifboard/_settings/android/default.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/double_pinyin_flypy.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/rime_ice.custom.yaml"))
@@ -161,6 +161,9 @@ class SettingsSyncTest {
             lastSync = SettingsSync.LocalSyncRecord(SettingsSync.sha256Hex(remoteNonEmpty), 1000L, 1000L)
         )
         assertEquals(SettingsSync.Decision.UPLOAD, d2)
+
+        assertTrue(SettingsSync.isEffectivelyEmpty(WordLearner.BLOCK_FILE, WordLearner.BLOCK_HEADER.toByteArray()))
+        assertFalse(SettingsSync.isEffectivelyEmpty(WordLearner.BLOCK_FILE, "${WordLearner.BLOCK_HEADER}ifboard\n".toByteArray()))
     }
 
     @Test

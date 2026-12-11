@@ -203,6 +203,11 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Ifboard.Page" />
+
+        <activity
+            android:name=".ifboard.LearnedWordsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Ifboard.Page" />
         <activity
             android:name=".ifboard.IfboardActivity"
             android:exported="false"

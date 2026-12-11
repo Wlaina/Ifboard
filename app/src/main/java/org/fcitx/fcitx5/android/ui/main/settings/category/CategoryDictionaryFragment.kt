@@ -149,6 +149,13 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.CompletionsActivity::class.java))
             }
             addKeyedPreference(
+                key = "ifb_dict_learned_words",
+                title = "学到的词",
+                summary = "查看或删除自动学到的新词；删除后会加入共享屏蔽表，跨设备同步也不会再恢复"
+            ) {
+                ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.LearnedWordsActivity::class.java))
+            }
+            addKeyedPreference(
                 key = "ifb_dict_quick_phrase",
                 titleRes = R.string.quickphrase_editor,
                 summary = "管理快捷短语缩写展开条目"

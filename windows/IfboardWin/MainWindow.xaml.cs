@@ -1580,6 +1580,12 @@ public partial class MainWindow : Window
 
     private void EditCompletions_Click(object sender, RoutedEventArgs e) => OpenPhraseFile(LearnLua.CompletionsFile);
 
+    private void ManageLearnedWords_Click(object sender, RoutedEventArgs e)
+    {
+        var win = new LearnedWordsWindow { Owner = this };
+        win.ShowDialog();
+    }
+
     private static void OpenPhraseFile(string fileName)
     {
         RimeConfigService.EnsureCustomPhrasePlaceholders();

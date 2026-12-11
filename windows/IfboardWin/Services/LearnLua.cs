@@ -22,12 +22,17 @@ internal static class LearnLua
     /// </summary>
     public const string ProcessorPatchLine = "  engine/processors/@before 2: " + Processor;
     public const string CompletionsFile = "ifb_completions.txt";
+    public const string BlockFile = "ifb_learn_block.txt";
 
     public const string CompletionsHeader =
         "# Ifboard 个人补全词条（电脑与安卓共用，随设置同步）\n" +
         "# 每行一条，打到前 4 个字母就会出现在候选里，例如邮箱地址。\n" +
         "# 也可以写「缩写 = 内容」（或用 Tab 隔开），打出缩写就提示内容，例如：\n" +
         "# mail = someone@example.com\n";
+
+    public const string BlockHeader =
+        "# Ifboard 已屏蔽的自学习词（电脑与安卓共用，随设置同步）\n" +
+        "# 每行一个词（不区分大小写），列入后不再补全，也不会再重新学习。\n";
 
     private static string? _source, _processorSource;
     public static string Source => _source ??= Read(FileName);

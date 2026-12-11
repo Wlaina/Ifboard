@@ -1023,6 +1023,15 @@ object SettingsSearchCatalog {
             keywords = "补全 邮箱 自学习 新词 学习 个人词条 completions bq yx zxx"
         ),
         SearchableSettingItem(
+            id = "dict_learned_words",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "短语与词典",
+            title = "学到的词",
+            subtitle = "查看、删除或全部清除自动学到的新词（跨设备同步屏蔽）",
+            targetKey = "ifb_dict_learned_words",
+            keywords = "学到的词 自学习 新词 屏蔽 删除 清除 清理 learned words block xddc zxx sc qc"
+        ),
+        SearchableSettingItem(
             id = "dict_custom_phrase",
             category = SettingsCategory.Dictionary,
             sectionTitle = "短语与词典",

@@ -22,6 +22,9 @@ M.refs = 0
 M.db = nil
 M.manual = {}           -- { {trigger=lower, value=text}, ... }
 M.manual_stamp = -1000
+M.blocked = {}          -- { [lower] = true }
+M.block_stamp = -1000
+M.block_text = nil
 M.import_stamp = -1000
 M.import_text = nil
 
@@ -115,7 +118,36 @@ local function close_db()
   M.db = nil
 end
 
+-- ---------------------------------------------------------------- 共享屏蔽表（ifb_learn_block.txt）
+
+local function reload_block(force)
+  local now = os.time()
+  if not force and now - M.block_stamp < 15 then return end
+  M.block_stamp = now
+  local text = read_file(user_dir() .. "/ifb_learn_block.txt")
+  if text == M.block_text then return end
+  M.block_text = text
+  local set = {}
+  if text then
+    text = string.gsub(text, "^\239\187\191", "")
+    for line in string.gmatch(text, "[^\r\n]+") do
+      local s = string.match(line, "^%s*(.-)%s*$")
+      if s ~= "" and string.sub(s, 1, 1) ~= "#" then
+        set[string.lower(s)] = true
+      end
+    end
+  end
+  M.blocked = set
+end
+
+local function is_blocked(word)
+  if not word or word == "" then return false end
+  return M.blocked[string.lower(word)] == true
+end
+M.is_blocked = is_blocked
+
 function M.add(word, inc, at_least)
+  if is_blocked(word) then return end
   local db = open_db()
   if not db then return end
   local key = key_of(word)
@@ -127,6 +159,8 @@ function M.add(word, inc, at_least)
 end
 
 function M.learn(word, schema_id)
+  reload_block(false)
+  if is_blocked(word) then return end
   if learnable(word, schema_id) then M.add(word, 1) end
 end
 
@@ -142,7 +176,7 @@ local function lookup_learned(prefix, limit)
       n = n + 1
       if n > 400 then break end
       local code, phrase = string.match(k, "^(.-) \t(.+)$")
-      if code and phrase then
+      if code and phrase and not M.blocked[code] then
         local c = parse_count(v)
         if c > 0 then
           local g = groups[code]
@@ -181,6 +215,7 @@ local function reload_manual(force)
   local text = read_file(user_dir() .. "/ifb_completions.txt")
   local list = {}
   if text then
+    text = string.gsub(text, "^\239\187\191", "")
     for line in string.gmatch(text, "[^\r\n]+") do
       local s = string.match(line, "^%s*(.-)%s*$")
       if s ~= "" and string.sub(s, 1, 1) ~= "#" then
@@ -228,7 +263,7 @@ local function import_android(force)
   M.import_text = text
   for line in string.gmatch(text, "[^\r\n]+") do
     local w, c = string.match(line, "^([^\t]+)\t(%d+)")
-    if w and c and learnable(w, nil) then M.add(w, 0, tonumber(c)) end
+    if w and c and not is_blocked(w) and learnable(w, nil) then M.add(w, 0, tonumber(c)) end
   end
 end
 
@@ -242,6 +277,7 @@ local function filter(input, env)
   if seg and seg.start == 0 and seg._end == #code and #code >= 2 and #code <= MAX_WORD
       and string.match(code, "^[%a][%w%-_'@%.]*$") then
     reload_manual(false)
+    reload_block(false)
     import_android(false)
     local prefix = string.lower(code)
     comps = {}
@@ -301,6 +337,7 @@ local function init(env)
   M.refs = M.refs + 1
   open_db()
   reload_manual(true)
+  reload_block(true)
   import_android(true)
   env.ifb_conn = env.engine.context.commit_notifier:connect(function(ctx)
     pcall(on_commit, env, ctx)
