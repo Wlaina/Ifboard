@@ -872,7 +872,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Sync,
             sectionTitle = "WebDAV 网盘同步",
             title = "立即同步词库、设置与习惯",
-            subtitle = "双向同步 Rime 词频、个人配置、自定义短语与触摸习惯",
+            subtitle = "双向同步 Rime 词频、个人配置、自定义短语、补全词条与触摸习惯",
             targetKey = "ifb_webdav_sync_now",
             keywords = "立即同步 同步 词库 词频 上传 下载 sync now ljtb tb"
         ),
@@ -982,7 +982,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Dictionary,
             sectionTitle = "词库同步与部署",
             title = "立即同步词库与设置",
-            subtitle = "双向合并个人词频（userdb）、配置与自定义短语",
+            subtitle = "双向合并个人词频（userdb）、配置、自定义短语与补全词条",
             targetKey = "ifb_dict_sync_now",
             keywords = "词库 同步 词频 userdb 上传 下载 dict sync ck cktb"
         ),

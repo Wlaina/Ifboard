@@ -40,7 +40,8 @@ public sealed record SyncResult(
     IReadOnlyList<string> OtherDevices,
     int TouchSamples = 0,
     int SettingsUploaded = 0,
-    int SettingsDownloaded = 0
+    int SettingsDownloaded = 0,
+    bool CompletionsSynced = false
 );
 
 public sealed record ProfileTransferResult(
@@ -73,6 +74,8 @@ public sealed class AppSettings
     public bool AutoFollowSystemAccentTray { get; set; } = true;
     public bool DisableAppForcedAscii { get; set; } = true;
     public bool AutoSyncDaily { get; set; } = true;
+    /// <summary>上次成功同步时的程序版本；升级后第一次启动不等 24 小时，马上同步一次</summary>
+    public string? LastSyncAppVersion { get; set; }
     public bool AutoCheckUpdate { get; set; } = true;
     public bool ShowTaskbarImeIcon { get; set; } = true;
     public bool ShowAsciiSwitchTip { get; set; } = false;

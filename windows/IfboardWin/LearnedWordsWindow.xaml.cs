@@ -87,7 +87,7 @@ public partial class LearnedWordsWindow : Window
         if (_all.Count == 0) return;
         var res = MessageBox.Show(
             this,
-            $"确定要把这 {_all.Count} 个学到的词全部加入共享屏蔽表吗？\n\n屏蔽后它们将不再参与补全或重新学习，下次同步后其他设备也会生效。",
+            $"确定要把这 {_all.Count} 个学到的词全部加入共享屏蔽表吗？\n\n屏蔽后它们将不再参与补全或重新学习，并会马上同步到其他设备。",
             "清除全部学到的词",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);

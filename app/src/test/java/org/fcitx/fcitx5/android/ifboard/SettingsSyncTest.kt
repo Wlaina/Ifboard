@@ -50,6 +50,37 @@ class SettingsSyncTest {
     }
 
     @Test
+    fun light_sync_touches_only_completions_and_blocklist() {
+        val rimeDir = tmp.newFolder("rimeLight")
+        val stateFile = File(tmp.root, "stateLight.json")
+        val store = InMemoryRemoteStore()
+        File(rimeDir, "default.custom.yaml").writeText("patch:\n  menu/page_size: 7\n")
+        File(rimeDir, "custom_phrase.txt").writeText("# header\n你好\tnihao\t10\n")
+        File(rimeDir, WordLearner.MANUAL_FILE).writeText("# 模板\nsomeone@example.com\n")
+
+        val out = SettingsSync.syncAll(
+            rimeDir, stateFile, store, "Ifboard", "Android-light", nowMs = 1000L,
+            only = setOf(WordLearner.MANUAL_FILE, WordLearner.BLOCK_FILE)
+        )
+        assertEquals(1, out.uploaded)
+        assertEquals(listOf(WordLearner.MANUAL_FILE), out.changedFiles)
+        assertTrue(store.files.containsKey("Ifboard/_settings/shared/${WordLearner.MANUAL_FILE}"))
+        assertFalse(store.files.containsKey("Ifboard/_settings/shared/custom_phrase.txt"))
+        assertFalse(store.files.keys.any { it.startsWith("Ifboard/_settings/android/") })
+
+        // 另一台设备只有空模板：轻量同步把词条拉下来，模板不会反过来盖掉云端
+        val otherDir = tmp.newFolder("rimeLight2")
+        File(otherDir, WordLearner.MANUAL_FILE).writeText("# 只有注释的模板\n")
+        val out2 = SettingsSync.syncAll(
+            otherDir, File(tmp.root, "stateLight2.json"), store, "Ifboard", "PC-light", nowMs = 5000L,
+            only = setOf(WordLearner.MANUAL_FILE, WordLearner.BLOCK_FILE)
+        )
+        assertEquals(0, out2.uploaded)
+        assertEquals(1, out2.downloaded)
+        assertTrue(File(otherDir, WordLearner.MANUAL_FILE).readText().contains("someone@example.com"))
+    }
+
+    @Test
     fun empty_cloud_uploads_only_non_default_non_empty_files() {
         val rimeDir = tmp.newFolder("rime1")
         val stateFile = File(tmp.root, "state1.json")

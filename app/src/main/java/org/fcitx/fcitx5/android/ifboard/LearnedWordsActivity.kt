@@ -175,6 +175,7 @@ class LearnedWordsActivity : AppCompatActivity() {
                     adapter.notifyItemRemoved(idx)
                 }
                 renderState()
+                IfboardSync.requestLightPush(this@LearnedWordsActivity)
                 Toast.makeText(this@LearnedWordsActivity, "已删除「${item.word}」并加入屏蔽表", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this@LearnedWordsActivity, "删除失败", Toast.LENGTH_SHORT).show()
@@ -186,7 +187,7 @@ class LearnedWordsActivity : AppCompatActivity() {
         if (items.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("清除全部学到的词？")
-            .setMessage("这会把当前列出的 ${items.size} 个词全部加入共享屏蔽表，并清空本机英文学词记录。下次同步后其他设备也会生效。")
+            .setMessage("这会把当前列出的 ${items.size} 个词全部加入共享屏蔽表，并清空本机英文学词记录。会马上同步到其他设备。")
             .setPositiveButton("全部清除") { _, _ ->
                 lifecycleScope.launch {
                     val removed = withContext(Dispatchers.IO) {
@@ -196,9 +197,10 @@ class LearnedWordsActivity : AppCompatActivity() {
                         items.clear()
                         adapter.notifyDataSetChanged()
                         renderState()
+                        IfboardSync.requestLightPush(this@LearnedWordsActivity)
                         Toast.makeText(
                             this@LearnedWordsActivity,
-                            "已清除 $removed 个词，下次同步时会带到其他设备",
+                            "已清除 $removed 个词，正在同步到其他设备",
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {

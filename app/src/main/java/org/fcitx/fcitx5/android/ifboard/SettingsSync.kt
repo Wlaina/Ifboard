@@ -102,7 +102,9 @@ object SettingsSync {
         val uploaded: Int,
         val downloaded: Int,
         val backedUp: Int,
-        val skipped: Int
+        val skipped: Int,
+        /** 这次上传或下载过的文件名 */
+        val changedFiles: List<String> = emptyList()
     )
 
     private val prettyJson = Json { prettyPrint = true }
@@ -317,7 +319,9 @@ object SettingsSync {
         store: RemoteStore,
         baseDir: String,
         deviceId: String,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        /** 只同步这几个文件（null = 全部）；用于改完个人补全词条 / 屏蔽表后马上推送的轻量同步 */
+        only: Set<String>? = null
     ): SyncOutcome {
         val state = loadState(stateFile)
         var stateDirty = false
@@ -325,10 +329,12 @@ object SettingsSync {
         var downloaded = 0
         var backedUp = 0
         var skipped = 0
+        val changed = ArrayList<String>()
 
         store.mkcol("$baseDir/$SETTINGS_ROOT_DIR")
 
         for (scope in Scope.entries) {
+            if (only != null && scope.files.none { it in only }) continue
             val remoteDir = "$baseDir/$SETTINGS_ROOT_DIR/${scope.subdir}"
             store.mkcol(remoteDir)
 
@@ -338,6 +344,7 @@ object SettingsSync {
             var metaDirty = false
 
             for (fileName in scope.files) {
+                if (only != null && fileName !in only) continue
                 val stateKey = "${scope.subdir}/$fileName"
                 val localFile = File(rimeDir, fileName)
                 val localBytes = if (localFile.isFile && localFile.canRead()) localFile.readBytes() else null
@@ -389,6 +396,7 @@ object SettingsSync {
                         state[stateKey] = LocalSyncRecord(sha, localMtime, ts)
                         stateDirty = true
                         uploaded++
+                        changed += fileName
                     }
                     Decision.UPLOAD_CONFLICT -> {
                         if (remoteBytes != null && !isEffectivelyEmpty(fileName, remoteBytes)) {
@@ -404,6 +412,7 @@ object SettingsSync {
                         state[stateKey] = LocalSyncRecord(sha, localMtime, ts)
                         stateDirty = true
                         uploaded++
+                        changed += fileName
                     }
                     Decision.DOWNLOAD -> {
                         val bytes = remoteBytes!!
@@ -413,6 +422,7 @@ object SettingsSync {
                         state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), remoteEffectiveMtime)
                         stateDirty = true
                         downloaded++
+                        changed += fileName
                     }
                     Decision.DOWNLOAD_WITH_BACKUP -> {
                         if (localBytes != null && !isEffectivelyEmpty(fileName, localBytes)) {
@@ -425,6 +435,7 @@ object SettingsSync {
                         state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), remoteEffectiveMtime)
                         stateDirty = true
                         downloaded++
+                        changed += fileName
                     }
                 }
             }
@@ -438,7 +449,7 @@ object SettingsSync {
             saveState(stateFile, state)
         }
 
-        return SyncOutcome(uploaded = uploaded, downloaded = downloaded, backedUp = backedUp, skipped = skipped)
+        return SyncOutcome(uploaded = uploaded, downloaded = downloaded, backedUp = backedUp, skipped = skipped, changedFiles = changed)
     }
 
     private fun contentTypeFor(fileName: String): String =

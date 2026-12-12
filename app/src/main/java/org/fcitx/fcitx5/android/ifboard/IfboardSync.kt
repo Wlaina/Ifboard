@@ -62,7 +62,9 @@ object IfboardSync {
         val touchSynced: Boolean = false,
         val touchSamples: Int = 0,
         val settingsUploaded: Int = 0,
-        val settingsDownloaded: Int = 0
+        val settingsDownloaded: Int = 0,
+        /** 个人补全词条 / 学词屏蔽表这次有上传或下载 */
+        val completionsSynced: Boolean = false
     )
 
     data class ConnectionTestResult(
@@ -366,10 +368,89 @@ object IfboardSync {
         }
     }
 
-    /** 中转通知「别的设备写入了文件存储」：稍等片刻再同步，并限制频率 */
+    // ---------------------------------------------------------------- 个人补全词条 / 屏蔽表：改完马上同步
+
+    /** 轻量同步只管这两个文件：不用导出词库、也不用重新部署（键盘和 Lua 按修改时间自己重读） */
+    val LIGHT_FILES = setOf(WordLearner.MANUAL_FILE, WordLearner.BLOCK_FILE)
+    private const val LIGHT_PUSH_DELAY_MS = 1_500L
+    private const val LIGHT_PULL_DELAY_MS = 2_000L
+    @Volatile
+    private var lightJob: Job? = null
+
+    /**
+     * 只同步个人补全词条和学词屏蔽表。上传后中转会通知其他在线设备「文件变了」，它们随即拉取。
+     * @return null 表示没配置同步或还没有设备号
+     */
+    suspend fun syncLight(ctx: Context): SettingsSync.SyncOutcome? = withContext(Dispatchers.IO) {
+        val app = ctx.applicationContext
+        val id = installationId(app) ?: return@withContext null
+        val sp = PreferenceManager.getDefaultSharedPreferences(app)
+        cloudMutex.withLock {
+            val access = ClipSync.cloudAccess()
+            if (access != null) {
+                SettingsSync.syncAll(
+                    rimeDir = rimeDir(app),
+                    stateFile = File(app.filesDir, "ifboard_settings_sync_cf.json"),
+                    store = CloudStore(access),
+                    baseDir = CLOUD_BASE,
+                    deviceId = id,
+                    only = LIGHT_FILES
+                )
+            } else if (webdavConfigured(sp)) {
+                val url = sp.getString("ifb_webdav_url", DEFAULT_WEBDAV_URL).orEmpty().trim().ifEmpty { DEFAULT_WEBDAV_URL }
+                if (!url.startsWith("http")) return@withLock null
+                SettingsSync.syncAll(
+                    rimeDir = rimeDir(app),
+                    stateFile = File(app.filesDir, "ifboard_settings_sync.json"),
+                    store = Dav(url, sp.getString("ifb_webdav_user", "").orEmpty(), WebDavSecret.get(sp)),
+                    baseDir = sp.getString("ifb_webdav_dir", "Ifboard").orEmpty().trim('/').ifEmpty { "Ifboard" },
+                    deviceId = id,
+                    only = LIGHT_FILES
+                )
+            } else {
+                null
+            }
+        }
+    }
+
+    private const val LIGHT_PULL_INTERVAL_MS = 10L * 60 * 1000L
+    private val lastLightPullMs = AtomicLong(0L)
+
+    /** 弹键盘时顺便拉一次（最多 10 分钟一次）：熄屏、断网时错过的「文件变了」通知靠这个补上 */
+    private fun maybeLightPull(app: Context, sp: android.content.SharedPreferences) {
+        val now = System.currentTimeMillis()
+        val last = lastLightPullMs.get()
+        if (now - last < LIGHT_PULL_INTERVAL_MS) return
+        val hasCloudUrl = !sp.getString(ClipSync.PREF_RELAY_URL, null).isNullOrBlank()
+        val hasWebdavUser = !sp.getString("ifb_webdav_user", null).isNullOrBlank()
+        if (!hasCloudUrl && !hasWebdavUser) return
+        if (!lastLightPullMs.compareAndSet(last, now)) return
+        if (lightJob?.isActive == true) return
+        scheduleLight(app, LIGHT_PULL_DELAY_MS, "keyboard")
+    }
+
+    /** 本机改了补全词条 / 屏蔽表：稍等一下（合并连续几次保存）再推上去 */
+    fun requestLightPush(ctx: Context) = scheduleLight(ctx, LIGHT_PUSH_DELAY_MS, "push")
+
+    private fun scheduleLight(ctx: Context, delayMs: Long, why: String) {
+        val app = ctx.applicationContext
+        // 关了「自动同步」就只在手动同步时才动
+        if (!PreferenceManager.getDefaultSharedPreferences(app).getBoolean("ifb_auto_sync_daily", true)) return
+        lightJob?.cancel()
+        lightJob = FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
+            delay(delayMs)
+            if (!hasNetworkConnection(app)) return@launch
+            runCatching { syncLight(app) }
+                .onSuccess { o -> if (o != null) Timber.i("light sync (%s): up=%d down=%d", why, o.uploaded, o.downloaded) }
+                .onFailure { Timber.w(it, "light sync (%s) failed", why) }
+        }
+    }
+
+    /** 中转通知「别的设备写入了文件存储」：先马上拉一次补全词条 / 屏蔽表，再按原来的节奏做完整同步 */
     fun onCloudFilesChanged(ctx: Context) {
         val app = ctx.applicationContext
         if (!usesCloud()) return
+        scheduleLight(app, LIGHT_PULL_DELAY_MS, "pull")
         if (notifyJob?.isActive == true) return
         val wait = maxOf(NOTIFY_SYNC_DELAY_MS, lastNotifySyncMs.get() + NOTIFY_SYNC_COOLDOWN_MS - System.currentTimeMillis())
         notifyJob = FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
@@ -499,7 +580,8 @@ object IfboardSync {
             touchSynced = touchSynced,
             touchSamples = samplesNow,
             settingsUploaded = settingsOutcome.uploaded,
-            settingsDownloaded = settingsOutcome.downloaded
+            settingsDownloaded = settingsOutcome.downloaded,
+            completionsSynced = settingsOutcome.changedFiles.any { it in LIGHT_FILES }
         )
     }
 
@@ -508,6 +590,7 @@ object IfboardSync {
         val app = ctx.applicationContext
         val sp = PreferenceManager.getDefaultSharedPreferences(app)
         if (!sp.getBoolean("ifb_auto_sync_daily", true)) return
+        maybeLightPull(app, sp)
 
         val now = System.currentTimeMillis()
         val lastOk = sp.getLong("ifb_webdav_last", 0L)

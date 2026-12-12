@@ -407,7 +407,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
                 setOnPreferenceClickListener {
                     if (syncing) return@setOnPreferenceClickListener true
                     syncing = true
-                    summary = syncSummary(ctx, "正在同步词库、个人设置与触摸习惯…")
+                    summary = syncSummary(ctx, "正在同步词库、个人设置、补全词条与触摸习惯…")
                     lifecycleScope.launch {
                         try {
                             runCatching {
@@ -446,7 +446,7 @@ class IfboardFragment : PaddingPreferenceFragment() {
             dav.addPreference(SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_auto_sync_daily"
                 title = "每日自动同步"
-                summary = "开启后每 24 小时在后台自动同步 Rime 词库、个人设置与触摸习惯"
+                summary = "开启后每 24 小时在后台自动同步 Rime 词库、个人设置与触摸习惯；个人补全词条和学词屏蔽表一改就马上同步"
                 isIconSpaceReserved = false
                 setDefaultValue(true)
             })

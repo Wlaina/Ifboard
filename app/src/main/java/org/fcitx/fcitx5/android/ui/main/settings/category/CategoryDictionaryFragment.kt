@@ -88,7 +88,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             ) { pref ->
                 if (syncing) return@addKeyedPreference
                 syncing = true
-                pref.summary = "正在同步词库、个人设置与自定义短语…"
+                pref.summary = "正在同步词库、个人设置、自定义短语与补全词条…"
                 lifecycleScope.launch {
                     try {
                         runCatching { IfboardSync.syncNow(ctx) }

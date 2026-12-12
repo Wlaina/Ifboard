@@ -462,6 +462,8 @@ public partial class App : System.Windows.Application
         try { if (_hotkey != null) { HotkeyHost.UnregisterHotKey(_hotkey.Handle, 1); _hotkey.DestroyHandle(); } } catch { }
         _autoBgTimer?.Stop();
         _autoBgTimer = null;
+        _lightWatcher?.Dispose();
+        _lightWatcher = null;
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
         _themeDebounceCts?.Cancel();
         _trimCts?.Cancel();
@@ -944,6 +946,7 @@ public partial class App : System.Windows.Application
         _autoBgTimer.Tick += (_, _) => _ = TryAutoDailySyncAsync();
         _autoBgTimer.Start();
         ClipboardSyncService.CloudFilesChanged += OnCloudFilesChanged;
+        StartLightWatcher();
         _ = RunInitialBackgroundChecksAsync();
     }
 
@@ -991,7 +994,10 @@ public partial class App : System.Windows.Application
 
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         const long dayMs = 24L * 60 * 60 * 1000;
-        if (cfg.LastSyncUnixMs > 0 && nowMs - cfg.LastSyncUnixMs < dayMs)
+        // 升级后第一次：新版本可能多同步了文件（例如个人补全词条），不等 24 小时
+        var appVersion = typeof(App).Assembly.GetName().Version?.ToString() ?? "";
+        var upgraded = !string.Equals(settings.LastSyncAppVersion, appVersion, StringComparison.Ordinal);
+        if (!upgraded && cfg.LastSyncUnixMs > 0 && nowMs - cfg.LastSyncUnixMs < dayMs)
             return;
 
         if (!await OperationGate.WaitAsync(0))
@@ -1000,6 +1006,9 @@ public partial class App : System.Windows.Application
         try
         {
             await WebDavService.SyncUserDbAsync(cfg);
+            var s2 = AppSettingsService.Load();
+            s2.LastSyncAppVersion = appVersion;
+            AppSettingsService.Save(s2);
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
         }
         catch
@@ -1023,6 +1032,8 @@ public partial class App : System.Windows.Application
     {
         if (_isExplicitExit || !CloudStore.Available) return;
         if (!AppSettingsService.Load().AutoSyncDaily) return;
+        // 先马上拉一次个人补全词条 / 屏蔽表，完整同步照旧限频
+        ScheduleLightSync(TimeSpan.FromSeconds(2), "pull");
         if (Interlocked.Exchange(ref _notifySyncPending, 1) == 1) return;
         var wait = _lastNotifySyncUtc + NotifySyncCooldown - DateTime.UtcNow;
         if (wait < TimeSpan.FromSeconds(15)) wait = TimeSpan.FromSeconds(15);
@@ -1054,6 +1065,77 @@ public partial class App : System.Windows.Application
         });
     }
 
+    // ---------------------------------------------------------------- 个人补全词条 / 屏蔽表：改完马上同步
+
+    private FileSystemWatcher? _lightWatcher;
+    private CancellationTokenSource? _lightCts;
+    /// <summary>轻量同步自己写文件引起的变动不再触发上传</summary>
+    private DateTime _lightIgnoreUntilUtc = DateTime.MinValue;
+
+    private void StartLightWatcher()
+    {
+        try
+        {
+            Directory.CreateDirectory(Paths.RimeUserDir);
+            var w = new FileSystemWatcher(Paths.RimeUserDir, "ifb_*.txt")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                IncludeSubdirectories = false
+            };
+            FileSystemEventHandler h = (_, e) => OnLightFileChanged(e.Name);
+            w.Changed += h;
+            w.Created += h;
+            w.Renamed += (_, e) => OnLightFileChanged(e.Name);
+            w.EnableRaisingEvents = true;
+            _lightWatcher = w;
+        }
+        catch
+        {
+            // Rime 目录不可监视时只靠手动 / 每日同步
+        }
+    }
+
+    private void OnLightFileChanged(string? name)
+    {
+        if (name == null || !WebDavService.LightFiles.Contains(name)) return;
+        if (DateTime.UtcNow < _lightIgnoreUntilUtc) return;
+        if (_isExplicitExit || !AppSettingsService.Load().AutoSyncDaily) return;
+        // 记事本保存会连发几次事件：合并成一次
+        ScheduleLightSync(TimeSpan.FromSeconds(2), "push");
+    }
+
+    private void ScheduleLightSync(TimeSpan delay, string why)
+    {
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref _lightCts, cts)?.Cancel();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, cts.Token);
+                // 完整同步正在跑就不插队（它本来就包含这两个文件）
+                if (_isExplicitExit || !await OperationGate.WaitAsync(0)) return;
+                try
+                {
+                    _lightIgnoreUntilUtc = DateTime.MaxValue;
+                    var res = await WebDavService.SyncLightAsync(cts.Token);
+                    if (res != null && res.Downloaded > 0)
+                        await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
+                }
+                finally
+                {
+                    _lightIgnoreUntilUtc = DateTime.UtcNow.AddSeconds(3);
+                    OperationGate.Release();
+                }
+            }
+            catch
+            {
+                // 网络不通等：静默，下次保存 / 通知 / 每日同步再来（why 仅用于调试）
+                _ = why;
+            }
+        });
+    }
+
     private async Task RunTrayWebDavSyncAsync()
     {
         if (!await OperationGate.WaitAsync(0))
@@ -1076,6 +1158,7 @@ public partial class App : System.Windows.Application
             var settingsPart = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
                 ? $"；设置上传 {res.SettingsUploaded} 项，拉取 {res.SettingsDownloaded} 项"
                 : "";
+            if (res.CompletionsSynced) settingsPart += "（含个人补全词条）";
             _trayIcon?.ShowBalloonTip(
                 3000,
                 "Ifboard 云端同步完成",

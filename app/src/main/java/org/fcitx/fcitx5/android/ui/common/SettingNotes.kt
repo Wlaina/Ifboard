@@ -101,7 +101,7 @@ object SettingNotes {
         "ifb_webdav_user" to "WebDAV 账号（Koofr / 坚果云均为登录邮箱）",
         "ifb_webdav_password" to "WebDAV 专用应用密码（在网盘安全设置里生成，不是网盘登录密码）",
         "ifb_webdav_dir" to "词库在云盘里存放的文件夹名，手机与电脑保持一致即可互通",
-        "ifb_webdav_sync_now" to "把本机的个人词频、输入方案设置与自定义短语上传，并合并其他设备同步来的词库与设置",
+        "ifb_webdav_sync_now" to "把本机的个人词频、输入方案设置、自定义短语与个人补全词条上传，并合并其他设备同步来的词库与设置",
         "ifb_gram_status" to "万象语法模型文件约 400 MB，用于提升长句与双拼整句识别准确率",
         "ifb_check_update" to "到 GitHub 检查 Ifboard 是否有新版本",
         "ifb_auto_check_update" to "每次打开设置主页时自动在后台检查一次新版本",

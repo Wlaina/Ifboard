@@ -128,7 +128,8 @@ class CompletionsActivity : AppCompatActivity() {
             }
             if (ok) {
                 original = text
-                Toast.makeText(this@CompletionsActivity, "已保存，下次同步时会带到其他设备", Toast.LENGTH_SHORT).show()
+                IfboardSync.requestLightPush(this@CompletionsActivity)
+                Toast.makeText(this@CompletionsActivity, "已保存，正在同步到其他设备", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this@CompletionsActivity, "保存失败", Toast.LENGTH_SHORT).show()
             }

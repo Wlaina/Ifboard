@@ -266,7 +266,7 @@ class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().c
             ) { pref ->
                 if (syncing) return@addKeyedPreference
                 syncing = true
-                pref.summary = "正在同步词库、个人设置与触摸习惯…"
+                pref.summary = "正在同步词库、个人设置、补全词条与触摸习惯…"
                 lifecycleScope.launch {
                     try {
                         runCatching { IfboardSync.syncNow(ctx) }
@@ -281,10 +281,11 @@ class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().c
                                     else -> ""
                                 }
                                 val via = if (IfboardSync.usesCloud()) "经云中转" else "经 WebDAV"
+                                val compPart = if (r.completionsSynced) "，个人补全词条已同步" else ""
                                 this@CategorySyncFragment.context?.let {
                                     Toast.makeText(
                                         it,
-                                        "已同步（$via）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）$settingsPart$touchPart",
+                                        "已同步（$via）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）$settingsPart$compPart$touchPart",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -301,7 +302,7 @@ class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().c
             addPreference(SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_auto_sync_daily"
                 title = "每日自动同步"
-                summary = "开启后每 24 小时在后台自动同步 Rime 词库、个人设置与触摸习惯"
+                summary = "开启后每 24 小时在后台自动同步 Rime 词库、个人设置与触摸习惯；个人补全词条和学词屏蔽表一改就马上同步"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 setDefaultValue(true)

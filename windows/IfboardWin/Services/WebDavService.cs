@@ -390,7 +390,33 @@ public static class WebDavService
             otherDevices,
             touchSamples,
             settingsRes.Uploaded,
-            settingsRes.Downloaded);
+            settingsRes.Downloaded,
+            settingsRes.ChangedFiles.Any(LightFiles.Contains));
+    }
+
+    /// <summary>轻量同步只管个人补全词条和学词屏蔽表：不导出词库、不重新部署（Lua 每 15 秒按修改时间重读）</summary>
+    public static readonly IReadOnlySet<string> LightFiles =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LearnLua.CompletionsFile, LearnLua.BlockFile };
+
+    /// <summary>
+    /// 只同步个人补全词条和学词屏蔽表。上传后云中转会通知其他在线设备「文件变了」，它们随即拉取。
+    /// 没配置云中转也没配置 WebDAV 时返回 null。
+    /// </summary>
+    public static async Task<SettingsSyncEngine.SyncOutcome?> SyncLightAsync(CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(GetSyncRoot());
+        var deviceId = ResolveDeviceId(GetSyncRoot());
+        using (var cloud = CloudStore.TryCreate())
+        {
+            if (cloud != null)
+                return await SettingsSyncEngine.SyncAllAsync(Paths.RimeUserDir, CloudSettingsStateFile, cloud, deviceId, ct, LightFiles);
+        }
+        var cfg = LoadConfig();
+        if (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password)) return null;
+        using var http = CreateClient(cfg);
+        var remoteRoot = await EnsureMkcolPathAsync(http, cfg, ct);
+        return await SettingsSyncEngine.SyncAllAsync(
+            Paths.RimeUserDir, Paths.SettingsSyncStateFile, new WebDavSettingsRemoteStore(http, remoteRoot), deviceId, ct, LightFiles);
     }
 
     public static async Task<ProfileTransferResult> BackupProfileAsync(

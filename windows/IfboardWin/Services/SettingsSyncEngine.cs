@@ -62,7 +62,11 @@ public static class SettingsSyncEngine
         DownloadWithBackup
     }
 
-    public sealed record SyncOutcome(int Uploaded, int Downloaded, int BackedUp, int Skipped);
+    public sealed record SyncOutcome(int Uploaded, int Downloaded, int BackedUp, int Skipped)
+    {
+        /// <summary>这次上传或下载过的文件名</summary>
+        public IReadOnlyList<string> ChangedFiles { get; init; } = [];
+    }
 
     public interface IRemoteStore
     {
@@ -352,10 +356,12 @@ public static class SettingsSyncEngine
         string stateFile,
         IRemoteStore store,
         string deviceId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlySet<string>? only = null)
     {
         Directory.CreateDirectory(rimeDir);
         var state = LoadState(stateFile);
+        var changed = new List<string>();
         var stateDirty = false;
         var uploaded = 0;
         var downloaded = 0;
@@ -367,6 +373,8 @@ public static class SettingsSyncEngine
 
         foreach (var scope in Scopes)
         {
+            // only：只同步这几个文件（改完个人补全词条 / 屏蔽表后马上推送的轻量同步）
+            if (only != null && !scope.Files.Any(only.Contains)) continue;
             var remoteDir = $"{SettingsRootDir}/{scope.Subdir}";
             await store.EnsureDirAsync(remoteDir, ct);
 
@@ -377,6 +385,7 @@ public static class SettingsSyncEngine
 
             foreach (var fileName in scope.Files)
             {
+                if (only != null && !only.Contains(fileName)) continue;
                 ct.ThrowIfCancellationRequested();
                 var stateKey = $"{scope.Subdir}/{fileName}";
                 var localPath = Path.Combine(rimeDir, fileName);
@@ -440,6 +449,7 @@ public static class SettingsSyncEngine
                         state[stateKey] = new LocalSyncRecord(sha, localMtime, ts);
                         stateDirty = true;
                         uploaded++;
+                        changed.Add(fileName);
                         break;
                     }
 
@@ -459,6 +469,7 @@ public static class SettingsSyncEngine
                         state[stateKey] = new LocalSyncRecord(sha, localMtime, ts);
                         stateDirty = true;
                         uploaded++;
+                        changed.Add(fileName);
                         break;
                     }
 
@@ -472,6 +483,7 @@ public static class SettingsSyncEngine
                         state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
                         stateDirty = true;
                         downloaded++;
+                        changed.Add(fileName);
                         break;
                     }
 
@@ -489,6 +501,7 @@ public static class SettingsSyncEngine
                         state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
                         stateDirty = true;
                         downloaded++;
+                        changed.Add(fileName);
                         break;
                     }
                 }
@@ -504,7 +517,7 @@ public static class SettingsSyncEngine
         if (stateDirty)
             SaveState(stateFile, state);
 
-        return new SyncOutcome(uploaded, downloaded, backedUp, skipped);
+        return new SyncOutcome(uploaded, downloaded, backedUp, skipped) { ChangedFiles = changed };
     }
 
     private static string ContentTypeFor(string fileName) =>
