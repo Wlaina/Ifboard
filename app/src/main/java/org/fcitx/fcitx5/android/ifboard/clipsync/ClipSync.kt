@@ -132,26 +132,37 @@ object ClipSync {
 
     private val relay by lazy {
         ClipRelay(
-            scope, ::onRelayMessage, { org.fcitx.fcitx5.android.ifboard.IfboardSync.onCloudFilesChanged(app) },
-            { scope.launch { cfXferPoll(force = true) } }
-        ) { connected ->
-            if (connected) {
-                if (session == null) setStatus("已连接云中转")
-                scope.launch { cfXferPoll(force = true) }
-            } else if (isEnabled() && relayWanted()) {
-                // 中转意外断开（切网等）：稍后重连
-                scope.launch {
-                    delay(3000)
-                    if (relayWanted()) ensureRelay()
+            scope,
+            ::onRelayMessage,
+            { org.fcitx.fcitx5.android.ifboard.IfboardSync.onCloudFilesChanged(app) },
+            { scope.launch { cfXferPoll(force = true) } },
+            onStateChanged = { connected, unexpected ->
+                if (connected) {
+                    relayFailCount = 0
+                    relayReconnectJob?.cancel()
+                    relayReconnectJob = null
+                    if (session == null) setStatus("已连接云中转")
+                    scope.launch { cfXferPoll(force = true) }
+                } else if (unexpected && isEnabled() && relayWanted() && hasInternet()) {
+                    // 中转意外断开（切网、服务抖动等）：指数退避重连，避免 3 秒无限重试风暴
+                    scheduleRelayReconnect()
                 }
-            }
-            main.post { onPeersChanged?.invoke() }
-        }
+                main.post { onPeersChanged?.invoke() }
+            },
+            isForeground = { keyboardVisible || activeTransfers.get() > 0 }
+        )
     }
     private var relayCloseJob: Job? = null
+    private var relayReconnectJob: Job? = null
+    @Volatile
+    private var relayFailCount = 0
+    private const val RELAY_RECONNECT_BASE_MS = 3_000L
+    private const val RELAY_RECONNECT_MAX_MS = 60_000L
     @Volatile
     private var lastRelaySyncMs = 0L
     private const val RELAY_SYNC_DEBOUNCE_MS = 3_000L
+    @Volatile
+    private var lastScreenOnWakeMs = 0L
     private val connectMutex = Mutex()
     private val davMutex = Mutex()
     private val main = Handler(Looper.getMainLooper())
@@ -216,7 +227,7 @@ object ClipSync {
     private val pendingAcks = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private const val ACK_TIMEOUT_MS = 2500L
     @Volatile
-    private var netCallbackRegistered = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val app: Context get() = FcitxApplication.getInstance()
     private val sp get() = PreferenceManager.getDefaultSharedPreferences(app)
@@ -233,11 +244,13 @@ object ClipSync {
         if (on) startBackgroundLoop() else stopBackgroundLoop()
         if (on) {
             setStatus("正在连接…")
+            resetRelayBackoff()
             ensureRelay()
             lastLanFailMs = 0L
+            bgLanFails = 0
             scope.launch {
                 if (ensureSession() == null) {
-                    pullDav(force = true)
+                    if (hasInternet()) pullDav(force = true)
                     if (session == null && creds() != null) setStatus("未找到电脑，暂用网盘同步")
                 }
                 if (!keyboardVisible) scheduleIdleClose()
@@ -245,6 +258,14 @@ object ClipSync {
                 main.post { android.widget.Toast.makeText(app, "剪贴板同步：$result", android.widget.Toast.LENGTH_SHORT).show() }
             }
         } else {
+            closeJob?.cancel()
+            closeJob = null
+            relayCloseJob?.cancel()
+            relayCloseJob = null
+            resetRelayBackoff()
+            davPutJob?.cancel()
+            davPutJob = null
+            unregisterNetworkCallback()
             closeSession()
             relay.close()
             setStatus("未开启")
@@ -277,10 +298,12 @@ object ClipSync {
         PairingStore.save(sp, secret)
         synchronized(this) { cachedKeys = null }
         // 旧钥匙下的连接 / 网盘缓存全部作废
-        session?.let { dropSession(it) }
+        session?.let { dropSession(it, byUser = true) }
         davEtags.clear()
         lastLanFailMs = 0L
+        bgLanFails = 0
         sp.edit().remove(PREF_PC_ADDRS).apply()
+        resetRelayBackoff()
         relay.close() // 房间号随配对码变化
         if (isEnabled()) {
             ensureRelay()
@@ -291,25 +314,33 @@ object ClipSync {
     fun onKeyboardShown() {
         keyboardVisible = true
         closeJob?.cancel()
+        closeJob = null
         relayCloseJob?.cancel()
+        relayCloseJob = null
         if (!isEnabled()) return
-        // 用户刚开始打字：局域网退避清零，马上重试
-        bgLanFails = 0
+        // 弹键盘时清零中转重连退避，立刻连接/补收；同网络下不清零 bgLanFails，避免在公司/公共 Wi-Fi 反复重置后台组播退避
+        resetRelayBackoff()
         scope.launch {
             startBackgroundLoop()
-            // 已连着就请中转重新补发（顺带检验连接是否还活着，死连接会自动重连）；没连着就连上，连上时中转会补发
-            if (relay.isConnected) {
-                val now = System.currentTimeMillis()
-                if (now - lastRelaySyncMs >= RELAY_SYNC_DEBOUNCE_MS) {
-                    lastRelaySyncMs = now
-                    relay.syncOrReconnect()
+            val online = hasInternet()
+            if (online) {
+                // 已连着就请中转重新补发（顺带检验连接是否还活着，死连接会自动重连）；没连着就连上，连上时中转会补发
+                if (relay.isConnected) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastRelaySyncMs >= RELAY_SYNC_DEBOUNCE_MS) {
+                        lastRelaySyncMs = now
+                        relay.syncOrReconnect()
+                    }
+                } else {
+                    ensureRelay()
                 }
-            } else {
-                ensureRelay()
+                cfXferPoll(force = false)
             }
-            cfXferPoll(force = false)
-            if (ensureSession() == null) pullDav(force = false)
-            else if (CloudDrive.isLoggedIn() && System.currentTimeMillis() - lastCloudPoll > 30_000L) cloudPoll(force = false)
+            if (ensureSession() == null) {
+                if (online) pullDav(force = false)
+            } else if (online && CloudDrive.isLoggedIn() && System.currentTimeMillis() - lastCloudPoll > 30_000L) {
+                cloudPoll(force = false)
+            }
         }
     }
 
@@ -317,6 +348,27 @@ object ClipSync {
         keyboardVisible = false
         if (session != null) scheduleIdleClose()
         scheduleRelayClose()
+    }
+
+    /** 熄屏时尽快安排关闭云中转（延迟 30 秒防误按电源键抖动），亮屏后补收 */
+    fun onScreenOff() {
+        if (!isEnabled()) return
+        scheduleRelayClose()
+    }
+
+    /** 亮屏/解锁时恢复云中转并唤醒可能处于 5 分钟长休眠的后台循环 */
+    fun onScreenOn() {
+        if (!isEnabled()) return
+        relayCloseJob?.cancel()
+        relayCloseJob = null
+        val now = System.currentTimeMillis()
+        if (now - lastScreenOnWakeMs < 2_000L) return
+        lastScreenOnWakeMs = now
+        resetRelayBackoff()
+        scope.launch {
+            if (relayWanted() && hasInternet() && !relay.isConnected) ensureRelay()
+            if (bgActive) bgWakeup.trySend(Unit)
+        }
     }
 
     /** 本机复制了文字（由剪贴板监听调用） */
@@ -549,8 +601,29 @@ object ClipSync {
 
     /** 设置里改了中转地址 */
     fun onRelayConfigChanged() {
+        resetRelayBackoff()
         relay.close()
-        if (isEnabled() && relayWanted()) ensureRelay()
+        if (isEnabled() && relayWanted() && hasInternet()) ensureRelay()
+    }
+
+    private fun resetRelayBackoff() {
+        relayFailCount = 0
+        relayReconnectJob?.cancel()
+        relayReconnectJob = null
+    }
+
+    private fun scheduleRelayReconnect() {
+        val attempt = relayFailCount
+        relayFailCount = (attempt + 1).coerceAtMost(6)
+        val backoffMs = (RELAY_RECONNECT_BASE_MS shl attempt.coerceAtMost(5))
+            .coerceAtMost(RELAY_RECONNECT_MAX_MS)
+        relayReconnectJob?.cancel()
+        relayReconnectJob = scope.launch {
+            delay(backoffMs)
+            if (isEnabled() && relayWanted() && hasInternet() && !relay.isConnected) {
+                ensureRelay()
+            }
+        }
     }
 
     /** 需要保持中转连接：键盘开着、正在传文件，或后台同步开着且亮屏（熄屏时断开省电，亮屏后补收） */
@@ -568,9 +641,17 @@ object ClipSync {
 
     private fun scheduleRelayClose() {
         relayCloseJob?.cancel()
+        relayCloseJob = null
+        if (keyboardVisible || activeTransfers.get() > 0 || (bgActive && screenOn())) return
+        val hold = holdUntilMs
+        if (hold == Long.MAX_VALUE) return
+        val waitMs = maxOf(IDLE_CLOSE_MS, (hold - System.currentTimeMillis()).coerceAtLeast(0L))
         relayCloseJob = scope.launch {
-            delay(IDLE_CLOSE_MS)
-            if (!relayWanted()) relay.close()
+            delay(waitMs)
+            if (!relayWanted()) {
+                resetRelayBackoff()
+                relay.close()
+            }
         }
     }
 
@@ -633,6 +714,7 @@ object ClipSync {
         if (s != null) {
             Timber.i("clip sync: lan connected")
             lastLanFailMs = 0L
+            bgLanFails = 0
             // 连上时键盘可能已经收起：同样按时断开，避免心跳把连接一直挂着
             if (!keyboardVisible) scheduleIdleClose()
             return s
@@ -648,35 +730,58 @@ object ClipSync {
 
     /** 网络切换（Wi-Fi ⇄ 流量）时立刻丢弃旧连接、清除退避，下次操作重新寻找电脑 */
     private fun registerNetworkCallback() {
-        if (netCallbackRegistered) return
-        netCallbackRegistered = true
+        if (networkCallback != null) return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            private var current: android.net.Network? = null
+            private var initialized = false
+            override fun onAvailable(network: android.net.Network) {
+                val prev = current
+                current = network
+                if (!initialized) {
+                    initialized = true
+                    return
+                }
+                if (prev != network) onNetworkChanged(available = true)
+            }
+
+            override fun onLost(network: android.net.Network) {
+                if (current == network) {
+                    current = null
+                    onNetworkChanged(available = false)
+                }
+            }
+        }
         runCatching {
             val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                private var current: android.net.Network? = null
-                override fun onAvailable(network: android.net.Network) {
-                    if (current != null && current != network) onNetworkChanged()
-                    current = network
-                }
-
-                override fun onLost(network: android.net.Network) {
-                    if (current == network) onNetworkChanged()
-                }
-            })
-        }.onFailure { netCallbackRegistered = false }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
     }
 
-    private fun onNetworkChanged() {
-        Timber.i("clip sync: network changed, reset lan session")
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.unregisterNetworkCallback(cb)
+        }
+    }
+
+    private fun onNetworkChanged(available: Boolean) {
+        Timber.i("clip sync: network changed (available=%s), reset lan session", available)
         lastLanFailMs = 0L
         bgLanFails = 0
         lastAwayMark = 0L // 换了网络：若找不到电脑，立刻重新告诉电脑「我不在局域网」
-        session?.let { dropSession(it) }
-        // 中转连接绑在旧网络上，切网后多半已死：直接重连（中转会补发错过的内容）
+        resetRelayBackoff()
+        session?.let { dropSession(it, byUser = true) }
+        // 中转连接绑在旧网络上，切网后多半已死：先关闭；有可用网络再重连
         relay.close()
-        if (relayWanted()) ensureRelay()
-        if (keyboardVisible && isEnabled()) scope.launch {
-            if (ensureSession() == null) pullDav(force = true)
+        if (!available || !isEnabled()) return
+        val online = hasInternet()
+        if (online && relayWanted()) ensureRelay()
+        if (bgActive) bgWakeup.trySend(Unit)
+        if (keyboardVisible) scope.launch {
+            if (ensureSession() == null && online) pullDav(force = true)
         }
     }
 
@@ -849,7 +954,7 @@ object ClipSync {
         "from" to deviceId(), "name" to deviceLabel(), "file" to file, body = data
     )
 
-    private fun dropSession(s: Session) {
+    private fun dropSession(s: Session, byUser: Boolean = false) {
         val wasAlive = s.alive
         val wasCurrent = session === s && wasAlive
         s.alive = false
@@ -861,9 +966,9 @@ object ClipSync {
             if (isEnabled()) setStatus(if (CloudDrive.isLoggedIn()) "已离开电脑的局域网，改经 OneDrive 同步" else "已断开，正在重连")
         }
         // 键盘还开着时连接意外断开（例如 Tailscale 掉线）：稍后自动重连，保持实时
-        if (wasCurrent && (keyboardVisible || keepOpen()) && isEnabled()) scope.launch {
+        if (!byUser && wasCurrent && (keyboardVisible || keepOpen()) && isEnabled() && lanLikely()) scope.launch {
             delay(1500)
-            if ((keyboardVisible || keepOpen()) && session == null) ensureSession()
+            if ((keyboardVisible || keepOpen()) && session == null && lanLikely()) ensureSession()
         }
     }
 
@@ -881,10 +986,11 @@ object ClipSync {
 
     private fun closeSession() {
         closeJob?.cancel()
+        closeJob = null
         session?.let { s ->
             scope.launch {
                 runCatching { synchronized(s) { writeMsg(s.output, s.ch, ClipMessage.of("bye", "s" to s.s, "c" to s.c)) } }
-                dropSession(s)
+                dropSession(s, byUser = true)
                 if (isEnabled()) setStatus("待机（弹出键盘时连接电脑）")
             }
         }
@@ -892,9 +998,15 @@ object ClipSync {
 
     private fun scheduleIdleClose() {
         closeJob?.cancel()
+        closeJob = null
+        // 键盘开着、后台常驻或有活跃传输时无需定时空转，待状态结束时再调度
+        if (keyboardVisible || bgActive || activeTransfers.get() > 0 || session == null) return
+        val hold = holdUntilMs
+        if (hold == Long.MAX_VALUE) return
+        val waitMs = maxOf(IDLE_CLOSE_MS, (hold - System.currentTimeMillis()).coerceAtLeast(0L))
         closeJob = scope.launch {
-            delay(IDLE_CLOSE_MS)
-            // 正在收发文件或刚点了「接收文件」：再等一轮
+            delay(waitMs)
+            // 正在收发文件或刚点了「接收文件」：按最新状态重新判断
             if (!keyboardVisible) {
                 if (keepOpen()) scheduleIdleClose() else closeSession()
             }
@@ -1199,6 +1311,7 @@ object ClipSync {
     private var bgActive = false
 
     private var bgJob: Job? = null
+    private val bgWakeup = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var lastBgDavPull = 0L
 
     /** 局域网连续找不到电脑的次数（后台重试间隔据此翻倍） */
@@ -1221,11 +1334,13 @@ object ClipSync {
         if (!isEnabled() || !BackgroundSync.wanted(app)) return
         bgActive = true
         closeJob?.cancel()
+        closeJob = null
+        registerNetworkCallback()
         bgJob = scope.launch {
             try {
                 while (isActive && isEnabled() && BackgroundSync.wanted(app)) {
                     runCatching { backgroundTick() }.onFailure { Timber.w(it, "clip sync: background tick failed") }
-                    delay(nextBackgroundDelay())
+                    withTimeoutOrNull(nextBackgroundDelay()) { bgWakeup.receive() }
                 }
             } finally {
                 bgActive = false
@@ -1237,11 +1352,21 @@ object ClipSync {
         bgJob?.cancel()
         bgJob = null
         bgActive = false
-        if (!keyboardVisible && session != null) scheduleIdleClose()
+        if (!keyboardVisible) {
+            if (session != null) scheduleIdleClose()
+            scheduleRelayClose()
+        }
     }
 
     private fun screenOn(): Boolean =
         runCatching { app.getSystemService(android.os.PowerManager::class.java)?.isInteractive }.getOrNull() ?: true
+
+    /** 当前是否存在可用互联网连接（飞行模式/断网时跳过外网轮询与重连，避免白等超时） */
+    private fun hasInternet(): Boolean = runCatching {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
 
     /** 当前网络可能和电脑在同一局域网：Wi-Fi、有线或 VPN（如 Tailscale） */
     private fun lanLikely(): Boolean = runCatching {
@@ -1262,38 +1387,52 @@ object ClipSync {
         if (status != s) setStatus(s)
     }
 
-    /** 下次后台检查的间隔：连着电脑 60 秒；没连上时亮屏 30 秒、熄屏 5 分钟 */
+    /** 下次后台检查的间隔：熄屏时 5 分钟；亮屏连着电脑 60 秒；没连上时键盘开着 10 秒、否则 30 秒 */
     private fun nextBackgroundDelay(): Long = when {
+        !screenOn() && !keyboardVisible -> 300_000L
         session?.alive == true -> 60_000L
         keyboardVisible -> 10_000L
-        screenOn() -> 30_000L
-        else -> 300_000L
+        else -> 30_000L
     }
 
-    /** 局域网重试间隔：30 秒起逐次翻倍，最长 5 分钟（弹键盘、换网络时清零） */
+    /** 局域网重试间隔：30 秒起逐次翻倍，最长 5 分钟（换网络、手动操作时清零） */
     private fun lanBackoffMs(): Long = (30_000L shl bgLanFails.coerceAtMost(4)).coerceAtMost(300_000L)
 
     /** 后台循环每轮调用：保持 / 重连局域网；连不上电脑时经 OneDrive（或网盘）取内容 */
     suspend fun backgroundTick() {
         if (!isEnabled()) return
-        if (relayWanted()) ensureRelay() else if (relay.isConnected && !keyboardVisible) relay.close()
-        val now = System.currentTimeMillis()
-        val cloudGap = if (screenOn()) 60_000L else 300_000L
-        // 云中转在线时靠推送 "xfer"；这里低频补查一次（离线期间别人发来的）
-        if (now - lastCfXferPoll >= cloudGap) cfXferPoll(force = false)
-        if (session?.alive == true) {
-            // 连着电脑时也低频看一眼 OneDrive：别的手机在外面经 OneDrive 直接发给本机的文件
-            if (CloudDrive.isLoggedIn() && now - lastCloudPoll > cloudGap) cloudPoll(force = false)
+        val online = hasInternet()
+        val lan = lanLikely()
+        if (!online && !lan) {
+            if (relay.isConnected && !keyboardVisible) relay.close()
             return
         }
-        if (lanLikely() && (bgLanFails == 0 || now - lastLanFailMs >= lanBackoffMs())) {
+        if (online) {
+            if (relayWanted()) ensureRelay() else if (relay.isConnected && !keyboardVisible) relay.close()
+        } else if (relay.isConnected && !keyboardVisible) {
+            relay.close()
+        }
+        val now = System.currentTimeMillis()
+        val isScreenOn = screenOn()
+        val cloudGap = if (isScreenOn) 60_000L else 300_000L
+        // 云中转在线时靠推送 "xfer"；兜底轮询拉长到 5 分钟，离线时维持 cloudGap
+        val xferGap = if (relay.isConnected) 300_000L else cloudGap
+        if (online && now - lastCfXferPoll >= xferGap) cfXferPoll(force = false)
+        if (session?.alive == true) {
+            // 连着电脑时也低频看一眼 OneDrive：别的手机在外面经 OneDrive 直接发给本机的文件
+            if (online && CloudDrive.isLoggedIn() && now - lastCloudPoll > cloudGap) cloudPoll(force = false)
+            return
+        }
+        if (lan && (bgLanFails == 0 || now - lastLanFailMs >= lanBackoffMs())) {
             if (ensureSession() != null) {
                 bgLanFails = 0
                 return
             }
         }
+        if (!online) return
         if (CloudDrive.isLoggedIn()) {
-            cloudPoll(force = false)
+            val oneDriveGap = if (isScreenOn) 30_000L else 300_000L
+            if (now - lastCloudPoll >= oneDriveGap) cloudPoll(force = false)
             return
         }
         if (now - lastBgDavPull >= cloudGap) {
@@ -1427,7 +1566,10 @@ object ClipSync {
                     XferNotifier.failed(app, id.hashCode(), "文件保存失败", "${inc.name}：${it.message}")
                 }
         }
-        if (!keyboardVisible) scheduleIdleClose()
+        if (!keyboardVisible && activeTransfers.get() == 0) {
+            scheduleIdleClose()
+            scheduleRelayClose()
+        }
     }
 
     private fun closeIncoming(inc: Incoming) {
@@ -1491,6 +1633,7 @@ object ClipSync {
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             if (!isEnabled()) return@withContext SendResult(0, uris.size, "请先在键盘菜单里开启「剪贴板同步」（发送文件走同一条加密连接）")
             lastLanFailMs = 0L // 用户主动发送：马上重新找电脑
+            bgLanFails = 0
             val s = ensureSession() ?: return@withContext when {
                 cloudAccess() != null && (target ?: peers().firstOrNull { it.hub }?.id) != null ->
                     cfSendFiles(cloudAccess()!!, uris, target ?: peers().first { it.hub }.id, progress)
@@ -1532,7 +1675,10 @@ object ClipSync {
                 }
             } finally {
                 activeTransfers.decrementAndGet()
-                if (!keyboardVisible) scheduleIdleClose()
+                if (!keyboardVisible && activeTransfers.get() == 0) {
+                    scheduleIdleClose()
+                    scheduleRelayClose()
+                }
             }
             if (failed == 0 && relayed > 0) SendResult(
                 ok, 0, if (relayOffline) "电脑已收下 $ok 个文件，$targetName 上线后自动转发过去"
@@ -1686,7 +1832,10 @@ object ClipSync {
 
     fun releaseTransferPage() {
         holdUntilMs = System.currentTimeMillis() + 15_000L
-        if (!keyboardVisible) scheduleIdleClose()
+        if (!keyboardVisible) {
+            scheduleIdleClose()
+            scheduleRelayClose()
+        }
     }
 
     /** 当前连着的电脑名（没连上时为 null） */
@@ -1700,12 +1849,16 @@ object ClipSync {
         }
         holdUntilMs = System.currentTimeMillis() + 120_000L
         lastLanFailMs = 0L
+        bgLanFails = 0
         scope.launch {
             val s = ensureSession()
             val msg = if (s != null) "已连上 ${s.peerName}：电脑排队要发的文件会自动收下（保持 2 分钟）"
             else "没找到电脑：请确认手机和电脑在同一网络"
             main.post { android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_LONG).show() }
-            if (!keyboardVisible) scheduleIdleClose()
+            if (!keyboardVisible) {
+                scheduleIdleClose()
+                scheduleRelayClose()
+            }
         }
     }
 
@@ -1842,7 +1995,10 @@ object ClipSync {
         } finally {
             enc.delete()
             part.delete()
-            activeTransfers.decrementAndGet()
+            if (activeTransfers.decrementAndGet() == 0 && !keyboardVisible) {
+                scheduleIdleClose()
+                scheduleRelayClose()
+            }
         }
     }
 
@@ -1915,7 +2071,10 @@ object ClipSync {
                 }
             }
         } finally {
-            activeTransfers.decrementAndGet()
+            if (activeTransfers.decrementAndGet() == 0 && !keyboardVisible) {
+                scheduleIdleClose()
+                scheduleRelayClose()
+            }
         }
         return if (ok == uris.size) SendResult(ok, 0, "已经 OneDrive 发送 $ok 个文件给 $targetName（对方联网后自动下载）")
         else SendResult(ok, uris.size - ok, "成功 $ok 个，失败 ${uris.size - ok} 个：${lastErr ?: "未知错误"}")
@@ -1986,7 +2145,10 @@ object ClipSync {
             XferNotifier.failed(app, key.hashCode(), "文件接收失败", "$name：${e.message}")
         } finally {
             part.delete()
-            activeTransfers.decrementAndGet()
+            if (activeTransfers.decrementAndGet() == 0 && !keyboardVisible) {
+                scheduleIdleClose()
+                scheduleRelayClose()
+            }
         }
     }
 
@@ -2030,7 +2192,10 @@ object ClipSync {
                 }
             }
         } finally {
-            activeTransfers.decrementAndGet()
+            if (activeTransfers.decrementAndGet() == 0 && !keyboardVisible) {
+                scheduleIdleClose()
+                scheduleRelayClose()
+            }
         }
         if (rejected.isNotEmpty() && CloudDrive.isLoggedIn()) {
             val r = cloudSendFiles(rejected, target, progress)
@@ -2105,6 +2270,8 @@ object ClipSync {
     suspend fun syncNow(): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
         if (!isEnabled()) return@withContext "剪贴板同步未开启"
         lastLanFailMs = 0L
+        bgLanFails = 0
+        resetRelayBackoff()
         val s = ensureSession()
         if (s != null) {
             resendRecent(s)

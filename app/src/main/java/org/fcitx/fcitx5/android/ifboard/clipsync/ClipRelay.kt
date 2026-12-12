@@ -33,13 +33,17 @@ internal class ClipRelay(
     private val onFilesChanged: () -> Unit,
     /** 中转发来文本 "xfer <xid>"：有设备经云中转给本机发了文件 */
     private val onXferNotice: (String) -> Unit,
-    private val onStateChanged: (Boolean) -> Unit
+    private val onStateChanged: (connected: Boolean, unexpected: Boolean) -> Unit,
+    private val isForeground: () -> Boolean = { true }
 ) {
     companion object {
         /** 单条密文上限（与中转一致）；更大的内容走局域网或网盘 */
         const val MAX_MSG = 1024 * 1024
-        private const val PING_MS = 45_000L
-        private const val DEAD_MS = 120_000L
+        private const val PING_FG_MS = 45_000L
+        /** 键盘收起仅后台保活时心跳放慢，减少蜂窝无线电唤醒；弹键盘会立刻发 sync 验活 */
+        private const val PING_BG_MS = 90_000L
+        private const val DEAD_FG_MS = 120_000L
+        private const val DEAD_BG_MS = 210_000L
         private const val CONNECT_TIMEOUT_MS = 5_000L
         /** 发出 "sync" 后这么久没收到 "replayed"，说明连接已死（熄屏、切网后常见）：断开重连 */
         private const val SYNC_TIMEOUT_MS = 4_000L
@@ -97,23 +101,30 @@ internal class ClipRelay(
         }
         c.ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (c.closed) return
-                c.open = true
-                c.lastRecvMs = System.currentTimeMillis()
-                c.opened.complete(true)
-                Timber.i("clip relay: connected")
-                onStateChanged(true)
-                c.pinger = scope.launch {
-                    while (isActive && !c.closed) {
-                        delay(PING_MS)
-                        if (System.currentTimeMillis() - c.lastRecvMs > DEAD_MS) {
-                            Timber.i("clip relay: no pong, reconnect")
-                            webSocket.cancel()
-                            break
+                synchronized(this@ClipRelay) {
+                    if (c.closed) {
+                        runCatching { webSocket.close(1000, null) }
+                        return
+                    }
+                    c.open = true
+                    c.lastRecvMs = System.currentTimeMillis()
+                    c.opened.complete(true)
+                    c.pinger = scope.launch {
+                        while (isActive && !c.closed) {
+                            delay(if (isForeground()) PING_FG_MS else PING_BG_MS)
+                            if (c.closed) break
+                            val deadMs = if (isForeground()) DEAD_FG_MS else DEAD_BG_MS
+                            if (System.currentTimeMillis() - c.lastRecvMs > deadMs) {
+                                Timber.i("clip relay: no pong, reconnect")
+                                webSocket.cancel()
+                                break
+                            }
+                            webSocket.send("ping")
                         }
-                        webSocket.send("ping")
                     }
                 }
+                Timber.i("clip relay: connected")
+                onStateChanged(true, false)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -147,14 +158,20 @@ internal class ClipRelay(
     }
 
     private fun finish(c: Conn, why: String) {
-        val wasOpen = c.open
-        c.open = false
-        c.closed = true
-        c.pinger?.cancel()
-        c.syncCheck?.cancel()
-        c.opened.complete(false)
+        val notifyUnexpected: Boolean
+        synchronized(this) {
+            if (c.closed) return
+            c.closed = true
+            val wasCurrent = conn === c
+            c.open = false
+            c.pinger?.cancel()
+            c.syncCheck?.cancel()
+            c.opened.complete(false)
+            if (wasCurrent) conn = null
+            notifyUnexpected = wasCurrent
+        }
         Timber.i("clip relay: %s", why)
-        if (wasOpen && conn === c) onStateChanged(false)
+        if (notifyUnexpected) onStateChanged(false, true)
     }
 
     /**
@@ -202,13 +219,14 @@ internal class ClipRelay(
     }
 
     private fun close(c: Conn) {
+        if (c.closed) return
         c.closed = true
+        val wasOpen = c.open
+        c.open = false
         c.pinger?.cancel()
-        runCatching { c.ws?.close(1000, null) }
-        if (c.open) {
-            c.open = false
-            onStateChanged(false)
-        }
+        c.syncCheck?.cancel()
         c.opened.complete(false)
+        runCatching { c.ws?.close(1000, null) }
+        if (wasOpen) onStateChanged(false, false)
     }
 }

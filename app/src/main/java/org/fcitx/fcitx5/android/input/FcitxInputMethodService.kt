@@ -212,7 +212,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      */
     private val screenStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            if (intent?.action == android.content.Intent.ACTION_SCREEN_OFF) {
+                org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onScreenOff()
+                return
+            }
             refreshWindowInsets()
+            org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onScreenOn()
         }
     }
 
@@ -231,6 +236,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 android.content.IntentFilter().apply {
                     addAction(android.content.Intent.ACTION_USER_PRESENT)
                     addAction(android.content.Intent.ACTION_SCREEN_ON)
+                    addAction(android.content.Intent.ACTION_SCREEN_OFF)
                 },
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
             )
