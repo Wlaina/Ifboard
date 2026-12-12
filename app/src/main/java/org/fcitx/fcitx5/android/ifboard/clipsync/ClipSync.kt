@@ -74,16 +74,42 @@ object ClipSync {
     /** 经网盘补收时只接收这段时间内的内容 */
     private const val FRESH_MS = 30 * 60_000L
     private const val HISTORY_SIZE = 5
+    /** 本机历史缓存总字节上限，避免连续复制大图/大文件时常驻数十 MB 堆内存 */
+    private const val MAX_HISTORY_BYTES = 16L * 1024 * 1024
 
     private class HistItem(val id: String, val mime: String, val ts: Long, val data: ByteArray, val file: String? = null)
 
     /** 本机最近复制的几条，经网盘中转时一并上传，电脑能补收离线期间的全部内容 */
     private val history = ArrayDeque<HistItem>()
+    private var historyBytes = 0L
+
+    private fun pruneExpiredHistoryLocked(cutoff: Long) {
+        val it = history.iterator()
+        while (it.hasNext()) {
+            val cur = it.next()
+            if (cur.ts < cutoff) {
+                historyBytes -= cur.data.size
+                it.remove()
+            }
+        }
+    }
 
     private fun addHistory(item: HistItem) = synchronized(history) {
-        history.removeAll { it.id == item.id }
+        pruneExpiredHistoryLocked(System.currentTimeMillis() - FRESH_MS)
+        val it = history.iterator()
+        while (it.hasNext()) {
+            val cur = it.next()
+            if (cur.id == item.id) {
+                historyBytes -= cur.data.size
+                it.remove()
+            }
+        }
+        if (item.data.size > MAX_HISTORY_BYTES) return@synchronized
         history.addLast(item)
-        while (history.size > HISTORY_SIZE) history.removeFirst()
+        historyBytes += item.data.size
+        while (history.size > HISTORY_SIZE || (history.size > 1 && historyBytes > MAX_HISTORY_BYTES)) {
+            historyBytes -= history.removeFirst().data.size
+        }
     }
     /** 局域网找不到电脑后，同一网络下这段时间内不再重复尝试（省电，弹键盘不再白等约 1.5 秒） */
     private const val LAN_RETRY_MS = 10_000L
@@ -1060,6 +1086,7 @@ object ClipSync {
             // 网盘里放最近几条（从旧到新），离线期间连续复制的内容电脑都能补收
             val cutoff = System.currentTimeMillis() - FRESH_MS
             val recent = synchronized(history) {
+                pruneExpiredHistoryLocked(cutoff)
                 history.filter { it.id != id && it.ts >= cutoff && it.data.size <= MAX_DAV_ITEM }
             }.toMutableList()
             recent += HistItem(id, mimeOut, ts, dataOut, file)
@@ -2060,7 +2087,10 @@ object ClipSync {
     /** 电脑点了「立即同步」：把最近 30 分钟本机复制的内容重发一遍（电脑按编号去重） */
     private fun resendRecent(s: Session) = scope.launch {
         val cutoff = System.currentTimeMillis() - FRESH_MS
-        val items = synchronized(history) { history.filter { it.ts >= cutoff } }
+        val items = synchronized(history) {
+            pruneExpiredHistoryLocked(cutoff)
+            history.filter { it.ts >= cutoff }
+        }
         for (it in items) {
             if (!send(s, clipMessage(s, it.id, it.mime, it.ts, it.data, it.file))) break
             delay(60)

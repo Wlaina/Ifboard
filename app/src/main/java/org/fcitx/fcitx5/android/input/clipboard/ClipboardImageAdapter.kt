@@ -13,6 +13,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
@@ -21,6 +22,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.text.TextUtils
+import android.util.LruCache
 import android.util.Size
 import android.view.Gravity
 import android.view.View
@@ -42,6 +44,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
@@ -374,7 +377,10 @@ class ClipboardImageAdapter(
     var items: List<ClipboardImage> = emptyList()
         private set
 
-    private val thumbCache = HashMap<Uri, Bitmap>()
+    private val thumbCache = object : LruCache<Uri, Bitmap>(THUMB_CACHE_MAX_BYTES) {
+        override fun sizeOf(key: Uri, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    }
+    private val loadJobs = HashMap<ImageView, Job>()
     private var popupMenu: PopupMenu? = null
 
     fun submit(list: List<ClipboardImage>) {
@@ -386,6 +392,14 @@ class ClipboardImageAdapter(
     fun onDetached() {
         popupMenu?.dismiss()
         popupMenu = null
+        loadJobs.values.forEach { it.cancel() }
+        loadJobs.clear()
+        thumbCache.evictAll()
+    }
+
+    override fun onViewRecycled(holder: ViewHolder) {
+        loadJobs.remove(holder.image)?.cancel()
+        super.onViewRecycled(holder)
     }
 
     override fun getItemCount() = items.size
@@ -447,42 +461,56 @@ class ClipboardImageAdapter(
             showDeletePopup(view, item)
             true
         }
-        val cached = thumbCache[item.uri]
+        loadJobs.remove(view)?.cancel()
+        val cached = thumbCache.get(item.uri)
         if (cached != null) {
             view.setImageBitmap(cached)
             return
         }
         view.setImageDrawable(null)
         val ctx = view.context
-        scope.launch {
+        loadJobs[view] = scope.launch {
             val bmp = withContext(Dispatchers.IO) {
                 runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         runCatching {
-                            ctx.contentResolver.loadThumbnail(item.uri, Size(480, 480), null)
-                        }.getOrNull() ?: ctx.contentResolver.openInputStream(item.uri)?.use {
-                            android.graphics.BitmapFactory.decodeStream(
-                                it,
-                                null,
-                                android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-                            )
-                        }
+                            ctx.contentResolver.loadThumbnail(item.uri, Size(THUMB_TARGET_PX, THUMB_TARGET_PX), null)
+                        }.getOrNull() ?: decodeSampledThumbnail(ctx, item.uri, THUMB_TARGET_PX)
                     } else {
-                        ctx.contentResolver.openInputStream(item.uri)?.use {
-                            android.graphics.BitmapFactory.decodeStream(
-                                it,
-                                null,
-                                android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-                            )
-                        }
+                        decodeSampledThumbnail(ctx, item.uri, THUMB_TARGET_PX)
                     }
                 }
                     .onFailure { Timber.w(it, "thumbnail failed") }
                     .getOrNull()
-            } ?: return@launch
-            thumbCache[item.uri] = bmp
+            }
+            loadJobs.remove(view)
+            if (bmp == null) return@launch
+            thumbCache.put(item.uri, bmp)
             if (view.tag == item.uri) view.setImageBitmap(bmp)
         }
+    }
+
+    private fun decodeSampledThumbnail(ctx: Context, uri: Uri, targetPx: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var halfW = bounds.outWidth / 2
+            var halfH = bounds.outHeight / 2
+            while (halfW / sample >= targetPx && halfH / sample >= targetPx) {
+                sample *= 2
+            }
+        } else {
+            sample = 4
+        }
+        return ctx.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    }
+
+    companion object {
+        private const val THUMB_CACHE_MAX_BYTES = 16 * 1024 * 1024
+        private const val THUMB_TARGET_PX = 320
     }
 }
 
