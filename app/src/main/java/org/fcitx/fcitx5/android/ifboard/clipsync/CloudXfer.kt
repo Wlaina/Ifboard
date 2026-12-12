@@ -14,6 +14,7 @@
  */
 package org.fcitx.fcitx5.android.ifboard.clipsync
 
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -28,6 +29,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.fcitx.fcitx5.android.ifboard.CloudStore
+import org.fcitx.fcitx5.android.ifboard.IfboardHttp
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -46,7 +48,7 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
 
         /** 每块 4 MiB：写超时放宽，慢网络也能传完一块 */
         private val http by lazy {
-            OkHttpClient.Builder()
+            IfboardHttp.shared.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(120, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
@@ -115,8 +117,8 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
         else -> throw NoRetryException("$what（$code）")
     }
 
-    /** 网络抖动时重试几次（只重试 IO 错误和 5xx/429） */
-    private fun <T> retry(times: Int = 3, block: () -> T): T {
+    /** 网络抖动时重试几次（只重试 IO 错误和 5xx/429），使用协程 delay 不占线程 */
+    private suspend fun <T> retry(times: Int = 3, block: () -> T): T {
         var last: Exception? = null
         repeat(times) { attempt ->
             try {
@@ -125,7 +127,7 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
                 throw e
             } catch (e: IOException) {
                 last = e
-                Thread.sleep(800L * (attempt + 1))
+                if (attempt + 1 < times) delay(800L * (attempt + 1))
             }
         }
         throw last ?: IOException("unknown")
@@ -137,7 +139,7 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
      * 发送一个文件。open() 每次返回一个新的输入流（第一遍算 SHA-256 和大小，第二遍分块上传）。
      * progress(已上传字节, 总字节)。成功返回 xid；中转拒绝抛 RejectedException。
      */
-    fun send(
+    suspend fun send(
         name: String, mime: String, to: List<String>, fromName: String,
         open: () -> InputStream, progress: (Long, Long) -> Unit
     ): String {
@@ -206,7 +208,7 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
     }
 
     /** 发给本机、还没收的传输 */
-    fun pending(): List<Pending> = retry {
+    suspend fun pending(): List<Pending> = retry {
         call(req(root).get().build()).use { resp ->
             if (!resp.isSuccessful) {
                 if (resp.code >= 500 || resp.code == 429) throw Retryable(resp.code)
@@ -222,7 +224,7 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
         }
     }
 
-    private fun getBytes(url: String, what: String): ByteArray = retry {
+    private suspend fun getBytes(url: String, what: String): ByteArray = retry {
         call(req(url).get().build()).use { resp ->
             if (!resp.isSuccessful) {
                 if (resp.code >= 500 || resp.code == 429) throw Retryable(resp.code)
@@ -233,14 +235,14 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
     }
 
     /** 取清单；解不开（别的钥匙）或与 xid 对不上返回 null */
-    fun manifest(xid: String): Manifest? =
+    suspend fun manifest(xid: String): Manifest? =
         openManifest(access.store, getBytes("$root/$xid", "读取清单失败"))?.takeIf { it.xid == xid }
 
     /**
      * 把整份文件下载、解密到 out，核对大小和 SHA-256；progress(已收字节, 总字节)。
      * 不一致抛异常（out 里是半成品，由调用方删除）。
      */
-    fun download(m: Manifest, out: File, progress: (Long, Long) -> Unit) {
+    suspend fun download(m: Manifest, out: File, progress: (Long, Long) -> Unit) {
         if (m.chunks !in 1..MAX_CHUNKS) throw IOException("清单格式错误")
         val md = MessageDigest.getInstance("SHA-256")
         var got = 0L

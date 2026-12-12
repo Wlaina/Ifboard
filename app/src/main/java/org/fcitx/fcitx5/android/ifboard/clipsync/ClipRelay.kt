@@ -15,6 +15,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.fcitx.fcitx5.android.ifboard.IfboardHttp
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 
@@ -48,10 +49,12 @@ internal class ClipRelay(
         /** 发出 "sync" 后这么久没收到 "replayed"，说明连接已死（熄屏、切网后常见）：断开重连 */
         private const val SYNC_TIMEOUT_MS = 4_000L
 
-        private val http = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
+        private val http by lazy {
+            IfboardHttp.shared.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .build()
+        }
 
         /** 用户填的地址（https://… 或 wss://…，可省略协议）→ 规范化的 wss 基址；不合法返回 null */
         fun normalize(raw: String?): String? {

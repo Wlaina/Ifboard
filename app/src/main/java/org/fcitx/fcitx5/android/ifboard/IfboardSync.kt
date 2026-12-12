@@ -76,7 +76,7 @@ object IfboardSync {
     private val lastAutoAttemptMs = AtomicLong(0L)
 
     internal val http by lazy {
-        OkHttpClient.Builder()
+        IfboardHttp.shared.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()

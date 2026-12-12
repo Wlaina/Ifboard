@@ -75,7 +75,7 @@ object GrammarModel {
     private var deleteJob: Job? = null
 
     private val http by lazy {
-        OkHttpClient.Builder()
+        IfboardHttp.shared.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()

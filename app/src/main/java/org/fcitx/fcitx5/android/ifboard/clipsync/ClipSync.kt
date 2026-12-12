@@ -1944,7 +1944,7 @@ object ClipSync {
         }
     }
 
-    private fun cloudReceiveFile(ev: CloudDrive.Item, m: ClipMessage, keys: ClipSyncKeys) {
+    private suspend fun cloudReceiveFile(ev: CloudDrive.Item, m: ClipMessage, keys: ClipSyncKeys) {
         val id = m.str("id") ?: return
         val name = safeFileName(m.str("name") ?: "file")
         val size = m.long("size")
@@ -1987,6 +1987,8 @@ object ClipSync {
             XferNotifier.received(app, key.hashCode(), from, name, uri, mime)
             runCatching { CloudDrive.delete(blobItem.id) }
             runCatching { CloudDrive.delete(ev.id) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.w(e, "clip sync: cloud receive failed")
             xferEvent(XferEvent(key, name, from, false, 0, size, XferEvent.State.Failed, "OneDrive 下载失败：${e.message}"))
@@ -2005,7 +2007,7 @@ object ClipSync {
     private fun DataInputStreamOf(f: File) = java.io.DataInputStream(f.inputStream().buffered(1 shl 20))
 
     /** 连不上电脑、已登录 OneDrive：文件加密后经 OneDrive 发给目标设备（电脑或另一台手机） */
-    private fun cloudSendFiles(uris: List<Uri>, target: String?, progress: (Int, Int, String, Int) -> Unit): SendResult {
+    private suspend fun cloudSendFiles(uris: List<Uri>, target: String?, progress: (Int, Int, String, Int) -> Unit): SendResult {
         target ?: return SendResult(0, uris.size, "还不知道要发给哪台设备：请先在同一网络下连上电脑一次")
         val keys = keys() ?: return SendResult(0, uris.size, "需要先设置配对码（Ifboard 设置 → 剪贴板同步配对）")
         val targetName = peers().firstOrNull { it.id == target }?.name ?: "电脑"
@@ -2062,6 +2064,8 @@ object ClipSync {
                     CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), id), ClipSyncCrypto.seal(keys.enc, m.encode()))
                     ok++
                     xferEvent(XferEvent(key, name, targetName, true, size, size, XferEvent.State.Relayed, "已经 OneDrive 送出，对方联网后自动下载"))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastErr = e.message
                     Timber.w(e, "clip sync: cloud send failed")
@@ -2114,7 +2118,7 @@ object ClipSync {
         }
     }
 
-    private fun cfReceive(x: CloudXfer, p: CloudXfer.Pending) {
+    private suspend fun cfReceive(x: CloudXfer, p: CloudXfer.Pending) {
         val m = runCatching { x.manifest(p.xid) }.getOrElse {
             Timber.w(it, "clip sync: cf manifest failed")
             return
@@ -2139,6 +2143,8 @@ object ClipSync {
             Timber.i("clip sync: cf received file %dB", m.size)
             xferEvent(XferEvent(key, name, from, false, m.size, m.size, XferEvent.State.Done, "经云中转收到，已存到 下载/Ifboard", uri))
             XferNotifier.received(app, key.hashCode(), from, name, uri, m.mime)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.w(e, "clip sync: cf receive failed")
             xferEvent(XferEvent(key, name, from, false, 0, m.size, XferEvent.State.Failed, "云中转下载失败：${e.message}"))
@@ -2153,7 +2159,7 @@ object ClipSync {
     }
 
     /** 连不上电脑、填了中转地址：文件加密分块经云中转发给目标设备；中转放不下的回落到 OneDrive */
-    private fun cfSendFiles(access: CloudAccess, uris: List<Uri>, target: String, progress: (Int, Int, String, Int) -> Unit): SendResult {
+    private suspend fun cfSendFiles(access: CloudAccess, uris: List<Uri>, target: String, progress: (Int, Int, String, Int) -> Unit): SendResult {
         val targetName = peers().firstOrNull { it.id == target }?.name ?: "电脑"
         val x = CloudXfer(access)
         val cr = app.contentResolver
@@ -2185,6 +2191,8 @@ object ClipSync {
                     rejected += uri
                     lastErr = e.message
                     xferEvent(XferEvent(key, name, targetName, true, 0, 0, XferEvent.State.Failed, "云中转：${e.message}"))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastErr = e.message
                     Timber.w(e, "clip sync: cf send failed")

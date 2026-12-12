@@ -10,6 +10,8 @@ package org.fcitx.fcitx5.android.ifboard.clipsync
 import android.content.Context
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +23,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.ifboard.IfboardHttp
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -43,11 +46,15 @@ object CloudDrive {
     private val app: Context get() = FcitxApplication.getInstance()
     private val sp get() = PreferenceManager.getDefaultSharedPreferences(app)
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val http by lazy {
+        IfboardHttp.shared.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val tokenMutex = Mutex()
 
     @Volatile
     private var access: String? = null
@@ -138,34 +145,36 @@ object CloudDrive {
         j.str("email") ?: j.str("preferred_username") ?: j.str("name") ?: "OneDrive"
     }.getOrDefault("OneDrive")
 
-    @Synchronized
-    private fun token(): String {
+    private suspend fun token(): String {
         access?.let { if (System.currentTimeMillis() < accessExp) return it }
-        val refresh = sp.getString(PREF_REFRESH, null) ?: throw IOException("未登录 OneDrive")
-        val cid = sp.getString(PREF_CID_USED, null) ?: clientId()
-        http.newCall(
-            Request.Builder().url("$AUTHORITY/token").post(
-                FormBody.Builder().add("grant_type", "refresh_token").add("client_id", cid)
-                    .add("refresh_token", refresh).add("scope", SCOPES).build()
-            ).build()
-        ).execute().use { res ->
-            val j = json(res)
-            if (!res.isSuccessful) {
-                if (j.str("error") == "invalid_grant") {
-                    logout()
-                    throw IOException("OneDrive 登录已失效，请重新登录")
+        return tokenMutex.withLock {
+            access?.let { if (System.currentTimeMillis() < accessExp) return@withLock it }
+            val refresh = sp.getString(PREF_REFRESH, null) ?: throw IOException("未登录 OneDrive")
+            val cid = sp.getString(PREF_CID_USED, null) ?: clientId()
+            http.newCall(
+                Request.Builder().url("$AUTHORITY/token").post(
+                    FormBody.Builder().add("grant_type", "refresh_token").add("client_id", cid)
+                        .add("refresh_token", refresh).add("scope", SCOPES).build()
+                ).build()
+            ).execute().use { res ->
+                val j = json(res)
+                if (!res.isSuccessful) {
+                    if (j.str("error") == "invalid_grant") {
+                        logout()
+                        throw IOException("OneDrive 登录已失效，请重新登录")
+                    }
+                    throw IOException("OneDrive 令牌刷新失败：${j.str("error") ?: res.code}")
                 }
-                throw IOException("OneDrive 令牌刷新失败：${j.str("error") ?: res.code}")
+                access = j.str("access_token")
+                accessExp = System.currentTimeMillis() + ((j.str("expires_in")?.toLongOrNull() ?: 3600L) - 120) * 1000
+                j.str("refresh_token")?.takeIf { it.isNotEmpty() && it != refresh }?.let { sp.edit().putString(PREF_REFRESH, it).apply() }
+                access!!
             }
-            access = j.str("access_token")
-            accessExp = System.currentTimeMillis() + ((j.str("expires_in")?.toLongOrNull() ?: 3600L) - 120) * 1000
-            j.str("refresh_token")?.takeIf { it.isNotEmpty() && it != refresh }?.let { sp.edit().putString(PREF_REFRESH, it).apply() }
-            return access!!
         }
     }
 
-    /** 带令牌请求：401 刷新重试一次，429 / 503 按 Retry-After 等待重试（阻塞调用，放在 IO 线程） */
-    private fun call(build: () -> Request.Builder): Response {
+    /** 带令牌请求：401 刷新重试一次，429 / 503 按 Retry-After 挂起等待重试（放在 IO 线程调用） */
+    private suspend fun call(build: () -> Request.Builder): Response {
         var attempt = 0
         while (true) {
             val res = http.newCall(build().header("Authorization", "Bearer ${token()}").build()).execute()
@@ -174,7 +183,7 @@ object CloudDrive {
             }
             if ((res.code == 429 || res.code == 503) && attempt < 3) {
                 val wait = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1, 60) ?: (5L * (attempt + 1))
-                res.close(); Thread.sleep(wait * 1000); attempt++; continue
+                res.close(); delay(wait * 1000); attempt++; continue
             }
             return res
         }
@@ -192,7 +201,7 @@ object CloudDrive {
 
     data class Item(val id: String, val name: String, val size: Long)
 
-    fun list(folder: String): List<Item> {
+    suspend fun list(folder: String): List<Item> {
         val out = mutableListOf<Item>()
         var url: String? = "$APPROOT:/${esc(folder)}:/children?\$select=id,name,size,file&\$top=500"
         while (url != null) {
@@ -212,12 +221,12 @@ object CloudDrive {
         return out
     }
 
-    fun download(id: String): ByteArray = call { Request.Builder().url("$GRAPH/items/$id/content") }.use { res ->
+    suspend fun download(id: String): ByteArray = call { Request.Builder().url("$GRAPH/items/$id/content") }.use { res ->
         ensureOk(res, "下载")
         res.body!!.bytes()
     }
 
-    fun downloadToFile(id: String, file: File, progress: (Long, Long) -> Unit) {
+    suspend fun downloadToFile(id: String, file: File, progress: (Long, Long) -> Unit) {
         call { Request.Builder().url("$GRAPH/items/$id/content") }.use { res ->
             ensureOk(res, "下载")
             val total = res.body!!.contentLength()
@@ -242,7 +251,7 @@ object CloudDrive {
     private val octet = "application/octet-stream".toMediaType()
 
     /** 小文件（≤ 4 MB）直接 PUT；更大的走上传会话 */
-    fun upload(path: String, data: ByteArray) {
+    suspend fun upload(path: String, data: ByteArray) {
         if (data.size > 4_000_000) {
             val tmp = File.createTempFile("ifb-up", ".bin", app.cacheDir)
             try {
@@ -256,7 +265,7 @@ object CloudDrive {
         call { Request.Builder().url("$APPROOT:/${esc(path)}:/content").put(data.toRequestBody(octet)) }.use { ensureOk(it, "上传") }
     }
 
-    fun uploadFile(path: String, file: File, progress: (Long, Long) -> Unit) {
+    suspend fun uploadFile(path: String, file: File, progress: (Long, Long) -> Unit) {
         val size = file.length()
         val uploadUrl = call {
             Request.Builder().url("$APPROOT:/${esc(path)}:/createUploadSession")
@@ -284,7 +293,7 @@ object CloudDrive {
                         break
                     } catch (e: IOException) {
                         if (attempt >= 3) throw e
-                        Thread.sleep(2000L * attempt)
+                        delay(2000L * attempt)
                         attempt++
                     }
                 }
@@ -294,7 +303,7 @@ object CloudDrive {
         }
     }
 
-    fun delete(id: String) {
+    suspend fun delete(id: String) {
         call { Request.Builder().url("$GRAPH/items/$id").delete() }.use { if (it.code != 404) ensureOk(it, "删除") }
     }
 }

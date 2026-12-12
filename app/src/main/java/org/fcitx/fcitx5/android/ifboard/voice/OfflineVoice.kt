@@ -40,6 +40,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.IfboardHttp
 import timber.log.Timber
 import java.io.BufferedInputStream
 import java.io.File
@@ -75,7 +76,10 @@ object OfflineVoiceModel {
     val busy get() = job?.isActive == true
 
     private val http by lazy {
-        OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        IfboardHttp.shared.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
     }
 
     private fun root(ctx: Context) = File(ctx.filesDir, "offline_voice")
