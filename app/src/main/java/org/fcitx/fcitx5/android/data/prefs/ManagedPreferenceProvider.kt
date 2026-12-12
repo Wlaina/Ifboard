@@ -40,8 +40,14 @@ abstract class ManagedPreferenceProvider {
 
     fun fireChange(key: String) {
         val preference = _managedPreferences[key] ?: return
+        // 必须先失效缓存再回调 provider 级监听器，避免监听器内 getValue() 读到旧值
+        preference.invalidateCache()
         onChangeListeners.forEach { it.onChange(key) }
         preference.fireChange()
+    }
+
+    internal fun invalidateAllCaches() {
+        _managedPreferences.values.forEach { it.invalidateCache() }
     }
 
     fun ManagedPreferenceUi<*>.registerUi() {

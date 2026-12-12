@@ -56,7 +56,32 @@ abstract class ManagedPreference<T : Any>(
         listeners.remove(listener)
     }
 
+    @Volatile
+    internal var cachedValue: T? = null
+
+    internal fun invalidateCache() {
+        synchronized(this) {
+            cachedValue = null
+        }
+    }
+
+    internal inline fun readCached(readFromPrefs: () -> T): T {
+        cachedValue?.let { return it }
+        return synchronized(this) {
+            cachedValue?.let { return it }
+            readFromPrefs().also { cachedValue = it }
+        }
+    }
+
+    internal inline fun writeCached(value: T, writeToPrefs: () -> Unit) {
+        synchronized(this) {
+            cachedValue = value
+            writeToPrefs()
+        }
+    }
+
     fun fireChange() {
+        invalidateCache()
         if (!::listeners.isInitialized || listeners.isEmpty()) return
         val newValue = getValue()
         listeners.forEach { it.onChange(key, newValue) }
@@ -66,11 +91,13 @@ abstract class ManagedPreference<T : Any>(
         ManagedPreference<Boolean>(sharedPreferences, key, defaultValue) {
 
         override fun setValue(value: Boolean) {
-            sharedPreferences.edit { putBoolean(key, value) }
+            writeCached(value) {
+                sharedPreferences.edit { putBoolean(key, value) }
+            }
         }
 
-        override fun getValue(): Boolean {
-            return try {
+        override fun getValue(): Boolean = readCached {
+            try {
                 sharedPreferences.getBoolean(key, defaultValue)
             } catch (e: Exception) {
                 setValue(defaultValue)
@@ -87,11 +114,13 @@ abstract class ManagedPreference<T : Any>(
         ManagedPreference<String>(sharedPreferences, key, defaultValue) {
 
         override fun setValue(value: String) {
-            sharedPreferences.edit { putString(key, value) }
+            writeCached(value) {
+                sharedPreferences.edit { putString(key, value) }
+            }
         }
 
-        override fun getValue(): String {
-            return try {
+        override fun getValue(): String = readCached {
+            try {
                 sharedPreferences.getString(key, defaultValue)!!
             } catch (e: Exception) {
                 setValue(defaultValue)
@@ -112,11 +141,13 @@ abstract class ManagedPreference<T : Any>(
     ) : ManagedPreference<T>(sharedPreferences, key, defaultValue) {
 
         override fun setValue(value: T) {
-            sharedPreferences.edit { putString(key, codec.encode(value)) }
+            writeCached(value) {
+                sharedPreferences.edit { putString(key, codec.encode(value)) }
+            }
         }
 
-        override fun getValue(): T {
-            return try {
+        override fun getValue(): T = readCached {
+            try {
                 sharedPreferences.getString(key, null)?.let {
                     codec.decode(it)
                 } ?: defaultValue
@@ -136,11 +167,13 @@ abstract class ManagedPreference<T : Any>(
         ManagedPreference<Int>(sharedPreferences, key, defaultValue) {
 
         override fun setValue(value: Int) {
-            sharedPreferences.edit { putInt(key, value) }
+            writeCached(value) {
+                sharedPreferences.edit { putInt(key, value) }
+            }
         }
 
-        override fun getValue(): Int {
-            return try {
+        override fun getValue(): Int = readCached {
+            try {
                 sharedPreferences.getInt(key, defaultValue)
             } catch (e: Exception) {
                 setValue(defaultValue)
@@ -156,11 +189,13 @@ abstract class ManagedPreference<T : Any>(
     class PFloat(sharedPreferences: SharedPreferences, key: String, defaultValue: Float) :
         ManagedPreference<Float>(sharedPreferences, key, defaultValue) {
         override fun setValue(value: Float) {
-            sharedPreferences.edit { putFloat(key, value) }
+            writeCached(value) {
+                sharedPreferences.edit { putFloat(key, value) }
+            }
         }
 
-        override fun getValue(): Float {
-            return try {
+        override fun getValue(): Float = readCached {
+            try {
                 sharedPreferences.getFloat(key, defaultValue)
             } catch (e: Exception) {
                 setValue(defaultValue)

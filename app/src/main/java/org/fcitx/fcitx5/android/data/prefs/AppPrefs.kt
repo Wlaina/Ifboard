@@ -428,7 +428,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     @Keep
     private val onSharedPreferenceChangeListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null) return@OnSharedPreferenceChangeListener
+            if (key == null) {
+                providers.forEach { it.invalidateAllCaches() }
+                return@OnSharedPreferenceChangeListener
+            }
             providers.forEach {
                 it.fireChange(key)
             }
