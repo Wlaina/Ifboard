@@ -181,6 +181,13 @@ abstract class BaseKeyboard(
         spaceSwipeMoveCursor.registerOnChangeListener(spaceSwipeChangeListener)
     }
 
+    /** 上一次逐键应用过的布局参数；键盘重新挂上时清空，保证每次弹出至少刷新一遍 */
+    private var lastMetricsKey: LongArray? = null
+
+    fun invalidateKeyMetrics() {
+        lastMetricsKey = null
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val specWidthPx = MeasureSpec.getSize(widthMeasureSpec)
         val containerWidthPx = if (specWidthPx > 0) {
@@ -209,6 +216,18 @@ abstract class BaseKeyboard(
         val hMarginPx = Math.round(metrics.hMarginDp * density)
         val vMarginPx = Math.round(metrics.vMarginDp * density)
         val radiusPx = metrics.radiusDp * density
+        // 键盘的测量很频繁（候选栏、预编辑、弹出层都会触发），参数没变就不必逐键重排：
+        // 每个按键改边距会各自 requestLayout，一次就是几十次级联
+        val metricsKey = longArrayOf(
+            containerWidthPx.toLong(), if (landscape) 1L else 0L,
+            resources.configuration.orientation.toLong(),
+            hMarginPx.toLong(), vMarginPx.toLong(), radiusPx.toRawBits().toLong()
+        )
+        if (lastMetricsKey?.contentEquals(metricsKey) == true) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+        lastMetricsKey = metricsKey
         for (row in keyRows) {
             for (i in 0 until row.childCount) {
                 (row.getChildAt(i) as? KeyView)?.applyLayoutMetrics(hMarginPx, vMarginPx, radiusPx)

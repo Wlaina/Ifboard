@@ -35,19 +35,39 @@ object GlideTyping {
     class IdealPath(
         val keys: IntArray,
         val kpts: FloatArray,
-        val soft: FloatArray,
-        val us: FloatArray,
-        val un: FloatArray,
         val iLen: Float,
         val minX: Float,
         val maxX: Float,
         val minY: Float,
-        val maxY: Float
-    )
+        val maxY: Float,
+        /** 理想路径中间的拐点（≥ 45°）坐标，键宽为单位；用来和手指实际的拐点对照 */
+        val turnX: FloatArray,
+        val turnY: FloatArray
+    ) {
+        // 下面三个只有进入第二轮（≤ 120 个候选）才用得到，按需计算：第一轮要过几千个词，不必都算
+        val soft: FloatArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val L = keys.size
+            val s = FloatArray(2 * L)
+            s[0] = kpts[0]; s[1] = kpts[1]
+            for (j in 1 until L - 1) {
+                s[2 * j] = 0.84f * kpts[2 * j] + 0.08f * (kpts[2 * (j - 1)] + kpts[2 * (j + 1)])
+                s[2 * j + 1] = 0.84f * kpts[2 * j + 1] + 0.08f * (kpts[2 * (j - 1) + 1] + kpts[2 * (j + 1) + 1])
+            }
+            s[2 * L - 2] = kpts[2 * L - 2]; s[2 * L - 1] = kpts[2 * L - 1]
+            s
+        }
+        val us: FloatArray by lazy(LazyThreadSafetyMode.PUBLICATION) { resample(soft, keys.size) }
+        val un: FloatArray by lazy(LazyThreadSafetyMode.PUBLICATION) { normalize(us, 1.5f) }
+    }
 
     /** key centers in pixels (index 0..25 = a..z), plus the typical key size */
     class Geometry(val cx: FloatArray, val cy: FloatArray, val present: BooleanArray, val keyW: Float, val keyH: Float) {
         internal val cache = ConcurrentHashMap<String, IdealPath>()
+        /** 封顶：常用的词很快会重新进来，整个清掉比维护 LRU 便宜 */
+        internal fun putCache(code: String, p: IdealPath) {
+            if (cache.size >= CACHE_MAX) cache.clear()
+            cache[code] = p
+        }
         val hRatio: Float = if (keyW > 0f) keyH / keyW else 1.35f
         val normCx = FloatArray(26) { cx[it] / keyW.coerceAtLeast(1f) }
         val normCy = FloatArray(26) { cy[it] / keyW.coerceAtLeast(1f) }
@@ -81,10 +101,22 @@ object GlideTyping {
         @JvmField var freqEnglish = 0.60f
         @JvmField var coarseLimit = 120
         @JvmField var coarseFreq = 0.30f
+        /** 拐弯次数对不上时每个差一次的扣分（候选多出的拐弯；手指多出的按 0.6 倍） */
+        @JvmField var turnCount = 1.0f
+        /** 拐弯次数一致时，各拐点位置偏差（平方，键为单位）平均值的权重 */
+        @JvmField var turnPos = 2.0f
+        /** 不在拐点上的中间键（直线路过的字母）每个的扣分 */
+        @JvmField var free = 0.3f
+        /** 夹角超过多少度算拐弯（理想路径和手指轨迹用同一个阈值） */
+        @JvmField var turnDeg = 45f
+        /** 按拐点读出的编码（词表里没有时的兜底）的先验 */
+        @JvmField var literal = 7.0f
         fun copy() = Weights().also {
             it.loc = loc; it.shp = shp; it.trace = trace; it.miss = miss; it.end = end; it.len = len
             it.freqFlypy = freqFlypy; it.freqPinyin = freqPinyin; it.freqEnglish = freqEnglish
             it.coarseLimit = coarseLimit; it.coarseFreq = coarseFreq
+            it.turnCount = turnCount; it.turnPos = turnPos; it.free = free
+            it.turnDeg = turnDeg; it.literal = literal
         }
         override fun toString() = "loc=$loc shp=$shp trace=$trace miss=$miss end=$end len=$len " +
             "fF=$freqFlypy fP=$freqPinyin fE=$freqEnglish coarse=$coarseLimit cF=$coarseFreq"
@@ -520,7 +552,6 @@ object GlideTyping {
         val keys = keysOf(code, g) ?: return null
         val L = keys.size
         val kpts = FloatArray(2 * L)
-        val soft = FloatArray(2 * L)
         var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
         for (j in 0 until L) {
@@ -530,16 +561,20 @@ object GlideTyping {
             if (kx < minX) minX = kx; if (kx > maxX) maxX = kx
             if (ky < minY) minY = ky; if (ky > maxY) maxY = ky
         }
-        soft[0] = kpts[0]; soft[1] = kpts[1]
-        for (j in 1 until L - 1) {
-            soft[2 * j] = 0.84f * kpts[2 * j] + 0.08f * (kpts[2 * (j - 1)] + kpts[2 * (j + 1)])
-            soft[2 * j + 1] = 0.84f * kpts[2 * j + 1] + 0.08f * (kpts[2 * (j - 1) + 1] + kpts[2 * (j + 1) + 1])
-        }
-        soft[2 * L - 2] = kpts[2 * L - 2]; soft[2 * L - 1] = kpts[2 * L - 1]
-        val us = resample(soft, L)
-        val un = normalize(us, 1.5f)
         val iLen = pathLength(kpts, L)
-        return IdealPath(keys, kpts, soft, us, un, iLen, minX, maxX, minY, maxY)
+        // 理想路径的拐点：和 observedTurnKeys 一样，纵向按键高归一后算夹角
+        val tx = ArrayList<Float>(); val ty = ArrayList<Float>()
+        val hh = g.hRatio
+        val cosThr = kotlin.math.cos(Math.toRadians(w.turnDeg.toDouble())).toFloat()
+        for (j in 1 until L - 1) {
+            val ax = kpts[2 * j] - kpts[2 * j - 2]; val ay = (kpts[2 * j + 1] - kpts[2 * j - 1]) / hh
+            val bx = kpts[2 * j + 2] - kpts[2 * j]; val by = (kpts[2 * j + 3] - kpts[2 * j + 1]) / hh
+            val la = hypot(ax, ay); val lb = hypot(bx, by)
+            if (la < 1e-4f || lb < 1e-4f) continue
+            val cos = ((ax * bx + ay * by) / (la * lb)).coerceIn(-1f, 1f)
+            if (cos <= cosThr) { tx.add(kpts[2 * j]); ty.add(kpts[2 * j + 1]) }
+        }
+        return IdealPath(keys, kpts, iLen, minX, maxX, minY, maxY, tx.toFloatArray(), ty.toFloatArray())
     }
 
     private fun pointToSegDist2(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
@@ -587,13 +622,16 @@ object GlideTyping {
         gs: FloatArray,
         h: Float,
         freeR: Float,
-        dpCur: FloatArray,
-        dpNext: FloatArray
+        dpCurIn: FloatArray,
+        dpNextIn: FloatArray
     ): Float {
+        var dpCur = dpCurIn; var dpNext = dpNextIn
+        val freeR2 = freeR * freeR
         val kx0 = kpts[0]; val ky0 = kpts[1]
         for (i in 0 until M) dpCur[i] = 1e9f
         for (i in 0 until min(3, M)) {
-            val d = hypot(gs[2 * i] - kx0, (gs[2 * i + 1] - ky0) / h)
+            val dx = gs[2 * i] - kx0; val dy = (gs[2 * i + 1] - ky0) / h
+            val d = sqrt(dx * dx + dy * dy)
             val ex = max(0f, d - freeR)
             dpCur[i] = ex * ex
         }
@@ -603,14 +641,14 @@ object GlideTyping {
             for (i in 0 until M) {
                 if (dpCur[i] < rmin) rmin = dpCur[i]
                 if (rmin < 1e8f) {
-                    val d = hypot(gs[2 * i] - kx, (gs[2 * i + 1] - ky) / h)
-                    val ex = max(0f, d - freeR)
-                    dpNext[i] = rmin + ex * ex
+                    val dx = gs[2 * i] - kx; val dy = (gs[2 * i + 1] - ky) / h
+                    val d2 = dx * dx + dy * dy
+                    dpNext[i] = if (d2 <= freeR2) rmin else { val ex = sqrt(d2) - freeR; rmin + ex * ex }
                 } else {
                     dpNext[i] = 1e9f
                 }
             }
-            System.arraycopy(dpNext, 0, dpCur, 0, M)
+            val t = dpCur; dpCur = dpNext; dpNext = t
         }
         val kxl = kpts[2 * L - 2]; val kyl = kpts[2 * L - 1]
         var best = 1e9f
@@ -618,7 +656,8 @@ object GlideTyping {
         for (i in 0 until M) {
             if (dpCur[i] < pmin) pmin = dpCur[i]
             if (i >= M - 3 && pmin < 1e8f) {
-                val d = hypot(gs[2 * i] - kxl, (gs[2 * i + 1] - kyl) / h)
+                val dx = gs[2 * i] - kxl; val dy = (gs[2 * i + 1] - kyl) / h
+                val d = sqrt(dx * dx + dy * dy)
                 val ex = max(0f, d - freeR)
                 val cost = pmin + ex * ex
                 if (cost < best) best = cost
@@ -628,11 +667,13 @@ object GlideTyping {
     }
 
     /** 弹性时间规整（Banded DTW）：消除转角弧度导致的速度相位漂移 */
-    private fun bandedDtw(a: FloatArray, b: FloatArray, dpPrev: FloatArray, dpCur: FloatArray): Float {
+    private fun bandedDtw(a: FloatArray, b: FloatArray, dpPrevIn: FloatArray, dpCurIn: FloatArray): Float {
+        var dpPrev = dpPrevIn; var dpCur = dpCurIn
         for (j in 0 until M) dpPrev[j] = 1e9f
         val ax0 = a[0]; val ay0 = a[1]
         for (j in 0 until min(M, DTW_BAND + 1)) {
-            val d = hypot(ax0 - b[2 * j], ay0 - b[2 * j + 1])
+            val dx = ax0 - b[2 * j]; val dy = ay0 - b[2 * j + 1]
+            val d = sqrt(dx * dx + dy * dy)
             dpPrev[j] = if (j == 0) d else dpPrev[j - 1] + d
         }
         for (i in 1 until M) {
@@ -641,13 +682,14 @@ object GlideTyping {
             val j1 = min(M - 1, i + DTW_BAND)
             val ax = a[2 * i]; val ay = a[2 * i + 1]
             for (j in j0..j1) {
-                val cost = hypot(ax - b[2 * j], ay - b[2 * j + 1])
+                val dx = ax - b[2 * j]; val dy = ay - b[2 * j + 1]
+                val cost = sqrt(dx * dx + dy * dy)
                 var best = dpPrev[j]
                 if (j > j0 && dpCur[j - 1] < best) best = dpCur[j - 1]
                 if (j > 0 && dpPrev[j - 1] < best) best = dpPrev[j - 1]
                 dpCur[j] = best + cost
             }
-            System.arraycopy(dpCur, 0, dpPrev, 0, M)
+            val t = dpPrev; dpPrev = dpCur; dpCur = t
         }
         return dpPrev[M - 1] / M
     }
@@ -655,6 +697,27 @@ object GlideTyping {
     // ---------------------------------------------------------------- decoding
 
     private class Coarse(val id: Int, val ideal: IdealPath, val endPen: Float, val coarseScore: Float)
+
+    /** 调试：轨迹依次经过的键（去重） */
+    internal fun debugKeysAlong(xy: FloatArray, n: Int, g: Geometry): String = buildString {
+        for (i in 0 until n) {
+            var best = -1; var bd = Float.MAX_VALUE
+            for (k in 0 until 26) {
+                if (!g.present[k]) continue
+                val dx = g.cx[k] - xy[2 * i]; val dy = g.cy[k] - xy[2 * i + 1]
+                val d = dx * dx + dy * dy
+                if (d < bd) { bd = d; best = k }
+            }
+            if (best >= 0 && (isEmpty() || last() != 'a' + best)) append('a' + best)
+        }
+    }
+
+    /** 调试：拐点读出的键（起点 + 拐点 + 终点） */
+    internal fun debugTurns(xy: FloatArray, n: Int, g: Geometry): String {
+        val pts = FloatArray(2 * n) { xy[it] / g.keyW }
+        val t = observedTurnKeys(pts, n, g, g.hRatio) ?: return "-"
+        return String(CharArray(t.keys.size) { 'a' + t.keys[it] })
+    }
 
     fun decode(xy: FloatArray, n: Int, g: Geometry, mode: Mode, limit: Int = 5): List<Result> {
         val dict = when (mode) {
@@ -715,16 +778,20 @@ object GlideTyping {
                 val endPen = d2s + endD2[ei]
                 for (id in ids) {
                     val code = dict.codes[id]
-                    val ideal = g.cache[code] ?: buildIdealPath(code, g)?.also { g.cache[code] = it } ?: continue
+                    val ideal = g.cache[code] ?: buildIdealPath(code, g)?.also { g.putCache(code, it) } ?: continue
                     val iLen = ideal.iLen
                     if (iLen > 1.90f * gLen + 1.4f || iLen < 0.42f * gLen - 1.2f) continue
                     if (ideal.minX < gx0 || ideal.maxX > gx1 || ideal.minY < gy0 || ideal.maxY > gy1) continue
                     val L = ideal.keys.size
+                    val lenRatio = abs(iLen - gLen) / max(gLen, 1.5f)
+                    // 上界剪枝：其余各项都 ≤ 0，堆满且上界都进不了堆就不必算轨迹误差和单调对齐
+                    if (coarseHeap.size >= coarseLimit &&
+                        -1.8f * endPen - 1.8f * lenRatio * lenRatio + w.coarseFreq * dict.prior(id) <= coarseHeap.peek()!!.coarseScore
+                    ) continue
                     val traceCoarse = traceToIdealErr(gs, ideal.kpts, L, step = 2)
                     if (traceCoarse > 1.35f) continue
                     val mono = monotonicMiss(ideal.kpts, L, gs, h, 0.30f, dpCur, dpNext)
                     val avgMono = mono / max(L - 1, 1)
-                    val lenRatio = abs(iLen - gLen) / max(gLen, 1.5f)
                     val score1 = -2.2f * avgMono - 2.4f * traceCoarse * traceCoarse - 1.8f * endPen - 1.8f * lenRatio * lenRatio + w.coarseFreq * dict.prior(id)
                     if (coarseHeap.size < coarseLimit) {
                         coarseHeap.add(Coarse(id, ideal, endPen, score1))
@@ -735,6 +802,11 @@ object GlideTyping {
                 }
             }
         }
+
+        // 手指实际的拐点：拐了几次、在哪里拐（Gboard 式：拐点必须是词里的键）
+        // 目前只用于小鹤双拼（按真实轨迹校准过）；全拼 / 英文的编码里直线路过的字母很多，还没有真实数据
+        val turnRules = mode == Mode.Flypy
+        val obsTurns = if (turnRules && (w.turnCount > 0f || w.turnPos > 0f)) observedTurnKeys(pts, n, g, h) else null
 
         // Pass 2: high-precision Banded DTW + Full trace coverage + Monotonic key alignment
         val fineHeap = PriorityQueue<Result>(limit + 1, compareBy { it.score })
@@ -779,8 +851,33 @@ object GlideTyping {
                     else -> 0f
                 }
             } else 0f
+            var turnPen = 0f
+            if (obsTurns != null) {
+                val it = ideal.turnX.size
+                val ot = obsTurns.cx.size
+                val diff = it - ot
+                turnPen += w.turnCount * (if (diff > 0) diff.toFloat() else -0.6f * diff)
+                if (diff == 0 && it > 0 && w.turnPos > 0f) {
+                    var e = 0f
+                    for (t in 0 until it) {
+                        val ix = ideal.turnX[t]; val iy = ideal.turnY[t]
+                        fun d2(x: Float, y: Float): Float { val dx = ix - x; val dy = (iy - y) / h; return dx * dx + dy * dy }
+                        var d = d2(obsTurns.cx[t], obsTurns.cy[t])
+                        if (obsTurns.sharp[t]) {
+                            for (q in 0 until OVERSHOOT_PTS) {
+                                d = min(d, d2(obsTurns.px[OVERSHOOT_PTS * t + q], obsTurns.py[OVERSHOOT_PTS * t + q]))
+                            }
+                        }
+                        e += min(d, 4f)
+                    }
+                    turnPen += w.turnPos * e / it
+                }
+            }
+            // 直线路过的中间键：不是拐点的中间字母越多，越像「碰巧沿路经过」的长词
+            val freeKeys = if (turnRules) (L - 2 - ideal.turnX.size).coerceAtLeast(0) else 0
             val score = -w.loc * a * a - w.shp * b * b - w.trace * traceErr * traceErr - w.miss * missAvg -
-                w.end * c.endPen - w.len * lenMis * lenMis - chordDev - repeatPen + freqW * dict.prior(c.id)
+                w.end * c.endPen - w.len * lenMis * lenMis - chordDev - repeatPen + freqW * dict.prior(c.id) - turnPen -
+                w.free * freeKeys
 
             if (fineHeap.size < limit) fineHeap.add(Result(rawCode, dict.outputs[c.id], score))
             else if (score > fineHeap.peek()!!.score) {
@@ -794,7 +891,7 @@ object GlideTyping {
         if (mode == Mode.Flypy) {
             val literal = literalFlypyCode(observedTurnKeys(pts, n, g, h), dict)
             if (literal != null && sorted.none { it.code == literal } && dict.codeToIdx?.containsKey(literal) != true) {
-                val ideal = g.cache[literal] ?: buildIdealPath(literal, g)?.also { g.cache[literal] = it }
+                val ideal = g.cache[literal] ?: buildIdealPath(literal, g)?.also { g.putCache(literal, it) }
                 if (ideal != null) {
                     val L = ideal.keys.size
                     val dtwLoc = bandedDtw(gs, ideal.us, dpCur, dpNext)
@@ -810,7 +907,7 @@ object GlideTyping {
                     val dex = g.normCx[k1] - ex0; val dey = (g.normCy[k1] - ey0) / h
                     val endPen = dsx * dsx + dsy * dsy + dex * dex + dey * dey
                     val score = -w.loc * a * a - w.shp * b * b - w.trace * traceErr * traceErr - w.miss * missAvg -
-                        w.end * endPen - w.len * lenMis * lenMis + freqW * LITERAL_PRIOR
+                        w.end * endPen - w.len * lenMis * lenMis + freqW * w.literal
                     // 只在它胜过所有词典候选时采用（输出留空：真正的字由 Rime 根据编码给出）
                     if (sorted.isEmpty() || score > sorted[0].score) {
                         sorted.add(0, Result(literal, "", score))
@@ -824,13 +921,25 @@ object GlideTyping {
 
     /** 词典外的「按拐点读出的编码」的先验：低于词典里最冷门的单字，只有词典候选都明显不贴合时才会胜出 */
     private const val LITERAL_PRIOR = 7.0f
+    /** 每份键盘几何的理想路径缓存上限（单条约 150 字节，懒算的部分只给少数候选） */
+    private const val CACHE_MAX = 40_000
+    /** 急转时往回看几个点（每个约 0.36 键宽）：2 个 ≈ 0.7 键宽；再多会把折返点前一个键也认成拐点（神了 → 深刻） */
+    private const val OVERSHOOT_PTS = 2
 
     /**
      * 从轨迹读出「起点键 + 各个明显拐点（≥ 45°）的键 + 终点键」，同一个键上连续的只算一次。
      * @param pts 以键宽为单位的原始轨迹
      */
     /** 轨迹上的拐点：keys 为起点键 + 拐点键 + 终点键（去重），cx / cy 为中间各拐点的坐标（键宽为单位） */
-    internal class Turns(val keys: IntArray, val cx: FloatArray, val cy: FloatArray)
+    /**
+     * keys：起点 + 各拐点 + 终点的键（去重）；cx/cy：中间各拐点坐标；
+     * px/py：急转（> 100°，常见于折返）时拐点前约 0.4 / 0.7 键宽处的点 —— 手指折返时会冲过头，
+     * 想按的键往往在拐点之前（「神了」u→f 折返时冲到 d）
+     */
+    internal class Turns(
+        val keys: IntArray, val cx: FloatArray, val cy: FloatArray,
+        val sharp: BooleanArray, val px: FloatArray, val py: FloatArray
+    )
 
     private fun observedTurnKeys(pts: FloatArray, n: Int, g: Geometry, h: Float): Turns? {
         val total = pathLength(pts, n)
@@ -874,10 +983,10 @@ object GlideTyping {
         val cornerIdx = ArrayList<Int>()
         var i = win
         while (i < m - win) {
-            if (angle[i] >= 45f) {
+            if (angle[i] >= w.turnDeg) {
                 var best = i
                 var j = i
-                while (j < m - win && angle[j] >= 45f) { if (angle[j] > angle[best]) best = j; j++ }
+                while (j < m - win && angle[j] >= w.turnDeg) { if (angle[j] > angle[best]) best = j; j++ }
                 cornerIdx.add(best)
                 i = j
             } else i++
@@ -902,10 +1011,21 @@ object GlideTyping {
         val dedup = ArrayList<Int>(keys.size)
         keys.forEach { if (dedup.isEmpty() || dedup.last() != it) dedup.add(it) }
         if (dedup.size < 2) return null
+        val nc = cornerIdx.size
+        val sharp = BooleanArray(nc) { angle[cornerIdx[it]] > 100f }
+        val px = FloatArray(OVERSHOOT_PTS * nc); val py = FloatArray(OVERSHOOT_PTS * nc)
+        for (t in 0 until nc) {
+            val ci = cornerIdx[t]
+            for (q in 0 until OVERSHOOT_PTS) {
+                val j = (ci - (q + 1) * 3).coerceAtLeast(0)
+                px[OVERSHOOT_PTS * t + q] = rs[2 * j]; py[OVERSHOOT_PTS * t + q] = rs[2 * j + 1]
+            }
+        }
         return Turns(
             dedup.toIntArray(),
-            FloatArray(cornerIdx.size) { rs[2 * cornerIdx[it]] },
-            FloatArray(cornerIdx.size) { rs[2 * cornerIdx[it] + 1] }
+            FloatArray(nc) { rs[2 * cornerIdx[it]] },
+            FloatArray(nc) { rs[2 * cornerIdx[it] + 1] },
+            sharp, px, py
         )
     }
 

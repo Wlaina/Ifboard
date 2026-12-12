@@ -117,8 +117,21 @@ class InputWindowManager : UniqueViewComponent<InputWindowManager, FrameLayout>(
      * [attachWindow] includes the operation done by [addEssentialWindow].
      */
     fun attachWindow(window: InputWindow) {
-        if (window === currentWindow)
-            Timber.d("Skip attaching $window")
+        if (window === currentWindow && window is EssentialWindow && currentView != null) {
+            // 同一个面板重新挂上（每次弹键盘 / 换输入框都会走这里）：照常走一遍 detach / attach 回调和广播，
+            // 让各面板复位状态，但视图树原地不动——拆下再装回整棵键盘会触发一次完整的测量和布局
+            Timber.d("Reattach $window in place")
+            window.onDetached()
+            broadcaster.onWindowDetached(window)
+            window.beforeAttached()
+            currentView!!.animate().cancel()
+            currentView!!.alpha = 1f
+            currentView!!.translationY = 0f
+            window.onAttached()
+            onWindowAttachedListener?.invoke(window)
+            broadcaster.onWindowAttached(window)
+            return
+        }
         val newView = if (window is EssentialWindow) {
             // keep the view for essential windows
             essentialWindows[window.key]?.second ?: window.onCreateView()

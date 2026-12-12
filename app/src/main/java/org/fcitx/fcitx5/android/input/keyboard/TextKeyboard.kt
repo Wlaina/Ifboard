@@ -200,6 +200,7 @@ class TextKeyboard(
         TypoCorrector.clear()
         GlideAlternates.clear()
         val results = GlideTyping.decode(xy, n, geometry, mode, limit = 6)
+        GlideTrace.record(context, mode, xy, n, geometry, results)
         val best = results.firstOrNull() ?: return
         when (mode) {
             GlideTyping.Mode.Pinyin, GlideTyping.Mode.Flypy -> {

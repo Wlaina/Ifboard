@@ -316,6 +316,28 @@ class GlideBenchmarkTest {
         }
     }
 
+    /** 拐点约束的权重扫描：IFB_TURN="count:pos,count:pos,..." */
+    @Test
+    fun turn_sweep() {
+        assumeTrue(ready() && System.getenv("IFB_TURN") != null)
+        val base = GlideTyping.w.copy()
+        val g = KeyboardGeometryForTest.qwerty()
+        for (spec in System.getenv("IFB_TURN")!!.split(',')) {
+            val v = spec.split(':').map { it.toFloat() }
+            val c = v[0]; val p = v[1]
+            GlideTyping.w = base.copy().also { it.turnCount = c; it.turnPos = p; if (v.size > 2) it.free = v[2]; if (v.size > 3) it.turnDeg = v[3]; if (v.size > 4) it.literal = v[4] }
+            g.cache.clear()
+            for (noise in floatArrayOf(0.15f, 0.25f)) {
+                run(GlideTyping.Mode.Flypy, noise, "flypy $spec")
+                run(GlideTyping.Mode.Pinyin, noise, "pinyin $spec")
+                run(GlideTyping.Mode.English, noise, "english $spec")
+            }
+            val xy = KeyboardGeometryForTest.synthGlide("ufle", g, Random(1), 0f)!!
+            println("[bench] ufle $spec -> " + GlideTyping.decode(xy, xy.size / 2, g, GlideTyping.Mode.Flypy, limit = 4).joinToString(" ") { it.code })
+        }
+        GlideTyping.w = base
+    }
+
     @Test
     fun glide_benchmark() {
         assumeTrue(ready())

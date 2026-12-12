@@ -235,6 +235,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     override fun onAttached() {
         currentKeyboard?.let {
+            it.invalidateKeyMetrics()
             it.keyActionListener = keyActionListener
             it.popupActionListener = popupActionListener
             it.onAttach()
