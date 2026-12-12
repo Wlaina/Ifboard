@@ -13,7 +13,7 @@ if [ -n "${ANDROID_HOME:-}" ]; then
   export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 fi
 unset _JAVA_OPTIONS JAVA_TOOL_OPTIONS
-export BUILD_VERSION_NAME="${IFB_VERSION:-1.5.1}"
+export BUILD_VERSION_NAME="${IFB_VERSION:-1.5.2}"
 bash ifboard/fetch-sherpa-onnx.sh
 ./gradlew --no-daemon --console=plain :plugin:rime:assembleRelease
 bash ifboard/stage-data.sh
