@@ -224,21 +224,35 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
 
     private fun renderGram(s: GrammarModel.State) {
         val ctx = context ?: return
-        val installed = GrammarModel.installed(ctx)
-        gramStatusPref?.summary = when (s) {
-            is GrammarModel.State.Checking -> "正在连接官方发布页…"
-            is GrammarModel.State.Downloading ->
-                "正在下载 ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}（${s.done * 100 / s.total.coerceAtLeast(1)}%），点按可取消"
-            is GrammarModel.State.Verifying -> "正在校验…"
-            is GrammarModel.State.Failed -> "下载失败：${s.message}。点按重试（会接着上次的进度）"
-            else -> if (installed) {
-                val v = GrammarModel.installedVersion(ctx)?.take(10)
-                "已安装（${GrammarModel.mb(GrammarModel.file(ctx).length())}${if (v != null) "，官方 $v 版" else ""}）"
-            } else {
-                "未下载。点按下载（约 400 MB，建议连接 Wi-Fi）"
+        when (s) {
+            is GrammarModel.State.Checking -> {
+                gramStatusPref?.summary = "正在连接官方发布页…"
+                gramDeletePref?.isEnabled = false
+            }
+            is GrammarModel.State.Downloading -> {
+                gramStatusPref?.summary =
+                    "正在下载 ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}（${s.done * 100 / s.total.coerceAtLeast(1)}%），点按可取消"
+                gramDeletePref?.isEnabled = false
+            }
+            is GrammarModel.State.Verifying -> {
+                gramStatusPref?.summary = "正在校验…"
+                gramDeletePref?.isEnabled = false
+            }
+            is GrammarModel.State.Failed -> {
+                gramStatusPref?.summary = "下载失败：${s.message}。点按重试（会接着上次的进度）"
+                gramDeletePref?.isEnabled = GrammarModel.installed(ctx) && !GrammarModel.busy
+            }
+            else -> {
+                val installed = GrammarModel.installed(ctx)
+                gramStatusPref?.summary = if (installed) {
+                    val v = GrammarModel.installedVersion(ctx)?.take(10)
+                    "已安装（${GrammarModel.mb(GrammarModel.file(ctx).length())}${if (v != null) "，官方 $v 版" else ""}）"
+                } else {
+                    "未下载。点按下载（约 400 MB，建议连接 Wi-Fi）"
+                }
+                gramDeletePref?.isEnabled = installed && !GrammarModel.busy
             }
         }
-        gramDeletePref?.isEnabled = installed && !GrammarModel.busy
     }
 
     private fun onGramStatusClick() {

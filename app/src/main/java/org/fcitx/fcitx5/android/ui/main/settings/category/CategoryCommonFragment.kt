@@ -247,12 +247,11 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
 
     private fun renderGrammarShortcut(state: GrammarModel.State) {
         val ctx = context ?: return
-        val installed = GrammarModel.installed(ctx)
         grammarEntryPref?.summary = when (state) {
             is GrammarModel.State.Downloading ->
                 "正在下载 ${GrammarModel.mb(state.done)} / ${GrammarModel.mb(state.total)} · 点此前往词库页管理"
             is GrammarModel.State.Verifying -> "正在校验模型 · 点此前往词库页查看"
-            else -> if (installed) {
+            else -> if (GrammarModel.installed(ctx)) {
                 val ver = GrammarModel.installedVersion(ctx)?.take(10)
                 "已安装（${GrammarModel.mb(GrammarModel.file(ctx).length())}${if (ver != null) "，官方 $ver 版" else ""}）· 点此前往词库页管理"
             } else {

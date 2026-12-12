@@ -70,6 +70,9 @@ object GrammarModel {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
     private var job: Job? = null
+    @Volatile
+    private var deleting = false
+    private var deleteJob: Job? = null
 
     private val http by lazy {
         OkHttpClient.Builder()
@@ -83,7 +86,7 @@ object GrammarModel {
     private fun part(ctx: Context) = File(dir(ctx), "$FILE.part")
     private fun prefs(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx)
 
-    fun installed(ctx: Context) = file(ctx).let { it.isFile && it.length() > 0 }
+    fun installed(ctx: Context) = !deleting && file(ctx).let { it.isFile && it.length() > 0 }
 
     /** upstream "updated_at" of the installed copy, e.g. "2026-11-12T07:34:33Z" */
     fun installedVersion(ctx: Context): String? = prefs(ctx).getString(PREF_UPDATED, null)
@@ -243,6 +246,7 @@ object GrammarModel {
     }
 
     private suspend fun download(ctx: Context) = withContext(Dispatchers.IO) {
+        deleteJob?.join()
         _state.value = State.Checking
         val r = fetchRemote()
         try {
@@ -358,11 +362,19 @@ object GrammarModel {
 
     fun delete(ctx: Context) {
         if (busy) cancel()
-        file(ctx).delete()
-        part(ctx).delete()
-        prefs(ctx).edit().remove(PREF_DIGEST).remove(PREF_UPDATED).apply()
+        deleting = true
+        val app = ctx.applicationContext
+        prefs(app).edit().remove(PREF_DIGEST).remove(PREF_UPDATED).apply()
         _state.value = State.Idle
-        runCatching { FcitxDaemon.restartFcitx() }
+        deleteJob = FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
+            try {
+                file(app).delete()
+                part(app).delete()
+                runCatching { FcitxDaemon.restartFcitx() }
+            } finally {
+                deleting = false
+            }
+        }
     }
 
     private fun sha256(f: File): String {
