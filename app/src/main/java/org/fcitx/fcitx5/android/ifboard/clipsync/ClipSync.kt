@@ -123,6 +123,9 @@ object ClipSync {
         }
     }
     private var relayCloseJob: Job? = null
+    @Volatile
+    private var lastRelaySyncMs = 0L
+    private const val RELAY_SYNC_DEBOUNCE_MS = 3_000L
     private val connectMutex = Mutex()
     private val davMutex = Mutex()
     private val main = Handler(Looper.getMainLooper())
@@ -262,14 +265,22 @@ object ClipSync {
     fun onKeyboardShown() {
         keyboardVisible = true
         closeJob?.cancel()
+        relayCloseJob?.cancel()
         if (!isEnabled()) return
         // 用户刚开始打字：局域网退避清零，马上重试
         bgLanFails = 0
-        startBackgroundLoop()
-        relayCloseJob?.cancel()
-        // 已连着就请中转重新补发（顺带检验连接是否还活着，死连接会自动重连）；没连着就连上，连上时中转会补发
-        if (relay.isConnected) relay.syncOrReconnect() else ensureRelay()
         scope.launch {
+            startBackgroundLoop()
+            // 已连着就请中转重新补发（顺带检验连接是否还活着，死连接会自动重连）；没连着就连上，连上时中转会补发
+            if (relay.isConnected) {
+                val now = System.currentTimeMillis()
+                if (now - lastRelaySyncMs >= RELAY_SYNC_DEBOUNCE_MS) {
+                    lastRelaySyncMs = now
+                    relay.syncOrReconnect()
+                }
+            } else {
+                ensureRelay()
+            }
             cfXferPoll(force = false)
             if (ensureSession() == null) pullDav(force = false)
             else if (CloudDrive.isLoggedIn() && System.currentTimeMillis() - lastCloudPoll > 30_000L) cloudPoll(force = false)

@@ -508,18 +508,22 @@ object IfboardSync {
         val app = ctx.applicationContext
         val sp = PreferenceManager.getDefaultSharedPreferences(app)
         if (!sp.getBoolean("ifb_auto_sync_daily", true)) return
-        if (!usesCloud() && !webdavConfigured(sp)) return
 
         val now = System.currentTimeMillis()
         val lastOk = sp.getLong("ifb_webdav_last", 0L)
         if (now - lastOk < AUTO_SYNC_INTERVAL_MS) return
         if (now - lastAutoAttemptMs.get() < AUTO_SYNC_RETRY_COOLDOWN_MS) return
-        if (!hasNetworkConnection(app)) return
+        // 先用纯内存 SharedPreferences 字段快速过滤，避免在主线程触发 Keystore 解密或网络查询
+        val hasCloudUrl = !sp.getString(ClipSync.PREF_RELAY_URL, null).isNullOrBlank()
+        val hasWebdavUser = !sp.getString("ifb_webdav_user", null).isNullOrBlank()
+        if (!hasCloudUrl && !hasWebdavUser) return
         if (!autoSyncRunning.compareAndSet(false, true)) return
-        lastAutoAttemptMs.set(now)
 
         FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
             try {
+                if (!usesCloud() && !webdavConfigured(sp)) return@launch
+                if (!hasNetworkConnection(app)) return@launch
+                lastAutoAttemptMs.set(System.currentTimeMillis())
                 syncNow(app)
                 sp.edit().putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
             } catch (e: Exception) {
