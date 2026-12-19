@@ -660,7 +660,11 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.showLangSwitchKey = s.showLangSwitchKey
         keyboard.expandKeypressArea = s.expandKeypressArea
         keyboard.glideTypingEnabled = s.glideTyping
+        keyboard.glideTypingAllowed = (currentGlideMode != nil)
         keyboard.glideTypingTrail = s.glideTypingTrail
+        keyboard.englishLayout = s.englishLayout
+        keyboard.keySwipeEnabled = s.keySwipeEnabled
+        keyboard.keySwipeBindings = s.keySwipeBindings
         keyboard.punctuationPosition = s.punctuationPosition
         keyboard.keyCornerRadiusOverride = s.keyCornerRadiusOverride
         keyboard.keyBorder = s.keyBorder
@@ -750,16 +754,35 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    private var currentGlideMode: GlideTyping.Mode {
+    private var currentGlideMode: GlideTyping.Mode? {
         if isAsciiMode { return .english }
-        return activeSchema == .doublePinyinFlypy ? .flypy : .pinyin
+        switch activeSchema {
+        case .rimeIce:
+            return .pinyin
+        case .doublePinyinFlypy:
+            return .flypy
+        case .doublePinyin, .doublePinyinMspy, .doublePinyinSogou,
+             .doublePinyinAbc, .doublePinyinZiguang, .doublePinyinJiajia:
+            return nil
+        }
+    }
+
+    /// 仅全拼与小鹤双拼具备对应的邻键纠错字典，其余双拼方案绝不误用小鹤规则
+    private var supportsChineseTypoCorrection: Bool {
+        !isAsciiMode && activeSchema.supportsChineseGlideAndTypo
     }
 
     private func prepareGlideAndTypo() {
+        let mode = currentGlideMode
+        keyboard.glideTypingAllowed = (mode != nil)
+        guard let mode else {
+            TypoCorrector.shared.clear()
+            GlideAlternates.shared.clear()
+            return
+        }
         guard let sharedDirURL = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil) else { return }
         let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
         TypoCorrector.shared.configureStorageAsync(baseDirectory: userDirURL)
-        let mode = currentGlideMode
         if mode == .pinyin || mode == .flypy {
             GlideTyping.shared.evictOtherChineseDictionary(keeping: mode)
             TypoCorrector.shared.prepare(mode: mode, sharedDataDir: sharedDirURL, storageBaseDir: userDirURL)
@@ -1045,6 +1068,7 @@ final class KeyboardViewController: UIInputViewController,
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
         keyboard.activeSchema = activeSchema
+        keyboard.glideTypingAllowed = (currentGlideMode != nil)
 
         guard force || lastSyncedRimeOptions != desired else {
             return
@@ -1058,6 +1082,9 @@ final class KeyboardViewController: UIInputViewController,
         applyAllRimeOptions()
         lastSyncedRimeOptions = desired
         refreshStatusPanelItems()
+        if logicalSchemaChanged {
+            prepareGlideAndTypo()
+        }
         if logicalSchemaChanged || variantChanged {
             syncRimeState()
         }
@@ -1225,7 +1252,7 @@ final class KeyboardViewController: UIInputViewController,
     private func scheduleAsyncTypoSuggestions(for rimeItems: [RimeCandidateItem]) {
         typoSuggestSeq &+= 1
         let seq = typoSuggestSeq
-        guard !isAsciiMode,
+        guard supportsChineseTypoCorrection,
               GlideAlternates.shared.current.isEmpty,
               TypoCorrector.shared.hasPendingTaps else {
             return
@@ -1820,41 +1847,54 @@ final class KeyboardViewController: UIInputViewController,
         updateAutoCaps()
     }
 
-    /// 切换到指定输入模式/方案（空格或语言键长按气泡 / 状态面板方案切换）
-    private func applyInputModeChoice(_ choice: InputModeChoice) {
+    /// 切换到指定中文 Rime 方案（全拼或任意双拼）
+    private func applySchema(_ targetSchema: RimeSchema) {
         clearEnglishSuggestions()
         clearEnglishGlideAlternatesIfNeeded()
         GlideAlternates.shared.clear()
         TypoCorrector.shared.clear()
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
-        switch choice {
-        case .rimeIce, .flypy:
-            let targetSchema: RimeSchema = (choice == .rimeIce) ? .rimeIce : .doublePinyinFlypy
-            let schemaChanged = (activeSchema != targetSchema)
-            activeSchema = targetSchema
-            isAsciiMode = false
-            englishAssist.reset()
-            SharedSettings.shared.selectedSchema = targetSchema
-            SharedSettings.shared.isAsciiMode = false
-            candidateBar.isAsciiMode = false
-            keyboard.isAsciiMode = false
-            keyboard.activeSchema = targetSchema
-            if keyboard.shift != .off { keyboard.setManualShift(.off) }
-            if engineReady {
-                let targetResolvedId = SharedSettings.shared.resolvedRimeSchemaId
-                if schemaChanged || rime.currentSchemaId() != targetResolvedId {
-                    rime.clearComposition()
-                    _ = rime.selectSchema(targetResolvedId)
-                }
-                applyAllRimeOptions()
-                syncRimeState()
-            }
-            prepareGlideAndTypo()
-            refreshStatusPanelItems()
-            candidateBar.showToast("已切换：\(targetSchema.shortName)")
 
+        let schemaChanged = (activeSchema != targetSchema)
+        activeSchema = targetSchema
+        isAsciiMode = false
+        englishAssist.reset()
+        SharedSettings.shared.selectedSchema = targetSchema
+        SharedSettings.shared.isAsciiMode = false
+        candidateBar.isAsciiMode = false
+        keyboard.isAsciiMode = false
+        keyboard.activeSchema = targetSchema
+        keyboard.glideTypingAllowed = (currentGlideMode != nil)
+        if keyboard.shift != .off { keyboard.setManualShift(.off) }
+        if engineReady {
+            let targetResolvedId = SharedSettings.shared.resolvedRimeSchemaId
+            if schemaChanged || rime.currentSchemaId() != targetResolvedId {
+                rime.clearComposition()
+                _ = rime.selectSchema(targetResolvedId)
+            }
+            applyAllRimeOptions()
+            syncRimeState()
+        }
+        prepareGlideAndTypo()
+        refreshStatusPanelItems()
+        candidateBar.showToast("已切换：\(targetSchema.shortName)")
+    }
+
+    /// 切换到指定输入模式/方案（空格或语言键长按气泡）
+    private func applyInputModeChoice(_ choice: InputModeChoice) {
+        switch choice {
+        case .rimeIce:
+            applySchema(.rimeIce)
+        case .doublePinyin:
+            applySchema(SharedSettings.shared.lastDoublePinyinSchema)
         case .english:
+            clearEnglishSuggestions()
+            clearEnglishGlideAlternatesIfNeeded()
+            GlideAlternates.shared.clear()
+            TypoCorrector.shared.clear()
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
             if !isAsciiMode {
                 toggleAsciiMode()
             }
@@ -1932,7 +1972,11 @@ final class KeyboardViewController: UIInputViewController,
 
     var currentInputModeChoice: InputModeChoice {
         if isAsciiMode { return .english }
-        return activeSchema == .doublePinyinFlypy ? .flypy : .rimeIce
+        return activeSchema.isDoublePinyin ? .doublePinyin : .rimeIce
+    }
+
+    var lastDoublePinyinSchema: RimeSchema {
+        activeSchema.isDoublePinyin ? activeSchema : SharedSettings.shared.lastDoublePinyinSchema
     }
 
     func keyboardViewDidPressDown(_ view: KeyboardView, kind: KeyKind) {
@@ -1965,12 +2009,14 @@ final class KeyboardViewController: UIInputViewController,
     func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?) {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
-        if !isAsciiMode {
+        if supportsChineseTypoCorrection {
             if text.count == 1, let ch = text.first, ch >= "a" && ch <= "z" {
                 TypoCorrector.shared.recordTap(ch: ch, rawX: Float(rawPoint.x), rawY: Float(rawPoint.y), geometry: geometry)
             } else {
                 TypoCorrector.shared.clear()
             }
+        } else {
+            TypoCorrector.shared.clear()
         }
         sendCharacterThroughRime(text, resetSingleShift: true)
     }
@@ -1987,8 +2033,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didProgressGlide xy: [Float], count: Int, geometry: GlideTyping.Geometry) {
-        let mode = currentGlideMode
-        guard GlideTyping.shared.isReady(mode) else { return }
+        guard let mode = currentGlideMode, GlideTyping.shared.isReady(mode) else { return }
         let seq = nextGlideSeq()
         let shiftSnapshot = keyboard.shift
         let flypyShowRawCode = SharedSettings.shared.flypyShowRawCode
@@ -2044,7 +2089,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didFinishGlide xy: [Float], count: Int, geometry: GlideTyping.Geometry) {
-        let mode = currentGlideMode
+        guard let mode = currentGlideMode else { return }
         let shiftSnapshot = keyboard.shift
         let runDecode: () -> Void = { [weak self] in
             guard let self else { return }
@@ -2146,6 +2191,79 @@ final class KeyboardViewController: UIInputViewController,
         sendCharacterThroughRime(symbol, resetSingleShift: false)
     }
 
+    func keyboardView(_ view: KeyboardView, didTriggerKeySwipe binding: KeySwipeBinding) {
+        GlideAlternates.shared.clear()
+        clearEnglishGlideAlternatesIfNeeded()
+        TypoCorrector.shared.clear()
+        switch binding {
+        case .text(let text):
+            englishAssist.onOtherKeyInput()
+            commitCurrentCompositionIfNeeded()
+            insertProcessedText(text, allowAutoSpace: false)
+            updateAutoCaps()
+            refreshEnglishSuggestions()
+        case .command(let command):
+            executeKeySwipeCommand(command)
+        }
+    }
+
+    private func executeKeySwipeCommand(_ command: KeySwipeCommand) {
+        switch command {
+        case .copy:
+            commitCurrentCompositionIfNeeded()
+            performTextEditingAction(.copy, closeEditingPanelOnToast: false)
+        case .cut:
+            commitCurrentCompositionIfNeeded()
+            performTextEditingAction(.cut, closeEditingPanelOnToast: false)
+        case .paste:
+            commitCurrentCompositionIfNeeded()
+            performTextEditingAction(.paste, closeEditingPanelOnToast: false)
+        case .undo:
+            performUndo()
+        case .redo:
+            performRedo()
+        case .lineStart:
+            commitCurrentCompositionIfNeeded()
+            performTextEditingAction(.moveHome, closeEditingPanelOnToast: false)
+        case .lineEnd:
+            commitCurrentCompositionIfNeeded()
+            performTextEditingAction(.moveEnd, closeEditingPanelOnToast: false)
+        case .deleteAll:
+            keyboardViewDidSwipeUpBackspaceToClearAll(keyboard)
+        case .toggleAscii:
+            toggleAsciiMode()
+        case .clipboard:
+            setClipboardPanelOpen(!isClipboardPanelOpen)
+        case .emoji:
+            let savedMode = EmojiPickerMode(rawValue: SharedSettings.shared.lastPickerModeRaw) ?? .emoji
+            setEmojiPanelOpen(!isEmojiPanelOpen, mode: savedMode)
+        case .textEditing:
+            setTextEditingPanelOpen(!isTextEditingPanelOpen)
+        case .translate:
+            setTranslatePanelOpen(!isTranslatePanelOpen)
+        case .oneHanded:
+            let s = SharedSettings.shared
+            let nextMode: OneHandedMode = s.oneHandedMode.isEnabled ? .off : s.oneHandedPreferredSide
+            s.oneHandedMode = nextMode
+            applyOneHandedLayout(nextMode, animated: true)
+            refreshStatusPanelItems()
+            candidateBar.showToast(nextMode.isEnabled ? "已开启单手模式（\(nextMode.displayName)）" : "已恢复全宽键盘")
+        case .switchInputMethod:
+            advanceToNextInputMode()
+        case .hideKeyboard:
+            dismissKeyboard()
+        case .settings:
+            if !openHostApp(route: "settings") {
+                candidateBar.showToast("请在 Ifboard 主 App 中打开设置")
+            }
+        }
+    }
+
+    func keyboardViewDidTapEmoji(_ view: KeyboardView) {
+        let savedMode = EmojiPickerMode(rawValue: SharedSettings.shared.lastPickerModeRaw) ?? .emoji
+        setEmojiPanelOpen(!isEmojiPanelOpen, mode: savedMode)
+    }
+
     func keyboardView(_ view: KeyboardView, didTapPunctuation raw: String) {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
@@ -2220,7 +2338,9 @@ final class KeyboardViewController: UIInputViewController,
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         if engineReady && isComposingCached {
-            TypoCorrector.shared.popLast()
+            if supportsChineseTypoCorrection {
+                TypoCorrector.shared.popLast()
+            }
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
             let snapshot = rime.processKey(0xff08, mask: 0, candidateLimit: UInt(batch))
             applyRimeSnapshot(snapshot)
@@ -2266,7 +2386,7 @@ final class KeyboardViewController: UIInputViewController,
                 commitCustomWordAndResetRime(word)
                 return
             }
-            if !isAsciiMode {
+            if supportsChineseTypoCorrection {
                 if let top = loadedCandidates.first?.text, !top.isEmpty {
                     TypoCorrector.shared.onEngineCandidateSelectedAsync(word: top)
                 } else {
@@ -2361,8 +2481,8 @@ final class KeyboardViewController: UIInputViewController,
         case .toggleAscii:
             toggleAsciiMode()
         case .toggleSchema:
-            let next: InputModeChoice = (activeSchema == .rimeIce) ? .flypy : .rimeIce
-            applyInputModeChoice(next)
+            let next = activeSchema.toggled(lastDoublePinyin: SharedSettings.shared.lastDoublePinyinSchema)
+            applySchema(next)
         case .nextInputMethod:
             advanceToNextInputMode()
         }
@@ -2587,8 +2707,8 @@ final class KeyboardViewController: UIInputViewController,
 
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView) {
         triggerKeyPressFeedback()
-        let next = activeSchema.toggled
-        applyInputModeChoice(next == .rimeIce ? .rimeIce : .flypy)
+        let next = activeSchema.toggled(lastDoublePinyin: SharedSettings.shared.lastDoublePinyinSchema)
+        applySchema(next)
     }
 
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView) {
@@ -2771,7 +2891,16 @@ final class KeyboardViewController: UIInputViewController,
     // MARK: TextEditingPanelViewDelegate
 
     func textEditingPanel(_ panel: TextEditingPanelView, didTrigger action: TextEditingAction, isRepeat: Bool) {
+        performTextEditingAction(action, closeEditingPanelOnToast: true)
+    }
+
+    private func performTextEditingAction(_ action: TextEditingAction, closeEditingPanelOnToast: Bool) {
         let proxy = textDocumentProxy
+        let dismissIfNeeded = { [weak self] in
+            if closeEditingPanelOnToast {
+                self?.setTextEditingPanelOpen(false)
+            }
+        }
         switch action {
         case .moveLeft:
             moveCursorInEditor(by: -1)
@@ -2803,30 +2932,30 @@ final class KeyboardViewController: UIInputViewController,
             }
         case .copy:
             guard hasFullAccess else {
-                setTextEditingPanelOpen(false)
+                dismissIfNeeded()
                 candidateBar.showToast("需开启「允许完全访问」以写入系统剪贴板")
                 return
             }
             if let sel = proxy.selectedText, !sel.isEmpty {
                 UIPasteboard.general.string = sel
                 ClipboardStore.shared.addText(sel)
-                setTextEditingPanelOpen(false)
+                dismissIfNeeded()
                 candidateBar.showToast("已复制选中文本")
             } else {
                 let line = currentLineText(from: proxy)
                 if !line.isEmpty {
                     UIPasteboard.general.string = line
                     ClipboardStore.shared.addText(line)
-                    setTextEditingPanelOpen(false)
+                    dismissIfNeeded()
                     candidateBar.showToast("已复制当前行（未选中文本）")
                 } else {
-                    setTextEditingPanelOpen(false)
+                    dismissIfNeeded()
                     candidateBar.showToast("当前行无可复制内容")
                 }
             }
         case .cut:
             guard let sel = proxy.selectedText, !sel.isEmpty else {
-                setTextEditingPanelOpen(false)
+                dismissIfNeeded()
                 candidateBar.showToast("请先在输入框中选中文本再剪切")
                 return
             }
@@ -2850,7 +2979,7 @@ final class KeyboardViewController: UIInputViewController,
             if let text = textToPaste, !text.isEmpty {
                 insertProcessedText(text, allowAutoSpace: false)
             } else {
-                setTextEditingPanelOpen(false)
+                dismissIfNeeded()
                 candidateBar.showToast("剪贴板为空")
             }
         case .undo:
@@ -2858,7 +2987,7 @@ final class KeyboardViewController: UIInputViewController,
         case .redo:
             performRedo()
         case .selectNote:
-            setTextEditingPanelOpen(false)
+            dismissIfNeeded()
             candidateBar.showToast("iOS 键盘接口不支持程序跨行选区，请在输入框长按选词")
         case .backspace:
             performBackspace()
@@ -3193,7 +3322,7 @@ final class KeyboardViewController: UIInputViewController,
 
     func statusPanel(_ panel: StatusPanelView, didSelectSchema schema: RimeSchema) {
         triggerKeyPressFeedback()
-        applyInputModeChoice(schema == .rimeIce ? .rimeIce : .flypy)
+        applySchema(schema)
     }
 
     func statusPanelDidRequestDictSyncNow(_ panel: StatusPanelView) {
@@ -3532,7 +3661,7 @@ final class KeyboardViewController: UIInputViewController,
         switch item.source {
         case .rime(let index):
             GlideAlternates.shared.clear()
-            if !isAsciiMode {
+            if supportsChineseTypoCorrection {
                 TypoCorrector.shared.onEngineCandidateSelectedAsync(word: item.text)
             }
             selectCandidate(at: index)

@@ -161,8 +161,8 @@ enum SettingsSearchCatalog {
             category: .common,
             sectionTitle: "输入方案",
             title: "默认中文方案",
-            subtitle: "在全拼（雾凇拼音）与小鹤双拼之间切换",
-            keywords: "全拼 双拼 小鹤 雾凇 拼音方案 schema qp sp xhsp ws"
+            subtitle: "全拼（雾凇拼音）及小鹤、自然码、微软、搜狗、智能 ABC、紫光、拼音加加双拼",
+            keywords: "全拼 双拼 小鹤 自然码 微软 搜狗 智能abc 紫光 拼音加加 雾凇 拼音方案 schema qp sp xhsp zrm wr sg abc zg pyjj ws"
         ),
         SearchableSettingItem(
             id: "rimeAsciiPunct",
@@ -263,6 +263,14 @@ enum SettingsSearchCatalog {
             keywords: "上滑 下滑 划动 符号 副标 sh xh fh"
         ),
         SearchableSettingItem(
+            id: "keySwipeActions",
+            category: .keys,
+            sectionTitle: "按键与手势",
+            title: "按键下滑动作",
+            subtitle: "默认关闭。为字母键自定义下滑命令（复制/粘贴/撤销等）或常用文字",
+            keywords: "下滑动作 自定义下滑 快捷命令 快捷键 复制 粘贴 剪切 撤销 重做 行首 行尾 xhdz kjj"
+        ),
+        SearchableSettingItem(
             id: "longPressDelayMs",
             category: .keys,
             sectionTitle: "按键与手势",
@@ -293,6 +301,14 @@ enum SettingsSearchCatalog {
             title: "显示滑行轨迹",
             subtitle: "滑行输入时显示渐隐轨迹线",
             keywords: "轨迹 拖尾 滑行 trail gj"
+        ),
+        SearchableSettingItem(
+            id: "englishLayout",
+            category: .keys,
+            sectionTitle: "按键与手势",
+            title: "英文键盘布局",
+            subtitle: "QWERTY、ClearFlow 或 KASROZ 滑行布局（仅影响英文键盘）",
+            keywords: "英文布局 滑行布局 键位 clearflow kasroz qwerty ywbj hxbj"
         ),
         SearchableSettingItem(
             id: "expandToolbarByDefault",
@@ -388,7 +404,7 @@ enum SettingsSearchCatalog {
             id: "flypyShowRawCode",
             category: .candidates,
             sectionTitle: "候选与编码",
-            title: "小鹤双拼显示按下的字母",
+            title: "双拼显示按下的字母",
             subtitle: "输入栏直接显示原始双拼字母，不展开为全拼",
             keywords: "双拼 原始字母 编码 预编辑 preedit flypy sp"
         ),

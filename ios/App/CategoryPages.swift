@@ -137,15 +137,13 @@ struct CommonSettingsView: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("默认中文方案")
-                        .font(.body)
+                VStack(alignment: .leading, spacing: 6) {
                     Picker("默认中文方案", selection: $store.schema) {
-                        Text("雾凇全拼").tag(RimeSchema.rimeIce)
-                        Text("小鹤双拼").tag(RimeSchema.doublePinyinFlypy)
+                        ForEach(RimeSchema.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    Text("打开输入法时默认使用的中文拼音方案。")
+                    Text(store.schema.note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -271,6 +269,26 @@ struct KeysSettingsView: View {
                 }
                 .settingAnchor("swipeSymbolDirection", highlightedId: highlightedId)
 
+                NavigationLink {
+                    KeySwipeSettingsView(store: store)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text("按键下滑动作")
+                            Spacer()
+                            Text(store.keySwipeEnabled ? "已开启" : "已关闭")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(store.keySwipeSummaryText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .settingAnchor("keySwipeActions", highlightedId: highlightedId)
+
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("长按延迟")
@@ -308,6 +326,18 @@ struct KeysSettingsView: View {
                 .disabled(!store.glideTyping)
                 .opacity(store.glideTyping ? 1.0 : 0.45)
                 .settingAnchor("glideTypingTrail", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("英文键盘布局", selection: $store.englishLayout) {
+                        ForEach(EnglishLayout.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.englishLayout)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .settingAnchor("englishLayout", highlightedId: highlightedId)
             }
 
             Section("键盘行为") {
@@ -424,7 +454,7 @@ struct CandidatesSettingsView: View {
         Form {
             Section("候选与编码") {
                 SettingToggleRow(
-                    title: "小鹤双拼显示按下的字母",
+                    title: "双拼显示按下的字母",
                     note: SettingDescriptions.flypyShowRawCode,
                     isOn: $store.flypyShowRawCode
                 )
@@ -499,7 +529,7 @@ struct CandidatesSettingsView: View {
             } header: {
                 Text("模糊音")
             } footer: {
-                Text("选中后两边互通，全拼与小鹤双拼均生效。")
+                Text("选中后两边互通，全拼与全部双拼方案均生效。")
             }
 
             Section("表情与符号") {

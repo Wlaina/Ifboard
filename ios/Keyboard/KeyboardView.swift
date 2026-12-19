@@ -20,6 +20,8 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardViewDidCancelGlide(_ view: KeyboardView)
     /// 字母键下滑/上划触发副标符号
     func keyboardView(_ view: KeyboardView, didSwipeSymbol symbol: String)
+    /// 字母键下滑/上划触发自定义动作（命令或自定义文字）
+    func keyboardView(_ view: KeyboardView, didTriggerKeySwipe binding: KeySwipeBinding)
     /// 字母层底行标点键（, / .）点按
     func keyboardView(_ view: KeyboardView, didTapPunctuation raw: String)
     /// 长按候选气泡选中文字上屏（字母候选或句号 8×2 符号面板）
@@ -37,6 +39,7 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardViewDidTapReturn(_ view: KeyboardView)
     func keyboardViewDidTapLangSwitch(_ view: KeyboardView)
     func keyboardViewDidTapGlobe(_ view: KeyboardView)
+    func keyboardViewDidTapEmoji(_ view: KeyboardView)
 
     /// 空格键 / 语言键长按选中输入模式或方案
     func keyboardView(_ view: KeyboardView, didSelectInputMode choice: InputModeChoice)
@@ -52,6 +55,7 @@ protocol KeyboardViewDelegate: AnyObject {
     var returnKeyLabel: ReturnLabel { get }
     var returnKeyEnabled: Bool { get }
     var currentInputModeChoice: InputModeChoice { get }
+    var lastDoublePinyinSchema: RimeSchema { get }
 }
 
 enum ReturnLabel: Equatable {
@@ -126,13 +130,55 @@ final class KeyboardView: UIView {
     var isAsciiMode = false {
         didSet {
             guard oldValue != isAsciiMode else { return }
-            invalidateStaticKeys()
+            let oldLayout = oldValue ? englishLayout : .qwerty
+            let newLayout = effectiveLetterLayout
+            let oldSemi = !oldValue && activeSchema.usesSemicolonInAlphabet
+            let newSemi = usesSemicolonOnL
+            if oldLayout != newLayout || oldSemi != newSemi {
+                relayout()
+            } else {
+                invalidateStaticKeys()
+            }
         }
     }
     var activeSchema: RimeSchema = .rimeIce {
         didSet {
             guard oldValue != activeSchema else { return }
+            let oldSemi = !isAsciiMode && oldValue.usesSemicolonInAlphabet
+            let newSemi = usesSemicolonOnL
+            if oldSemi != newSemi {
+                relayout()
+            } else {
+                invalidateStaticKeys()
+            }
+        }
+    }
+    var englishLayout: EnglishLayout = .qwerty {
+        didSet {
+            guard oldValue != englishLayout else { return }
+            if isAsciiMode && layer_ == .letters {
+                relayout()
+            }
+        }
+    }
+    var effectiveLetterLayout: EnglishLayout {
+        isAsciiMode ? englishLayout : .qwerty
+    }
+    private var usesSemicolonOnL: Bool {
+        !isAsciiMode && activeSchema.usesSemicolonInAlphabet
+    }
+    var keySwipeEnabled: Bool = false {
+        didSet {
+            guard oldValue != keySwipeEnabled else { return }
             invalidateStaticKeys()
+        }
+    }
+    var keySwipeBindings: [Character: KeySwipeBinding] = [:] {
+        didSet {
+            guard oldValue != keySwipeBindings else { return }
+            if keySwipeEnabled {
+                invalidateStaticKeys()
+            }
         }
     }
     var layoutMetrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100) {
@@ -183,7 +229,21 @@ final class KeyboardView: UIView {
     var spaceLongPressBehavior: SpaceLongPressBehavior = .showPicker
     var expandKeypressArea: Bool = false
     var glideTypingEnabled: Bool = true
+    var glideTypingAllowed: Bool = true
     var glideTypingTrail: Bool = true
+
+    private func effectiveKeySwipeBinding(for letter: String) -> KeySwipeBinding? {
+        guard keySwipeEnabled, let ch = letter.first else { return nil }
+        return KeySwipeActions.effectiveBinding(for: ch, enabled: true, bindings: keySwipeBindings)
+    }
+
+    /// 对齐安卓 BaseKeyboard.swipeDirectionOf：即使关掉「滑动输入符号」，设了自定义下滑动作的键仍可向下滑触发
+    private func effectiveSwipeDirection(for letter: String) -> SwipeSymbolDirection {
+        if swipeSymbolDirection == .disabled && effectiveKeySwipeBinding(for: letter) != nil {
+            return .down
+        }
+        return swipeSymbolDirection
+    }
 
     /// 供英文句首自动大写使用（对齐安卓 TextKeyboard.setAutoCaps）
     func setAutoCaps(_ on: Bool) {
@@ -288,6 +348,7 @@ final class KeyboardView: UIView {
     private enum TouchMode {
         case normal
         case swipeSymbol(String)
+        case swipeBinding(KeySwipeBinding)
         case popupActive(PopupContext)
         case longPressConsumed
         case repeating
@@ -424,6 +485,8 @@ final class KeyboardView: UIView {
             top: top,
             showGlobe: showGlobe,
             showLangSwitchKey: showLangSwitchKey,
+            letterLayout: effectiveLetterLayout,
+            useSemicolonOnL: usesSemicolonOnL,
             metrics: layoutMetrics
         )
         if layer_ == .numbers {
@@ -799,10 +862,40 @@ final class KeyboardView: UIView {
         case .letter(let ch, _):
             let text = drawnLetter(ch)
             let isUpper = keepLettersUppercase || (shift != .off)
-            let font = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
-            if let hint = key.cornerHint, punctuationPosition != .none {
-                // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示，主字母略下移（verticalBias 0.57）
-                drawText(text, in: r, font: font, color: fg, yOffset: 2.5)
+            let baseLetterSize: CGFloat = key.textSize ?? 25
+            let font: UIFont
+            if r.height < 40 {
+                let compactRatio = max(0.74, min(1.0, r.height / 42.0))
+                let sz = (isUpper ? min(baseLetterSize - 2.5, 21.5) : baseLetterSize) * compactRatio
+                font = GboardFont.font(ofSize: sz)
+            } else {
+                font = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
+            }
+            if let customAction = effectiveKeySwipeBinding(for: ch) {
+                // 对齐安卓 AltTextKeyView.setHint(text, action = true)：动作名放右上角小字，主字母下移避免压字
+                let actionText = customAction.short
+                let yOff = min(5.5, r.height * 0.13)
+                drawText(text, in: r, font: font, color: fg, yOffset: yOff)
+                var hintFont = KeyStyle.actionHintFont
+                var hintAttrs: [NSAttributedString.Key: Any] = [
+                    .font: hintFont,
+                    .foregroundColor: theme.candidateComment,
+                ]
+                var hintSize = (actionText as NSString).size(withAttributes: hintAttrs)
+                let maxHintW = max(8, r.width - 6)
+                if hintSize.width > maxHintW {
+                    let scale = max(0.75, maxHintW / hintSize.width)
+                    hintFont = GboardFont.font(ofSize: hintFont.pointSize * scale)
+                    hintAttrs[.font] = hintFont
+                    hintSize = (actionText as NSString).size(withAttributes: hintAttrs)
+                }
+                let hx = max(r.minX + 3, r.maxX - hintSize.width - 3.5)
+                let hp = CGPoint(x: hx, y: r.minY + 1.0)
+                (actionText as NSString).draw(at: hp, withAttributes: hintAttrs)
+            } else if let hint = key.cornerHint, punctuationPosition != .none {
+                // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示（或微软/搜狗/紫光 L 键 ; 提示），主字母略下移
+                let yOff = min(2.5, r.height * 0.06)
+                drawText(text, in: r, font: font, color: fg, yOffset: yOff)
                 let hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: KeyStyle.topRowHintFont,
                     .foregroundColor: theme.candidateComment,
@@ -816,14 +909,15 @@ final class KeyboardView: UIView {
 
         case .punct(let raw, let isComma):
             let displayed = KeyboardPresets.displayPunctuation(raw, isAsciiMode: isAsciiMode)
+            let pFont = key.textSize.map { GboardFont.font(ofSize: $0) } ?? KeyStyle.symbolFont
             if isComma {
-                // 对齐安卓 CommaKey（ImageTextKeyView）：上方 Material tag_faces 笑脸（12pt），下方主标点（26pt）
-                let iconSize: CGFloat = 12
-                let iconRect = CGRect(x: r.midX - iconSize / 2, y: r.minY + 5.5, width: iconSize, height: iconSize)
+                // 对齐安卓 CommaKey（ImageTextKeyView）：上方 Material tag_faces 笑脸（12pt），下方主标点
+                let iconSize: CGFloat = r.height < 40 ? 10.5 : 12
+                let iconRect = CGRect(x: r.midX - iconSize / 2, y: r.minY + (r.height < 40 ? 3.5 : 5.5), width: iconSize, height: iconSize)
                 MaterialIcons.draw(.tagFaces, centeredIn: iconRect, size: iconSize, color: fg)
-                drawText(displayed, in: r, font: KeyStyle.symbolFont, color: fg, yOffset: 6.5)
+                drawText(displayed, in: r, font: pFont, color: fg, yOffset: r.height < 40 ? 5.0 : 6.5)
             } else {
-                drawText(displayed, in: r, font: KeyStyle.symbolFont, color: fg, yOffset: 0)
+                drawText(displayed, in: r, font: pFont, color: fg, yOffset: 0)
             }
 
         case .commit(let sym):
@@ -832,28 +926,33 @@ final class KeyboardView: UIView {
             drawText(sym, in: r, font: font, color: fg, yOffset: 0)
 
         case .space:
-            // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示当前方案名（雾凇拼音 / 小鹤双拼）或 "English" + 3pt 签名圆点
-            let label = isAsciiMode ? "English" : activeSchema.displayName
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: KeyStyle.spaceLabelFont,
-                .foregroundColor: fg,
-            ]
-            let size = (label as NSString).size(withAttributes: attrs)
-            let dotSize: CGFloat = 3.0
-            let dotGap: CGFloat = 5.0
-            let totalW = size.width + dotGap + dotSize
-            let startX = r.midX - totalW / 2
-            let textY = r.midY - size.height / 2
-            (label as NSString).draw(at: CGPoint(x: startX, y: textY), withAttributes: attrs)
+            if r.width < 80 {
+                // 5×6 滑行布局两侧窄空格键：绘制简洁空格图标，避免文字挤压
+                MaterialIcons.draw(.spaceBar, centeredIn: r, size: min(20, r.height * 0.58), color: fg)
+            } else {
+                // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示当前方案名或 "English" + 3pt 签名圆点
+                let label = isAsciiMode ? "English" : activeSchema.displayName
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: KeyStyle.spaceLabelFont,
+                    .foregroundColor: fg,
+                ]
+                let size = (label as NSString).size(withAttributes: attrs)
+                let dotSize: CGFloat = 3.0
+                let dotGap: CGFloat = 5.0
+                let totalW = size.width + dotGap + dotSize
+                let startX = r.midX - totalW / 2
+                let textY = r.midY - size.height / 2
+                (label as NSString).draw(at: CGPoint(x: startX, y: textY), withAttributes: attrs)
 
-            let dotRect = CGRect(
-                x: startX + size.width + dotGap,
-                y: r.midY - dotSize / 2,
-                width: dotSize,
-                height: dotSize
-            )
-            theme.signatureDot.setFill()
-            UIBezierPath(ovalIn: dotRect).fill()
+                let dotRect = CGRect(
+                    x: startX + size.width + dotGap,
+                    y: r.midY - dotSize / 2,
+                    width: dotSize,
+                    height: dotSize
+                )
+                theme.signatureDot.setFill()
+                UIBezierPath(ovalIn: dotRect).fill()
+            }
 
         case .miniSpace:
             MaterialIcons.draw(.spaceBar, centeredIn: r, size: 22, color: fg)
@@ -863,7 +962,7 @@ final class KeyboardView: UIView {
             let color = dimmed ? fg.withAlphaComponent(0.38) : fg
             switch delegate?.returnKeyLabel ?? .icon(.keyboardReturn) {
             case .icon(let icon):
-                MaterialIcons.draw(icon, centeredIn: r, size: 29, color: color)
+                MaterialIcons.draw(icon, centeredIn: r, size: min(29, r.height * 0.72), color: color)
             case .text(let t):
                 drawText(t, in: r, font: KeyStyle.functionFont, color: color)
             }
@@ -878,16 +977,19 @@ final class KeyboardView: UIView {
 
         case .shift:
             let icon: MaterialIcon = shift == .locked ? .capslockLock : shift == .once ? .capslockOnce : .capslockNone
-            MaterialIcons.draw(icon, centeredIn: r, size: 27, color: fg)
+            MaterialIcons.draw(icon, centeredIn: r, size: min(27, r.height * 0.70), color: fg)
 
         case .backspace:
-            MaterialIcons.draw(.backspace, centeredIn: r, size: 34, color: fg)
+            MaterialIcons.draw(.backspace, centeredIn: r, size: min(34, r.height * 0.78), color: fg)
 
         case .langSwitch:
             drawText(isAsciiMode ? "英" : "中", in: r, font: KeyStyle.langSwitchFont, color: fg)
 
         case .globe:
-            MaterialIcons.draw(.language, centeredIn: r, size: 24, color: fg)
+            MaterialIcons.draw(.language, centeredIn: r, size: min(24, r.height * 0.66), color: fg)
+
+        case .emoji:
+            MaterialIcons.draw(.tagFaces, centeredIn: r, size: min(22, r.height * 0.64), color: fg)
         }
     }
 
@@ -936,13 +1038,23 @@ final class KeyboardView: UIView {
 
     // MARK: 命中检测
 
+    private var activeRowGapForHitTest: CGFloat {
+        if layer_ == .numbers {
+            return layoutMetrics.numberRowGap
+        }
+        if layer_ == .letters && effectiveLetterLayout.isFiveRowGlideLayout {
+            return min(layoutMetrics.rowGap, layoutMetrics.isLandscape ? 4.0 : 5.0)
+        }
+        return layoutMetrics.rowGap
+    }
+
     private func keyIndex(at p: CGPoint, strict: Bool = false) -> Int? {
         guard p.y > KeyStyle.candidateBarHeight else { return nil }
         if layer_ == .numbers && !numberStrip.isHidden && numberStrip.frame.contains(p) {
             return nil
         }
         let activeKeyGap = (layer_ == .numbers) ? layoutMetrics.numberKeyGap : layoutMetrics.keyGap
-        let activeRowGap = (layer_ == .numbers) ? layoutMetrics.numberRowGap : layoutMetrics.rowGap
+        let activeRowGap = activeRowGapForHitTest
         if let i = keys.firstIndex(where: { $0.frame.insetBy(dx: -activeKeyGap / 2, dy: -activeRowGap / 2).contains(p) }) {
             return i
         }
@@ -1048,10 +1160,16 @@ final class KeyboardView: UIView {
         let dx = abs(x - CGFloat(glideXY[0]))
         let dy = y - CGFloat(glideXY[1])
         let over = letterKeyIndex(at: CGPoint(x: x, y: y))
-        // 对齐安卓 BaseKeyboard.kt:592-600：仅保留与设置方向一致的短距离纯纵向滑动给单键“滑出符号”，
+        // 对齐安卓 BaseKeyboard.kt:592-600：仅保留与设置方向一致的短距离纯纵向滑动给单键“滑出符号/下滑动作”，
         // 其余跨键/斜向/较长轨迹立即进入滑行输入（覆盖 d->e, u->h, e->d 等 2~3 键高频词）
+        let startSwipeDir: SwipeSymbolDirection
+        if case .letter(let startCh, _) = state.keyKind {
+            startSwipeDir = effectiveSwipeDirection(for: startCh)
+        } else {
+            startSwipeDir = swipeSymbolDirection
+        }
         let matchesSwipeDir: Bool
-        switch swipeSymbolDirection {
+        switch startSwipeDir {
         case .down: matchesSwipeDir = dy > 0
         case .up: matchesSwipeDir = dy < 0
         case .disabled: matchesSwipeDir = false
@@ -1180,8 +1298,8 @@ final class KeyboardView: UIView {
             activeTouches[touch] = state
             beginKeyInteraction(touch: touch, state: state)
 
-            // 字母层单指起始追踪滑行（若开启滑行输入且当前无其他手指在按）
-            if layer_ == .letters && glideTypingEnabled && activeTouches.count == 1,
+            // 字母层单指起始追踪滑行（若开启滑行输入、当前方案支持滑行且无其他手指在按）
+            if layer_ == .letters && glideTypingEnabled && glideTypingAllowed && activeTouches.count == 1,
                case .letter = key.kind {
                 let now = CACurrentMediaTime()
                 glideState = .tracking
@@ -1250,7 +1368,7 @@ final class KeyboardView: UIView {
             case .backspaceSwipeUp:
                 break
 
-            case .normal, .swipeSymbol:
+            case .normal, .swipeSymbol, .swipeBinding:
                 if glideState == .tracking && touch === glideTouch {
                     glideAddMove(touch: touch, event: event, now: now)
                     glideCheckStart(state: state, now: now)
@@ -1303,6 +1421,10 @@ final class KeyboardView: UIView {
             case .swipeSymbol(let sym):
                 previewPool.dismiss(id: state.previewId, immediate: false)
                 delegate?.keyboardView(self, didSwipeSymbol: sym)
+
+            case .swipeBinding(let binding):
+                previewPool.dismiss(id: state.previewId, immediate: false)
+                delegate?.keyboardView(self, didTriggerKeySwipe: binding)
 
             case .longPressConsumed, .repeating, .spaceCursor:
                 previewPool.dismiss(id: state.previewId, immediate: true)
@@ -1386,9 +1508,10 @@ final class KeyboardView: UIView {
             if showsPreview(state.keyKind) {
                 showPreview(id: state.previewId, text: drawnLetter(ch), frame: state.keyFrame)
             }
+            let includeSemi = usesSemicolonOnL
             scheduleLongPress(touch: touch, state: state) { [weak self] in
                 guard let self else { return }
-                let items = KeyboardPresets.letterLongPressItems(for: ch)
+                let items = KeyboardPresets.letterLongPressItems(for: ch, includeSemicolon: includeSemi)
                 let content = items.map { PopupCandidatesView.ItemContent.text($0) }
                 self.activatePopup(
                     state: state,
@@ -1495,10 +1618,11 @@ final class KeyboardView: UIView {
 
         switch state.keyKind {
         case .letter(let ch, let swipe):
-            if swipeSymbolDirection != .disabled {
+            let effectiveDir = effectiveSwipeDirection(for: ch)
+            if effectiveDir != .disabled {
                 let isTrigger: Bool
                 let isRevert: Bool
-                switch swipeSymbolDirection {
+                switch effectiveDir {
                 case .down:
                     isTrigger = dy >= Self.swipeSymbolThreshold && dy > abs(dx) * 1.05
                     isRevert = dy < Self.swipeSymbolRevertThreshold
@@ -1511,24 +1635,32 @@ final class KeyboardView: UIView {
                 }
 
                 if isTrigger {
+                    let custom = effectiveKeySwipeBinding(for: ch)
                     if case .normal = state.mode {
                         state.invalidateTimers()
-                        state.mode = .swipeSymbol(swipe)
+                        if let custom {
+                            state.mode = .swipeBinding(custom)
+                        } else {
+                            state.mode = .swipeSymbol(swipe)
+                        }
                         delegate?.keyboardViewDidTriggerSelectionHaptic(self)
                     }
                     if popupOnKeyPress {
-                        previewPool.updateText(
-                            id: state.previewId,
-                            text: KeyboardPresets.displayPunctuation(swipe, isAsciiMode: isAsciiMode)
-                        )
+                        let previewText = custom?.short ?? KeyboardPresets.displayPunctuation(swipe, isAsciiMode: isAsciiMode)
+                        previewPool.updateText(id: state.previewId, text: previewText)
                     }
                     return
-                } else if case .swipeSymbol = state.mode, isRevert {
-                    state.mode = .normal
-                    if popupOnKeyPress {
-                        previewPool.updateText(id: state.previewId, text: drawnLetter(ch))
+                } else if isRevert {
+                    switch state.mode {
+                    case .swipeSymbol, .swipeBinding:
+                        state.mode = .normal
+                        if popupOnKeyPress {
+                            previewPool.updateText(id: state.previewId, text: drawnLetter(ch))
+                        }
+                        return
+                    default:
+                        break
                     }
-                    return
                 }
             }
 
@@ -1682,8 +1814,9 @@ final class KeyboardView: UIView {
     private func presentInputModePickerPopup(for state: TouchState) {
         let choices = InputModeChoice.allCases
         let current = delegate?.currentInputModeChoice ?? .rimeIce
+        let lastDP = delegate?.lastDoublePinyinSchema ?? .doublePinyinFlypy
         let focusIdx = choices.firstIndex(of: current) ?? 0
-        let items = choices.map { PopupCandidatesView.ItemContent.text($0.title) }
+        let items = choices.map { PopupCandidatesView.ItemContent.text($0.title(lastDoublePinyin: lastDP)) }
         activatePopup(
             state: state,
             context: .inputModePicker(choices),
@@ -1796,6 +1929,8 @@ final class KeyboardView: UIView {
             delegate?.keyboardViewDidTapLangSwitch(self)
         case .globe:
             delegate?.keyboardViewDidTapGlobe(self)
+        case .emoji:
+            delegate?.keyboardViewDidTapEmoji(self)
         case .space, .miniSpace:
             delegate?.keyboardViewDidTapSpace(self)
         case .ret:

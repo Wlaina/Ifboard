@@ -40,12 +40,32 @@ public struct FuzzyPinyinOptions: Equatable, Hashable {
 
 /// Rime 预编译方案变体解析器：
 /// - 键盘扩展禁止运行时部署（易 OOM），CI 在 `prepare-rime.sh` 中预编译 8 种模糊音组合；
-/// - `double_pinyin_flypy` 默认采用原始双拼字母 `preedit_format`（仅保留消除大写间距）；
+/// - 全部 7 种双拼方案默认采用原始双拼字母 `preedit_format`（仅保留消除大写间距）；
 ///   关闭「双拼显示原始字母」时切换至共享同一 `.prism.bin` 的 `_exp` 展开全拼变体，零额外 prism 体积与零额外内存；
 /// - 所有变体共享唯一 `rime_ice.table.bin` 与唯一 `rime_ice.userdb`，切换模糊音或双拼显示不丢词频。
 public enum RimeSchemaVariant {
     public static let baseRimeIce = "rime_ice"
     public static let baseFlypy = "double_pinyin_flypy"
+    public static let baseNatural = "double_pinyin"
+    public static let baseMspy = "double_pinyin_mspy"
+    public static let baseSogou = "double_pinyin_sogou"
+    public static let baseAbc = "double_pinyin_abc"
+    public static let baseZiguang = "double_pinyin_ziguang"
+    public static let baseJiajia = "double_pinyin_jiajia"
+
+    /// 全部内置双拼逻辑方案 ID（顺序与 RimeSchema / 预编译脚本一致）
+    public static let allDoublePinyinBases: [String] = [
+        baseFlypy,
+        baseNatural,
+        baseMspy,
+        baseSogou,
+        baseAbc,
+        baseZiguang,
+        baseJiajia,
+    ]
+
+    private static let doublePinyinBaseSet: Set<String> = Set(allDoublePinyinBases)
+
     /// 首次冷启动默认首选变体（与默认全拼 + en/eng + in/ing 一致，避免首次启动加载两套方案）
     public static let defaultFirstSchemaId = "rime_ice_f011"
 
@@ -57,22 +77,46 @@ public enum RimeSchemaVariant {
     ) -> String {
         let base = normalizedBaseSchemaId(fromVariant: baseSchemaId)
         let suffix = fuzzy.variantSuffix
-        if base == baseFlypy {
-            let prefix = flypyShowRawCode ? baseFlypy : "\(baseFlypy)_exp"
+        if doublePinyinBaseSet.contains(base) {
+            let prefix = flypyShowRawCode ? base : "\(base)_exp"
             return prefix + suffix
         }
         return baseRimeIce + suffix
     }
 
-    /// 将任意预编译变体 ID 还原为逻辑方案 ID（供状态面板与设置页展示，方案名始终不变）
+    /// 将任意预编译变体 ID 还原为逻辑方案 ID（供状态面板与设置页展示，方案名始终不变）。
+    /// 注意：`double_pinyin` 是其余双拼方案 ID 的前缀，因此必须先剥离末尾的 `_f[01]{3}` 与 `_exp` 后缀再精确匹配，
+    /// 绝不能用 `hasPrefix("double_pinyin")` 判断。
     public static func normalizedBaseSchemaId(fromVariant schemaId: String) -> String {
-        if schemaId.hasPrefix(baseFlypy) {
-            return baseFlypy
+        var core = schemaId
+        // 1. 剥离末尾的模糊音编码后缀 `_f[01]{3}`
+        if core.count >= 5 {
+            let suffixStart = core.index(core.endIndex, offsetBy: -5)
+            let tail = core[suffixStart...]
+            if tail.hasPrefix("_f") {
+                let bits = tail.dropFirst(2)
+                if bits.count == 3 && bits.allSatisfy({ $0 == "0" || $0 == "1" }) {
+                    core = String(core[..<suffixStart])
+                }
+            }
+        }
+        // 2. 剥离末尾的 `_exp` 展开全拼后缀
+        if core.hasSuffix("_exp") {
+            core = String(core.dropLast(4))
+        }
+        // 3. 精确匹配已知双拼方案 ID；其余归为全拼 `rime_ice`
+        if doublePinyinBaseSet.contains(core) {
+            return core
         }
         return baseRimeIce
     }
 
-    /// 列出全部 24 个预编译 schema ID（8 全拼 + 8 原始双拼 + 8 展开全拼双拼）
+    /// 判断给定方案 ID（含变体）是否属于任意内置双拼方案
+    public static func isDoublePinyin(_ schemaId: String) -> Bool {
+        doublePinyinBaseSet.contains(normalizedBaseSchemaId(fromVariant: schemaId))
+    }
+
+    /// 列出全部 120 个预编译 schema ID（8 全拼 + 7 种双拼 × 16 变体）
     public static var allPrecompiledSchemaIds: [String] {
         var ids: [String] = []
         let combos: [FuzzyPinyinOptions] = [
@@ -88,11 +132,13 @@ public enum RimeSchemaVariant {
         for opt in combos {
             ids.append(resolveSchemaId(baseSchemaId: baseRimeIce, fuzzy: opt, flypyShowRawCode: true))
         }
-        for opt in combos {
-            ids.append(resolveSchemaId(baseSchemaId: baseFlypy, fuzzy: opt, flypyShowRawCode: true))
-        }
-        for opt in combos {
-            ids.append(resolveSchemaId(baseSchemaId: baseFlypy, fuzzy: opt, flypyShowRawCode: false))
+        for base in allDoublePinyinBases {
+            for opt in combos {
+                ids.append(resolveSchemaId(baseSchemaId: base, fuzzy: opt, flypyShowRawCode: true))
+            }
+            for opt in combos {
+                ids.append(resolveSchemaId(baseSchemaId: base, fuzzy: opt, flypyShowRawCode: false))
+            }
         }
         return ids
     }

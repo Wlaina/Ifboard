@@ -228,6 +228,7 @@ enum KeyStyle {
     static let letterFont: UIFont = GboardFont.font(ofSize: 25)
     static let uppercaseLetterFont: UIFont = GboardFont.font(ofSize: 21.5)
     static let topRowHintFont: UIFont = GboardFont.font(ofSize: 10.5)
+    static let actionHintFont: UIFont = GboardFont.font(ofSize: 8.5)
     static let symbolFont: UIFont = GboardFont.font(ofSize: 26)
     static let numberStripFont: UIFont = GboardFont.font(ofSize: 25.5)
     static let functionFont: UIFont = GboardFont.font(ofSize: 19.5)

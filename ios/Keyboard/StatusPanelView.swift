@@ -66,9 +66,10 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private var draggingIndexPath: IndexPath?
     private var lastLayoutWidth: CGFloat = 0
 
-    // 方案切换弹层
+    // 方案切换弹层（支持全拼 + 7 种双拼方案滚动选择）
     private let schemaDimView = UIControl()
     private let schemaCardView = ShadowCardView(cornerRadius: 18)
+    private let schemaScrollView = UIScrollView()
     private let schemaStackView = UIStackView()
 
     // 词库同步状态与手动触发弹层（无 App Group 时可在键盘内查看上次同步时间与结果）
@@ -174,10 +175,19 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         schemaCardView.translatesAutoresizingMaskIntoConstraints = false
         schemaDimView.addSubview(schemaCardView)
 
+        schemaScrollView.showsVerticalScrollIndicator = true
+        schemaScrollView.showsHorizontalScrollIndicator = false
+        schemaScrollView.alwaysBounceVertical = false
+        schemaScrollView.translatesAutoresizingMaskIntoConstraints = false
+        schemaCardView.addSubview(schemaScrollView)
+
         schemaStackView.axis = .vertical
         schemaStackView.spacing = 6
         schemaStackView.translatesAutoresizingMaskIntoConstraints = false
-        schemaCardView.addSubview(schemaStackView)
+        schemaScrollView.addSubview(schemaStackView)
+
+        let cardHeightPref = schemaCardView.heightAnchor.constraint(equalTo: schemaStackView.heightAnchor, constant: 20)
+        cardHeightPref.priority = UILayoutPriority(750)
 
         NSLayoutConstraint.activate([
             schemaDimView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -187,12 +197,21 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
             schemaCardView.centerXAnchor.constraint(equalTo: schemaDimView.centerXAnchor),
             schemaCardView.centerYAnchor.constraint(equalTo: schemaDimView.centerYAnchor),
-            schemaCardView.widthAnchor.constraint(equalToConstant: 210),
+            schemaCardView.widthAnchor.constraint(equalToConstant: 224),
+            schemaCardView.topAnchor.constraint(greaterThanOrEqualTo: schemaDimView.topAnchor, constant: 6),
+            schemaCardView.bottomAnchor.constraint(lessThanOrEqualTo: schemaDimView.bottomAnchor, constant: -6),
+            cardHeightPref,
 
-            schemaStackView.leadingAnchor.constraint(equalTo: schemaCardView.leadingAnchor, constant: 10),
-            schemaStackView.trailingAnchor.constraint(equalTo: schemaCardView.trailingAnchor, constant: -10),
-            schemaStackView.topAnchor.constraint(equalTo: schemaCardView.topAnchor, constant: 10),
-            schemaStackView.bottomAnchor.constraint(equalTo: schemaCardView.bottomAnchor, constant: -10),
+            schemaScrollView.leadingAnchor.constraint(equalTo: schemaCardView.leadingAnchor),
+            schemaScrollView.trailingAnchor.constraint(equalTo: schemaCardView.trailingAnchor),
+            schemaScrollView.topAnchor.constraint(equalTo: schemaCardView.topAnchor),
+            schemaScrollView.bottomAnchor.constraint(equalTo: schemaCardView.bottomAnchor),
+
+            schemaStackView.leadingAnchor.constraint(equalTo: schemaScrollView.contentLayoutGuide.leadingAnchor, constant: 10),
+            schemaStackView.trailingAnchor.constraint(equalTo: schemaScrollView.contentLayoutGuide.trailingAnchor, constant: -10),
+            schemaStackView.topAnchor.constraint(equalTo: schemaScrollView.contentLayoutGuide.topAnchor, constant: 10),
+            schemaStackView.bottomAnchor.constraint(equalTo: schemaScrollView.contentLayoutGuide.bottomAnchor, constant: -10),
+            schemaStackView.widthAnchor.constraint(equalTo: schemaScrollView.frameLayoutGuide.widthAnchor, constant: -20),
         ])
     }
 
@@ -552,15 +571,16 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             let selected = (schema == currentSchema)
             let btn = UIButton(type: .system)
             btn.setTitle(schema.displayName, for: .normal)
-            btn.titleLabel?.font = GboardFont.font(ofSize: 15, weight: selected ? .semibold : .regular)
+            btn.titleLabel?.font = GboardFont.font(ofSize: 14, weight: selected ? .semibold : .regular)
             btn.setTitleColor(selected ? theme.genericActiveForeground : theme.keyText, for: .normal)
             btn.backgroundColor = selected ? theme.genericActiveBackground : theme.surfaceContainerHigh
-            btn.layer.cornerRadius = 12
-            btn.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            btn.layer.cornerRadius = 11
+            btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
             btn.tag = RimeSchema.allCases.firstIndex(of: schema) ?? 0
             btn.addTarget(self, action: #selector(handleSchemaChoiceTap(_:)), for: .touchUpInside)
             schemaStackView.addArrangedSubview(btn)
         }
+        schemaScrollView.setContentOffset(.zero, animated: false)
 
         schemaDimView.isHidden = false
         schemaCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)

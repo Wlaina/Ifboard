@@ -4,13 +4,45 @@ import Foundation
 enum RimeSchema: String, CaseIterable, Identifiable {
     case rimeIce = "rime_ice"
     case doublePinyinFlypy = "double_pinyin_flypy"
+    case doublePinyin = "double_pinyin"
+    case doublePinyinMspy = "double_pinyin_mspy"
+    case doublePinyinSogou = "double_pinyin_sogou"
+    case doublePinyinAbc = "double_pinyin_abc"
+    case doublePinyinZiguang = "double_pinyin_ziguang"
+    case doublePinyinJiajia = "double_pinyin_jiajia"
 
     var id: String { rawValue }
+
+    /// 是否为双拼方案
+    var isDoublePinyin: Bool {
+        self != .rimeIce
+    }
+
+    /// 是否支持中文滑行输入与邻键纠错（目前仅全拼和小鹤双拼有对应滑行/纠错字典）
+    var supportsChineseGlideAndTypo: Bool {
+        self == .rimeIce || self == .doublePinyinFlypy
+    }
+
+    /// 方案的 `speller/alphabet` 是否包含分号 `;`（微软 / 搜狗 / 紫光双拼均用 `;` 作为 `ing` 韵母键）
+    var usesSemicolonInAlphabet: Bool {
+        switch self {
+        case .doublePinyinMspy, .doublePinyinSogou, .doublePinyinZiguang:
+            return true
+        case .rimeIce, .doublePinyinFlypy, .doublePinyin, .doublePinyinAbc, .doublePinyinJiajia:
+            return false
+        }
+    }
 
     var displayName: String {
         switch self {
         case .rimeIce: return "全拼（雾凇拼音）"
         case .doublePinyinFlypy: return "小鹤双拼"
+        case .doublePinyin: return "自然码双拼"
+        case .doublePinyinMspy: return "微软双拼"
+        case .doublePinyinSogou: return "搜狗双拼"
+        case .doublePinyinAbc: return "智能 ABC 双拼"
+        case .doublePinyinZiguang: return "紫光双拼"
+        case .doublePinyinJiajia: return "拼音加加双拼"
         }
     }
 
@@ -18,19 +50,47 @@ enum RimeSchema: String, CaseIterable, Identifiable {
         switch self {
         case .rimeIce: return "全拼"
         case .doublePinyinFlypy: return "小鹤双拼"
+        case .doublePinyin: return "自然码"
+        case .doublePinyinMspy: return "微软双拼"
+        case .doublePinyinSogou: return "搜狗双拼"
+        case .doublePinyinAbc: return "智能ABC"
+        case .doublePinyinZiguang: return "紫光双拼"
+        case .doublePinyinJiajia: return "拼音加加"
         }
     }
 
-    /// 状态面板里显示的方案名称（对齐安卓 Rime status area）
+    /// 状态面板磁贴与主 App 概览里显示的方案名称（对齐安卓 Rime status area）
     var statusLabel: String {
         switch self {
         case .rimeIce: return "雾凇拼音"
         case .doublePinyinFlypy: return "小鹤双拼"
+        case .doublePinyin: return "自然码双拼"
+        case .doublePinyinMspy: return "微软双拼"
+        case .doublePinyinSogou: return "搜狗双拼"
+        case .doublePinyinAbc: return "智能 ABC 双拼"
+        case .doublePinyinZiguang: return "紫光双拼"
+        case .doublePinyinJiajia: return "拼音加加双拼"
         }
     }
 
-    var toggled: RimeSchema {
-        self == .rimeIce ? .doublePinyinFlypy : .rimeIce
+    /// 设置页简要说明
+    var note: String {
+        switch self {
+        case .rimeIce: return "全拼，支持中文滑行输入与邻键纠错"
+        case .doublePinyinFlypy: return "双拼，支持中文滑行输入与邻键纠错"
+        case .doublePinyinMspy, .doublePinyinSogou, .doublePinyinZiguang:
+            return "双拼（含分号键：字母键盘下滑 L 键或长按 L 键输入 ;）"
+        case .doublePinyin, .doublePinyinAbc, .doublePinyinJiajia:
+            return "双拼"
+        }
+    }
+
+    /// 在「上次使用的双拼方案」与全拼之间切换（默认小鹤）
+    func toggled(lastDoublePinyin: RimeSchema = .doublePinyinFlypy) -> RimeSchema {
+        if self == .rimeIce {
+            return lastDoublePinyin.isDoublePinyin ? lastDoublePinyin : .doublePinyinFlypy
+        }
+        return .rimeIce
     }
 }
 
@@ -504,7 +564,28 @@ final class SharedSettings {
             }
             return schema
         }
-        set { defaults.set(newValue.rawValue, forKey: Key.schema) }
+        set {
+            defaults.set(newValue.rawValue, forKey: Key.schema)
+            if newValue.isDoublePinyin {
+                lastDoublePinyinSchema = newValue
+            }
+        }
+    }
+
+    /// 上次使用的双拼方案（用于全拼 / 双拼快捷切换，默认小鹤双拼）
+    var lastDoublePinyinSchema: RimeSchema {
+        get {
+            guard let raw = defaults.string(forKey: PolishSettingsKey.lastDoublePinyinSchema),
+                  let schema = RimeSchema(rawValue: raw),
+                  schema.isDoublePinyin else {
+                return .doublePinyinFlypy
+            }
+            return schema
+        }
+        set {
+            guard newValue.isDoublePinyin else { return }
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.lastDoublePinyinSchema)
+        }
     }
 
     /// 记住中/英状态（默认中文 false）
@@ -1364,10 +1445,12 @@ enum PunctuationPosition: String, CaseIterable, Identifiable {
 }
 
 extension SettingDescriptions {
-    static let flypyShowRawCode = "小鹤双拼打字时输入框和滑行预览直接显示按下的原始双拼字母（如 ks jm），关闭后恢复展开为完整全拼（kong jian）"
-    static let fuzzyZhChSh = "平翘舌模糊音：z = zh · c = ch · s = sh（全拼与小鹤双拼均生效）"
-    static let fuzzyEnEng = "前后鼻音模糊音：en = eng（全拼与小鹤双拼均生效，默认开）"
-    static let fuzzyInIng = "前后鼻音模糊音：in = ing（全拼与小鹤双拼均生效，默认开）"
+    static let flypyShowRawCode = "双拼打字时输入框直接显示按下的原始双拼字母（如 ks jm），关闭后恢复展开为完整全拼（kong jian），全部双拼方案均生效"
+    static let fuzzyZhChSh = "平翘舌模糊音：z = zh · c = ch · s = sh（全拼与全部双拼方案均生效）"
+    static let fuzzyEnEng = "前后鼻音模糊音：en = eng（全拼与全部双拼方案均生效，默认开）"
+    static let fuzzyInIng = "前后鼻音模糊音：in = ing（全拼与全部双拼方案均生效，默认开）"
+    static let keySwipeEnabled = "默认关闭。打开后，设置过的字母键滑动时执行对应动作（如复制、粘贴、撤销或输入自定义文字）；没设置的键照旧输入符号；关闭时会保留已设置好的动作"
+    static let englishLayout = "ClearFlow 和 KASROZ 是为滑行输入重排的 5×6 字母布局，手指移动更少，但要重新熟悉键位；只影响英文键盘，中文仍用 QWERTY"
     static let clipboardItemTimeout = "新复制文本后，顶部剪贴板快捷粘贴胶囊保留多长时间后自动隐藏"
     static let clipboardReturnAfterPaste = "从剪贴板面板点击一条记录粘贴后，自动切回字母键盘；关闭后停留在剪贴板面板方便连续粘贴"
     static let hapticOnKeyUp = "开启按键振动时，手指离开按键后再额外轻振一次（模拟实体按键回弹手感）"
@@ -1409,6 +1492,10 @@ private enum PolishSettingsKey {
     static let lastPickerModeRaw = "ifboard.picker.last_mode"
     static let clipboardHistoryLimit = "ifboard.clip.history_limit"
     static let touchModelLastSyncedRemoteAt = "ifboard.dict.touch_model_remote_ts"
+    static let lastDoublePinyinSchema = "ifboard.rime.last_double_pinyin_schema"
+    static let keySwipeEnabled = "ifboard.kb.key_swipe_enabled"
+    static let keySwipeActions = "ifboard.kb.key_swipe_actions"
+    static let englishLayout = "ifboard.kb.english_layout"
 }
 
 private final class PolishHotCacheBox {
@@ -1435,6 +1522,10 @@ private final class PolishHotCacheBox {
         var keyRippleEffect: Bool = true
         var lastPickerModeRaw: Int = 0
         var clipboardHistoryLimit: Int = 20
+        var keySwipeEnabled: Bool = false
+        var keySwipeActionsRaw: String = ""
+        var keySwipeBindings: [Character: KeySwipeBinding] = [:]
+        var englishLayout: EnglishLayout = .qwerty
     }
 
     let lock = NSLock()
@@ -1498,6 +1589,15 @@ extension SharedSettings {
         }
         if d.object(forKey: PolishSettingsKey.clipboardHistoryLimit) != nil {
             next.clipboardHistoryLimit = min(100, max(10, d.integer(forKey: PolishSettingsKey.clipboardHistoryLimit)))
+        }
+        next.keySwipeEnabled = (d.object(forKey: PolishSettingsKey.keySwipeEnabled) != nil)
+            ? d.bool(forKey: PolishSettingsKey.keySwipeEnabled) : false
+        let rawSwipe = d.string(forKey: PolishSettingsKey.keySwipeActions) ?? ""
+        next.keySwipeActionsRaw = rawSwipe
+        next.keySwipeBindings = KeySwipeActions.parse(rawSwipe)
+        if let rawLayout = d.string(forKey: PolishSettingsKey.englishLayout),
+           let layout = EnglishLayout(rawValue: rawLayout) {
+            next.englishLayout = layout
         }
 
         let box = PolishHotCacheBox.shared
@@ -1943,5 +2043,90 @@ extension SharedSettings {
     var touchModelLastSyncedRemoteAt: Int64 {
         get { Int64(defaults.double(forKey: PolishSettingsKey.touchModelLastSyncedRemoteAt)) }
         set { defaults.set(Double(newValue), forKey: PolishSettingsKey.touchModelLastSyncedRemoteAt) }
+    }
+
+    /// 启用字母键下滑动作总开关（默认关闭；关闭时保留已设置的动作，字母键照旧输入符号）
+    var keySwipeEnabled: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keySwipeEnabled
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keySwipeEnabled = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.keySwipeEnabled)
+        }
+    }
+
+    /// 字母键下滑动作原始配置文本（格式与安卓 `KeySwipeActions.serialize` 一致）
+    var keySwipeActionsRaw: String {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keySwipeActionsRaw
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let parsed = KeySwipeActions.parse(newValue)
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keySwipeActionsRaw = newValue
+            box.values.keySwipeBindings = parsed
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.keySwipeActions)
+        }
+    }
+
+    /// 已设置的字母键下滑动作映射（不受总开关影响；供设置页读写和键盘读取）
+    var keySwipeBindings: [Character: KeySwipeBinding] {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keySwipeBindings
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let serialized = KeySwipeActions.serialize(newValue)
+            let normalized = KeySwipeActions.parse(serialized)
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keySwipeActionsRaw = serialized
+            box.values.keySwipeBindings = normalized
+            box.lock.unlock()
+            defaults.set(serialized, forKey: PolishSettingsKey.keySwipeActions)
+        }
+    }
+
+    /// 英文键盘布局（QWERTY / ClearFlow / KASROZ；默认 QWERTY，仅影响英文模式）
+    var englishLayout: EnglishLayout {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.englishLayout
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.englishLayout = newValue
+            box.lock.unlock()
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.englishLayout)
+        }
     }
 }

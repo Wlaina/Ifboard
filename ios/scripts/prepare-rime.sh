@@ -106,13 +106,23 @@ done
 # Ensure no .gram file ever enters staging
 find "$STAGING_DIR" -name '*.gram' -delete
 
-echo "=== 4a. Generate fuzzy-pinyin & raw/expanded flypy schema variants ==="
+echo "=== 4a. Generate fuzzy-pinyin & raw/expanded double-pinyin schema variants ==="
 python3 - "$STAGING_DIR" <<'PYEOF'
 import os
 import re
 import sys
 
 staging = sys.argv[1]
+
+DOUBLE_PINYIN_BASES = [
+    "double_pinyin_flypy",
+    "double_pinyin",
+    "double_pinyin_mspy",
+    "double_pinyin_sogou",
+    "double_pinyin_abc",
+    "double_pinyin_ziguang",
+    "double_pinyin_jiajia",
+]
 
 def read_text(name):
     with open(os.path.join(staging, name), "r", encoding="utf-8") as f:
@@ -135,7 +145,7 @@ def fuzzy_rules(zh, en, inn):
         rules.append("    - derive/in$/ing/")
     return rules
 
-def replace_flypy_preedit_to_raw(text):
+def replace_double_pinyin_preedit_to_raw(text, base_id):
     pattern = re.compile(
         r"(  preedit_format:[^\n]*\n)(?:    - [^\n]*\n)+",
         re.MULTILINE,
@@ -146,11 +156,14 @@ def replace_flypy_preedit_to_raw(text):
     )
     new_text, count = pattern.subn(lambda _: replacement, text, count=1)
     if count != 1:
-        raise RuntimeError(f"Expected 1 preedit_format block in double_pinyin_flypy, matched {count}")
+        raise RuntimeError(f"Expected 1 preedit_format block in {base_id}, matched {count}")
     return new_text
 
 def patch_rime_ice(base_text, schema_id, rules):
-    text = base_text.replace("  schema_id: rime_ice\n", f"  schema_id: {schema_id}\n", 1)
+    target_id = "  schema_id: rime_ice\n"
+    if target_id not in base_text:
+        raise RuntimeError("Missing 'schema_id: rime_ice' in rime_ice.schema.yaml")
+    text = base_text.replace(target_id, f"  schema_id: {schema_id}\n", 1)
     # Explicitly set prism so each fuzzy variant compiles its own tiny .prism.bin
     # while still sharing rime_ice.table.bin and rime_ice.userdb.
     marker = "  dictionary: rime_ice"
@@ -165,26 +178,30 @@ def patch_rime_ice(base_text, schema_id, rules):
         text += "    # Generated fuzzy pinyin rules\n" + "\n".join(rules) + "\n"
     return text
 
-def patch_flypy(base_text, schema_id, prism_name, raw_preedit, rules):
-    text = base_text.replace("  schema_id: double_pinyin_flypy\n", f"  schema_id: {schema_id}\n", 1)
-    text = re.sub(
-        r"^  prism:\s*double_pinyin_flypy\b.*$",
+def patch_double_pinyin(base_text, base_id, schema_id, prism_name, raw_preedit, rules):
+    target_id = f"  schema_id: {base_id}\n"
+    if target_id not in base_text:
+        raise RuntimeError(f"Missing 'schema_id: {base_id}' in {base_id}.schema.yaml")
+    text = base_text.replace(target_id, f"  schema_id: {schema_id}\n", 1)
+    text, prism_cnt = re.subn(
+        rf"^  prism:\s*{re.escape(base_id)}(?=\s|$).*$",
         f"  prism: {prism_name}",
         text,
         count=1,
         flags=re.MULTILINE,
     )
+    if prism_cnt != 1:
+        raise RuntimeError(f"Expected 1 prism line for {base_id}, matched {prism_cnt}")
     if raw_preedit:
-        text = replace_flypy_preedit_to_raw(text)
+        text = replace_double_pinyin_preedit_to_raw(text, base_id)
     if rules:
         anchor = "    - erase/^xx$/\n"
         if anchor not in text:
-            raise RuntimeError("Missing '- erase/^xx$/' in double_pinyin_flypy.schema.yaml")
+            raise RuntimeError(f"Missing '- erase/^xx$/' in {base_id}.schema.yaml")
         text = text.replace(anchor, anchor + "\n".join(rules) + "\n", 1)
     return text
 
 rime_ice_base = read_text("rime_ice.schema.yaml")
-flypy_base = read_text("double_pinyin_flypy.schema.yaml")
 default_yaml = read_text("default.yaml")
 
 combos = [
@@ -208,26 +225,29 @@ for zh, en, inn in combos:
     if suffix:
         write_text(f"{sid}.schema.yaml", patch_rime_ice(rime_ice_base, sid, fuzzy_rules(zh, en, inn)))
 
-# 2. double_pinyin_flypy raw preedit variants (8 total; default double_pinyin_flypy itself is patched to raw)
-for zh, en, inn in combos:
-    suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
-    prism = f"double_pinyin_flypy{suffix}"
-    all_schema_ids.append(prism)
-    write_text(
-        f"{prism}.schema.yaml",
-        patch_flypy(flypy_base, prism, prism, raw_preedit=True, rules=fuzzy_rules(zh, en, inn)),
-    )
-
-# 3. double_pinyin_flypy expanded full-pinyin preedit variants (8 total; share identical .prism.bin!)
-for zh, en, inn in combos:
-    suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
-    prism = f"double_pinyin_flypy{suffix}"
-    sid = f"double_pinyin_flypy_exp{suffix}"
-    all_schema_ids.append(sid)
-    write_text(
-        f"{sid}.schema.yaml",
-        patch_flypy(flypy_base, sid, prism, raw_preedit=False, rules=fuzzy_rules(zh, en, inn)),
-    )
+# 2. All double-pinyin schemas: each generates 8 raw preedit + 8 expanded preedit variants
+#    (16 per schema, sharing 8 .prism.bin files and the single rime_ice.table.bin + rime_ice.userdb)
+for base_id in DOUBLE_PINYIN_BASES:
+    dp_base = read_text(f"{base_id}.schema.yaml")
+    # 2a. raw preedit variants (default base_id itself is patched to raw)
+    for zh, en, inn in combos:
+        suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
+        prism = f"{base_id}{suffix}"
+        all_schema_ids.append(prism)
+        write_text(
+            f"{prism}.schema.yaml",
+            patch_double_pinyin(dp_base, base_id, prism, prism, raw_preedit=True, rules=fuzzy_rules(zh, en, inn)),
+        )
+    # 2b. expanded full-pinyin preedit variants (share identical .prism.bin!)
+    for zh, en, inn in combos:
+        suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
+        prism = f"{base_id}{suffix}"
+        sid = f"{base_id}_exp{suffix}"
+        all_schema_ids.append(sid)
+        write_text(
+            f"{sid}.schema.yaml",
+            patch_double_pinyin(dp_base, base_id, sid, prism, raw_preedit=False, rules=fuzzy_rules(zh, en, inn)),
+        )
 
 # Put default cold-start variant (rime_ice_f011: en/eng + in/ing ON, zh/z OFF) first in schema_list
 # so first-ever cold boot only loads 1 schema instead of loading rime_ice then switching.
@@ -252,24 +272,44 @@ DYLD_LIBRARY_PATH="${DEPLOYER_LIB_DIR}:${DYLD_LIBRARY_PATH:-}" \
 echo "Compiled build/ artifacts:"
 ls -lh "${STAGING_DIR}/build"
 echo "Variant prism total size:"
-du -ch "${STAGING_DIR}/build"/rime_ice*.prism.bin "${STAGING_DIR}/build"/double_pinyin_flypy*.prism.bin | tail -n 1
+du -ch "${STAGING_DIR}/build"/rime_ice*.prism.bin "${STAGING_DIR}/build"/double_pinyin*.prism.bin | tail -n 1
 echo "Variant compiled schema total size:"
-du -ch "${STAGING_DIR}/build"/rime_ice*.schema.yaml "${STAGING_DIR}/build"/double_pinyin_flypy*.schema.yaml | tail -n 1
+du -ch "${STAGING_DIR}/build"/rime_ice*.schema.yaml "${STAGING_DIR}/build"/double_pinyin*.schema.yaml | tail -n 1
+
+DOUBLE_PINYIN_SCHEMAS=(
+  double_pinyin_flypy
+  double_pinyin
+  double_pinyin_mspy
+  double_pinyin_sogou
+  double_pinyin_abc
+  double_pinyin_ziguang
+  double_pinyin_jiajia
+)
 
 for req in default.yaml rime_ice.schema.yaml rime_ice_f011.schema.yaml \
-           double_pinyin_flypy.schema.yaml double_pinyin_flypy_f011.schema.yaml \
-           double_pinyin_flypy_exp.schema.yaml double_pinyin_flypy_exp_f011.schema.yaml \
-           rime_ice.table.bin rime_ice.prism.bin rime_ice_f011.prism.bin \
-           double_pinyin_flypy.prism.bin double_pinyin_flypy_f011.prism.bin; do
+           rime_ice.table.bin rime_ice.prism.bin rime_ice_f011.prism.bin; do
   if [[ ! -f "${STAGING_DIR}/build/${req}" ]]; then
     echo "Missing expected prebuilt artifact: build/${req}" >&2
     exit 1
   fi
 done
 
-# Ensure expanded flypy variants did NOT generate duplicate prism files
-if find "${STAGING_DIR}/build" -name 'double_pinyin_flypy_exp*.prism.bin' | grep -q .; then
-  echo "Unexpected duplicate prism for double_pinyin_flypy_exp!" >&2
+for dp in "${DOUBLE_PINYIN_SCHEMAS[@]}"; do
+  for req in "${dp}.schema.yaml" "${dp}_f011.schema.yaml" \
+             "${dp}_exp.schema.yaml" "${dp}_exp_f011.schema.yaml" \
+             "${dp}.prism.bin" "${dp}_f011.prism.bin"; do
+    if [[ ! -f "${STAGING_DIR}/build/${req}" ]]; then
+      echo "Missing expected prebuilt double-pinyin artifact: build/${req}" >&2
+      exit 1
+    fi
+  done
+done
+
+# Ensure expanded double-pinyin variants did NOT generate duplicate prism files
+# (matches both double_pinyin_exp*.prism.bin and double_pinyin_<name>_exp*.prism.bin)
+if find "${STAGING_DIR}/build" -name 'double_pinyin*_exp*.prism.bin' | grep -q .; then
+  echo "Unexpected duplicate prism for expanded double_pinyin variant!" >&2
+  find "${STAGING_DIR}/build" -name 'double_pinyin*_exp*.prism.bin' >&2
   exit 1
 fi
 
@@ -280,13 +320,15 @@ mkdir -p "$SHARED_DATA_OUT/en_dicts"
 cp -R "${STAGING_DIR}/build" "$SHARED_DATA_OUT/"
 cp -R "${STAGING_DIR}/lua" "$SHARED_DATA_OUT/"
 cp -R "${STAGING_DIR}/opencc" "$SHARED_DATA_OUT/"
-cp "${STAGING_DIR}/en_dicts/cn_en.txt" "$SHARED_DATA_OUT/en_dicts/"
-cp "${STAGING_DIR}/en_dicts/cn_en_flypy.txt" "$SHARED_DATA_OUT/en_dicts/"
+cp "${STAGING_DIR}"/en_dicts/cn_en*.txt "$SHARED_DATA_OUT/en_dicts/"
 cp "${STAGING_DIR}/custom_phrase.txt" "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}/custom_phrase_double.txt" "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}/default.yaml" "$SHARED_DATA_OUT/"
-for base_schema in rime_ice.schema.yaml double_pinyin_flypy.schema.yaml melt_eng.schema.yaml radical_pinyin.schema.yaml; do
+for base_schema in rime_ice.schema.yaml melt_eng.schema.yaml radical_pinyin.schema.yaml; do
   cp "${STAGING_DIR}/${base_schema}" "$SHARED_DATA_OUT/"
+done
+for dp in "${DOUBLE_PINYIN_SCHEMAS[@]}"; do
+  cp "${STAGING_DIR}/${dp}.schema.yaml" "$SHARED_DATA_OUT/"
 done
 cp "${STAGING_DIR}"/symbols_*.yaml "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}/LICENSE" "$SHARED_DATA_OUT/RIME_ICE_LICENSE"
@@ -605,7 +647,44 @@ int main(int argc, char** argv) {
     return 1;
   }
   api->clear_composition(sid);
-  printf("RSS after testing fuzzy & flypy variants: %.2f MB\n", current_rss_mb());
+
+  // Test 3d: Newly added double-pinyin schemas (natural, mspy with ';', sogou, abc, ziguang with ';', jiajia)
+  if (!api->select_schema(sid, "double_pinyin")) {
+    fprintf(stderr, "FAIL: select_schema(double_pinyin) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "nihk");
+  auto nat_cands = get_candidates(api, sid, 8);
+  if (!contains(nat_cands, "你好")) {
+    fprintf(stderr, "FAIL: expected '你好' for double_pinyin 'nihk'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  if (!api->select_schema(sid, "double_pinyin_mspy")) {
+    fprintf(stderr, "FAIL: select_schema(double_pinyin_mspy) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "m;");
+  auto mspy_cands = get_candidates(api, sid, 8);
+  if (!contains(mspy_cands, "明")) {
+    fprintf(stderr, "FAIL: expected '明' for double_pinyin_mspy 'm;'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+
+  if (!api->select_schema(sid, "double_pinyin_ziguang")) {
+    fprintf(stderr, "FAIL: select_schema(double_pinyin_ziguang) failed\n");
+    return 1;
+  }
+  api->simulate_key_sequence(sid, "m;");
+  auto zg_cands = get_candidates(api, sid, 8);
+  if (!contains(zg_cands, "明")) {
+    fprintf(stderr, "FAIL: expected '明' for double_pinyin_ziguang 'm;'\n");
+    return 1;
+  }
+  api->clear_composition(sid);
+  printf("RSS after testing fuzzy & double-pinyin variants: %.2f MB\n", current_rss_mb());
 
   // Test 4: User frequency learning + restart persistence (without calling setup() twice)
   api->select_schema(sid, "rime_ice");

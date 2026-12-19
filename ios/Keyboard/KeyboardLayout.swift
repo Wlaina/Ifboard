@@ -22,24 +22,26 @@ enum CommaMenuAction: Equatable {
 /// 空格键 / 语言键长按弹出的输入模式与方案选项
 enum InputModeChoice: Int, CaseIterable, Equatable {
     case rimeIce = 0
-    case flypy = 1
+    case doublePinyin = 1
     case english = 2
 
-    var title: String {
+    func title(lastDoublePinyin: RimeSchema = .doublePinyinFlypy) -> String {
         switch self {
         case .rimeIce: return "全拼"
-        case .flypy: return "双拼"
+        case .doublePinyin:
+            let dp = lastDoublePinyin.isDoublePinyin ? lastDoublePinyin : .doublePinyinFlypy
+            return dp.shortName
         case .english: return "英文"
         }
     }
 }
 
 enum KeyKind: Equatable {
-    /// 字母层字母键：点按输入字母（经 Rime/英文），下滑输入 swipe 符号（经 Rime/英文），长按弹候选
+    /// 字母层字母键：点按输入字母（经 Rime/英文），下滑输入 swipe 符号或自定义下滑动作，长按弹候选
     case letter(String, swipe: String)
     /// 字母层底行标点键（, 或 .）：点按经 Rime，逗号长按弹功能菜单，句号长按弹 8×2 符号面板
     case punct(String, isComma: Bool)
-    /// 符号层 / 数字层直接上屏字符键（对齐安卓 GbSymKey / NumPadKey）
+    /// 符号层 / 数字层 / 滑行布局边角直接上屏字符键（对齐安卓 GbSymKey / NumPadKey）
     case commit(String)
     case shift
     case backspace
@@ -49,6 +51,8 @@ enum KeyKind: Equatable {
     case langSwitch
     /// 非全面屏系统地球键（短按切系统输入法，长按弹方案选择器）
     case globe
+    /// 5×6 英文滑行布局右侧表情切换键（对齐安卓 EnglishLayout ImagePickerSwitchKey）
+    case emoji
     /// 主空格键（短按选首选或输空格，左右滑移光标，长按弹方案选择器）
     case space
     /// 数字层右侧小空格键
@@ -96,10 +100,14 @@ enum KeyboardPresets {
 
     /// 字母长按候选顺序：对齐安卓 PopupComponent.gboardOrder
     /// 第一行：[数字, 小写, 大写, 声调...]；第 2/3 行：[小写, 大写, 声调...]
-    static func letterLongPressItems(for letter: String) -> [String] {
+    /// 当当前双拼方案把 `;` 作为韵母编码键（微软 / 搜狗 / 紫光双拼）时，L 键长按首位额外提供 `;`
+    static func letterLongPressItems(for letter: String, includeSemicolon: Bool = false) -> [String] {
         let lower = letter.lowercased()
         let upper = letter.uppercased()
         var items: [String] = []
+        if includeSemicolon && lower == "l" {
+            items.append(";")
+        }
         if let digit = topRowDigits[lower] {
             items.append(digit)
         }
@@ -155,12 +163,26 @@ enum KeyboardLayout {
         top: CGFloat,
         showGlobe: Bool,
         showLangSwitchKey: Bool = true,
+        letterLayout: EnglishLayout = .qwerty,
+        useSemicolonOnL: Bool = false,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
         let isNumbers = (layer == .numbers)
-        let rowHeight = isNumbers ? metrics.numberRowHeight : metrics.rowHeight
-        let rowGap = isNumbers ? metrics.numberRowGap : metrics.rowGap
+        let isFiveRowGlide = (layer == .letters && letterLayout.isFiveRowGlideLayout)
+        let rowHeight: CGFloat
+        let rowGap: CGFloat
+        if isNumbers {
+            rowHeight = metrics.numberRowHeight
+            rowGap = metrics.numberRowGap
+        } else if isFiveRowGlide {
+            // 5×6 英文滑行布局严格保持键盘总高度不变，在 keyAreaTotalHeight 内均分 5 行
+            rowGap = min(metrics.rowGap, metrics.isLandscape ? 4.0 : 5.0)
+            rowHeight = max(1, (metrics.keyAreaTotalHeight - 4 * rowGap) / 5.0)
+        } else {
+            rowHeight = metrics.rowHeight
+            rowGap = metrics.rowGap
+        }
         let keyGap = isNumbers ? metrics.numberKeyGap : metrics.keyGap
         let sideInset = isNumbers ? metrics.numberSideInset : metrics.sideInset
         let totalSlots = width - 2 * sideInset + keyGap
@@ -194,6 +216,72 @@ enum KeyboardLayout {
         }
 
         switch layer {
+        case .letters where letterLayout.isFiveRowGlideLayout:
+            // 对齐安卓 EnglishLayout.kt：5×6 滑行布局，两侧功能键/空格 0.14，中间 6 列字母/标点各 0.12
+            let side = CGFloat(EnglishLayout.sideWeight)
+            let letter = CGFloat(EnglishLayout.letterWeight)
+            let rows = letterLayout.letterRowsWithSwipeSymbols()
+            func letterSpecs(for rowIndex: Int) -> [Spec] {
+                rows[rowIndex].map { pair in
+                    let isDigitHint = pair.swipe.count == 1 && pair.swipe.first?.isNumber == true
+                    return Spec(
+                        kind: .letter(pair.letter, swipe: pair.swipe),
+                        weight: letter,
+                        cornerHint: isDigitHint ? pair.swipe : nil,
+                        variant: .normal,
+                        textSize: 22
+                    )
+                }
+            }
+
+            // 第 1 行：Shift + ! + 4 字母 + ? + Backspace
+            var r0: [Spec] = [
+                Spec(kind: .shift, weight: side, variant: .alternative),
+                Spec(kind: .commit("!"), weight: letter, variant: .alternative, textSize: 22),
+            ]
+            r0.append(contentsOf: letterSpecs(for: 0))
+            r0.append(Spec(kind: .commit("?"), weight: letter, variant: .alternative, textSize: 22))
+            r0.append(Spec(kind: .backspace, weight: side, variant: .alternative))
+            placeRow(r0, row: 0, startWeight: 0)
+
+            // 第 2 行：语言/地球（隐藏时留出 0.14 空位保证列对齐）+ 6 字母 + 表情键
+            var r1: [Spec] = []
+            let r1StartWeight: CGFloat
+            if showGlobe {
+                r1.append(Spec(kind: .globe, weight: side, variant: .altForeground))
+                r1StartWeight = 0
+            } else if showLangSwitchKey {
+                r1.append(Spec(kind: .langSwitch, weight: side, variant: .altForeground))
+                r1StartWeight = 0
+            } else {
+                r1StartWeight = side
+            }
+            r1.append(contentsOf: letterSpecs(for: 1))
+            r1.append(Spec(kind: .emoji, weight: side, variant: .alternative))
+            placeRow(r1, row: 1, startWeight: r1StartWeight)
+
+            // 第 3 行：Space + 6 字母 + Space
+            var r2: [Spec] = [Spec(kind: .space, weight: side, variant: .normal, textSize: 12)]
+            r2.append(contentsOf: letterSpecs(for: 2))
+            r2.append(Spec(kind: .space, weight: side, variant: .normal, textSize: 12))
+            placeRow(r2, row: 2, startWeight: 0)
+
+            // 第 4 行：Space + 6 字母 + Space
+            var r3: [Spec] = [Spec(kind: .space, weight: side, variant: .normal, textSize: 12)]
+            r3.append(contentsOf: letterSpecs(for: 3))
+            r3.append(Spec(kind: .space, weight: side, variant: .normal, textSize: 12))
+            placeRow(r3, row: 3, startWeight: 0)
+
+            // 第 5 行：?123 + , + 4 字母 + . + Return
+            var r4: [Spec] = [
+                Spec(kind: .layer(.symbols1, label: "?123"), weight: side, variant: .alternative, isPill: true, textSize: 17),
+                Spec(kind: .punct(",", isComma: true), weight: letter, variant: .alternative, textSize: 22),
+            ]
+            r4.append(contentsOf: letterSpecs(for: 4))
+            r4.append(Spec(kind: .punct(".", isComma: false), weight: letter, variant: .alternative, textSize: 22))
+            r4.append(Spec(kind: .ret, weight: side, variant: .accent, isPill: true))
+            placeRow(r4, row: 4, startWeight: 0)
+
         case .letters:
             // 第 1 行：Q(1)~P(0)，每键 0.10，右上角显示数字提示
             let row0: [(String, String)] = [
@@ -202,12 +290,14 @@ enum KeyboardLayout {
             ]
             placeRow(row0.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.1, variant: .normal, textSize: 25) }, row: 0)
 
-            // 第 2 行：A(@)~L())，9 键各 0.10，合计 0.90 水平居中
-            let row1: [(String, String)] = [
-                ("a", "@"), ("s", "*"), ("d", "+"), ("f", "-"), ("g", "="),
-                ("h", "/"), ("j", "#"), ("k", "("), ("l", ")"),
+            // 第 2 行：A(@)~L())，9 键各 0.10，合计 0.90 水平居中；
+            // 微软 / 搜狗 / 紫光双拼中文模式下 L 键下滑输出 `;`（ing 韵母）并显示 `;` 右上角提示
+            let lSwipe = useSemicolonOnL ? ";" : ")"
+            let row1: [(String, String, String?)] = [
+                ("a", "@", nil), ("s", "*", nil), ("d", "+", nil), ("f", "-", nil), ("g", "=", nil),
+                ("h", "/", nil), ("j", "#", nil), ("k", "(", nil), ("l", lSwipe, useSemicolonOnL ? ";" : nil),
             ]
-            placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, variant: .normal, textSize: 25) }, row: 1)
+            placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.2, variant: .normal, textSize: 25) }, row: 1)
 
             // 第 3 行：Shift(0.15) + Z(')~M(\)(各 0.10) + Backspace(0.15)
             let row2Letters: [(String, String)] = [

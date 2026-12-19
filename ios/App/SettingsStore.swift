@@ -34,6 +34,9 @@ final class SettingsStore: ObservableObject {
     @Published var expandKeypressArea: Bool { didSet { settings.expandKeypressArea = expandKeypressArea } }
     @Published var glideTyping: Bool { didSet { settings.glideTyping = glideTyping } }
     @Published var glideTypingTrail: Bool { didSet { settings.glideTypingTrail = glideTypingTrail } }
+    @Published var englishLayout: EnglishLayout { didSet { settings.englishLayout = englishLayout } }
+    @Published var keySwipeEnabled: Bool { didSet { settings.keySwipeEnabled = keySwipeEnabled } }
+    @Published var keySwipeBindings: [Character: KeySwipeBinding] { didSet { settings.keySwipeBindings = keySwipeBindings } }
     @Published var oneHandedMode: OneHandedMode { didSet { settings.oneHandedMode = oneHandedMode } }
     @Published var touchModelSnapshot: TypoCorrector.TouchModelSnapshot
 
@@ -147,6 +150,9 @@ final class SettingsStore: ObservableObject {
         expandKeypressArea = settings.expandKeypressArea
         glideTyping = settings.glideTyping
         glideTypingTrail = settings.glideTypingTrail
+        englishLayout = settings.englishLayout
+        keySwipeEnabled = settings.keySwipeEnabled
+        keySwipeBindings = settings.keySwipeBindings
         oneHandedMode = settings.oneHandedMode
         TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
         touchModelSnapshot = TypoCorrector.shared.snapshot()
@@ -214,6 +220,9 @@ final class SettingsStore: ObservableObject {
         expandKeypressArea = settings.expandKeypressArea
         glideTyping = settings.glideTyping
         glideTypingTrail = settings.glideTypingTrail
+        englishLayout = settings.englishLayout
+        keySwipeEnabled = settings.keySwipeEnabled
+        keySwipeBindings = settings.keySwipeBindings
         oneHandedMode = settings.oneHandedMode
         TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
         touchModelSnapshot = TypoCorrector.shared.snapshot()
@@ -245,6 +254,40 @@ final class SettingsStore: ObservableObject {
         expandedCandidateGridSpanLandscape = settings.expandedCandidateGridSpanLandscape
         keyboardHeightScalePercent = Double(settings.keyboardHeightScalePercent)
         perfLoggingEnabled = settings.perfLoggingEnabled
+    }
+
+    func setKeySwipeBinding(_ binding: KeySwipeBinding?, for letter: Character) {
+        var next = keySwipeBindings
+        if let binding {
+            next[letter] = binding
+        } else {
+            next.removeValue(forKey: letter)
+        }
+        keySwipeBindings = next
+    }
+
+    func applyRecommendedKeySwipeBindings() {
+        var next = keySwipeBindings
+        for (letter, binding) in KeySwipeActions.recommended {
+            next[letter] = binding
+        }
+        keySwipeBindings = next
+    }
+
+    func clearAllKeySwipeBindings() {
+        keySwipeBindings = [:]
+    }
+
+    var keySwipeSummaryText: String {
+        if !keySwipeEnabled {
+            return keySwipeBindings.isEmpty
+                ? "默认关闭。开启后可自定义字母键下滑执行命令或输入文字"
+                : "已关闭（保留已设置的 \(keySwipeBindings.count) 个键）"
+        }
+        if keySwipeBindings.isEmpty {
+            return "已开启 · 尚未设置任何键（点击配置或套用推荐配置）"
+        }
+        return "已开启 · 已设置 \(keySwipeBindings.count) 个字母键"
     }
 
     func resetTouchModel() {

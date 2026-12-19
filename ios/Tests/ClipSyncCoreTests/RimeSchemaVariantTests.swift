@@ -18,10 +18,11 @@ final class RimeSchemaVariantTests: XCTestCase {
         XCTAssertEqual(FuzzyPinyinOptions.none.shortSummary, "关")
     }
 
-    func testResolveAll24SchemaVariantsAndNormalizeBack() {
+    func testResolveAll120SchemaVariantsAndNormalizeBackWithoutPrefixCollision() {
         let all = RimeSchemaVariant.allPrecompiledSchemaIds
-        XCTAssertEqual(all.count, 24)
-        XCTAssertEqual(Set(all).count, 24)
+        // 8 全拼 + 7 种双拼 × 16（8 原始 + 8 展开）= 120
+        XCTAssertEqual(all.count, 120)
+        XCTAssertEqual(Set(all).count, 120)
 
         // 默认冷启动首选变体（全拼 + en/eng + in/ing）
         XCTAssertEqual(
@@ -34,49 +35,59 @@ final class RimeSchemaVariantTests: XCTestCase {
         )
         XCTAssertEqual(RimeSchemaVariant.defaultFirstSchemaId, "rime_ice_f011")
 
-        // 双拼默认显示原始字母
-        XCTAssertEqual(
-            RimeSchemaVariant.resolveSchemaId(
-                baseSchemaId: "double_pinyin_flypy",
-                fuzzy: .default,
-                flypyShowRawCode: true
-            ),
-            "double_pinyin_flypy_f011"
-        )
-        // 双拼关闭原始字母 -> 共享 prism 的 _exp 变体
-        XCTAssertEqual(
-            RimeSchemaVariant.resolveSchemaId(
-                baseSchemaId: "double_pinyin_flypy",
-                fuzzy: .default,
-                flypyShowRawCode: false
-            ),
-            "double_pinyin_flypy_exp_f011"
-        )
-        // 模糊音全关
-        XCTAssertEqual(
-            RimeSchemaVariant.resolveSchemaId(
-                baseSchemaId: "double_pinyin_flypy",
-                fuzzy: .none,
-                flypyShowRawCode: true
-            ),
-            "double_pinyin_flypy"
-        )
-        XCTAssertEqual(
-            RimeSchemaVariant.resolveSchemaId(
-                baseSchemaId: "double_pinyin_flypy",
-                fuzzy: .none,
-                flypyShowRawCode: false
-            ),
-            "double_pinyin_flypy_exp"
-        )
-        // 全部变体都能准确还原为逻辑方案名（不污染状态面板显示）
+        // 全部 7 种双拼（重点覆盖自然码 double_pinyin 作为其余方案名前缀的边界情况）
+        for base in RimeSchemaVariant.allDoublePinyinBases {
+            XCTAssertEqual(
+                RimeSchemaVariant.resolveSchemaId(baseSchemaId: base, fuzzy: .default, flypyShowRawCode: true),
+                "\(base)_f011"
+            )
+            XCTAssertEqual(
+                RimeSchemaVariant.resolveSchemaId(baseSchemaId: base, fuzzy: .default, flypyShowRawCode: false),
+                "\(base)_exp_f011"
+            )
+            XCTAssertEqual(
+                RimeSchemaVariant.resolveSchemaId(baseSchemaId: base, fuzzy: .none, flypyShowRawCode: true),
+                base
+            )
+            XCTAssertEqual(
+                RimeSchemaVariant.resolveSchemaId(baseSchemaId: base, fuzzy: .none, flypyShowRawCode: false),
+                "\(base)_exp"
+            )
+
+            // 从原始/展开/模糊音任意变体还原，必须精准还原到各自 base，不能被 double_pinyin 前缀误伤
+            XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: base), base)
+            XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "\(base)_f011"), base)
+            XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "\(base)_exp"), base)
+            XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "\(base)_exp_f111"), base)
+            XCTAssertTrue(RimeSchemaVariant.isDoublePinyin("\(base)_exp_f011"))
+        }
+
+        // 显式断言 double_pinyin 不会吞掉 double_pinyin_mspy / sogou / abc / ziguang / jiajia / flypy
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin"), "double_pinyin")
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_exp_f101"), "double_pinyin")
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_mspy_exp_f011"), "double_pinyin_mspy")
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_sogou_f100"), "double_pinyin_sogou")
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_abc_exp"), "double_pinyin_abc")
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_ziguang_f111"), "double_pinyin_ziguang")
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_jiajia_exp_f001"), "double_pinyin_jiajia")
+
+        // 未知或拼错的方案 ID 安全退回全拼 rime_ice
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_unknown"), "rime_ice")
+        XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_f999"), "rime_ice")
+        XCTAssertFalse(RimeSchemaVariant.isDoublePinyin("rime_ice_f011"))
+
+        // 全部 120 个预编译 ID 都能还原到合法的基础方案，再解析回去仍落在 120 个集合内
+        let validBases = Set([RimeSchemaVariant.baseRimeIce] + RimeSchemaVariant.allDoublePinyinBases)
+        let allSet = Set(all)
         for sid in all {
             let base = RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: sid)
-            if sid.hasPrefix("double_pinyin_flypy") {
-                XCTAssertEqual(base, "double_pinyin_flypy")
-            } else {
+            XCTAssertTrue(validBases.contains(base), "Unexpected base \(base) for \(sid)")
+            if sid.hasPrefix("rime_ice") {
                 XCTAssertEqual(base, "rime_ice")
+            } else {
+                XCTAssertTrue(sid == base || sid.hasPrefix("\(base)_exp") || sid.hasPrefix("\(base)_f"))
             }
+            XCTAssertTrue(allSet.contains(sid))
         }
     }
 

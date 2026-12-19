@@ -69,8 +69,14 @@ public enum RimeSettingsSync {
             case .ios:
                 return [
                     "default.custom.yaml",
-                    "double_pinyin_flypy.custom.yaml",
                     "rime_ice.custom.yaml",
+                    "double_pinyin_flypy.custom.yaml",
+                    "double_pinyin.custom.yaml",
+                    "double_pinyin_mspy.custom.yaml",
+                    "double_pinyin_sogou.custom.yaml",
+                    "double_pinyin_abc.custom.yaml",
+                    "double_pinyin_ziguang.custom.yaml",
+                    "double_pinyin_jiajia.custom.yaml",
                 ]
             case .shared:
                 return [

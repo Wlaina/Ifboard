@@ -251,7 +251,7 @@ struct ContentView: View {
                         Text("Ifboard 控制中心")
                             .font(.subheadline.weight(.semibold))
                         StatusPillBadge(
-                            text: store.schema == .rimeIce ? "雾凇全拼" : "小鹤双拼",
+                            text: store.schema.statusLabel,
                             tint: AppTheme.brandInk,
                             background: AppTheme.brandSoft
                         )
@@ -315,7 +315,7 @@ struct ContentView: View {
     private func subtitle(for category: SettingsCategory) -> String {
         switch category {
         case .common:
-            return "\(store.schema == .rimeIce ? "雾凇全拼" : "小鹤双拼") · 启用引导与试打"
+            return "\(store.schema.statusLabel) · 启用引导与试打"
         case .keys:
             let glide = store.glideTyping ? "滑行开" : "滑行关"
             let haptic = store.hapticOnKeyPress ? "触感开" : "触感关"
