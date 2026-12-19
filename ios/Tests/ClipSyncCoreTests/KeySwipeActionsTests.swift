@@ -30,6 +30,12 @@ final class KeySwipeActionsTests: XCTestCase {
         // 兼容 CRLF 换行
         let crlfRaw = raw.replacingOccurrences(of: "\n", with: "\r\n")
         XCTAssertEqual(KeySwipeActions.parse(crlfRaw), input)
+
+        // 自定义文字里粘贴进来的 CRLF 也要能存下来，统一成 \n
+        XCTAssertEqual(
+            KeySwipeActions.parse(KeySwipeActions.serialize(["q": .text("甲\r\n乙")])),
+            ["q": .text("甲\n乙")]
+        )
     }
 
     func testAllCommandsRoundTripIndividually() {

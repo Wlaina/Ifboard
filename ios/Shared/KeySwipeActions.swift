@@ -139,7 +139,7 @@ public enum KeySwipeActions {
             case .command(let cmd):
                 encoded = cmd.rawValue
             case .text(let t):
-                let escaped = t
+                let escaped = unixNewlines(t)
                     .replacingOccurrences(of: "\\", with: "\\\\")
                     .replacingOccurrences(of: "\n", with: "\\n")
                 encoded = textPrefix + escaped
@@ -152,12 +152,8 @@ public enum KeySwipeActions {
     public static func parse(_ raw: String) -> [Character: KeySwipeBinding] {
         guard !raw.isEmpty else { return [:] }
         var out: [Character: KeySwipeBinding] = [:]
-        let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-        for rawLine in lines {
-            var line = rawLine
-            if line.last == "\r" {
-                line = line.dropLast()
-            }
+        let lines = unixNewlines(raw).split(separator: "\n", omittingEmptySubsequences: false)
+        for line in lines {
             guard line.count >= 3 else { continue }
             let firstIdx = line.startIndex
             let secondIdx = line.index(after: firstIdx)
@@ -186,6 +182,11 @@ public enum KeySwipeActions {
     ) -> KeySwipeBinding? {
         guard enabled, let lower = normalizedAsciiLowercase(letter) else { return nil }
         return bindings[lower]
+    }
+
+    /// Swift 把 `\r\n` 当成一个 Character，按 `\n` 拆分或替换都碰不到它，必须先统一换行
+    private static func unixNewlines(_ s: String) -> String {
+        s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
     private static func isAsciiLowercase(_ ch: Character) -> Bool {
