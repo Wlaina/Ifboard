@@ -316,8 +316,8 @@ final class ThirdBatchFeatureTests: XCTestCase {
                 hasBackup: true,
                 lastBackupMs: now,
                 nowMs: now,
-                runCloud: { throw CancellationError() },
-                runBackup: { backupCalledOnCancel = true; return "should-not-run" }
+                runCloud: { () async throws -> String in throw CancellationError() },
+                runBackup: { () async throws -> String in backupCalledOnCancel = true; return "should-not-run" }
             )
             XCTFail("Expected CancellationError to be rethrown")
         } catch is CancellationError {
@@ -332,8 +332,8 @@ final class ThirdBatchFeatureTests: XCTestCase {
                 hasBackup: true,
                 lastBackupMs: now,
                 nowMs: now,
-                runCloud: { throw URLError(.cancelled) },
-                runBackup: { backupCalledOnUrlCancel = true; return "should-not-run" }
+                runCloud: { () async throws -> String in throw URLError(.cancelled) },
+                runBackup: { () async throws -> String in backupCalledOnUrlCancel = true; return "should-not-run" }
             )
             XCTFail("Expected URLError.cancelled to be rethrown")
         } catch let err as URLError where err.code == .cancelled {

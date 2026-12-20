@@ -10,7 +10,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  # 与打包并行，一次就能同时看到单元测试和编译的结果
+  test:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +19,12 @@ jobs:
       - name: Run ClipSync unit tests (v3 vectors & retention rules)
         run: |
           cd ios
-          swift test --verbose
+          swift test
+
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Cache librime xcframework and deployer tools
         uses: actions/cache@v4
