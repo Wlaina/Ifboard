@@ -519,7 +519,7 @@ struct SyncWizardView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             Group {
                 switch vm.step {
                 case .role:

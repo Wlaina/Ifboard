@@ -777,7 +777,7 @@ private struct ShareExtensionRootView: View {
     @ObservedObject var vm: ShareExtensionViewModel
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             Form {
                 if vm.phase == .disabledBySetting {
                     Section {

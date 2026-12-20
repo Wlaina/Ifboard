@@ -4,6 +4,13 @@ import UIKit
 
 @main
 struct IfboardApp: App {
+    init() {
+        // iOS 15 的列表是 UITableView，自带灰底会盖住暖纸底色
+        if #unavailable(iOS 16.0) {
+            UITableView.appearance().backgroundColor = .clear
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -18,12 +25,13 @@ private enum AppRoute: Hashable {
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @StateObject private var store = SettingsStore()
     @StateObject private var clipSyncVM = ClipSyncSettingsViewModel()
     @StateObject private var dictSyncVM = DictSyncViewModel()
     @ObservedObject private var transferManager = FileTransferManager.shared
 
-    @State private var navPath = NavigationPath()
+    @State private var navPath: [AppRoute] = []
     @State private var selectedPadRoute: AppRoute? = .category(CategoryRoute(.inputSchema))
     @State private var searchText = ""
     @State private var isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
@@ -84,47 +92,97 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
     private var phoneStackBody: some View {
-        NavigationStack(path: $navPath) {
-            homeListView
-                .navigationDestination(for: AppRoute.self) { appRoute in
-                    destinationView(for: appRoute)
-                }
+        if #available(iOS 16.0, *) {
+            NavigationStack(path: $navPath) {
+                homeListView
+                    .navigationDestination(for: AppRoute.self) { appRoute in
+                        destinationView(for: appRoute)
+                    }
+            }
+        } else {
+            legacyStack(
+                homeListView,
+                route: Binding(get: { navPath.last }, set: { navPath = $0.map { [$0] } ?? [] })
+            )
         }
     }
 
+    @ViewBuilder
     private var padSplitBody: some View {
-        NavigationSplitView {
-            List {
-                if isSearching {
-                    searchResultsSection
-                } else {
-                    if !isKeyboardEnabled {
-                        keyboardSetupBannerSection
-                    }
-                    brandSummarySection
-                    padCategoriesSection
+        if #available(iOS 16.0, *) {
+            NavigationSplitView {
+                padSidebar
+            } detail: {
+                NavigationStack {
+                    padDetail
                 }
+                .id(selectedPadRoute)
             }
-            .listStyle(.insetGrouped)
-            .warmFormStyle(applyPadMaxWidth: false)
-            .navigationTitle("Ifboard")
-            .searchable(
-                text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "搜索设置，例如 模糊音 / 分体 / 皮肤"
-            )
-        } detail: {
-            NavigationStack {
-                if let route = selectedPadRoute {
-                    destinationView(for: route)
-                } else {
-                    destinationView(for: .category(CategoryRoute(.inputSchema)))
-                }
+            .navigationSplitViewStyle(.balanced)
+        } else if horizontalSizeClass == .compact {
+            // 分屏或侧拉时太窄，放不下两栏
+            legacyStack(padSidebar, route: $selectedPadRoute)
+        } else {
+            // iPadOS 15 的 NavigationView 竖屏会把侧栏藏起来，这里自己并排两栏
+            HStack(spacing: 0) {
+                CompatNavigationStack { padSidebar }
+                    .frame(width: 320)
+                Divider().ignoresSafeArea()
+                CompatNavigationStack { padDetail }
+                    .id(selectedPadRoute)
             }
-            .id(selectedPadRoute)
+            .background(AppTheme.canvas.ignoresSafeArea())
         }
-        .navigationSplitViewStyle(.balanced)
+    }
+
+    /// iOS 15：用一个看不见的链接打开 `route` 指向的页面，返回时把它清空
+    private func legacyStack<Root: View>(_ root: Root, route: Binding<AppRoute?>) -> some View {
+        NavigationView {
+            root.background(
+                NavigationLink(
+                    isActive: Binding(
+                        get: { route.wrappedValue != nil },
+                        set: { if !$0 { route.wrappedValue = nil } }
+                    )
+                ) {
+                    if let current = route.wrappedValue {
+                        destinationView(for: current)
+                    }
+                } label: {
+                    EmptyView()
+                }
+                .hidden()
+            )
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private var padSidebar: some View {
+        List {
+            if isSearching {
+                searchResultsSection
+            } else {
+                if !isKeyboardEnabled {
+                    keyboardSetupBannerSection
+                }
+                brandSummarySection
+                padCategoriesSection
+            }
+        }
+        .listStyle(.insetGrouped)
+        .warmFormStyle(applyPadMaxWidth: false)
+        .navigationTitle("Ifboard")
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "搜索设置，例如 模糊音 / 分体 / 皮肤"
+        )
+    }
+
+    private var padDetail: some View {
+        destinationView(for: selectedPadRoute ?? .category(CategoryRoute(.inputSchema)))
     }
 
     private var homeListView: some View {
@@ -244,20 +302,16 @@ struct ContentView: View {
             if isPad {
                 selectedPadRoute = .transfer
             } else {
-                var newPath = NavigationPath()
-                newPath.append(AppRoute.transfer)
-                navPath = newPath
+                navPath = [.transfer]
             }
         } else if host == "keyboard" || path.hasPrefix("/keyboard") {
             if isPad {
                 selectedPadRoute = .category(CategoryRoute(.keys))
             } else {
-                var newPath = NavigationPath()
-                newPath.append(AppRoute.category(CategoryRoute(.keys)))
-                navPath = newPath
+                navPath = [.category(CategoryRoute(.keys))]
             }
         } else if host == "settings" || path.hasPrefix("/settings") {
-            navPath = NavigationPath()
+            navPath = []
             searchText = ""
         }
     }
@@ -390,10 +444,24 @@ struct ContentView: View {
     private var categoriesSection: some View {
         Section("设置分类") {
             ForEach(SettingsCategory.visibleCases) { category in
-                NavigationLink(value: AppRoute.category(CategoryRoute(category))) {
-                    categoryRowContent(category)
-                }
-                .warmCardRow()
+                categoryLink(category)
+                    .warmCardRow()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func categoryLink(_ category: SettingsCategory) -> some View {
+        let route = AppRoute.category(CategoryRoute(category))
+        if #available(iOS 16.0, *) {
+            NavigationLink(value: route) {
+                categoryRowContent(category)
+            }
+        } else {
+            NavigationLink {
+                destinationView(for: route)
+            } label: {
+                categoryRowContent(category)
             }
         }
     }

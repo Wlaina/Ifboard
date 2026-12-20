@@ -255,7 +255,7 @@ private struct AddLanguageLayoutSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             List {
                 ForEach(filteredLanguages) { lang in
                     Section {

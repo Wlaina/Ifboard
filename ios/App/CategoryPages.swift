@@ -1630,6 +1630,7 @@ struct AdvancedSettingsView: View {
     @State private var signingCopiedNotice = false
     @State private var perfLogPreview = ""
     @State private var showPerfLogSheet = false
+    @State private var showPerfShare = false
     @State private var perfCopiedNotice = false
     @State private var reloadedNotice = false
 
@@ -1754,7 +1755,7 @@ struct AdvancedSettingsView: View {
         }
         .warmFormStyle()
         .sheet(isPresented: $showPerfLogSheet) {
-            NavigationStack {
+            CompatNavigationStack {
                 Group {
                     if perfLogPreview.isEmpty {
                         Text("暂无性能日志。打开「性能日志」开关并在键盘中打字后再回到此处查看。")
@@ -1778,9 +1779,12 @@ struct AdvancedSettingsView: View {
                     }
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
                         if !perfLogPreview.isEmpty {
-                            ShareLink(item: perfLogPreview) {
+                            Button {
+                                showPerfShare = true
+                            } label: {
                                 Image(systemName: "square.and.arrow.up")
                             }
+                            .accessibilityLabel("分享")
                             Button(perfCopiedNotice ? "已复制" : "复制") {
                                 UIPasteboard.general.string = perfLogPreview
                                 ClipSyncManager.shared.noteSelfPasteboardWrite()
@@ -1794,6 +1798,9 @@ struct AdvancedSettingsView: View {
                 }
             }
             .tint(AppTheme.brand)
+            .sheet(isPresented: $showPerfShare) {
+                ActivityShareSheet(items: [perfLogPreview])
+            }
         }
     }
 }

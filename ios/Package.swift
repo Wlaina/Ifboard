@@ -5,7 +5,7 @@ let package = Package(
     name: "IfboardClipSyncCore",
     platforms: [
         .macOS(.v13),
-        .iOS(.v16),
+        .iOS(.v15),
     ],
     products: [
         .library(name: "ClipSyncCore", targets: ["ClipSyncCore"]),

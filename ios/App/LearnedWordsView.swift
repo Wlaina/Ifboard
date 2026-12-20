@@ -321,6 +321,7 @@ struct PersonalCompletionsView: View {
     @State private var editingItem: PersonalCompletionsDocument.Item?
     @State private var isCreatingNew: Bool = false
     @State private var showBatchImportSheet: Bool = false
+    @State private var showShareSheet = false
     @State private var batchImportText: String = ""
     @State private var undoDeleted: (item: PersonalCompletionsDocument.Item, beforeText: String, afterText: String)?
     @State private var statusBanner: String?
@@ -447,7 +448,9 @@ struct PersonalCompletionsView: View {
                         Label("批量导入", systemImage: "square.and.arrow.down")
                     }
 
-                    ShareLink(item: doc.serialize()) {
+                    Button {
+                        showShareSheet = true
+                    } label: {
                         Label("批量导出 / 分享", systemImage: "square.and.arrow.up")
                     }
 
@@ -473,6 +476,9 @@ struct PersonalCompletionsView: View {
         .onAppear {
             loadDocument()
         }
+        .sheet(isPresented: $showShareSheet) {
+            ActivityShareSheet(items: [doc.serialize()])
+        }
         .sheet(item: $editingItem) { item in
             PersonalCompletionEditorSheet(
                 initialItem: item,
@@ -482,7 +488,7 @@ struct PersonalCompletionsView: View {
             }
         }
         .sheet(isPresented: $showBatchImportSheet) {
-            NavigationStack {
+            CompatNavigationStack {
                 Form {
                     Section {
                         Text("每行一条，支持直接写词条（如 abc123 或邮箱），也支持「触发字母 = 词条」（或 Tab 分隔）。# 开头的注释行会被自动忽略，不会覆盖已有词条。")
@@ -622,7 +628,7 @@ private struct PersonalCompletionEditorSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             Form {
                 Section("词条内容") {
                     TextField("例如 user01@example.com 或 abc123", text: $value)

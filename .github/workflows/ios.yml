@@ -60,6 +60,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
             build | tee xcodebuild.log | grep -E 'error:|warning: .*Keyboard|BUILD' || true
           test "${PIPESTATUS[0]}" -eq 0
 
@@ -73,6 +74,14 @@ jobs:
           test -d "$APPEX/RimeSharedData/build"
           test -d "$SHARE_APPEX"
           test -f "$SHARE_APPEX/IfboardShare"
+          echo "=== iOS 15 compatibility ==="
+          for bin in "$APP/Ifboard" "$APPEX/IfboardKeyboard" "$SHARE_APPEX/IfboardShare"; do
+            otool -l "$bin" | grep -m1 minos
+            # 这些系统库 iOS 16 才有，强依赖会让程序在 iPadOS 15 上一启动就闪退
+            if otool -L "$bin" | grep -E 'CoreTransferable|_PhotosUI_SwiftUI|Charts|AppIntents' | grep -v weak; then
+              echo "requires a framework missing on iOS 15: $bin" >&2; exit 1
+            fi
+          done
           mkdir -p Payload && cp -R "$APP" Payload/
           VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")
           IPA="Ifboard-iOS-$VER-unsigned.ipa"

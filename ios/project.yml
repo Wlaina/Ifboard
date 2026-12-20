@@ -5,12 +5,12 @@ name: Ifboard
 options:
   bundleIdPrefix: io.github.wlaina
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "15.0"
   createIntermediateGroups: true
 settings:
   base:
     MARKETING_VERSION: "1.5.0"
-    CURRENT_PROJECT_VERSION: "16"
+    CURRENT_PROJECT_VERSION: "17"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     DEVELOPMENT_TEAM: ""
@@ -80,6 +80,7 @@ targets:
     platform: iOS
     sources:
       - path: ShareExtension
+      - path: App/CompatNavigationStack.swift
       - path: Shared
         excludes:
           - RimeDictSyncManager.swift

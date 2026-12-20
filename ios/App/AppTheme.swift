@@ -171,13 +171,13 @@ struct WarmFormStyle: ViewModifier {
             ZStack {
                 AppTheme.canvas.ignoresSafeArea()
                 content
-                    .scrollContentBackground(.hidden)
+                    .hideScrollBackground()
                     .background(AppTheme.canvas)
                     .frame(maxWidth: 740)
             }
         } else {
             content
-                .scrollContentBackground(.hidden)
+                .hideScrollBackground()
                 .background(AppTheme.canvas)
         }
     }
@@ -196,6 +196,16 @@ struct SettingAnchorModifier: ViewModifier {
 }
 
 extension View {
+    /// 去掉列表自带的灰底。iOS 15 没有这个修饰符，由 `IfboardApp.init` 统一把 `UITableView` 底色设为透明
+    @ViewBuilder
+    func hideScrollBackground() -> some View {
+        if #available(iOS 16.0, *) {
+            scrollContentBackground(.hidden)
+        } else {
+            self
+        }
+    }
+
     func warmFormStyle(applyPadMaxWidth: Bool = true) -> some View {
         modifier(WarmFormStyle(applyPadMaxWidth: applyPadMaxWidth))
     }

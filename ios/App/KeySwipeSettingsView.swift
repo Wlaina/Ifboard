@@ -193,7 +193,7 @@ private struct KeySwipeActionPickerSheet: View {
     @State private var customText: String = ""
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             List {
                 Section("默认与自定义文字") {
                     Button {

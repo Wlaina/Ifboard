@@ -1,45 +1,7 @@
-import PhotosUI
 import QuickLook
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
-
-/// 通过 `PhotosPicker` 流式导出相册照片/视频为临时文件，不把大视频整块读进内存
-private struct PickedMediaFile: Transferable {
-    let fileURL: URL
-    let fileName: String
-    let mimeType: String
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(importedContentType: .movie) { received in
-            try Self.copyToTemp(received.file, defaultExt: "mov", mime: "video/quicktime")
-        }
-        FileRepresentation(importedContentType: .image) { received in
-            try Self.copyToTemp(received.file, defaultExt: "jpg", mime: "image/jpeg")
-        }
-        FileRepresentation(importedContentType: .data) { received in
-            try Self.copyToTemp(received.file, defaultExt: "bin", mime: "application/octet-stream")
-        }
-    }
-
-    private static func copyToTemp(_ src: URL, defaultExt: String, mime: String) throws -> PickedMediaFile {
-        let dir = SharedSettings.shared.transferCacheDirectory()
-            .appendingPathComponent("picked", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let rawName = src.lastPathComponent.isEmpty ? "media.\(defaultExt)" : src.lastPathComponent
-        let clean = FileTransferProtocol.safeFileName(rawName)
-        let ext = src.pathExtension.isEmpty ? defaultExt : src.pathExtension
-        let dst = dir.appendingPathComponent("\(UUID().uuidString).\(ext)")
-        try FileManager.default.copyItem(at: src, to: dst)
-        let effectiveMime = FileTransferProtocol.mimeType(forFileName: clean)
-        return PickedMediaFile(
-            fileURL: dst,
-            fileName: clean,
-            mimeType: effectiveMime == "application/octet-stream" ? mime : effectiveMime
-        )
-    }
-}
 
 /// 系统 QuickLook 预览包装（用于直接打开收到的文档、图片、视频、音频等）
 private struct QuickLookPreviewSheet: UIViewControllerRepresentable {
@@ -68,17 +30,6 @@ private struct QuickLookPreviewSheet: UIViewControllerRepresentable {
     }
 }
 
-/// 系统分享表包装（用于把收到的文件分享给其他 App）
-private struct ActivityShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
 private struct IdentifiableURL: Identifiable {
     let id = UUID()
     let url: URL
@@ -91,7 +42,7 @@ private struct IdentifiableURL: Identifiable {
 struct TransferView: View {
     @ObservedObject private var manager = FileTransferManager.shared
     @State private var showFileImporter = false
-    @State private var photoSelection: [PhotosPickerItem] = []
+    @State private var showPhotoPicker = false
     @State private var isLoadingPhotos = false
 
     @State private var renameTargetId: String? = nil
@@ -197,6 +148,13 @@ struct TransferView: View {
         }
         .sheet(item: $shareItem) { item in
             ActivityShareSheet(items: [item.url])
+        }
+        .sheet(isPresented: $showPhotoPicker) {
+            PhotoPickerSheet { providers in
+                showPhotoPicker = false
+                if !providers.isEmpty { loadPickedPhotos(providers) }
+            }
+            .ignoresSafeArea()
         }
     }
 
@@ -384,12 +342,9 @@ struct TransferView: View {
                 Label("从「文件」App 选择文件发送", systemImage: "folder")
             }
 
-            PhotosPicker(
-                selection: $photoSelection,
-                maxSelectionCount: 20,
-                matching: .any(of: [.images, .videos]),
-                photoLibrary: .shared()
-            ) {
+            Button {
+                showPhotoPicker = true
+            } label: {
                 HStack {
                     Label("从相册选择照片 / 视频发送", systemImage: "photo.on.rectangle.angled")
                     if isLoadingPhotos {
@@ -548,16 +503,13 @@ struct TransferView: View {
         }
     }
 
-    private func loadPickedPhotos(_ items: [PhotosPickerItem]) {
+    private func loadPickedPhotos(_ providers: [NSItemProvider]) {
         isLoadingPhotos = true
         Task {
-            defer {
-                isLoadingPhotos = false
-                photoSelection = []
-            }
+            defer { isLoadingPhotos = false }
             var outgoing: [TransferOutgoingFile] = []
-            for item in items {
-                if let picked = try? await item.loadTransferable(type: PickedMediaFile.self) {
+            for provider in providers {
+                if let picked = await PickedMediaFile.load(from: provider) {
                     outgoing.append(TransferOutgoingFile(
                         url: picked.fileURL,
                         fileName: picked.fileName,
