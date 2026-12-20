@@ -30,24 +30,22 @@ jobs:
           rsvg-convert -w 1024 -h 1024 -b '#D97757' ios/build-icon.svg -o ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
           cd ios && xcodegen generate
 
-      - name: Build for simulator
+      - name: Build for simulator, install iOS 15.5 runtime
         run: |
-          cd ios
           set -o pipefail
-          xcodebuild -project Ifboard.xcodeproj -scheme Ifboard -configuration Debug \
+          sudo rm -rf /Applications/Xcode_26* /Applications/Xcode_16.[0-3]* /Applications/Xcode_16.app
+          (cd ios && xcodebuild -project Ifboard.xcodeproj -scheme Ifboard -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
-            build | grep -E 'error:|BUILD'
-
-      - name: Install iOS 15.5 simulator
-        run: |
-          sudo rm -rf /Applications/Xcode_26* /Applications/Xcode_16.[0-3]* /Applications/Xcode_16.app
-          df -h / | tail -1
-          sudo "$(which xcodes)" runtimes install "iOS 15.5" --no-color | tail -5
-          xcrun simctl list runtimes
+            build | grep -E 'error:|BUILD') &
+          BUILD=$!
+          sudo "$(which xcodes)" runtimes install "iOS 15.5" --no-color | tail -3
+          wait $BUILD
+          xcrun simctl list runtimes | grep "iOS 1"
 
       - name: Launch and take screenshots
         run: |
+          set +e  # simctl terminate 在程序没运行时会返回错误，不能因此中断
           mkdir -p shots
           APP=ios/build-sim/Build/Products/Debug-iphonesimulator/Ifboard.app
           ID=io.github.wlaina.ifboard
