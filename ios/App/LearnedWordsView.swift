@@ -247,7 +247,7 @@ struct LearnedWordsView: View {
     }
 
     private var wordsSection: some View {
-        Section(header: listHeader) {
+        Section(listHeader) {
             if vm.isLoading && vm.items.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView()
