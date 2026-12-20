@@ -47,7 +47,7 @@ struct KeySwipeSettingsView: View {
                     }
                     Text(SettingDescriptions.swipeTriggerDistance)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .warmCardRow()
 
@@ -59,7 +59,7 @@ struct KeySwipeSettingsView: View {
                     }
                     Text(SettingDescriptions.glideStartSensitivity)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .disabled(!store.glideTyping)
                 .opacity(store.glideTyping ? 1.0 : 0.45)
@@ -71,7 +71,7 @@ struct KeySwipeSettingsView: View {
                         .padding(.top, 2)
                     Text(SettingDescriptions.glideBlocksKeySwipe)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .warmCardRow()
@@ -87,10 +87,10 @@ struct KeySwipeSettingsView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("套用推荐配置")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                         Text("Z 撤销、X 剪切、C 复制、V 粘贴、A 光标移到行首、E 光标移到行尾。其他键保持不变")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 2)
@@ -105,7 +105,7 @@ struct KeySwipeSettingsView: View {
                             .foregroundStyle(.red)
                         Text("所有字母键滑动时都输入默认符号")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .padding(.vertical, 2)
                 }
@@ -124,10 +124,10 @@ struct KeySwipeSettingsView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(String(letter).uppercased())
                                         .font(.body.weight(.medium))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.primary)
                                     Text(summaryText(for: letter))
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                         .lineLimit(1)
                                 }
                                 Spacer()
@@ -202,7 +202,7 @@ private struct KeySwipeActionPickerSheet: View {
                     } label: {
                         HStack {
                             Text("默认：输入 \(defaultSymbol)")
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                             Spacer()
                             if current == nil {
                                 Image(systemName: "checkmark")
@@ -223,11 +223,11 @@ private struct KeySwipeActionPickerSheet: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("输入自定义文字…")
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color.primary)
                                 if case .text(let existing) = current {
                                     Text("当前：\(existing.replacingOccurrences(of: "\n", with: " "))")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                         .lineLimit(1)
                                 }
                             }
@@ -248,7 +248,7 @@ private struct KeySwipeActionPickerSheet: View {
                         HStack {
                             Text("例如常用的一句话、表情、邮箱或网址")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             Spacer()
                             Button("保存") {
                                 onSelect(customText.isEmpty ? nil : .text(customText))
@@ -277,11 +277,11 @@ private struct KeySwipeActionPickerSheet: View {
                         } label: {
                             HStack {
                                 Text(cmd.label)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color.primary)
                                 Spacer()
                                 Text(cmd.short)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                                 if isSelected {
                                     Image(systemName: "checkmark")
                                         .font(.body.weight(.semibold))

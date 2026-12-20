@@ -200,7 +200,7 @@ struct LearnedWordsView: View {
 
             Text(tabNote)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .warmCardRow()
         }
     }
@@ -215,7 +215,7 @@ struct LearnedWordsView: View {
                         .foregroundStyle(AppTheme.amber)
                     Text("通过免费账号或自签安装时，系统未启用 App Group，主 App 无法直接访问键盘扩展的 Rime 用户词库目录（sync/*.userdb.txt），因此无法在此列出或删除本机中文学词。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 4)
@@ -230,7 +230,7 @@ struct LearnedWordsView: View {
                         .controlSize(.small)
                     Text(note)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .warmCardRow()
             }
@@ -254,13 +254,13 @@ struct LearnedWordsView: View {
                         .controlSize(.small)
                     Text("正在读取…")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .warmCardRow()
             } else if vm.filteredItems.isEmpty {
                 Text(emptyMessage)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .padding(.vertical, 8)
                     .warmCardRow()
             } else {
@@ -278,7 +278,7 @@ struct LearnedWordsView: View {
                     .font(.body.weight(.medium))
                 Text(item.meta)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
             Spacer()
             Button("删除", role: .destructive) {
@@ -356,7 +356,7 @@ struct PersonalCompletionsView: View {
                                  ? "点击右上角「+」添加常用邮箱、账号或带数字的词条（如 abc123），打字时自动在候选栏提示。"
                                  : "试试换个关键词搜索。")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         .padding(.vertical, 6)
                         .warmCardRow()
@@ -370,11 +370,11 @@ struct PersonalCompletionsView: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(item.value)
                                             .font(.body.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(Color.primary)
                                             .lineLimit(2)
                                         Text(item.previewText)
                                             .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Color.secondary)
                                             .lineLimit(1)
                                     }
                                     Spacer()
@@ -493,7 +493,7 @@ struct PersonalCompletionsView: View {
                     Section {
                         Text("每行一条，支持直接写词条（如 abc123 或邮箱），也支持「触发字母 = 词条」（或 Tab 分隔）。# 开头的注释行会被自动忽略，不会覆盖已有词条。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .warmCardRow()
 
                         TextEditor(text: $batchImportText)
@@ -659,7 +659,7 @@ private struct PersonalCompletionEditorSheet: View {
                         }
                         Text("保存格式：\(previewItem.renderLine().isEmpty ? "（空）" : previewItem.renderLine())")
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .padding(.vertical, 2)
                     .warmCardRow()

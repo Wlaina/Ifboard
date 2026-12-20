@@ -124,7 +124,7 @@ struct InputSchemaSettingsView: View {
                             .font(.subheadline.weight(.semibold))
                         Text(isKeyboardEnabled ? "长按键盘左下角地球键可切换至 Ifboard。" : "按下方步骤在系统设置中开启后即可使用。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
                 .settingAnchor("enableKeyboard", highlightedId: highlightedId)
@@ -167,10 +167,10 @@ struct InputSchemaSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("全拼 · \(RimeSchema.rimeIce.displayName)")
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                             Text(RimeSchema.rimeIce.note)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         if store.schema == .rimeIce {
@@ -191,10 +191,10 @@ struct InputSchemaSettingsView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.displayName)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.primary)
                                     Text(item.note)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                 }
                                 Spacer()
                                 if store.schema == item {
@@ -222,7 +222,7 @@ struct InputSchemaSettingsView: View {
                 DisclosureGroup(isExpanded: $yinxingExpanded) {
                     Text("iOS 键盘扩展内存受限且词库需随安装包预编译，当前版本暂未随包内置音形方案，也暂未加入九键 / 14 键 / 18 键变体。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } label: {
                     HStack {
@@ -230,7 +230,7 @@ struct InputSchemaSettingsView: View {
                         Spacer()
                         Text("暂未内置")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
                 .warmCardRow()
@@ -271,7 +271,7 @@ struct InputSchemaSettingsView: View {
                             Text("语言与键盘布局")
                             Text("已启用 \(store.enabledKeyboardLayouts.count) 个：\(enabledLayoutsSummary)")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -335,7 +335,7 @@ struct DictionarySettingsView: View {
                             Text("学到的词")
                             Text("分「中文」「英文」查看和删除自动学到的词")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -350,7 +350,7 @@ struct DictionarySettingsView: View {
                             Text("个人补全词条")
                             Text("常用邮箱、带数字的词条或缩写，打前 4 位自动提示")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -364,10 +364,10 @@ struct DictionarySettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("触摸习惯（邻键纠错）")
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                             Text(store.touchModelSummaryText)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
@@ -410,12 +410,12 @@ struct DictionarySettingsView: View {
                         Text("全拼自定义短语")
                         Text("custom_phrase.txt")
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     Spacer()
                     Text(dictSyncVM.fullPhraseLineCount > 0 ? "\(dictSyncVM.fullPhraseLineCount) 条" : "未同步 / 空")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("localCustomPhrases", highlightedId: highlightedId)
 
@@ -424,12 +424,12 @@ struct DictionarySettingsView: View {
                         Text("双拼自定义短语")
                         Text("custom_phrase_double.txt")
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     Spacer()
                     Text(dictSyncVM.doublePhraseLineCount > 0 ? "\(dictSyncVM.doublePhraseLineCount) 条" : "未同步 / 空")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .warmCardRow()
             } header: {
@@ -445,7 +445,7 @@ struct DictionarySettingsView: View {
                         Spacer()
                         Text(dictSyncVM.syncChannelHint)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .warmCardRow()
 
@@ -454,7 +454,7 @@ struct DictionarySettingsView: View {
                         Spacer()
                         Text("\(dictSyncVM.lastSyncTimeText) · \(dictSyncVM.lastViaLabel)")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .warmCardRow()
 
@@ -463,7 +463,7 @@ struct DictionarySettingsView: View {
                         Spacer()
                         Text(dictSyncVM.installationId)
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .settingAnchor("dictDeviceId", highlightedId: highlightedId)
 
@@ -472,7 +472,7 @@ struct DictionarySettingsView: View {
                             .font(.subheadline)
                         Text(dictSyncVM.lastSyncSummary)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .warmCardRow()
@@ -580,7 +580,7 @@ struct CandidatesSettingsView: View {
                     }
                     Text(SettingDescriptions.expandedCandidateGridSpan)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("expandedCandidateGridSpan", highlightedId: highlightedId)
             }
@@ -601,7 +601,7 @@ struct CandidatesSettingsView: View {
                     }
                     Text(SettingDescriptions.defaultEmojiSkinTone)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("defaultEmojiSkinTone", highlightedId: highlightedId)
 
@@ -641,7 +641,7 @@ struct KeysSettingsView: View {
                     }
                     Text(SettingDescriptions.langSwitchKeyBehavior)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("langSwitchKeyBehavior", highlightedId: highlightedId)
 
@@ -660,7 +660,7 @@ struct KeysSettingsView: View {
                     }
                     Text(SettingDescriptions.spaceLongPressBehavior)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("spaceLongPressBehavior", highlightedId: highlightedId)
 
@@ -672,7 +672,7 @@ struct KeysSettingsView: View {
                     }
                     Text(SettingDescriptions.swipeSymbolDirection)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("swipeSymbolDirection", highlightedId: highlightedId)
 
@@ -685,11 +685,11 @@ struct KeysSettingsView: View {
                             Spacer()
                             Text(store.keySwipeEnabled ? "已开启" : "已关闭")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Text(store.keySwipeSummaryText)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 2)
@@ -701,13 +701,13 @@ struct KeysSettingsView: View {
                         Text("长按延迟")
                         Spacer()
                         Text("\(Int(store.longPressDelayMs.rounded())) ms")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .monospacedDigit()
                     }
                     Slider(value: $store.longPressDelayMs, in: 100...700, step: 10)
                     Text(SettingDescriptions.longPressDelay)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("longPressDelayMs", highlightedId: highlightedId)
 
@@ -781,7 +781,7 @@ struct KeysSettingsView: View {
                     }
                     Text(SettingDescriptions.oneHandedMode)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("oneHandedMode", highlightedId: highlightedId)
             }
@@ -818,13 +818,13 @@ struct TabletSettingsView: View {
                         Text("分体宽度")
                         Spacer()
                         Text("\(Int(store.ipadSplitGapPercent.rounded()))%")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .monospacedDigit()
                     }
                     Slider(value: $store.ipadSplitGapPercent, in: 16...38, step: 2)
                     Text(SettingDescriptions.ipadSplitGap)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .disabled(!store.ipadSplitKeyboardEnabled)
                 .opacity(store.ipadSplitKeyboardEnabled ? 1.0 : 0.45)
@@ -838,7 +838,7 @@ struct TabletSettingsView: View {
                     }
                     Text(SettingDescriptions.ipadGestureSensitivity)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("ipadGestureSensitivity", highlightedId: highlightedId)
             }
@@ -864,7 +864,7 @@ struct TabletSettingsView: View {
                     Text("• 当系统将键盘切换为窄宽浮动小键盘时，自动按手机连续布局显示。")
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .padding(.vertical, 2)
                 .warmCardRow()
             }
@@ -899,7 +899,7 @@ struct AppearanceSettingsView: View {
                     .pickerStyle(.segmented)
                     Text(SettingDescriptions.themeStyle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("themeStyle", highlightedId: highlightedId)
 
@@ -953,7 +953,7 @@ struct AppearanceSettingsView: View {
                     )
                     Text(SharedSettings.formatHexRGB(store.customSeedARGB))
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .warmCardRow()
 
@@ -965,7 +965,7 @@ struct AppearanceSettingsView: View {
                     }
                     Text(SettingDescriptions.themeAppearance)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("themeAppearance", highlightedId: highlightedId)
             } header: {
@@ -978,13 +978,13 @@ struct AppearanceSettingsView: View {
                         Text("键盘高度缩放")
                         Spacer()
                         Text("\(Int(store.keyboardHeightScalePercent.rounded()))%")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .monospacedDigit()
                     }
                     Slider(value: $store.keyboardHeightScalePercent, in: 85...115, step: 5)
                     Text(SettingDescriptions.keyboardHeightScale)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("keyboardHeightScalePercent", highlightedId: highlightedId)
 
@@ -996,7 +996,7 @@ struct AppearanceSettingsView: View {
                     }
                     Text(SettingDescriptions.punctuationPosition)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("punctuationPosition", highlightedId: highlightedId)
 
@@ -1011,7 +1011,7 @@ struct AppearanceSettingsView: View {
                     }
                     Text(SettingDescriptions.keyCornerRadius)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("keyCornerRadiusOverride", highlightedId: highlightedId)
 
@@ -1077,13 +1077,13 @@ struct SoundHapticSettingsView: View {
                         Text("按键振动强度")
                         Spacer()
                         Text("\(Int((store.hapticIntensity * 100.0).rounded()))%")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .monospacedDigit()
                     }
                     Slider(value: $store.hapticIntensity, in: 0.2...1.0, step: 0.05)
                     Text(SettingDescriptions.hapticIntensity)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .disabled(!store.hapticOnKeyPress)
                 .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
@@ -1155,7 +1155,7 @@ struct ClipboardSettingsView: View {
                         }
                         Text(SettingDescriptions.clipboardHistoryLimit)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .settingAnchor("clipboardHistoryLimit", highlightedId: highlightedId)
 
@@ -1177,7 +1177,7 @@ struct ClipboardSettingsView: View {
                         }
                         Text(SettingDescriptions.clipboardItemTimeout)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .settingAnchor("clipboardItemTimeoutSec", highlightedId: highlightedId)
 
@@ -1300,12 +1300,12 @@ struct SyncTransferSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("当前主同步")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     Text(store.syncMethod.displayName)
                         .font(.body.weight(.semibold))
                     Text(store.syncMethod.subtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
                 StatusPillBadge(
@@ -1328,14 +1328,14 @@ struct SyncTransferSettingsView: View {
                         Text("当前方式设置与配对信息")
                         Text(dictSyncVM.syncChannelHint)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .lineLimit(1)
                     }
                     Spacer()
                     if store.clipboardListening {
                         Text(clipSyncVM.shortState)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
             }
@@ -1347,11 +1347,11 @@ struct SyncTransferSettingsView: View {
             } label: {
                 HStack {
                     Label("更换同步方式", systemImage: "arrow.left.arrow.right")
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                     Spacer()
                     Text("四选一")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
@@ -1368,14 +1368,14 @@ struct SyncTransferSettingsView: View {
                 }
                 Text("主同步连不上时自动改走备用同步；正常时每 7 天顺带备份一次。具体账号可在上方「当前方式设置与配对信息」的备用同步栏填写。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             } label: {
                 HStack {
                     Text("备用同步")
                     Spacer()
                     Text(store.syncBackup.displayName)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
             }
             .settingAnchor("syncBackup", highlightedId: highlightedId)
@@ -1516,7 +1516,7 @@ struct SyncTransferSettingsView: View {
                                  ? "已连 \(transferManager.connectedHubName ?? "电脑") · 前台接收中"
                                  : "与电脑、安卓设备端到端加密互传文件与照片")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .lineLimit(1)
                         }
                         Spacer()
@@ -1527,7 +1527,7 @@ struct SyncTransferSettingsView: View {
                         } else if !transferManager.receivedFiles.isEmpty {
                             Text("已收 \(transferManager.receivedFiles.count)")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -1535,7 +1535,7 @@ struct SyncTransferSettingsView: View {
             } else if store.featureTransferEnabled {
                 Text("完成设备配对后即可在这里互相发送文件与照片。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .settingAnchor("transferFiles", highlightedId: highlightedId)
             }
         } header: {
@@ -1551,11 +1551,11 @@ struct SyncTransferSettingsView: View {
                     Text("词库与设置同步")
                     Text("通道：\(dictSyncVM.syncChannelHint)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                     Text("上次：\(dictSyncVM.lastSyncTimeText)（经 \(dictSyncVM.lastViaLabel)）")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
                 Spacer()
@@ -1578,12 +1578,12 @@ struct SyncTransferSettingsView: View {
             if !dictSyncVM.syncConfigured {
                 Text("当前同步方式无需或尚未配置云端通道：点上方「更换同步方式」即可切换或配置。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .warmCardRow()
             } else if !dictSyncVM.lastSyncSummary.isEmpty {
                 Text(dictSyncVM.lastSyncSummary)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .warmCardRow()
             }
@@ -1646,7 +1646,7 @@ struct AdvancedSettingsView: View {
                             Text("备份与恢复")
                             Text("本地导出/导入 .zip，以及云端备份（每台设备留 3 份）")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -1661,7 +1661,7 @@ struct AdvancedSettingsView: View {
                             Text("检查更新与同步")
                             Text("一键检查软件更新、已下载的语言词典并执行同步")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -1677,7 +1677,7 @@ struct AdvancedSettingsView: View {
                     Spacer()
                     Text(store.appGroupAvailable ? "已互通" : "独立容器")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("appGroupStatus", highlightedId: highlightedId)
 
@@ -1696,7 +1696,7 @@ struct AdvancedSettingsView: View {
                 if !store.appGroupAvailable {
                     Text("当前自签安装没有共享空间，已自动改用系统钥匙串在主 App 和键盘之间传递设置：改完设置切回输入框重弹键盘即可生效。词库等大文件仍由键盘自动同步。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .warmCardRow()
                 }
             }
@@ -1728,7 +1728,7 @@ struct AdvancedSettingsView: View {
                 if !store.appGroupAvailable {
                     Text("没有共享空间时，键盘的按键耗时保存在键盘自己的容器里，这里看不到。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .warmCardRow()
                 }
             }
@@ -1759,7 +1759,7 @@ struct AdvancedSettingsView: View {
                 Group {
                     if perfLogPreview.isEmpty {
                         Text("暂无性能日志。打开「性能日志」开关并在键盘中打字后再回到此处查看。")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .padding()
                     } else {
                         ScrollView {
@@ -1828,10 +1828,10 @@ struct AboutSettingsView: View {
                             .font(.title3.weight(.semibold))
                         Text("版本 \(shortVersion)（Build \(buildVersion)）")
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Text("支持全拼、多种双拼、滑行输入与跨设备加密同步。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -1860,7 +1860,7 @@ struct AboutSettingsView: View {
                     Text("• 字母键下滑：快速输入数字与常用符号，也可以在「按键与手势」里改成复制粘贴等动作。")
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .padding(.vertical, 4)
                 .warmCardRow()
             }
@@ -1872,7 +1872,7 @@ struct AboutSettingsView: View {
                     Text("动态配色：Material Color Utilities HCT 色板算法")
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .padding(.vertical, 4)
                 .warmCardRow()
             }

@@ -66,8 +66,8 @@ jobs:
             DEVNAME=$1
             run first ""
             run home "" -ifboard.onboarding.sync_done YES
-            run keys "ifboard://keyboard" -ifboard.onboarding.sync_done YES
-            run transfer "ifboard://transfer" -ifboard.onboarding.sync_done YES
+            run keys "" -ifboard.onboarding.sync_done YES -ifboard.debug.url ifboard://keyboard
+            run transfer "" -ifboard.onboarding.sync_done YES -ifboard.debug.url ifboard://transfer
             xcrun simctl shutdown "$dev"
           }
           check ipad15 iPad-Air-2 $R15

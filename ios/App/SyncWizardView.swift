@@ -623,7 +623,7 @@ struct SyncWizardView: View {
                             .foregroundStyle(AppTheme.brandInk)
                         Text("前往「设置 → 通用 → 键盘 → 添加新键盘」选择 Ifboard，并开启「允许完全访问」。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
@@ -645,7 +645,7 @@ struct SyncWizardView: View {
                         .font(.headline)
                     Text("所有内容都在你自己的设备上端到端加密，中转和云盘都看不到明文。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .padding(.vertical, 4)
                 .warmCardRow()
@@ -660,10 +660,10 @@ struct SyncWizardView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("这是我的第一台设备")
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                             Text("选择一种主同步方式，完成后会生成配对信息给其他设备用")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -682,10 +682,10 @@ struct SyncWizardView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("加入已有设备")
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                             Text("在电脑或其他设备上已经配好，粘贴配对信息即可连上")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -701,7 +701,7 @@ struct SyncWizardView: View {
                 Button("暂时不用同步，先本地打字") {
                     completeAndDismiss()
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .warmCardRow()
             }
         }
@@ -715,7 +715,7 @@ struct SyncWizardView: View {
             Section {
                 Text("在已经配置好的电脑或手机上打开「同步与传输」，复制完整配对信息后粘贴到下面。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .warmCardRow()
 
                 TextField("粘贴配对信息（配对码@中转地址）", text: $vm.joinInviteInput)
@@ -770,14 +770,14 @@ struct SyncWizardView: View {
                                 HStack(spacing: 6) {
                                     Text(method.displayName)
                                         .font(.body.weight(.medium))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.primary)
                                     if method == current {
                                         StatusPillBadge(text: "当前", tint: AppTheme.sage, background: AppTheme.sageSoft)
                                     }
                                 }
                                 Text(method.subtitle)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer()
@@ -829,7 +829,7 @@ struct SyncWizardView: View {
                         Text("3. 把令牌粘贴到下面，点「一键部署并启用」即可自动完成。")
                     }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .padding(.vertical, 2)
                     .warmCardRow()
 
@@ -886,7 +886,7 @@ struct SyncWizardView: View {
                     if let progress = vm.deployProgress, !vm.isDeploying {
                         Text(progress)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .warmCardRow()
                     }
                     if let err = vm.deployError {
@@ -1032,7 +1032,7 @@ struct SyncWizardView: View {
             Section {
                 Text("OneDrive 可以作为主同步使用：剪贴板、文件、词库和设置都会存到你个人 OneDrive 的「应用/Ifboard」文件夹里，目录结构与 WebDAV 完全一致。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .warmCardRow()
 
                 if vm.oneDriveLoggedIn {
@@ -1040,7 +1040,7 @@ struct SyncWizardView: View {
                         Text("已登录账号")
                         Spacer()
                         Text(vm.oneDriveAccount.isEmpty ? "OneDrive" : vm.oneDriveAccount)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .warmCardRow()
 
@@ -1126,12 +1126,12 @@ struct SyncWizardView: View {
             Section {
                 Text("只在同一 Wi-Fi 下和电脑互传剪贴板与文件，不上传词库或设置到任何云端。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .warmCardRow()
 
                 Text("切换为仅局域网后，你之前填好的 Cloudflare、WebDAV 和 OneDrive 配置都会保留，以后随时可以切回。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .warmCardRow()
 
                 Button("保存并切换为仅局域网") {
@@ -1161,7 +1161,7 @@ struct SyncWizardView: View {
                     }
                     Text("把下面的配对信息填到电脑或其他设备的 Ifboard 里，就能自动同步。配对信息就是加密钥匙，请勿发给别人。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .padding(.vertical, 4)
                 .warmCardRow()
@@ -1170,7 +1170,7 @@ struct SyncWizardView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(invite.contains("@") ? "完整配对信息（配对码@中转地址）" : "本机配对码")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Text(invite)
                             .font(.system(.callout, design: .monospaced))
                             .textSelection(.enabled)
@@ -1185,7 +1185,7 @@ struct SyncWizardView: View {
                             Spacer()
                             Text(fp)
                                 .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         .warmCardRow()
                     }

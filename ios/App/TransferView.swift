@@ -61,10 +61,10 @@ struct TransferView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("文件传输已关闭", systemImage: "slash.circle")
                             .font(.headline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Text("你已在「同步与传输」中关闭了文件传输开关。关闭期间不会发送也不会接收任何文件，重新开启后即可继续使用。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 6)
@@ -168,7 +168,7 @@ struct TransferView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text("iOS 仅在前台打开 Ifboard 时接收文件；不在局域网时优先经云中转收发（单文件 ≤ 100 MB），超限时可自动回落 OneDrive。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -186,7 +186,7 @@ struct TransferView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -196,7 +196,7 @@ struct TransferView: View {
                 Text("本机名称")
                 Spacer()
                 Text(manager.myDisplayName)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Button("改名") {
                     renameTargetId = ClipSyncManager.shared.deviceId
                     renameTargetTitle = "给本机改名"
@@ -232,7 +232,7 @@ struct TransferView: View {
             if manager.peers.isEmpty {
                 Text("还没有发现目标设备：请确认已开启「剪贴板同步」并完成配对，在同一局域网连上电脑一次后，这里会列出电脑和其他手机；或配置云中转 / 登录 OneDrive 跨网络发现设备。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(manager.peers) { peer in
@@ -247,7 +247,7 @@ struct TransferView: View {
                                 .fontWeight(isSelected ? .semibold : .regular)
                             Text(peerSubtitle(peer))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         if isSelected {
@@ -297,21 +297,21 @@ struct TransferView: View {
                     ForEach(manager.stagedFiles) { item in
                         HStack {
                             Image(systemName: "doc")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.fileName)
                                     .font(.footnote)
                                     .lineLimit(1)
                                 Text(FileTransferProtocol.formatByteCount(item.sizeBytes))
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                             Spacer()
                             Button {
                                 manager.removeStagedFile(id: item.id)
                             } label: {
                                 Image(systemName: "minus.circle")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -382,7 +382,7 @@ struct TransferView: View {
             if manager.receivedFiles.isEmpty {
                 Text("还没有收到文件。收到的文件会保存在本 App 的 Documents 目录，可在系统「文件 → 我的 iPhone → Ifboard」中随时访问。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(manager.receivedFiles) { file in
@@ -397,11 +397,11 @@ struct TransferView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(file.fileName)
                                         .font(.subheadline)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.primary)
                                         .lineLimit(1)
                                     Text("\(FileTransferProtocol.formatByteCount(file.sizeBytes)) · \(formatDate(file.modifiedAt))")
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                 }
                             }
                         }
@@ -565,7 +565,7 @@ private struct TransferTaskRow: View {
                         .lineLimit(1)
                     Text("\(task.outgoing ? "发给" : "来自") \(task.peerName) · \(task.channel.rawValue)")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
                 if task.isActive {
@@ -590,17 +590,17 @@ private struct TransferTaskRow: View {
                     let pct = Int((task.progress * 100).rounded())
                     Text("\(FileTransferProtocol.formatByteCount(task.transferredBytes)) / \(FileTransferProtocol.formatByteCount(task.totalBytes)) (\(pct)%)")
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     Spacer()
                     let speedText = FileTransferProtocol.formatSpeed(task.bytesPerSecond)
                     if !speedText.isEmpty {
                         Text(speedText)
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     } else if let note = task.note {
                         Text(note)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
             } else if let note = task.note, !note.isEmpty {

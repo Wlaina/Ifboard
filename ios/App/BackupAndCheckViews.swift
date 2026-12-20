@@ -284,11 +284,11 @@ struct BackupRestoreView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.fileName)
                                         .font(.system(.subheadline, design: .monospaced))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.primary)
                                         .lineLimit(1)
                                     Text("点击从 \(cloudBackendLabel) 恢复此备份")
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: "icloud.and.arrow.down")
@@ -300,7 +300,7 @@ struct BackupRestoreView: View {
                 } else if !cloudBackendLabel.isEmpty {
                     Text("\(cloudBackendLabel) 的 _backups 目录中暂无备份文件")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .warmCardRow()
                 }
             } header: {
@@ -335,7 +335,7 @@ struct BackupRestoreView: View {
                     Text("• 不带：本机设备号、同步进度记录、配对密钥、WebDAV 密码、OneDrive 登录令牌、可重新下载的语言词典。")
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .padding(.vertical, 2)
                 .warmCardRow()
             }
@@ -575,7 +575,7 @@ struct OneClickCheckView: View {
                                 .font(.subheadline.weight(.medium))
                             Text(row.detail)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             if row.id == "app", let url = latestReleaseURL {
                                 Link("前往 GitHub 发布页查看新版本", destination: url)
@@ -598,7 +598,7 @@ struct OneClickCheckView: View {
     private func statusIcon(_ status: CheckRow.Status) -> some View {
         switch status {
         case .idle:
-            Image(systemName: "circle.dashed").foregroundStyle(.secondary)
+            Image(systemName: "circle.dashed").foregroundStyle(Color.secondary)
         case .checking:
             ProgressView().controlSize(.small)
         case .upToDate:

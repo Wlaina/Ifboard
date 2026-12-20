@@ -784,10 +784,10 @@ private struct ShareExtensionRootView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("文件传输已关闭", systemImage: "slash.circle")
                                 .font(.headline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             Text("你已在 Ifboard 设置中关闭了「文件传输」。关闭后不发送也不接收文件。\n\n如需继续使用，请打开 Ifboard 主 App，在「同步与传输」中重新开启。")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button("关闭") {
                                 vm.onClose?()
@@ -815,7 +815,7 @@ private struct ShareExtensionRootView: View {
                             if let msg = vm.configMessage {
                                 Text(msg)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                         } label: {
                             HStack(spacing: 6) {
@@ -848,7 +848,7 @@ private struct ShareExtensionRootView: View {
                                         .lineLimit(1)
                                     Text(FileTransferProtocol.formatByteCount(item.sizeBytes))
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                 }
                                 Spacer()
                             }
@@ -856,17 +856,17 @@ private struct ShareExtensionRootView: View {
                         HStack {
                             Text("合计")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             Spacer()
                             Text("\(vm.files.count) 个文件 · \(FileTransferProtocol.formatByteCount(vm.totalFilesSizeBytes))")
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     } else if let text = vm.sharedText {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("纯文本（将直接同步到对方剪贴板）")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             Text(text)
                                 .font(.footnote)
                                 .lineLimit(4)
@@ -882,7 +882,7 @@ private struct ShareExtensionRootView: View {
                                 .frame(width: 8, height: 8)
                             Text(vm.statusLine)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             Spacer()
                             if vm.isPaired && vm.phase == .ready {
                                 Button("重连") {
@@ -905,7 +905,7 @@ private struct ShareExtensionRootView: View {
                                             .fontWeight(selected ? .semibold : .regular)
                                         Text("\(peer.platformLabel) · \(peer.online ? "在线" : "离线")")
                                             .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Color.secondary)
                                     }
                                     Spacer()
                                     if selected {
@@ -936,12 +936,12 @@ private struct ShareExtensionRootView: View {
                             HStack {
                                 Text("\(FileTransferProtocol.formatByteCount(vm.sentBytes)) / \(FileTransferProtocol.formatByteCount(vm.totalBytes))")
                                     .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                                 Spacer()
                                 let speed = FileTransferProtocol.formatSpeed(vm.bytesPerSecond)
                                 Text(speed.isEmpty ? vm.progressNote : speed)
                                     .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                             Button("取消发送", role: .destructive) {
                                 vm.cancelCurrentTransfer()

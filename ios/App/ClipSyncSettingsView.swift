@@ -373,7 +373,7 @@ struct ClipSyncSettingsView: View {
                     Text("当前主同步")
                     Spacer()
                     Text(vm.syncMethod.displayName)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 if let openWizard = onOpenSyncWizard {
                     Button {
@@ -404,11 +404,11 @@ struct ClipSyncSettingsView: View {
                         Text("当前状态")
                         Spacer()
                         Text(vm.shortState)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     Text(vm.statusText)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
 
                     Button {
                         vm.syncNow(readPasteboard: true)
@@ -442,7 +442,7 @@ struct ClipSyncSettingsView: View {
                         Spacer()
                         Text(fp)
                             .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
 
@@ -466,7 +466,7 @@ struct ClipSyncSettingsView: View {
                 if let msg = vm.pairingMessage {
                     Text(msg)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
             } header: {
                 Text("配对信息（端到端加密）")
@@ -511,7 +511,7 @@ struct ClipSyncSettingsView: View {
                     case .none:
                         Text("未设置备用同步。主同步连不上时不会自动切换其他云通道。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     case .webdav:
                         webDavFieldsInline
                     case .onedrive:
@@ -523,7 +523,7 @@ struct ClipSyncSettingsView: View {
                         Spacer()
                         Text(vm.syncBackup.displayName)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
             } header: {
@@ -536,12 +536,12 @@ struct ClipSyncSettingsView: View {
                 Section {
                     if vm.recentItems.isEmpty && vm.pinnedItems.isEmpty {
                         Text("暂无本地剪贴板历史")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     } else {
                         if !vm.pinnedItems.isEmpty {
                             Text("已固定（\(vm.pinnedItems.count)）")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             ForEach(vm.pinnedItems) { item in
                                 historyRow(item)
                             }
@@ -549,7 +549,7 @@ struct ClipSyncSettingsView: View {
                         if !vm.recentItems.isEmpty {
                             Text("最近（\(vm.recentItems.count)）")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             ForEach(vm.recentItems) { item in
                                 historyRow(item)
                             }
@@ -596,7 +596,7 @@ struct ClipSyncSettingsView: View {
                 Spacer()
                 Text(vm.lastPcAddr)
                     .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
             TextField("手动指定电脑地址（可选，如 192.168.1.10:47321）", text: $vm.manualPcAddr)
                 .font(.system(.footnote, design: .monospaced))
@@ -647,7 +647,7 @@ struct ClipSyncSettingsView: View {
             if let msg = vm.relayMessage {
                 Text(msg)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
         } header: {
             Text("主同步 · Cloudflare 中转")
@@ -712,7 +712,7 @@ struct ClipSyncSettingsView: View {
         if let testMsg = vm.webDavTestStatus {
             Text(testMsg)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
     }
 
@@ -733,7 +733,7 @@ struct ClipSyncSettingsView: View {
                 Text("已登录账号")
                 Spacer()
                 Text(vm.oneDriveAccount.isEmpty ? "OneDrive" : vm.oneDriveAccount)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
             Button("退出 OneDrive", role: .destructive) {
                 vm.logoutOneDrive()
@@ -774,7 +774,7 @@ struct ClipSyncSettingsView: View {
         if let msg = vm.oneDriveMessage {
             Text(msg)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
     }
 
@@ -812,7 +812,7 @@ struct ClipSyncSettingsView: View {
                 ForEach(diag.interfaces.filter { !$0.isWiFi }, id: \.interfaceName) { iface in
                     Text("其他（\(iface.interfaceName)）：\(iface.summary)")
                         .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
             }
 
@@ -824,7 +824,7 @@ struct ClipSyncSettingsView: View {
                 if !diag.webDavConfigured {
                     Text("WebDAV：未配置账号/密码")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else if let err = diag.webDavPeerError {
                     Text("WebDAV peer-*.dat 读取失败：\(err)")
                         .font(.caption)
@@ -832,7 +832,7 @@ struct ClipSyncSettingsView: View {
                 } else if diag.webDavPeers.isEmpty {
                     Text("WebDAV peer-*.dat：未发现可解密的电脑地址")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else {
                     ForEach(diag.webDavPeers) { rec in
                         let ipList = rec.ips.map { "\($0):\(rec.port)" }.joined(separator: ", ")
@@ -842,7 +842,7 @@ struct ClipSyncSettingsView: View {
                 }
                 Text("OneDrive：\(diag.oneDriveNote)")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
 
             Divider()
@@ -853,7 +853,7 @@ struct ClipSyncSettingsView: View {
                 if diag.candidates.isEmpty {
                     Text("无可测试的电脑局域网地址")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else {
                     ForEach(diag.candidates) { item in
                         VStack(alignment: .leading, spacing: 2) {
@@ -865,7 +865,7 @@ struct ClipSyncSettingsView: View {
                             if !item.probe.waitingReasons.isEmpty {
                                 Text(".waiting 原因：\(item.probe.waitingReasons.joined(separator: " ; "))")
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                         }
                     }
@@ -883,12 +883,12 @@ struct ClipSyncSettingsView: View {
                 if let wait = diag.bonjourReport.waitingReason {
                     Text(".waiting 原因：\(wait)")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 if diag.bonjourReport.serviceSummaries.isEmpty {
                     Text("发现服务：0 个（Windows 1.3.7 暂未广播 Bonjour，0 个属正常）")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else {
                     Text("发现服务：\(diag.bonjourReport.serviceSummaries.joined(separator: ", "))")
                         .font(.system(.caption2, design: .monospaced))
@@ -915,14 +915,14 @@ struct ClipSyncSettingsView: View {
                 if let src = item.sourceName, !src.isEmpty {
                     Text("来自 \(src)")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
             }
             Spacer()
             if item.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
         }
         .swipeActions(edge: .trailing) {

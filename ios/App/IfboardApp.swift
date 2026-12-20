@@ -285,6 +285,12 @@ struct ContentView: View {
             ClipSyncManager.shared.onAppBecameActive()
             await RimeDictSyncManager.shared.runAutoSyncIfDueFromMainApp()
         }
+        #if DEBUG
+        // 自动验证用：启动参数 -ifboard.debug.url 直接打开某一页，避开系统的「要打开吗」弹窗
+        if let raw = UserDefaults.standard.string(forKey: "ifboard.debug.url"), let url = URL(string: raw) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { handleOpenURL(url) }
+        }
+        #endif
     }
 
     private func handleOpenURL(_ url: URL) {
@@ -365,10 +371,10 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("启用 Ifboard 键盘")
                             .font(.headline)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                         Text("前往「设置 → 通用 → 键盘 → 添加新键盘」勾选 Ifboard，并打开「允许完全访问」。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -427,7 +433,7 @@ struct ContentView: View {
                         if clipSyncVM.syncEnabled {
                             Text("· 同步\(clipSyncVM.shortState)")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -491,10 +497,10 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(category.title)
                     .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                 Text(subtitle(for: category))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -567,7 +573,7 @@ struct ContentView: View {
                         .multilineTextAlignment(.center)
                     Text("试试中文关键词或拼音首字母，例如：")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
 
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 74), spacing: 8)],
@@ -605,10 +611,10 @@ struct ContentView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.title)
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color.primary)
                                 Text(item.subtitle)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                                     .lineLimit(2)
                             }
                             Spacer(minLength: 6)

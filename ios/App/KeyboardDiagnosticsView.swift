@@ -12,7 +12,7 @@ struct KeyboardDiagnosticsView: View {
             Section {
                 Text("在出现问题的 App 里弹出一次键盘，再在正常的 App 里弹出一次，然后回到这里点「复制全部」发给开发者。")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Button {
                     UIPasteboard.general.string = records.joined(separator: "\n\n")
                     copied = true
@@ -31,7 +31,7 @@ struct KeyboardDiagnosticsView: View {
             }
             Section("最近 \(records.count) 条（新的在下面）") {
                 if records.isEmpty {
-                    Text("还没有记录：先切到 Ifboard 键盘弹出一次").foregroundStyle(.secondary)
+                    Text("还没有记录：先切到 Ifboard 键盘弹出一次").foregroundStyle(Color.secondary)
                 }
                 ForEach(Array(records.enumerated()), id: \.offset) { _, r in
                     Text(r)

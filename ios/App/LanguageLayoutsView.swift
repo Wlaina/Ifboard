@@ -40,7 +40,7 @@ struct LanguageLayoutsView: View {
                             }
                             Text("空格键：\(spec.spaceLabel) · \(spec.layoutZhName)")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         if enabledSpecs.count > 1 && editMode == .inactive {
@@ -98,7 +98,7 @@ struct LanguageLayoutsView: View {
                             .foregroundStyle(AppTheme.amber)
                         Text("通过免费账号自签安装时，主 App 无法把下载的外语词典传给键盘扩展，因此已回落为无外语词典模式。你依然可以添加并切换全部语言布局正常打字（英语仍可使用系统拼写与自学习补全）。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 4)
@@ -108,7 +108,7 @@ struct LanguageLayoutsView: View {
                     if neededCodes.isEmpty {
                         Text("当前只启用了英语布局，英语使用系统词典与自学习补全，无需额外下载词典。添加匈牙利、德、法、西等语言后可在此按需下载词典。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .warmCardRow()
                     } else {
                         ForEach(neededCodes, id: \.self) { code in
@@ -180,7 +180,7 @@ struct LanguageLayoutsView: View {
                 } else if let pack {
                     Text("未下载（约 \(LanguageDictManager.formatSize(pack.size))）")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
             }
             Spacer()
@@ -268,10 +268,10 @@ private struct AddLanguageLayoutSheet: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(spec.layoutZhName)
                                             .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(Color.primary)
                                         Text(spec.rows.prefix(3).map { $0.joined(separator: " ") }.joined(separator: " · "))
                                             .font(.system(.caption2, design: .monospaced))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Color.secondary)
                                             .lineLimit(1)
                                     }
                                     Spacer()
@@ -280,7 +280,7 @@ private struct AddLanguageLayoutSheet: View {
                                             .foregroundStyle(AppTheme.brand)
                                     } else {
                                         Image(systemName: "plus.circle")
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Color.secondary)
                                     }
                                 }
                             }
@@ -289,7 +289,7 @@ private struct AddLanguageLayoutSheet: View {
                         if !lang.note.isEmpty {
                             Text(lang.note)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .warmCardRow()
                         }
                     } header: {
@@ -299,7 +299,7 @@ private struct AddLanguageLayoutSheet: View {
                             if lang.dictCode != nil {
                                 Text("支持词典")
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                         }
                     }
