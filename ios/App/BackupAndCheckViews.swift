@@ -764,7 +764,7 @@ struct OneClickCheckView: View {
             self.checkLanguageDicts()
             self.isUpdatingAll = false
             if let url = self.latestReleaseURL {
-                UIApplication.shared.open(url)
+                await UIApplication.shared.open(url)
             }
         }
     }

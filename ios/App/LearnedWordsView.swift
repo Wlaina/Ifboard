@@ -146,98 +146,9 @@ struct LearnedWordsView: View {
 
     var body: some View {
         List {
-            Section {
-                Picker("词库分类", selection: $vm.selectedTab) {
-                    ForEach(LearnedWordsViewModel.Tab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .warmCardRow()
-
-                Text(vm.selectedTab == .chinese
-                     ? "打过的中文词会越用越靠前。删掉以后不再优先出现，同步后其他设备也会跟着删；以后再打会重新学。"
-                     : "英文和字母数字词打过 2 次就会出现在补全里。删掉以后不再学习，同步后其他设备也一样。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .warmCardRow()
-            }
-
-            if !vm.appGroupAvailable && vm.selectedTab == .chinese {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("当前安装方式无法读取键盘内的中文词库快照", systemImage: "info.circle")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(AppTheme.amber)
-                        Text("通过免费账号或自签安装时，系统未启用 App Group，主 App 无法直接访问键盘扩展的 Rime 用户词库目录（sync/*.userdb.txt），因此无法在此列出或删除本机中文学词。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.vertical, 4)
-                    .warmCardRow()
-                }
-            }
-
-            if let note = vm.statusNote {
-                Section {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(note)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .warmCardRow()
-                }
-            }
-
-            if let toast = vm.toastMessage {
-                Section {
-                    Text(toast)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.brandInk)
-                        .warmCardRow()
-                }
-            }
-
-            Section(header: listHeader) {
-                if vm.isLoading && vm.items.isEmpty {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在读取…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .warmCardRow()
-                } else if vm.filteredItems.isEmpty {
-                    Text(emptyMessage)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 8)
-                        .warmCardRow()
-                } else {
-                    ForEach(vm.filteredItems) { item in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.word)
-                                    .font(.body.weight(.medium))
-                                Text(item.meta)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("删除", role: .destructive) {
-                                vm.deleteItem(item)
-                            }
-                            .font(.caption)
-                            .buttonStyle(.bordered)
-                        }
-                        .warmCardRow()
-                    }
-                }
-            }
+            introSection
+            noticeSections
+            wordsSection
         }
         .listStyle(.insetGrouped)
         .warmFormStyle()
@@ -268,6 +179,115 @@ struct LearnedWordsView: View {
         } message: {
             Text("这 \(vm.items.count) 个词以后都不再学习和补全，同步后其他设备也一样。中文词不受影响。")
         }
+    }
+
+    private var tabNote: String {
+        if vm.selectedTab == .chinese {
+            return "打过的中文词会越用越靠前。删掉以后不再优先出现，同步后其他设备也会跟着删；以后再打会重新学。"
+        }
+        return "英文和字母数字词打过 2 次就会出现在补全里。删掉以后不再学习，同步后其他设备也一样。"
+    }
+
+    private var introSection: some View {
+        Section {
+            Picker("词库分类", selection: $vm.selectedTab) {
+                ForEach(LearnedWordsViewModel.Tab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .warmCardRow()
+
+            Text(tabNote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .warmCardRow()
+        }
+    }
+
+    @ViewBuilder
+    private var noticeSections: some View {
+        if !vm.appGroupAvailable && vm.selectedTab == .chinese {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("当前安装方式无法读取键盘内的中文词库快照", systemImage: "info.circle")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.amber)
+                    Text("通过免费账号或自签安装时，系统未启用 App Group，主 App 无法直接访问键盘扩展的 Rime 用户词库目录（sync/*.userdb.txt），因此无法在此列出或删除本机中文学词。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+                .warmCardRow()
+            }
+        }
+
+        if let note = vm.statusNote {
+            Section {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .warmCardRow()
+            }
+        }
+
+        if let toast = vm.toastMessage {
+            Section {
+                Text(toast)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.brandInk)
+                    .warmCardRow()
+            }
+        }
+    }
+
+    private var wordsSection: some View {
+        Section(header: listHeader) {
+            if vm.isLoading && vm.items.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在读取…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .warmCardRow()
+            } else if vm.filteredItems.isEmpty {
+                Text(emptyMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+                    .warmCardRow()
+            } else {
+                ForEach(vm.filteredItems) { item in
+                    itemRow(item)
+                }
+            }
+        }
+    }
+
+    private func itemRow(_ item: LearnedWordsViewModel.DisplayItem) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.word)
+                    .font(.body.weight(.medium))
+                Text(item.meta)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("删除", role: .destructive) {
+                vm.deleteItem(item)
+            }
+            .font(.caption)
+            .buttonStyle(.bordered)
+        }
+        .warmCardRow()
     }
 
     private var listHeader: String {
