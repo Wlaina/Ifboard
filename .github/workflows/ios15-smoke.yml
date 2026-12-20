@@ -1,0 +1,86 @@
+name: iOS 15 launch check
+
+# 在 iPadOS 15 模拟器里真正启动一次程序：编译通过不代表老系统上能打开
+on:
+  push:
+    branches: [ios-port]
+    paths:
+      - 'ios/App/**'
+      - 'ios/project.yml'
+      - '.github/workflows/ios15-smoke.yml'
+  workflow_dispatch:
+
+jobs:
+  launch:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: ios/.rime-cache
+          key: rime-prebuilt-1.18.0-pack.0.0.0-v1
+
+      - name: Prepare data and project
+        run: |
+          bash ios/scripts/prepare-rime.sh > prepare.log 2>&1 || { tail -40 prepare.log; exit 1; }
+          brew install xcodegen librsvg xcodes > /dev/null
+          python3 ios/scripts/android-icon-to-svg.py app/src/main/res ios/build-icon.svg
+          rsvg-convert -w 1024 -h 1024 -b '#D97757' ios/build-icon.svg -o ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          cd ios && xcodegen generate
+
+      - name: Build for simulator
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild -project Ifboard.xcodeproj -scheme Ifboard -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            build | grep -E 'error:|BUILD'
+
+      - name: Install iOS 15.5 simulator
+        run: |
+          sudo rm -rf /Applications/Xcode_26* /Applications/Xcode_16.[0-3]* /Applications/Xcode_16.app
+          df -h / | tail -1
+          sudo "$(which xcodes)" runtimes install "iOS 15.5" --no-color | tail -5
+          xcrun simctl list runtimes
+
+      - name: Launch and take screenshots
+        run: |
+          mkdir -p shots
+          APP=ios/build-sim/Build/Products/Debug-iphonesimulator/Ifboard.app
+          ID=io.github.wlaina.ifboard
+          R15=com.apple.CoreSimulator.SimRuntime.iOS-15-5
+          R18=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['platform']=='iOS' and r['version'].startswith('18') and r['isAvailable']][-1])")
+          FAIL=0
+          check() { # 名字 机型 系统
+            local dev; dev=$(xcrun simctl create "$1" "com.apple.CoreSimulator.SimDeviceType.$2" "$3") || { echo "$1 cannot create"; FAIL=1; return; }
+            xcrun simctl boot "$dev"; xcrun simctl bootstatus "$dev" -b > /dev/null
+            xcrun simctl install "$dev" "$APP"
+            run() { # 截图名 网址 启动参数
+              local n=$1 url=$2; shift 2
+              xcrun simctl terminate "$dev" $ID 2>/dev/null
+              xcrun simctl launch "$dev" $ID "$@"; sleep 12
+              [ -n "$url" ] && { xcrun simctl openurl "$dev" "$url"; sleep 6; }
+              xcrun simctl io "$dev" screenshot "shots/$DEVNAME-$n.png" > /dev/null 2>&1
+              if xcrun simctl spawn "$dev" launchctl list | grep -q "$ID"; then echo "$DEVNAME $n: running"; else echo "$DEVNAME $n: NOT RUNNING"; FAIL=1; fi
+            }
+            DEVNAME=$1
+            run first ""
+            run home "" -ifboard.onboarding.sync_done YES
+            run keys "ifboard://keyboard" -ifboard.onboarding.sync_done YES
+            run transfer "ifboard://transfer" -ifboard.onboarding.sync_done YES
+            xcrun simctl shutdown "$dev"
+          }
+          check ipad15 iPad-Air-2 $R15
+          check iphone15 iPhone-8 $R15
+          check ipad18 iPad-Pro-11-inch-M4-8GB "$R18"
+          cp ~/Library/Logs/DiagnosticReports/Ifboard*.ips shots/ 2>/dev/null || true
+          ls shots; exit $FAIL
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-shots
+          path: shots

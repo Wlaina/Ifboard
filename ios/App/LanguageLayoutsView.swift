@@ -81,7 +81,7 @@ struct LanguageLayoutsView: View {
                     showAddLanguageSheet = true
                 } label: {
                     Label("添加语言或键盘布局", systemImage: "plus.circle.fill")
-                        .fontWeight(.medium)
+                        .font(.body.weight(.medium))
                 }
                 .warmCardRow()
             } header: {

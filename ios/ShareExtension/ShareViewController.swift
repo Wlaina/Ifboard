@@ -980,7 +980,7 @@ private struct ShareExtensionRootView: View {
                             } label: {
                                 Label("在 Ifboard 主 App 中发送（推荐大文件）", systemImage: "arrow.up.forward.app.fill")
                             }
-                            .fontWeight(.semibold)
+                            .font(.body.weight(.semibold))
                         }
 
                         Button {
@@ -994,7 +994,7 @@ private struct ShareExtensionRootView: View {
                                         : "直接发送到 \(vm.selectedTarget?.name ?? "电脑")",
                                     systemImage: "paperplane.fill"
                                 )
-                                .fontWeight(.semibold)
+                                .font(.body.weight(.semibold))
                                 Spacer()
                             }
                         }

@@ -105,10 +105,6 @@ struct TransferView: View {
         ) { result in
             handleImportedFiles(result)
         }
-        .onChange(of: photoSelection) { newItems in
-            guard !newItems.isEmpty else { return }
-            loadPickedPhotos(newItems)
-        }
         .alert(renameTargetTitle, isPresented: $showRenameAlert) {
             TextField("留空恢复默认名字", text: $renameInput)
             Button("确定") {
@@ -326,7 +322,7 @@ struct TransferView: View {
                         HStack {
                             Spacer()
                             Label("立即发送到 \(selectedTargetName)", systemImage: "paperplane.fill")
-                                .fontWeight(.semibold)
+                                .font(.body.weight(.semibold))
                             Spacer()
                         }
                     }

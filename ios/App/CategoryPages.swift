@@ -143,7 +143,7 @@ struct InputSchemaSettingsView: View {
                     }
                 } label: {
                     Label("打开本 App 的系统设置", systemImage: "gear")
-                        .fontWeight(.medium)
+                        .font(.body.weight(.medium))
                 }
                 .warmCardRow()
             } header: {
@@ -175,7 +175,7 @@ struct InputSchemaSettingsView: View {
                         Spacer()
                         if store.schema == .rimeIce {
                             Image(systemName: "checkmark")
-                                .fontWeight(.semibold)
+                                .font(.body.weight(.semibold))
                                 .foregroundStyle(AppTheme.brand)
                         }
                     }
@@ -199,7 +199,7 @@ struct InputSchemaSettingsView: View {
                                 Spacer()
                                 if store.schema == item {
                                     Image(systemName: "checkmark")
-                                        .fontWeight(.semibold)
+                                        .font(.body.weight(.semibold))
                                         .foregroundStyle(AppTheme.brand)
                                 }
                             }
@@ -487,7 +487,7 @@ struct DictionarySettingsView: View {
                     } label: {
                         HStack {
                             Label(dictSyncVM.isSyncing ? "正在同步词库…" : "立即同步词库与设置", systemImage: "arrow.triangle.2.circlepath")
-                                .fontWeight(.medium)
+                                .font(.body.weight(.medium))
                             if dictSyncVM.isSyncing {
                                 Spacer()
                                 ProgressView()

@@ -1214,7 +1214,7 @@ struct SyncWizardView: View {
                 Button("完成") {
                     completeAndDismiss()
                 }
-                .fontWeight(.semibold)
+                .font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .warmCardRow()
             }

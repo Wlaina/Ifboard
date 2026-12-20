@@ -235,7 +235,7 @@ struct BackupRestoreView: View {
                     startLocalExport()
                 } label: {
                     Label("导出到本地文件（.zip）", systemImage: "square.and.arrow.up")
-                        .fontWeight(.medium)
+                        .font(.body.weight(.medium))
                 }
                 .warmCardRow()
 
@@ -257,7 +257,7 @@ struct BackupRestoreView: View {
                 } label: {
                     HStack {
                         Label(isCloudBusy ? "正在处理云端备份…" : "备份到云端", systemImage: "icloud.and.arrow.up")
-                            .fontWeight(.medium)
+                            .font(.body.weight(.medium))
                         if isCloudBusy {
                             Spacer()
                             ProgressView()
@@ -533,7 +533,7 @@ struct OneClickCheckView: View {
                 } label: {
                     HStack {
                         Label(isChecking ? "正在逐项检查…" : "检查更新与同步", systemImage: "arrow.triangle.2.circlepath.circle")
-                            .fontWeight(.semibold)
+                            .font(.body.weight(.semibold))
                         if isChecking {
                             Spacer()
                             ProgressView()
@@ -550,7 +550,7 @@ struct OneClickCheckView: View {
                     } label: {
                         HStack {
                             Label(isUpdatingAll ? "正在更新…" : "全部更新", systemImage: "arrow.down.circle.fill")
-                                .fontWeight(.semibold)
+                                .font(.body.weight(.semibold))
                             if isUpdatingAll {
                                 Spacer()
                                 ProgressView()

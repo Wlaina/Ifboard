@@ -206,7 +206,7 @@ private struct KeySwipeActionPickerSheet: View {
                             Spacer()
                             if current == nil {
                                 Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
+                                    .font(.body.weight(.semibold))
                                     .foregroundStyle(AppTheme.brand)
                             }
                         }
@@ -234,7 +234,7 @@ private struct KeySwipeActionPickerSheet: View {
                             Spacer()
                             if case .text = current {
                                 Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
+                                    .font(.body.weight(.semibold))
                                     .foregroundStyle(AppTheme.brand)
                             }
                         }
@@ -284,7 +284,7 @@ private struct KeySwipeActionPickerSheet: View {
                                     .foregroundStyle(.secondary)
                                 if isSelected {
                                     Image(systemName: "checkmark")
-                                        .fontWeight(.semibold)
+                                        .font(.body.weight(.semibold))
                                         .foregroundStyle(AppTheme.brand)
                                 }
                             }
