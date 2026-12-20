@@ -37,10 +37,9 @@ jobs:
           (cd ios && xcodebuild -project Ifboard.xcodeproj -scheme Ifboard -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
-            build | grep -E 'error:|BUILD') &
-          BUILD=$!
+            build | grep -E 'error:|BUILD')
+          # 必须等编译完再装：安装运行时会重启模拟器服务，正在编译的图标会失败
           sudo "$(which xcodes)" runtimes install "iOS 15.5" --no-color | tail -3
-          wait $BUILD
           xcrun simctl list runtimes | grep "iOS 1"
 
       - name: Launch and take screenshots
