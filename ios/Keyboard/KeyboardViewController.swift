@@ -31,10 +31,63 @@ final class KeyboardViewController: UIInputViewController,
     private let keyboard = KeyboardView()
     private let candidateBar = CandidateBarView()
     private let candidateGrid = CandidateGridView()
-    private let statusPanel = StatusPanelView()
-    private let clipboardPanel = ClipboardPanelView()
-    private let emojiPickerPanel = EmojiPickerPanelView()
-    private let textEditingPanel = TextEditingPanelView()
+    // 系统几乎每次弹出键盘都会新建一个控制器：这四个面板平时藏着，第一次打开时才创建，
+    // 免得每次弹出都白搭几百个视图。「IfLoaded」用来访问已经建好的，不会触发创建
+    private var statusPanelIfLoaded: StatusPanelView?
+    private var clipboardPanelIfLoaded: ClipboardPanelView?
+    private var emojiPickerPanelIfLoaded: EmojiPickerPanelView?
+    private var textEditingPanelIfLoaded: TextEditingPanelView?
+    private var statusPanel: StatusPanelView {
+        if let p = statusPanelIfLoaded { return p }
+        let p = StatusPanelView()
+        statusPanelIfLoaded = p
+        p.delegate = self
+        p.isDark = keyboard.isDark
+        installOverlayPanel(p)
+        return p
+    }
+    private var clipboardPanel: ClipboardPanelView {
+        if let p = clipboardPanelIfLoaded { return p }
+        let p = ClipboardPanelView()
+        clipboardPanelIfLoaded = p
+        p.delegate = self
+        p.isDark = keyboard.isDark
+        p.hasFullAccess = hasFullAccess
+        installOverlayPanel(p)
+        return p
+    }
+    private var emojiPickerPanel: EmojiPickerPanelView {
+        if let p = emojiPickerPanelIfLoaded { return p }
+        let p = EmojiPickerPanelView()
+        emojiPickerPanelIfLoaded = p
+        p.delegate = self
+        p.isDark = keyboard.isDark
+        installOverlayPanel(p)
+        return p
+    }
+    private var textEditingPanel: TextEditingPanelView {
+        if let p = textEditingPanelIfLoaded { return p }
+        let p = TextEditingPanelView()
+        textEditingPanelIfLoaded = p
+        p.delegate = self
+        p.isDark = keyboard.isDark
+        installOverlayPanel(p)
+        return p
+    }
+
+    /// 把面板铺在候选栏下方，先藏着，由 transitionPanels 显示
+    private func installOverlayPanel(_ panel: UIView) {
+        panel.isHidden = true
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
+            panel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+        ])
+        contentContainer.layoutIfNeeded()
+    }
     private let undoMenuPopup = PopupCandidatesView()
     private let langChoiceDismissBackdrop = UIControl()
     private let langChoicePopup = PopupChoiceMenuView()
@@ -84,7 +137,6 @@ final class KeyboardViewController: UIInputViewController,
     private var isEngineInitializing = false
     private var engineReady = false
     private var isComposingCached = false
-    private var appliedRimeReloadToken: Int = SharedSettings.shared.rimeDataReloadToken
     private var activeSchema: RimeSchema = SharedSettings.shared.selectedSchema
     private var isAsciiMode: Bool = SharedSettings.shared.isAsciiMode
     private var hasMarkedText = false
@@ -119,7 +171,13 @@ final class KeyboardViewController: UIInputViewController,
     private var loadedCandidates: [RimeCandidateItem] = []
     private var displayedCandidates: [CandidateDisplayItem] = []
     private var hasMoreCandidates = false
-    private var pendingKeyEvents: [String] = []
+    /// 引擎就绪前按下的键，就绪后按顺序补上（空格、回车也要排队，否则会抢到字母前面去）
+    private enum PendingKey {
+        case text(String)
+        case space
+        case enter
+    }
+    private var pendingKeyEvents: [PendingKey] = []
 
     // 滑行输入与邻键纠错状态
     private let glideSeqLock = NSLock()
@@ -144,6 +202,8 @@ final class KeyboardViewController: UIInputViewController,
         coldStartBeginTime = CACurrentMediaTime()
         let loadSp = KeyboardPerfMonitor.shared.beginInterval("ViewDidLoad")
         super.viewDidLoad()
+        // 引擎在后台启动，与下面搭界面同时进行；首帧不等它
+        prepareEngine()
         GboardFont.registerIfNeeded()
 
         translatePanel.delegate = self
@@ -183,26 +243,6 @@ final class KeyboardViewController: UIInputViewController,
         candidateGrid.isHidden = true
         candidateGrid.translatesAutoresizingMaskIntoConstraints = false
         contentContainer.addSubview(candidateGrid)
-
-        statusPanel.delegate = self
-        statusPanel.isHidden = true
-        statusPanel.translatesAutoresizingMaskIntoConstraints = false
-        contentContainer.addSubview(statusPanel)
-
-        clipboardPanel.delegate = self
-        clipboardPanel.isHidden = true
-        clipboardPanel.translatesAutoresizingMaskIntoConstraints = false
-        contentContainer.addSubview(clipboardPanel)
-
-        emojiPickerPanel.delegate = self
-        emojiPickerPanel.isHidden = true
-        emojiPickerPanel.translatesAutoresizingMaskIntoConstraints = false
-        contentContainer.addSubview(emojiPickerPanel)
-
-        textEditingPanel.delegate = self
-        textEditingPanel.isHidden = true
-        textEditingPanel.translatesAutoresizingMaskIntoConstraints = false
-        contentContainer.addSubview(textEditingPanel)
 
         // 把磨砂遮罩、按键预览气泡与长按弹窗层提到整个键盘上方，防止第一排、工具栏或单手模式边缘弹窗被裁切
         keyboard.overlayView.removeFromSuperview()
@@ -286,25 +326,6 @@ final class KeyboardViewController: UIInputViewController,
             candidateGrid.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
             candidateGrid.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
 
-            statusPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            statusPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            statusPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            statusPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
-
-            clipboardPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            clipboardPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            clipboardPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            clipboardPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
-
-            emojiPickerPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            emojiPickerPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            emojiPickerPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            emojiPickerPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
-
-            textEditingPanel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            textEditingPanel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            textEditingPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            textEditingPanel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
         ])
 
         applyOneHandedLayout(SharedSettings.shared.oneHandedMode, animated: false)
@@ -326,8 +347,6 @@ final class KeyboardViewController: UIInputViewController,
         applySharedUserSettings()
         bindClipSyncCallbacks()
         WordLearner.shared.prepare(rimeDir: SharedSettings.shared.rimeUserDataDirectory())
-        // 首次弹出时首帧优先：Rime 在后台队列初始化，不阻塞首帧渲染
-        initializeRimeIfNeeded()
         KeyboardPerfMonitor.shared.endInterval("ViewDidLoad", loadSp)
         let loadMs = (CACurrentMediaTime() - coldStartBeginTime) * 1000.0
         KeyboardPerfMonitor.shared.record(
@@ -342,7 +361,7 @@ final class KeyboardViewController: UIInputViewController,
         ClipSyncManager.shared.onStatusChanged = { [weak self] _ in
             guard let self else { return }
             self.refreshStatusPanelItems()
-            self.clipboardPanel.refreshSyncChip()
+            self.clipboardPanelIfLoaded?.refreshSyncChip()
         }
         ClipSyncManager.shared.onHistoryChanged = { [weak self] in
             guard let self else { return }
@@ -355,8 +374,10 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewWillAppear(_ animated: Bool) {
         let start = CACurrentMediaTime()
+        let wasReady = engineReady
         let sp = KeyboardPerfMonitor.shared.beginInterval("FirstAppear")
         super.viewWillAppear(animated)
+        KeyboardPresence.show(self)
 
         // 弹出速度：钥匙串同步（跨进程读写，10~50ms）不再挡在首帧前面。首帧用本地缓存的设置
         // （上次收起键盘时已在后台同步过），后台同步完若主 App 改过设置再套用一次。
@@ -384,7 +405,7 @@ final class KeyboardViewController: UIInputViewController,
         passwordNumberRowCollapsed = false
         closeAllOverlayPanels(animated: false)
         setTranslatePanelOpen(false, commitExisting: false, animated: false)
-        clipboardPanel.hasFullAccess = hasFullAccess
+        clipboardPanelIfLoaded?.hasFullAccess = hasFullAccess
         translatePanel.hasFullAccess = hasFullAccess
         applySharedUserSettings()
         updateAppearance()
@@ -397,16 +418,8 @@ final class KeyboardViewController: UIInputViewController,
             selectionHaptic.prepare()
         }
 
-        // 每次弹出键盘时同步主 App 通过 App Group 写入的方案、Rime 开关与最新同步词库
-        if engineReady {
-            let latestToken = SharedSettings.shared.rimeDataReloadToken
-            if latestToken != appliedRimeReloadToken {
-                appliedRimeReloadToken = latestToken
-                reloadRimeEngineAfterSync()
-            } else {
-                syncSchemaAndOptionsToEngine(force: false)
-            }
-        }
+        // 每次弹出键盘时同步主 App 通过 App Group 写入的方案、Rime 开关与最新同步词库（引擎部分在后台完成）
+        syncSchemaAndOptionsToEngine(force: true)
         updateAutoCaps()
         // 首帧前就把键面画好（否则首帧可能是空白玻璃，下一帧才出现按键）；视图还没有宽度时（首次弹出）跳过
         if view.bounds.width > 0 {
@@ -420,7 +433,11 @@ final class KeyboardViewController: UIInputViewController,
             guard let self else { return }
             ClipSyncManager.shared.onKeyboardWillAppear(hasFullAccess: allowFullAccess)
             self.checkAndShowFreshClipboardSuggestion()
-            self.prepareGlideAndTypo()
+            if self.isEngineInitializing {
+                self.glidePreparationPending = true
+            } else {
+                self.prepareGlideAndTypo()
+            }
             self.requestSupplementaryLexiconIfNeeded()
         }
 
@@ -429,7 +446,7 @@ final class KeyboardViewController: UIInputViewController,
         KeyboardPerfMonitor.shared.record(
             event: "viewWillAppear",
             durationMs: elapsedMs,
-            detail: engineReady ? "warm" : "cold",
+            detail: wasReady ? "warm" : "cold",
             enabled: SharedSettings.shared.perfLoggingEnabled
         )
     }
@@ -503,12 +520,13 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        KeyboardPresence.hide(self)
         SettingsBridge.shared.syncInBackground()
         stopPasteboardPoll()
         ClipSyncManager.shared.onKeyboardWillDisappear()
         keyboard.cancelAllInteractions()
-        emojiPickerPanel.cancelInteractions()
-        textEditingPanel.cancelInteractions()
+        emojiPickerPanelIfLoaded?.cancelInteractions()
+        textEditingPanelIfLoaded?.cancelInteractions()
         undoMenuPopup.dismiss(animated: false)
         dismissLangChoicePopup(animated: false)
         dismissCandidateForgetOverlay(animated: false)
@@ -523,18 +541,22 @@ final class KeyboardViewController: UIInputViewController,
         TypoCorrector.shared.clear()
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
-        if engineReady && isComposingCached {
-            rime.clearComposition()
+        pendingKeyEvents.removeAll()
+        glidePreparationPending = false
+        if isComposingCached {
             isComposingCached = false
             loadedCandidates = []
             displayedCandidates = []
             hasMoreCandidates = false
             candidateBar.updateCandidates([], hasMore: false, resetScroll: true)
             candidateGrid.updateCandidates([], hasMore: false, resetScroll: true)
-            hasMarkedText = false
         }
+        hasMarkedText = false
         KeyboardPerfMonitor.shared.flushNow()
         if engineReady {
+            // 清组字与落盘都在后台；下次弹出会重新走 prepareEngine，期间主线程不碰引擎
+            engineReady = false
+            Self.rimeQueue.async { RimeBridge.sharedInstance().settleUserWords() }
             let sharedPath = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path
             let userURL = SharedSettings.shared.rimeUserDataDirectory()
             RimeDictSyncManager.shared.onKeyboardWillDisappear(
@@ -1063,10 +1085,10 @@ final class KeyboardViewController: UIInputViewController,
         if keyboard.isDark != dark { keyboard.isDark = dark }
         if candidateBar.isDark != dark { candidateBar.isDark = dark }
         if candidateGrid.isDark != dark { candidateGrid.isDark = dark }
-        if statusPanel.isDark != dark { statusPanel.isDark = dark }
-        if clipboardPanel.isDark != dark { clipboardPanel.isDark = dark }
-        if emojiPickerPanel.isDark != dark { emojiPickerPanel.isDark = dark }
-        if textEditingPanel.isDark != dark { textEditingPanel.isDark = dark }
+        if let p = statusPanelIfLoaded, p.isDark != dark { p.isDark = dark }
+        if let p = clipboardPanelIfLoaded, p.isDark != dark { p.isDark = dark }
+        if let p = emojiPickerPanelIfLoaded, p.isDark != dark { p.isDark = dark }
+        if let p = textEditingPanelIfLoaded, p.isDark != dark { p.isDark = dark }
         if translatePanel.isDark != dark { translatePanel.isDark = dark }
         if oneHandedSideRail.isDark != dark { oneHandedSideRail.isDark = dark }
 
@@ -1074,10 +1096,10 @@ final class KeyboardViewController: UIInputViewController,
             keyboard.refreshTheme()
             candidateBar.refreshTheme()
             candidateGrid.refreshTheme()
-            statusPanel.refreshTheme()
-            clipboardPanel.refreshTheme()
-            emojiPickerPanel.refreshTheme()
-            textEditingPanel.refreshTheme()
+            statusPanelIfLoaded?.refreshTheme()
+            clipboardPanelIfLoaded?.refreshTheme()
+            emojiPickerPanelIfLoaded?.refreshTheme()
+            textEditingPanelIfLoaded?.refreshTheme()
             translatePanel.refreshTheme()
             oneHandedSideRail.refreshTheme()
         }
@@ -1116,6 +1138,8 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func refreshStatusPanelItems() {
+        // 没打开时不必刷新：打开那一刻会再刷一次
+        guard isStatusPanelOpen, let statusPanel = statusPanelIfLoaded else { return }
         let s = SharedSettings.shared
         let sync = ClipSyncManager.shared
         let items = StatusPanelView.buildOrderedItems(
@@ -1139,73 +1163,103 @@ final class KeyboardViewController: UIInputViewController,
 
     // MARK: Rime 初始化与状态同步
 
-    private func initializeRimeIfNeeded() {
-        if rime.isReady {
-            engineReady = true
-            syncSchemaAndOptionsToEngine(force: true)
-            return
-        }
+    /// 引擎当前装载的词库版本（主 App 同步完词库会加一）。整个进程共用一个引擎，所以是静态的；只在 rimeQueue 上读写
+    private static var loadedReloadToken: Int?
+
+    private static func optionMap(_ o: RimeOptionsSignature) -> [String: NSNumber] {
+        [
+            "ascii_mode": NSNumber(value: o.asciiMode),
+            "ascii_punct": NSNumber(value: o.asciiPunct),
+            "full_shape": NSNumber(value: o.fullShape),
+            "traditionalization": NSNumber(value: o.traditionalization),
+            "emoji": NSNumber(value: o.emoji),
+            "search_single_char": NSNumber(value: o.searchSingleChar),
+        ]
+    }
+
+    /// 让引擎就绪并套上当前方案与开关：启动、重载词库、切换方案全在后台队列做，主线程绝不等引擎的锁。
+    /// 以前每次弹出键盘都在主线程重新加载一遍方案，还可能撞上正在导出的词库，键盘就会卡住一两秒。
+    /// 完成之前按下的键先排队（见 pendingKeyEvents），就绪后按顺序补上。
+    private func prepareEngine() {
         guard !isEngineInitializing else { return }
         guard let sharedDir = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path else {
             candidateBar.showToast("未找到 Rime 词库", duration: 2.5)
             return
         }
-        let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
-        let userDir = userDirURL.path
-        _ = RimeDictSyncManager.shared.ensureInstallationId()
-
+        let desired = currentDesiredRimeOptions()
+        let token = SharedSettings.shared.rimeDataReloadToken
         isEngineInitializing = true
-        // 冷启动时词库通常 0.2~0.4s 就绪：只有真的慢时才显示「词库加载中…」，避免一闪而过的提示条
+        engineReady = false
+        // 只有真的慢时才显示「词库加载中…」，避免一闪而过的提示条
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, self.isEngineInitializing, !self.engineReady else { return }
             self.candidateBar.setPersistentStatus("词库加载中…")
         }
 
-        let initStart = CACurrentMediaTime()
+        let begin = CACurrentMediaTime()
         let sp = KeyboardPerfMonitor.shared.beginInterval("RimeStartup")
         Self.rimeQueue.async { [weak self] in
-            let ok = RimeBridge.sharedInstance().start(withSharedDataDir: sharedDir, userDataDir: userDir)
-            let elapsedMs = (CACurrentMediaTime() - initStart) * 1000.0
+            let queuedMs = (CACurrentMediaTime() - begin) * 1000.0
+            let bridge = RimeBridge.sharedInstance()
+            let warm = bridge.isReady && Self.loadedReloadToken == token
+            if !warm { bridge.shutdown() }
+            bridge.configureSchema(desired.resolvedSchemaId, options: Self.optionMap(desired))
+            var ok = true
+            if !warm {
+                _ = RimeDictSyncManager.shared.ensureInstallationId()
+                ok = bridge.start(
+                    withSharedDataDir: sharedDir,
+                    userDataDir: SharedSettings.shared.rimeUserDataDirectory().path
+                )
+                Self.loadedReloadToken = ok ? token : nil
+            }
+            let elapsedMs = (CACurrentMediaTime() - begin) * 1000.0
             DispatchQueue.main.async {
                 KeyboardPerfMonitor.shared.endInterval("RimeStartup", sp)
                 KeyboardPerfMonitor.shared.record(
                     event: "RimeStartup",
                     durationMs: elapsedMs,
-                    detail: ok ? "ok" : "fail",
+                    detail: (ok ? (warm ? "warm" : "cold") : "fail") + String(format: " wait=%.0f", queuedMs),
                     enabled: SharedSettings.shared.perfLoggingEnabled
                 )
-                guard let self else { return }
-                self.isEngineInitializing = false
-                self.candidateBar.setPersistentStatus(nil)
-                self.engineReady = ok
-                if ok {
-                    self.appliedRimeReloadToken = SharedSettings.shared.rimeDataReloadToken
-                    self.syncSchemaAndOptionsToEngine(force: true)
-                    self.replayPendingKeys()
-                } else {
-                    self.pendingKeyEvents.removeAll()
-                    self.candidateBar.showToast("词库初始化失败", duration: 2.5)
-                }
+                self?.engineDidPrepare(ok: ok, applied: desired)
             }
         }
     }
 
-    private func reloadRimeEngineAfterSync() {
-        guard !isEngineInitializing else { return }
-        guard let sharedDir = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path else { return }
-        let userDir = SharedSettings.shared.rimeUserDataDirectory().path
-        isEngineInitializing = true
-        Self.rimeQueue.async { [weak self] in
-            let ok = RimeBridge.sharedInstance().restart(withSharedDataDir: sharedDir, userDataDir: userDir)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.isEngineInitializing = false
-                self.engineReady = ok
-                if ok {
-                    self.syncSchemaAndOptionsToEngine(force: true)
-                }
-            }
+    private func engineDidPrepare(ok: Bool, applied: RimeOptionsSignature) {
+        isEngineInitializing = false
+        guard ok else {
+            candidateBar.setPersistentStatus(nil)
+            engineReady = false
+            // 引擎起不来也别吞掉已经按下的字母
+            let typed = pendingKeyText
+            pendingKeyEvents.removeAll()
+            if !typed.isEmpty { insertProcessedText(typed, allowAutoSpace: false) }
+            candidateBar.showToast("词库初始化失败", duration: 2.5)
+            startDeferredGlidePreparation()
+            return
         }
+        if currentDesiredRimeOptions() != applied {
+            // 准备期间用户又换了方案或开关：再套一次，排队的键继续等
+            prepareEngine()
+            return
+        }
+        candidateBar.setPersistentStatus(nil)
+        engineReady = true
+        lastSyncedRimeOptions = applied
+        if isComposingCached { syncRimeState() }
+        replayPendingKeys()
+        startDeferredGlidePreparation()
+    }
+
+    /// 滑行词典与纠错模型等引擎就绪后再加载，弹出键盘时不和它抢处理器与磁盘
+    private var glidePreparationPending = false
+
+    private func startDeferredGlidePreparation() {
+        guard glidePreparationPending else { return }
+        glidePreparationPending = false
+        prepareGlideAndTypo()
     }
 
     private func currentDesiredRimeOptions() -> RimeOptionsSignature {
@@ -1222,10 +1276,10 @@ final class KeyboardViewController: UIInputViewController,
         )
     }
 
+    /// 把当前方案与开关套到界面上；和引擎里的不同（或 force）时再交给后台套到引擎上
     private func syncSchemaAndOptionsToEngine(force: Bool) {
         let desired = currentDesiredRimeOptions()
         let logicalSchemaChanged = (activeSchema != desired.schema)
-        let variantChanged = (lastSyncedRimeOptions?.resolvedSchemaId != desired.resolvedSchemaId)
         activeSchema = desired.schema
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
@@ -1235,46 +1289,65 @@ final class KeyboardViewController: UIInputViewController,
         guard force || lastSyncedRimeOptions != desired else {
             return
         }
-        let currentEngineSchema = rime.currentSchemaId()
-        let needsSchemaSelect = force || logicalSchemaChanged || variantChanged || (currentEngineSchema != desired.resolvedSchemaId)
-        if needsSchemaSelect {
-            rime.clearComposition()
-            _ = rime.selectSchema(desired.resolvedSchemaId)
-        }
-        applyAllRimeOptions()
-        lastSyncedRimeOptions = desired
         refreshStatusPanelItems()
         if logicalSchemaChanged {
             prepareGlideAndTypo()
         }
-        if logicalSchemaChanged || variantChanged {
-            syncRimeState()
-        }
+        prepareEngine()
     }
 
-    private func applyAllRimeOptions() {
-        let s = SharedSettings.shared
-        rime.setOption("ascii_mode", value: isAsciiMode)
-        rime.setOption("ascii_punct", value: s.rimeAsciiPunct)
-        rime.setOption("full_shape", value: s.rimeFullShape)
-        rime.setOption("traditionalization", value: s.rimeTraditionalization)
-        rime.setOption("emoji", value: s.rimeEmoji)
-        rime.setOption("search_single_char", value: s.rimeSearchSingleChar)
-        lastSyncedRimeOptions = currentDesiredRimeOptions()
+    // MARK: 引擎就绪前按下的键
+
+    /// 中文模式下引擎还没就绪：按键先排队
+    private var shouldQueueKeys: Bool {
+        isEngineInitializing && !engineReady && !isAsciiMode
+    }
+
+    private var pendingKeyText: String {
+        pendingKeyEvents.map { key -> String in
+            switch key {
+            case .text(let s): return s
+            case .space: return " "
+            case .enter: return "\n"
+            }
+        }.joined()
+    }
+
+    /// 排队的字母先显示在输入框里，免得看起来像没按到
+    private func queueKey(_ key: PendingKey) {
+        pendingKeyEvents.append(key)
+        showPendingKeys()
+    }
+
+    private func showPendingKeys() {
+        let text = pendingKeyText.trimmingCharacters(in: .newlines)
+        if isTranslatePanelOpen {
+            translatePanel.onComposingText(text)
+            return
+        }
+        let prev = isUpdatingProxy
+        isUpdatingProxy = true
+        defer { isUpdatingProxy = prev }
+        if text.isEmpty {
+            clearHostMarkedText()
+        } else {
+            let len = (text as NSString).length
+            textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: len, length: 0))
+            hasMarkedText = true
+        }
     }
 
     private func replayPendingKeys() {
         guard !pendingKeyEvents.isEmpty else { return }
         let queued = pendingKeyEvents
         pendingKeyEvents.removeAll()
-        for ch in queued {
-            if isAsciiMode {
-                insertProcessedText(ch, allowAutoSpace: true)
-            } else if let scalar = ch.unicodeScalars.first, scalar.isASCII {
-                _ = rime.processKey(Int32(scalar.value), mask: 0)
+        for key in queued {
+            switch key {
+            case .text(let s): sendCharacterThroughRime(s, resetSingleShift: false)
+            case .space: performSpace()
+            case .enter: keyboardViewDidTapReturn(keyboard)
             }
         }
-        syncRimeState()
     }
 
     /// 统一文本上屏入口：翻译条开启时拦截到翻译原文区；否则经「. ,」后自动加空格引擎写入 `textDocumentProxy` 并记入内部撤销栈
@@ -1631,7 +1704,7 @@ final class KeyboardViewController: UIInputViewController,
             candidateGrid.isHidden = true
             candidateGrid.alpha = 1
         }
-        if target !== statusPanel && isStatusPanelOpen {
+        if isStatusPanelOpen && target !== statusPanel {
             isStatusPanelOpen = false
             candidateBar.isStatusPanelOpen = false
             statusPanel.hideOverlays()
@@ -1639,7 +1712,7 @@ final class KeyboardViewController: UIInputViewController,
             statusPanel.isHidden = true
             statusPanel.alpha = 1
         }
-        if target !== clipboardPanel && isClipboardPanelOpen {
+        if isClipboardPanelOpen && target !== clipboardPanel {
             isClipboardPanelOpen = false
             candidateBar.isClipboardPanelOpen = false
             clipboardPanel.hideOverlays()
@@ -1647,20 +1720,20 @@ final class KeyboardViewController: UIInputViewController,
             clipboardPanel.isHidden = true
             clipboardPanel.alpha = 1
         }
-        if target !== emojiPickerPanel && isEmojiPanelOpen {
+        if isEmojiPanelOpen && target !== emojiPickerPanel {
             isEmojiPanelOpen = false
             emojiPickerPanel.cancelInteractions()
-            if target !== textEditingPanel {
+            if textEditingPanelIfLoaded == nil || target !== textEditingPanelIfLoaded {
                 candidateBar.setExtendedBarMode(.none)
             }
             emojiPickerPanel.layer.removeAllAnimations()
             emojiPickerPanel.isHidden = true
             emojiPickerPanel.alpha = 1
         }
-        if target !== textEditingPanel && isTextEditingPanelOpen {
+        if isTextEditingPanelOpen && target !== textEditingPanel {
             isTextEditingPanelOpen = false
             textEditingPanel.cancelInteractions()
-            if target !== emojiPickerPanel {
+            if emojiPickerPanelIfLoaded == nil || target !== emojiPickerPanelIfLoaded {
                 candidateBar.setExtendedBarMode(.none)
             }
             textEditingPanel.layer.removeAllAnimations()
@@ -1824,13 +1897,13 @@ final class KeyboardViewController: UIInputViewController,
                 shouldHide = self.isGridExpanded || self.isStatusPanelOpen || self.isClipboardPanelOpen || self.isEmojiPanelOpen || self.isTextEditingPanelOpen
             } else if outgoing === self.candidateGrid {
                 shouldHide = !self.isGridExpanded
-            } else if outgoing === self.statusPanel {
+            } else if outgoing === self.statusPanelIfLoaded {
                 shouldHide = !self.isStatusPanelOpen
-            } else if outgoing === self.clipboardPanel {
+            } else if outgoing === self.clipboardPanelIfLoaded {
                 shouldHide = !self.isClipboardPanelOpen
-            } else if outgoing === self.emojiPickerPanel {
+            } else if outgoing === self.emojiPickerPanelIfLoaded {
                 shouldHide = !self.isEmojiPanelOpen
-            } else if outgoing === self.textEditingPanel {
+            } else if outgoing === self.textEditingPanelIfLoaded {
                 shouldHide = !self.isTextEditingPanelOpen
             } else {
                 shouldHide = true
@@ -1887,8 +1960,9 @@ final class KeyboardViewController: UIInputViewController,
         if isAsciiMode {
             insertProcessedText(text, allowAutoSpace: true)
         } else if !engineReady {
-            if isEngineInitializing, text.unicodeScalars.count == 1, let s = text.unicodeScalars.first, s.isASCII {
-                pendingKeyEvents.append(text)
+            let single = text.unicodeScalars.count == 1 && text.unicodeScalars.first?.isASCII == true
+            if shouldQueueKeys, single || !pendingKeyEvents.isEmpty {
+                queueKey(.text(text))
             } else {
                 insertProcessedText(text, allowAutoSpace: true)
             }
@@ -2034,7 +2108,6 @@ final class KeyboardViewController: UIInputViewController,
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
 
-        let schemaChanged = (activeSchema != targetSchema)
         activeSchema = targetSchema
         isAsciiMode = false
         LanguageDictManager.shared.releaseExcept(nil)
@@ -2046,15 +2119,11 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.activeSchema = targetSchema
         keyboard.glideTypingAllowed = (currentGlideMode != nil)
         if keyboard.shift != .off { keyboard.setManualShift(.off) }
-        if engineReady {
-            let targetResolvedId = SharedSettings.shared.resolvedRimeSchemaId
-            if schemaChanged || rime.currentSchemaId() != targetResolvedId {
-                rime.clearComposition()
-                _ = rime.selectSchema(targetResolvedId)
-            }
-            applyAllRimeOptions()
+        if engineReady && isComposingCached {
+            rime.clearComposition()
             syncRimeState()
         }
+        prepareEngine()
         prepareGlideAndTypo()
         refreshStatusPanelItems()
         candidateBar.showToast("已切换：\(targetSchema.shortName)")
@@ -2296,7 +2365,12 @@ final class KeyboardViewController: UIInputViewController,
 
         switch mode {
         case .pinyin, .flypy:
-            guard engineReady else { return }
+            guard engineReady else {
+                if shouldQueueKeys {
+                    for ch in best.code where ch.isASCII { queueKey(.text(String(ch))) }
+                }
+                return
+            }
             // 先写入次优备选词（仅当当前无既有组字时生效），再批量送入 Rime
             GlideAlternates.shared.set(best: best, results: results, max: 3)
             for scalar in best.code.unicodeScalars where scalar.isASCII {
@@ -2512,6 +2586,12 @@ final class KeyboardViewController: UIInputViewController,
     private func performBackspace() {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
+        if shouldQueueKeys && !pendingKeyEvents.isEmpty {
+            pendingKeyEvents.removeLast()
+            TypoCorrector.shared.popLast()
+            showPendingKeys()
+            return
+        }
         if engineReady && isComposingCached {
             if supportsChineseTypoCorrection {
                 TypoCorrector.shared.popLast()
@@ -2552,6 +2632,10 @@ final class KeyboardViewController: UIInputViewController,
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         clearEnglishSuggestions()
+        if shouldQueueKeys && !pendingKeyEvents.isEmpty {
+            queueKey(.space)
+            return
+        }
         if engineReady && isComposingCached {
             if let word = primaryCorrectionWord {
                 let code = primaryCorrectionCode ?? ""
@@ -2625,6 +2709,10 @@ final class KeyboardViewController: UIInputViewController,
         TypoCorrector.shared.clear()
         autoSpaceEngine.reset()
         englishAssist.onOtherKeyInput()
+        if shouldQueueKeys && !pendingKeyEvents.isEmpty {
+            queueKey(.enter)
+            return
+        }
         if engineReady && isComposingCached {
             let raw = rime.rawInput() ?? rime.preedit() ?? ""
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
@@ -3202,7 +3290,7 @@ final class KeyboardViewController: UIInputViewController,
             isUpdatingProxy = true
             proxy.deleteBackward()
             isUpdatingProxy = false
-            textEditingPanel.updateSelectionState(hasSelection: false)
+            textEditingPanelIfLoaded?.updateSelectionState(hasSelection: false)
         case .paste:
             var textToPaste: String?
             if hasFullAccess {
@@ -3537,8 +3625,8 @@ final class KeyboardViewController: UIInputViewController,
             updateAppearance(force: true)
             if engineReady {
                 rime.clearComposition()
-                syncSchemaAndOptionsToEngine(force: true)
                 syncRimeState()
+                syncSchemaAndOptionsToEngine(force: true)
             }
             // 以前这里会把签名诊断写进系统剪贴板，悄悄冲掉用户刚复制的内容；签名诊断在主 App「高级」里复制
             candidateBar.showToast("配置已重载")
@@ -3680,7 +3768,7 @@ final class KeyboardViewController: UIInputViewController,
             let result = await ClipSyncManager.shared.syncNow(readPasteboard: true, timeout: 3.0)
             await MainActor.run {
                 self?.refreshStatusPanelItems()
-                self?.clipboardPanel.reloadData()
+                self?.clipboardPanelIfLoaded?.reloadData()
                 self?.candidateBar.showToast("剪贴板同步：\(result)")
             }
         }

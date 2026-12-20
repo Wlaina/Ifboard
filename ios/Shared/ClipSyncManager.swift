@@ -665,7 +665,9 @@ final class ClipSyncManager {
     /// 读本机剪贴板（变了才读），开启同步时把新内容发出去。正在同步时先不读，留给下一次（不会丢）。
     private func runKeyboardSync(hasFullAccess: Bool, minGap: TimeInterval) {
         guard hasFullAccess, isEnabled, keys() != nil else {
-            _ = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
+            if hasFullAccess {
+                Self.pasteboardQueue.async { _ = self.captureSystemPasteboardIfChanged(allowed: true) }
+            }
             if hasFullAccess && isEnabled { updateStatus("未配对（请在主 App 或剪贴板面板输入配对码）") }
             return
         }
@@ -679,9 +681,13 @@ final class ClipSyncManager {
         lastSyncStartDate = now
         stateLock.unlock()
 
-        let snapshot = captureSystemPasteboardIfChanged(allowed: hasFullAccess)
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
+            let snapshot: LocalSnapshot? = await withCheckedContinuation { cont in
+                Self.pasteboardQueue.async {
+                    cont.resume(returning: self.captureSystemPasteboardIfChanged(allowed: hasFullAccess))
+                }
+            }
             await self.performSync(
                 localSnapshot: snapshot,
                 allowWritePasteboard: hasFullAccess,
@@ -739,7 +745,11 @@ final class ClipSyncManager {
         stateLock.unlock()
     }
 
-    // MARK: 系统剪贴板读取（需在主线程调用）
+    // MARK: 系统剪贴板读取
+
+    /// 键盘里读系统剪贴板的内容一律走这条队列：内容是大图、或来自同一 Apple ID 的另一台设备时，
+    /// 读一次可能要一两秒，放在主线程会让刚弹出的键盘卡住
+    private static let pasteboardQueue = DispatchQueue(label: "io.github.wlaina.ifboard.pasteboard", qos: .utility)
 
     /// 仅刷新本机系统剪贴板到历史列表（供打开剪贴板面板时调用）
     /// 本进程自己写了系统剪贴板（例如复制诊断文本）：记下 changeCount，避免下次被当成用户新复制的内容收进历史或同步出去
@@ -795,7 +805,8 @@ final class ClipSyncManager {
             }
             return LocalSnapshot(mime: "text/plain", data: data, hash: hash, text: text)
         }
-        if pb.hasImages, let image = pb.image, let png = image.pngData(), !png.isEmpty {
+        // 本来就是 PNG 时直接取原始数据，不必解码再重新压缩一遍
+        if pb.hasImages, let png = pb.data(forPasteboardType: "public.png") ?? pb.image?.pngData(), !png.isEmpty {
             guard png.count <= Self.maxLanItemBytes else { return nil }
             let hash = ClipSyncCrypto.contentHash(mime: "image/png", data: png)
             return LocalSnapshot(mime: "image/png", data: png, hash: hash, text: nil)

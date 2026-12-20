@@ -362,6 +362,7 @@ final class SharedSettings {
         static let dictSyncLastVia = "ifboard.dict.last_via"
         static let dictSyncLastBackupMs = "ifboard.dict.last_backup_ms"
         static let dictSyncLastAutoAttemptMs = "ifboard.dict.last_auto_attempt_ms"
+        static let rimeLastSnapshotMs = "ifboard.dict.last_snapshot_ms"
         static let dictSyncInstallationId = "ifboard.dict.installation_id"
         static let dictSyncPendingInKeyboard = "ifboard.dict.pending_in_keyboard"
         static let dictSyncCfMigrated = "ifboard.dict.cf_migrated"
@@ -1349,6 +1350,12 @@ final class SharedSettings {
     var dictSyncLastBackupMs: Int64 {
         get { Int64(defaults.double(forKey: Key.dictSyncLastBackupMs)) }
         set { defaults.set(Double(newValue), forKey: Key.dictSyncLastBackupMs) }
+    }
+
+    /// 键盘上次在收起后导出词库快照的时间
+    var rimeLastSnapshotMs: Int64 {
+        get { Int64(defaults.double(forKey: Key.rimeLastSnapshotMs)) }
+        set { defaults.set(Double(newValue), forKey: Key.rimeLastSnapshotMs) }
     }
 
     /// 首次安装引导里的同步设置向导是否已完成或跳过

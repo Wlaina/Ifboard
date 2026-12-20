@@ -32,6 +32,31 @@ struct RimeDictSyncResult {
     }
 }
 
+/// 键盘现在是否开着。词库合并要独占引擎一两秒，只在键盘收起时做。
+/// 切换 App 时新键盘可能先弹出、旧键盘后收起，所以记住是谁打开的
+enum KeyboardPresence {
+    private static let lock = NSLock()
+    private static var current: ObjectIdentifier?
+
+    static func show(_ owner: AnyObject) {
+        lock.lock()
+        current = ObjectIdentifier(owner)
+        lock.unlock()
+    }
+
+    static func hide(_ owner: AnyObject) {
+        lock.lock()
+        if current == ObjectIdentifier(owner) { current = nil }
+        lock.unlock()
+    }
+
+    static var isVisible: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return current != nil
+    }
+}
+
 enum RimeDictSyncError: Error, LocalizedError {
     case syncFeatureDisabled
     case lanOnlyNoCloudBackend
@@ -157,7 +182,12 @@ final class RimeDictSyncManager {
     /// 键盘退回模式自动同步最小间隔：30 分钟
     static let keyboardAutoSyncMinIntervalMs: Int64 = 30 * 60 * 1000
     /// 键盘收起时用户词频快照最小刷新间隔：10 分钟
-    static let dismissFlushMinIntervalSec: TimeInterval = 600.0
+    /// 词频本来就实时写在词库里，快照只是多一份备份；导出要占用引擎一两秒，所以半天一次就够
+    static let dismissFlushMinIntervalMs: Int64 = 12 * 60 * 60 * 1000
+    /// 收起后再等几秒才导出：在输入框之间切换时键盘马上又会弹出来
+    static let dismissFlushDelaySec: TimeInterval = 4.0
+    /// 为 true 时（键盘自动同步）合并词库要等键盘收起
+    @TaskLocal static var mergeOnlyWhenHidden = false
     /// 收到云中转 `"files"` 通知后的等待与限频参数
     static let notifySyncDelayMs: Int64 = RimeSyncSchedule.defaultNotifyDelayMs
     static let notifySyncCooldownMs: Int64 = RimeSyncSchedule.defaultNotifyCooldownMs
@@ -618,9 +648,11 @@ final class RimeDictSyncManager {
 
         if !shouldAutoSync {
             // 仅在不触发云端完整同步时做本地防 Jetsam 词频落盘，避免同一次收起连续跑两次 sync_user_data()
-            rimeQueue.async {
-                if rime.isReady {
-                    _ = rime.flushUserDataOnDismiss(withMinInterval: Self.dismissFlushMinIntervalSec)
+            guard nowMs - s.rimeLastSnapshotMs > Self.dismissFlushMinIntervalMs else { return }
+            rimeQueue.asyncAfter(deadline: .now() + Self.dismissFlushDelaySec) {
+                guard !KeyboardPresence.isVisible, rime.isReady, rime.hasPendingUserDictChanges() else { return }
+                if rime.flushUserDataOnDismiss(withMinInterval: 0) {
+                    SharedSettings.shared.rimeLastSnapshotMs = ClipboardStore.nowMs()
                 }
             }
             return
@@ -632,16 +664,24 @@ final class RimeDictSyncManager {
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             do {
-                _ = try await self.performFullSync(
-                    sharedDataURL: URL(fileURLWithPath: sharedDataPath, isDirectory: true),
-                    userDataURL: userDataURL,
-                    rime: rime,
-                    shutdownRimeAfterSync: false,
-                    incrementReloadToken: false,
-                    modeDescription: "键盘自动同步"
-                )
+                _ = try await Self.$mergeOnlyWhenHidden.withValue(true) {
+                    try await self.performFullSync(
+                        sharedDataURL: URL(fileURLWithPath: sharedDataPath, isDirectory: true),
+                        userDataURL: userDataURL,
+                        rime: rime,
+                        shutdownRimeAfterSync: false,
+                        incrementReloadToken: false,
+                        modeDescription: "键盘自动同步"
+                    )
+                }
                 SharedSettings.shared.dictSyncPendingInKeyboard = false
+                SharedSettings.shared.rimeLastSnapshotMs = ClipboardStore.nowMs()
             } catch {
+                if KeyboardPresence.isVisible {
+                    // 用户又开始打字了：让路，下次收起再同步
+                    SharedSettings.shared.dictSyncPendingInKeyboard = true
+                    return
+                }
                 // 键盘扩展内静默记录错误摘要，绝不崩溃或打扰用户
                 SharedSettings.shared.dictSyncLastSummary = "键盘自动同步失败：\(error.localizedDescription)"
             }
@@ -950,6 +990,16 @@ final class RimeDictSyncManager {
         }
     }
 
+    /// 键盘开着就等它收起，最多等 20 秒
+    private static func waitUntilKeyboardHidden() async throws {
+        var waited = 0
+        while KeyboardPresence.isVisible {
+            guard waited < 40 else { throw RimeDictSyncError.busy }
+            waited += 1
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
     /// 单趟存储同步（WebDAV、OneDrive 与 Cloudflare 共用同一套流程）
     private func runSyncPass(
         store: RemoteSettingsStore,
@@ -1005,6 +1055,9 @@ final class RimeDictSyncManager {
             }
         }
 
+        if Self.mergeOnlyWhenHidden {
+            try await Self.waitUntilKeyboardHidden()
+        }
         // 2. 调用 librime `sync_user_data()`：一次性完成合并其他设备词频快照 + 导出本机最新 `.userdb.txt`
         let syncOk: Bool = try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {

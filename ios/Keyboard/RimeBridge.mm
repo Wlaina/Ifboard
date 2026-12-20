@@ -1,6 +1,7 @@
 #import "RimeBridge.h"
 
 #include <rime_api.h>
+#include <cstring>
 #include <string>
 
 // 静态链接 librime-static.xcframework 时，显式调用 librime 1.18.0 提供的模块依赖声明函数
@@ -109,6 +110,9 @@ static void IfboardRimeNotificationHandler(void *context_object,
     std::string _sharedDir;
     std::string _userDir;
     std::string _prebuiltDir;
+    // 想要的方案与开关：会话重建（词库同步会清掉全部会话）后照着恢复
+    NSString *_wantedSchema;
+    NSMutableDictionary<NSString *, NSNumber *> *_wantedOptions;
 }
 
 + (instancetype)sharedInstance {
@@ -130,6 +134,7 @@ static void IfboardRimeNotificationHandler(void *context_object,
         _engineInitialized = NO;
         _hasPendingUserDictChanges = NO;
         _lastFlushTime = 0;
+        _wantedOptions = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -148,8 +153,91 @@ static void IfboardRimeNotificationHandler(void *context_object,
     if (_sessionId != 0 && _api->find_session(_sessionId)) {
         return YES;
     }
+    [self rememberWantedSchemaLocked];
     _sessionId = _api->create_session();
-    return (_sessionId != 0);
+    if (_sessionId == 0) {
+        return NO;
+    }
+    [self applyWantedLocked];
+    return YES;
+}
+
+/// 新会话一建立，librime 就会加载「上次用的方案」（没有记录时是列表里第一个）。
+/// 先把想要的方案写进去，双拼用户就不会先加载一遍全拼再换成双拼
+- (void)rememberWantedSchemaLocked {
+    if (_wantedSchema.length == 0
+        || !RIME_API_AVAILABLE(_api, user_config_open)
+        || !RIME_API_AVAILABLE(_api, config_set_string)) {
+        return;
+    }
+    static const char *const kKey = "var/previously_selected_schema";
+    RimeConfig config = {0};
+    if (!_api->user_config_open("user", &config)) {
+        return;
+    }
+    char saved[128] = {0};
+    BOOL same = _api->config_get_string(&config, kKey, saved, sizeof(saved))
+        && strcmp(saved, _wantedSchema.UTF8String) == 0;
+    if (!same) {
+        _api->config_set_string(&config, kKey, _wantedSchema.UTF8String);
+    }
+    _api->config_close(&config);
+}
+
+/// 让当前会话与想要的方案、开关一致；已经一致的部分不动
+- (void)applyWantedLocked {
+    if (_wantedSchema.length > 0) {
+        char current[128] = {0};
+        BOOL same = _api->get_current_schema(_sessionId, current, sizeof(current))
+            && strcmp(current, _wantedSchema.UTF8String) == 0;
+        if (!same) {
+            _api->clear_composition(_sessionId);
+            _api->select_schema(_sessionId, _wantedSchema.UTF8String);
+        }
+    }
+    for (NSString *name in _wantedOptions) {
+        Bool want = _wantedOptions[name].boolValue ? True : False;
+        if ((_api->get_option(_sessionId, name.UTF8String) ? True : False) != want) {
+            _api->set_option(_sessionId, name.UTF8String, want);
+        }
+    }
+}
+
+- (void)configureSchema:(NSString *)schemaId options:(NSDictionary<NSString *, NSNumber *> *)options {
+    [_lock lock];
+    @try {
+        if (schemaId.length > 0) {
+            _wantedSchema = [schemaId copy];
+        }
+        [_wantedOptions addEntriesFromDictionary:options];
+        if (_api && _engineInitialized && _sessionId != 0 && _api->find_session(_sessionId)) {
+            [self applyWantedLocked];
+        }
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (void)settleUserWords {
+    [_lock lock];
+    @try {
+        if (!_api || !_engineInitialized || _sessionId == 0 || !_api->find_session(_sessionId)) {
+            return;
+        }
+        _api->clear_composition(_sessionId);
+        // librime 把最近一次学到的词先攒在事务里，等下一个「没人处理的键」才真正写盘；
+        // 键盘收起后进程随时会被系统结束，所以补一个没有任何作用的 F35，让它现在就写
+        _api->process_key(_sessionId, 0xffe0, 0);
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (BOOL)hasPendingUserDictChanges {
+    [_lock lock];
+    BOOL pending = _hasPendingUserDictChanges;
+    [_lock unlock];
+    return pending;
 }
 
 - (BOOL)startWithSharedDataDir:(NSString *)sharedDataDir
@@ -640,8 +728,17 @@ static void IfboardRimeNotificationHandler(void *context_object,
 - (BOOL)selectSchema:(NSString *)schemaId {
     [_lock lock];
     @try {
-        if (![self ensureSessionLocked] || schemaId.length == 0) {
+        if (schemaId.length == 0) {
             return NO;
+        }
+        _wantedSchema = [schemaId copy];
+        if (![self ensureSessionLocked]) {
+            return NO;
+        }
+        char current[128] = {0};
+        if (_api->get_current_schema(_sessionId, current, sizeof(current))
+            && strcmp(current, schemaId.UTF8String) == 0) {
+            return YES;
         }
         return _api->select_schema(_sessionId, schemaId.UTF8String) ? YES : NO;
     } @finally {
@@ -652,7 +749,11 @@ static void IfboardRimeNotificationHandler(void *context_object,
 - (void)setOption:(NSString *)option value:(BOOL)value {
     [_lock lock];
     @try {
-        if (![self ensureSessionLocked] || option.length == 0) {
+        if (option.length == 0) {
+            return;
+        }
+        _wantedOptions[option] = @(value);
+        if (![self ensureSessionLocked]) {
             return;
         }
         _api->set_option(_sessionId, option.UTF8String, value ? True : False);

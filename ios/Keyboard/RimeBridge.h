@@ -92,8 +92,20 @@ NS_ASSUME_NONNULL_BEGIN
 /// 读取当前方案 ID（例如 "rime_ice" / "double_pinyin_flypy"）
 - (nullable NSString *)currentSchemaId;
 
-/// 切换方案（例如 "rime_ice" / "double_pinyin_flypy"）
+/// 切换方案（例如 "rime_ice" / "double_pinyin_flypy"）。已经是这个方案时什么都不做：
+/// 重新加载一遍方案要几百毫秒（旧 iPad 上一秒以上）
 - (BOOL)selectSchema:(NSString *)schemaId;
+
+/// 记下想要的方案与开关，引擎已启动时立刻套用；之后会话因词库同步、重启而重建时会自动恢复它们。
+/// 可能耗时（加载方案），请在后台队列调用
+- (void)configureSchema:(NSString *)schemaId
+                options:(NSDictionary<NSString *, NSNumber *> *)options NS_SWIFT_NAME(configureSchema(_:options:));
+
+/// 收起键盘时调用：清掉没打完的字，并让刚学到的词立刻写进词库（很快，不导出快照）
+- (void)settleUserWords;
+
+/// 自上次导出快照以来是否学过新词
+- (BOOL)hasPendingUserDictChanges;
 
 /// 设置开关选项（例如 "ascii_mode"）
 - (void)setOption:(NSString *)option value:(BOOL)value;
