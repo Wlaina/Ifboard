@@ -162,12 +162,24 @@ struct SettingToggleRow: View {
     }
 }
 
-/// 表单页面统一样式：WarmPaper 画布背景 + 卡片圆角列表行
+/// 表单页面统一样式：WarmPaper 画布背景 + 卡片圆角列表行；iPad 宽屏自动居中限宽以保证阅读舒适
 struct WarmFormStyle: ViewModifier {
+    var applyPadMaxWidth: Bool = true
+
     func body(content: Content) -> some View {
-        content
-            .scrollContentBackground(.hidden)
-            .background(AppTheme.canvas)
+        if applyPadMaxWidth && SharedSettings.isPadDevice {
+            ZStack {
+                AppTheme.canvas.ignoresSafeArea()
+                content
+                    .scrollContentBackground(.hidden)
+                    .background(AppTheme.canvas)
+                    .frame(maxWidth: 740)
+            }
+        } else {
+            content
+                .scrollContentBackground(.hidden)
+                .background(AppTheme.canvas)
+        }
     }
 }
 
@@ -184,8 +196,8 @@ struct SettingAnchorModifier: ViewModifier {
 }
 
 extension View {
-    func warmFormStyle() -> some View {
-        modifier(WarmFormStyle())
+    func warmFormStyle(applyPadMaxWidth: Bool = true) -> some View {
+        modifier(WarmFormStyle(applyPadMaxWidth: applyPadMaxWidth))
     }
 
     func settingAnchor(_ id: String, highlightedId: String?) -> some View {

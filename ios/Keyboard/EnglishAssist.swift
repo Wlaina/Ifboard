@@ -137,8 +137,10 @@ final class EnglishAssist {
         lastCorrection = nil
 
         // 2. 空格自动拼写更正（对齐安卓 EnglishAssist.kt:98-169）
-        if SharedSettings.shared.englishAutoCorrect, allows {
-            if let word = extractTrailingEnglishWord(from: before),
+        if allows, let word = extractTrailingEnglishWord(from: before) {
+            let sentenceStart = isWordAtSentenceStart(before: before, word: word)
+            if SharedSettings.shared.englishAutoCorrect,
+               !WordLearner.shared.isKnown(word),
                let fixed = spellCorrect(word: word) {
                 for _ in 0..<word.count {
                     proxy.deleteBackward()
@@ -147,9 +149,29 @@ final class EnglishAssist {
                 lastCorrection = (word, fixed)
                 return .handledAutoCorrect
             }
+            WordLearner.shared.learn(word, sentenceStart: sentenceStart)
         }
 
         return .passThrough
+    }
+
+    /// 英文标点提交前顺手记录刚打完的单词，供自学习补全（不碰密码或禁用联想的输入框）
+    func learnTrailingWordBeforePunctuation(proxy: UITextDocumentProxy, isAsciiMode: Bool) {
+        guard isAsciiMode, editorAllowsCorrection(proxy) else { return }
+        let before = proxy.documentContextBeforeInput ?? ""
+        guard let word = extractTrailingEnglishWord(from: before) else { return }
+        let sentenceStart = isWordAtSentenceStart(before: before, word: word)
+        WordLearner.shared.learn(word, sentenceStart: sentenceStart)
+    }
+
+    /// 判断 `before` 末尾的 `word` 是否位于句首（句首自动大写不应覆盖词原本的大小写）
+    private func isWordAtSentenceStart(before: String, word: String) -> Bool {
+        guard before.count >= word.count else { return true }
+        let prefixBeforeWord = before.dropLast(word.count)
+        let trimmed = prefixBeforeWord.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return true }
+        guard let last = trimmed.last else { return true }
+        return last == "\n" || last == "\r" || last == "." || last == "!" || last == "?" || last == "。" || last == "！" || last == "？"
     }
 
     /// 英文模式下处理退格键：若刚刚发生过自动更正且光标紧跟 `"\(fixed) "`，撤销更正并恢复原词
@@ -337,7 +359,8 @@ final class EnglishAssist {
         guesses: [String],
         lexiconExact: [String],
         lexiconPrefixes: [String],
-        isMisspelled: Bool
+        isMisspelled: Bool,
+        learnedCompletions: [String] = []
     ) -> [EnglishSuggestionItem] {
         var ranked: [String] = []
         var seenExact = Set<String>([prefix])
@@ -358,10 +381,18 @@ final class EnglishAssist {
             }
         }
 
-        // 1. 文本替换（Text Replacement）精确匹配最高优先级（如 omw -> On my way!）
-        for item in lexiconExact {
+        // 0. 个人补全词条与自学习词（已按 preferredForm 选好大小写，最高优先级）
+        for item in learnedCompletions {
             appendCandidate(item, allowSameLower: true)
             if ranked.count >= 2 { break }
+        }
+
+        // 1. 文本替换（Text Replacement）精确匹配最高优先级（如 omw -> On my way!）
+        if ranked.count < 2 {
+            for item in lexiconExact {
+                appendCandidate(item, allowSameLower: true)
+                if ranked.count >= 2 { break }
+            }
         }
 
         // 2. 换位拼错（如 teh -> the）或无任何前缀补全时，优先把拼写纠错首选放中槽
@@ -526,6 +557,7 @@ final class EnglishSuggestionProvider {
     func requestSuggestions(
         prefix: String,
         language: String,
+        learnedCompletions: [String] = [],
         completion: @escaping (EnglishSuggestionResult) -> Void
     ) {
         stateLock.lock()
@@ -612,7 +644,8 @@ final class EnglishSuggestionProvider {
                 guesses: guesses,
                 lexiconExact: lexiconExact,
                 lexiconPrefixes: lexiconPrefixes,
-                isMisspelled: isMisspelled
+                isMisspelled: isMisspelled,
+                learnedCompletions: learnedCompletions
             )
             let result = EnglishSuggestionResult(prefix: prefix, items: items)
 

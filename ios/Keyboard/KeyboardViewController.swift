@@ -77,6 +77,8 @@ final class KeyboardViewController: UIInputViewController,
     private let inputUndoManager = InputUndoManager()
     private var activeEnglishSuggestionPrefix: String?
     private var cachedEditorAllowsEnglishSuggestions = true
+    /// 触控板连续上下移动光标时记忆的期望视觉列（字符簇索引）；左右移动或离开触控板时清零
+    private var cursorPadPreferredColumn: Int?
     private var hasRequestedSupplementaryLexicon = false
 
     private var isEngineInitializing = false
@@ -323,6 +325,7 @@ final class KeyboardViewController: UIInputViewController,
 
         applySharedUserSettings()
         bindClipSyncCallbacks()
+        WordLearner.shared.prepare(rimeDir: SharedSettings.shared.rimeUserDataDirectory())
         // 首次弹出时首帧优先：Rime 在后台队列初始化，不阻塞首帧渲染
         initializeRimeIfNeeded()
         KeyboardPerfMonitor.shared.endInterval("ViewDidLoad", loadSp)
@@ -606,6 +609,7 @@ final class KeyboardViewController: UIInputViewController,
         hasRequestedSupplementaryLexicon = false
         keyboard.clearGlideGeometryCache()
         GlideTyping.shared.evictInactiveDictionaries(keeping: currentGlideMode)
+        LanguageDictManager.shared.releaseExcept(nil)
         ClipboardPanelView.purgeThumbnailCache()
         if !isGridExpanded && loadedCandidates.count > Self.initialCandidateBatch {
             loadedCandidates = Array(loadedCandidates.prefix(Self.initialCandidateBatch))
@@ -618,6 +622,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private func checkAndShowFreshClipboardSuggestion() {
         guard hasFullAccess,
+              FeatureAvailability.clipboardAvailable,
               SharedSettings.shared.clipboardSuggestionEnabled,
               !isStatusPanelOpen,
               !isClipboardPanelOpen,
@@ -662,7 +667,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.glideTypingEnabled = s.glideTyping
         keyboard.glideTypingAllowed = (currentGlideMode != nil)
         keyboard.glideTypingTrail = s.glideTypingTrail
-        keyboard.englishLayout = s.englishLayout
+        applyActiveKeyboardLayout()
         keyboard.keySwipeEnabled = s.keySwipeEnabled
         keyboard.keySwipeBindings = s.keySwipeBindings
         keyboard.punctuationPosition = s.punctuationPosition
@@ -670,8 +675,23 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.keyBorder = s.keyBorder
         keyboard.keyBorderStroke = s.keyBorderStroke
         keyboard.keyRippleEffect = s.keyRippleEffect
+        keyboard.swipeTriggerDistance = s.swipeTriggerDistance
+        keyboard.glideStartSensitivity = s.glideStartSensitivity
+        if traitCollection.userInterfaceIdiom == .pad {
+            keyboard.ipadTwoFingerCursorEnabled = s.ipadTwoFingerCursorEnabled
+            keyboard.ipadSplitKeyboardEnabled = s.ipadSplitKeyboardEnabled
+            keyboard.ipadSplitGapPercent = s.ipadSplitGapPercent
+            keyboard.ipadGestureSensitivity = s.ipadGestureSensitivity
+        }
 
         candidateBar.expandToolbar = s.expandToolbarByDefault
+        candidateBar.showClipboardButton = FeatureAvailability.clipboardAvailable
+        if !FeatureAvailability.clipboardAvailable {
+            candidateBar.clearClipboardSuggestion()
+            if isClipboardPanelOpen {
+                setClipboardPanelOpen(false, animated: false)
+            }
+        }
         candidateBar.disableAnimation = s.disableAnimation
         ClipboardStore.shared.setMaxUnpinnedLimit(s.clipboardHistoryLimit)
         translatePanel.refreshSettings()
@@ -754,8 +774,65 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
+    private var activeLayoutSpec: KeyboardLayoutSpec {
+        let s = SharedSettings.shared
+        let id = s.activeKeyboardLayoutId
+        if let spec = KeyboardCatalog.findLayout(id) {
+            return spec
+        }
+        if let first = s.enabledKeyboardLayouts.first, let spec = KeyboardCatalog.findLayout(first) {
+            return spec
+        }
+        return KeyboardCatalog.defaultEnglish
+    }
+
+    private func applyActiveKeyboardLayout() {
+        let spec = activeLayoutSpec
+        if spec.compactGlide, let legacy = spec.legacyEnglishLayout {
+            keyboard.englishLayout = legacy
+            keyboard.customLetterRows = nil
+        } else if spec.id == "en_qwerty" {
+            keyboard.englishLayout = .qwerty
+            keyboard.customLetterRows = nil
+        } else {
+            keyboard.englishLayout = .qwerty
+            keyboard.customLetterRows = KeyboardCatalog.swipeRows(for: spec)
+        }
+        keyboard.customLongPressMap = spec.longPress
+        keyboard.activeSpaceLabel = spec.spaceLabel
+        let lang = KeyboardCatalog.findLanguage(code: spec.languageCode)
+        keyboard.activeLocale = lang?.locale ?? Locale(identifier: "en_US")
+        if isAsciiMode, let dictCode = lang?.dictCode, let dir = SharedSettings.shared.sharedLanguageDictDirectory() {
+            LanguageDictManager.shared.prepareDict(dictCode: dictCode, in: dir)
+        } else {
+            LanguageDictManager.shared.releaseExcept(nil)
+        }
+    }
+
+    private static func extractLetterPrefix(before: String, after: String?, selected: String?) -> String? {
+        guard (selected?.isEmpty ?? true) else { return nil }
+        if let firstAfter = after?.first, firstAfter.isLetter { return nil }
+        let scan = String(before.suffix(32))
+        var chars: [Character] = []
+        for ch in scan.reversed() {
+            if ch.isLetter || ch == "'" || ch == "-" {
+                chars.append(ch)
+            } else {
+                break
+            }
+        }
+        guard !chars.isEmpty else { return nil }
+        let prefix = String(chars.reversed())
+        guard prefix.first?.isLetter == true else { return nil }
+        return prefix
+    }
+
     private var currentGlideMode: GlideTyping.Mode? {
-        if isAsciiMode { return .english }
+        if isAsciiMode {
+            let spec = activeLayoutSpec
+            guard KeyboardCatalog.isEnglishLayout(spec.id) else { return nil }
+            return .english
+        }
         switch activeSchema {
         case .rimeIce:
             return .pinyin
@@ -836,8 +913,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func refreshEnglishSuggestions() {
-        guard isEffectiveEnglishMode,
-              !isComposingCached,
+        guard !isComposingCached,
               !isTranslatePanelOpen,
               !isStatusPanelOpen,
               !isClipboardPanelOpen,
@@ -850,11 +926,89 @@ final class KeyboardViewController: UIInputViewController,
         }
 
         let proxy = textDocumentProxy
-        guard let prefix = EnglishAssist.extractActiveEnglishPrefix(
-            before: proxy.documentContextBeforeInput,
-            after: proxy.documentContextAfterInput,
-            selected: proxy.selectedText
-        ) else {
+        let before = proxy.documentContextBeforeInput ?? ""
+        let after = proxy.documentContextAfterInput
+        let selected = proxy.selectedText
+
+        // 1. 含数字或符号的半个词（如个人词条 abc123 打到 abc1、或邮箱打到 someone@ex）：
+        //    引擎不会为它组字，靠 WordLearner.completeToken 在中英文模式下持续补全，候选不消失
+        let hasSelection = !(selected?.isEmpty ?? true)
+        let afterIsTokenChar: Bool = {
+            guard let ch = after?.first else { return false }
+            return ch.isLetter || ch.isNumber
+        }()
+        if !hasSelection && !afterIsTokenChar,
+           let tokenMatch = WordLearner.shared.completeToken(before: before, limit: 3) {
+            englishSuggestionProvider.cancelPending()
+            activeEnglishSuggestionPrefix = tokenMatch.token
+            var items: [EnglishSuggestionItem] = [
+                EnglishSuggestionItem(
+                    word: tokenMatch.token,
+                    displayText: "\"\(tokenMatch.token)\"",
+                    isVerbatim: true,
+                    isPrimary: false
+                ),
+            ]
+            for (idx, word) in tokenMatch.completions.prefix(2).enumerated() {
+                items.append(EnglishSuggestionItem(
+                    word: word,
+                    displayText: word,
+                    isVerbatim: false,
+                    isPrimary: idx == 0
+                ))
+            }
+            candidateBar.updateEnglishSuggestions(items)
+            return
+        }
+
+        // 2. 非英语外语布局：若已下载该语言词典，优先用忽略变音前缀补全（与学词合并）
+        if isEffectiveEnglishMode {
+            let spec = activeLayoutSpec
+            if let lang = KeyboardCatalog.findLanguage(code: spec.languageCode),
+               let dictCode = lang.dictCode {
+                if let foreignPrefix = Self.extractLetterPrefix(before: before, after: after, selected: selected) {
+                    activeEnglishSuggestionPrefix = foreignPrefix
+                    let learned = WordLearner.shared.complete(prefix: foreignPrefix, limit: 3)
+                    let words = LanguageDictManager.shared.complete(
+                        dictCode: dictCode,
+                        prefix: foreignPrefix,
+                        limit: 3,
+                        locale: lang.locale,
+                        learnedWords: learned
+                    )
+                    if !words.isEmpty {
+                        var items: [EnglishSuggestionItem] = [
+                            EnglishSuggestionItem(
+                                word: foreignPrefix,
+                                displayText: "\"\(foreignPrefix)\"",
+                                isVerbatim: true,
+                                isPrimary: false
+                            ),
+                        ]
+                        for (idx, w) in words.prefix(2).enumerated() {
+                            items.append(EnglishSuggestionItem(
+                                word: w,
+                                displayText: w,
+                                isVerbatim: false,
+                                isPrimary: idx == 0
+                            ))
+                        }
+                        candidateBar.updateEnglishSuggestions(items)
+                        return
+                    }
+                }
+                clearEnglishSuggestions()
+                return
+            }
+        }
+
+        // 3. 英文模式纯字母前缀：合并个人词条 / 自学习词（preferredForm 大小写）与系统 UITextChecker
+        guard isEffectiveEnglishMode,
+              let prefix = EnglishAssist.extractActiveEnglishPrefix(
+                before: before,
+                after: after,
+                selected: selected
+              ) else {
             clearEnglishSuggestions()
             return
         }
@@ -864,8 +1018,13 @@ final class KeyboardViewController: UIInputViewController,
         }
 
         activeEnglishSuggestionPrefix = prefix
+        let learnedCompletions = WordLearner.shared.complete(prefix: prefix, limit: 3)
         let language = EnglishAssist.resolveEnglishLanguage(from: textInputMode?.primaryLanguage)
-        englishSuggestionProvider.requestSuggestions(prefix: prefix, language: language) { [weak self] result in
+        englishSuggestionProvider.requestSuggestions(
+            prefix: prefix,
+            language: language,
+            learnedCompletions: learnedCompletions
+        ) { [weak self] result in
             guard let self else { return }
             guard self.isEffectiveEnglishMode,
                   !self.isComposingCached,
@@ -964,6 +1123,9 @@ final class KeyboardViewController: UIInputViewController,
             oneHandedMode: s.oneHandedMode,
             clipSyncEnabled: sync.isEnabled,
             clipSyncShortState: sync.shortState(),
+            transferAvailable: FeatureAvailability.transferAvailable,
+            clipSyncAvailable: FeatureAvailability.clipSyncAvailable,
+            dictSyncAvailable: FeatureAvailability.dictSyncAvailable,
             traditionalization: s.rimeTraditionalization,
             fullShape: s.rimeFullShape,
             emoji: s.rimeEmoji,
@@ -1751,7 +1913,7 @@ final class KeyboardViewController: UIInputViewController,
         if isAsciiMode {
             updateAutoCaps()
         }
-        if isEffectiveEnglishMode {
+        if !isComposingCached {
             refreshEnglishSuggestions()
         } else {
             clearEnglishSuggestions()
@@ -1815,7 +1977,7 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    /// 切换中/英（对齐安卓 LangSwitchBehavior.Enumerate 在雾凇拼音与英文间轮切）
+    /// 切换中/英及已启用的多语言/多英文键盘布局（中文 → 布局 1 → 布局 2 → … → 中文）
     private func toggleAsciiMode() {
         if !isAsciiMode && engineReady && isComposingCached {
             let raw = rime.rawInput() ?? rime.preedit() ?? ""
@@ -1826,7 +1988,18 @@ final class KeyboardViewController: UIInputViewController,
                 hasMarkedText = false
             }
         }
-        isAsciiMode.toggle()
+        let s = SharedSettings.shared
+        let enabled = s.enabledKeyboardLayouts
+        let next = KeyboardCatalog.cycleNextInputMode(
+            isAscii: isAsciiMode,
+            currentLayoutId: s.activeKeyboardLayoutId,
+            enabledLayoutIds: enabled
+        )
+        isAsciiMode = next.isAscii
+        s.activeKeyboardLayoutId = next.layoutId
+        if let legacy = KeyboardCatalog.findLayout(next.layoutId)?.legacyEnglishLayout {
+            s.englishLayout = legacy
+        }
         englishAssist.reset()
         clearEnglishSuggestions()
         clearEnglishGlideAlternatesIfNeeded()
@@ -1834,9 +2007,10 @@ final class KeyboardViewController: UIInputViewController,
         TypoCorrector.shared.clear()
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
-        SharedSettings.shared.isAsciiMode = isAsciiMode
+        s.isAsciiMode = isAsciiMode
         candidateBar.isAsciiMode = isAsciiMode
         keyboard.isAsciiMode = isAsciiMode
+        applyActiveKeyboardLayout()
         if keyboard.shift != .off { keyboard.setManualShift(.off) }
         if engineReady {
             rime.setOption("ascii_mode", value: isAsciiMode)
@@ -1845,6 +2019,10 @@ final class KeyboardViewController: UIInputViewController,
         }
         prepareGlideAndTypo()
         updateAutoCaps()
+        if enabled.count > 1 {
+            let toastLabel = isAsciiMode ? activeLayoutSpec.displayName : activeSchema.shortName
+            candidateBar.showToast(toastLabel)
+        }
     }
 
     /// 切换到指定中文 Rime 方案（全拼或任意双拼）
@@ -1859,6 +2037,7 @@ final class KeyboardViewController: UIInputViewController,
         let schemaChanged = (activeSchema != targetSchema)
         activeSchema = targetSchema
         isAsciiMode = false
+        LanguageDictManager.shared.releaseExcept(nil)
         englishAssist.reset()
         SharedSettings.shared.selectedSchema = targetSchema
         SharedSettings.shared.isAsciiMode = false
@@ -2259,15 +2438,11 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    func keyboardViewDidTapEmoji(_ view: KeyboardView) {
-        let savedMode = EmojiPickerMode(rawValue: SharedSettings.shared.lastPickerModeRaw) ?? .emoji
-        setEmojiPanelOpen(!isEmojiPanelOpen, mode: savedMode)
-    }
-
     func keyboardView(_ view: KeyboardView, didTapPunctuation raw: String) {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         TypoCorrector.shared.clear()
+        englishAssist.learnTrailingWordBeforePunctuation(proxy: textDocumentProxy, isAsciiMode: isAsciiMode)
         sendCharacterThroughRime(raw, resetSingleShift: false)
     }
 
@@ -2496,23 +2671,73 @@ final class KeyboardViewController: UIInputViewController,
         applyInputModeChoice(choice)
     }
 
-    func keyboardView(_ view: KeyboardView, didMoveCursorBy delta: Int) {
-        guard delta != 0 else { return }
+    func keyboardViewDidBeginCursorPad(_ view: KeyboardView) {
+        cursorPadPreferredColumn = nil
+    }
+
+    func keyboardViewDidEndCursorPad(_ view: KeyboardView) {
+        cursorPadPreferredColumn = nil
+    }
+
+    func keyboardView(_ view: KeyboardView, didMoveCursorX dx: Int, y dy: Int) {
+        guard dx != 0 || dy != 0 else { return }
         autoSpaceEngine.onBackspaceOrCursorMove()
         englishAssist.reset()
+
         if engineReady && isComposingCached {
-            let sym: Int32 = delta < 0 ? 0xff51 : 0xff53 // Left / Right
-            for _ in 0..<abs(delta) {
+            // 组字态仅响应横向移动，避免纵向误操作打断组字
+            guard dx != 0 else { return }
+            let sym: Int32 = dx < 0 ? 0xff51 : 0xff53 // Left / Right
+            for _ in 0..<abs(dx) {
                 _ = rime.processKey(sym, mask: 0)
             }
             syncRimeState()
-        } else {
-            isUpdatingProxy = true
-            textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
-            isUpdatingProxy = false
+            return
+        }
+
+        var moved = false
+        isUpdatingProxy = true
+        if dx != 0 {
+            cursorPadPreferredColumn = nil
+            let offset = CursorTrackpadCalculator.horizontalOffset(
+                before: textDocumentProxy.documentContextBeforeInput,
+                after: textDocumentProxy.documentContextAfterInput,
+                deltaX: dx
+            )
+            if offset != 0 {
+                textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+                moved = true
+            }
+        }
+        if dy != 0 {
+            // 纵向推算依赖 documentContextBeforeInput / AfterInput 中的换行；取不到上下文时退回为不动，不乱跳
+            if let result = CursorTrackpadCalculator.verticalOffset(
+                before: textDocumentProxy.documentContextBeforeInput,
+                after: textDocumentProxy.documentContextAfterInput,
+                deltaY: dy,
+                preferredColumn: cursorPadPreferredColumn
+            ), result.utf16Offset != 0 {
+                cursorPadPreferredColumn = result.preferredColumn
+                textDocumentProxy.adjustTextPosition(byCharacterOffset: result.utf16Offset)
+                moved = true
+            }
+        }
+        isUpdatingProxy = false
+        if moved {
             updateAutoCaps()
             refreshEnglishSuggestions()
         }
+    }
+
+    func keyboardView(_ view: KeyboardView, didRequestSplitKeyboard split: Bool) {
+        guard traitCollection.userInterfaceIdiom == .pad else { return }
+        SharedSettings.shared.ipadSplitKeyboardEnabled = split
+        if split && SharedSettings.shared.oneHandedMode.isEnabled {
+            SharedSettings.shared.oneHandedMode = .off
+            applyOneHandedLayout(.off, animated: false)
+        }
+        keyboard.ipadSplitKeyboardEnabled = split
+        candidateBar.showToast(split ? "已切换为分体键盘" : "已合并键盘")
     }
 
     func keyboardViewDidBeginBackspaceSwipe(_ view: KeyboardView) {
@@ -2658,16 +2883,23 @@ final class KeyboardViewController: UIInputViewController,
 
         let proxy = textDocumentProxy
         let before = proxy.documentContextBeforeInput ?? ""
+        let tokenBefore = WordLearner.tokenBeforeCursor(before)
         let currentPrefix = EnglishAssist.extractActiveEnglishPrefix(
             before: before,
             after: proxy.documentContextAfterInput,
             selected: proxy.selectedText
         )
         let prefixToReplace: String
-        if let cur = currentPrefix, expectedPrefix == nil || cur == expectedPrefix {
+        let matchedToken: Bool
+        if let tok = tokenBefore, expectedPrefix == nil || tok == expectedPrefix {
+            prefixToReplace = tok
+            matchedToken = true
+        } else if let cur = currentPrefix, expectedPrefix == nil || cur == expectedPrefix {
             prefixToReplace = cur
+            matchedToken = false
         } else if let exp = expectedPrefix, before.hasSuffix(exp) {
             prefixToReplace = exp
+            matchedToken = exp.contains(where: { !$0.isLetter })
         } else {
             return
         }
@@ -2683,14 +2915,17 @@ final class KeyboardViewController: UIInputViewController,
             updateAutoCaps()
         }
 
+        let appendSpace = isEffectiveEnglishMode && !matchedToken
         if item.word == prefixToReplace {
-            proxy.insertText(" ")
-            inputUndoManager.recordInsert(" ")
+            if appendSpace {
+                proxy.insertText(" ")
+                inputUndoManager.recordInsert(" ")
+            }
         } else {
             for _ in 0..<prefixToReplace.count {
                 proxy.deleteBackward()
             }
-            let inserted = item.word + " "
+            let inserted = appendSpace ? (item.word + " ") : item.word
             proxy.insertText(inserted)
             inputUndoManager.recordReplace(old: prefixToReplace, new: inserted)
         }
@@ -3227,7 +3462,9 @@ final class KeyboardViewController: UIInputViewController,
             }
 
         case .transfer:
-            if !hasFullAccess {
+            if !FeatureAvailability.transferEnabled {
+                candidateBar.showToast("文件传输已关闭，请在主 App 中开启")
+            } else if !hasFullAccess {
                 candidateBar.showToast("请开启「允许完全访问」以打开传输文件")
             } else if openHostApp(route: "transfer") {
                 candidateBar.showToast("正在打开 Ifboard 传输文件…")

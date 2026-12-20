@@ -398,6 +398,137 @@ final class OneDriveClient {
         }
     }
 
+    // MARK: - 主同步 / 备用同步用目录与路径操作（规格 A6，根目录 Ifboard，结构与 WebDAV 一致）
+
+    /// 列出指定应用文件夹下直接子项（子文件夹以 `"/"` 结尾，文件不含 `"/"`，供词库/设置/备份同步使用）
+    func listEntries(folder: String, timeout: TimeInterval = 15.0) async throws -> [String] {
+        let session = makeSession(timeout: timeout)
+        defer { session.invalidateAndCancel() }
+
+        let clean = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let baseURL = clean.isEmpty
+            ? "\(Self.appRoot)/children?$select=id,name,folder,file&$top=200"
+            : "\(Self.appRoot):/\(escapePath(clean)):/children?$select=id,name,folder,file&$top=200"
+
+        var out: [String] = []
+        var seen = Set<String>()
+        var nextURL: String? = baseURL
+        while let current = nextURL {
+            guard let url = URL(string: current) else { break }
+            let (data, code) = try await authedRequest(session: session, url: url, method: "GET", body: nil)
+            if code == 404 { return out }
+            guard (200...299).contains(code) else {
+                throw OneDriveError.server("OneDrive 列目录失败（\(code)）")
+            }
+            let json = parseJSONObject(data)
+            if let arr = json["value"] as? [[String: Any]] {
+                for obj in arr {
+                    guard let name = obj["name"] as? String, !name.isEmpty else { continue }
+                    let entry = (obj["folder"] != nil) ? "\(name)/" : name
+                    if seen.insert(entry).inserted {
+                        out.append(entry)
+                    }
+                }
+            }
+            nextURL = json["@odata.nextLink"] as? String
+        }
+        return out
+    }
+
+    /// 逐级确保目录存在（已存在返回 409 视为成功）
+    func ensureFolder(path: String, timeout: TimeInterval = 15.0) async throws {
+        let clean = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !clean.isEmpty else { return }
+        let session = makeSession(timeout: timeout)
+        defer { session.invalidateAndCancel() }
+
+        var parent = ""
+        for seg in clean.split(separator: "/") {
+            let name = String(seg)
+            let parentURLStr = parent.isEmpty
+                ? "\(Self.appRoot)/children"
+                : "\(Self.appRoot):/\(escapePath(parent)):/children"
+            guard let url = URL(string: parentURLStr) else {
+                throw OneDriveError.server("无效目录路径")
+            }
+            let payload: [String: Any] = [
+                "name": name,
+                "folder": [String: Any](),
+                "@microsoft.graph.conflictBehavior": "fail",
+            ]
+            let body = try JSONSerialization.data(withJSONObject: payload, options: [])
+            let (_, code) = try await authedRequest(
+                session: session,
+                url: url,
+                method: "POST",
+                body: body,
+                contentType: "application/json"
+            )
+            // 409 Conflict 表示目录已存在，正常继续下一级
+            if code != 409 && !(200...299).contains(code) {
+                throw OneDriveError.server("OneDrive 创建目录失败（\(code)）")
+            }
+            parent = parent.isEmpty ? name : "\(parent)/\(name)"
+        }
+    }
+
+    /// 按路径下载文件并附带 `lastModifiedDateTime`（毫秒）；404 返回 nil
+    func downloadWithMeta(path: String, timeout: TimeInterval = 20.0) async throws -> (data: Data, lastModifiedMs: Int64)? {
+        let clean = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !clean.isEmpty else { return nil }
+        let session = makeSession(timeout: timeout)
+        defer { session.invalidateAndCancel() }
+
+        var lmMs: Int64 = 0
+        if let metaURL = URL(string: "\(Self.appRoot):/\(escapePath(clean))?$select=id,lastModifiedDateTime") {
+            let (metaData, metaCode) = try await authedRequest(session: session, url: metaURL, method: "GET", body: nil)
+            if metaCode == 404 { return nil }
+            if (200...299).contains(metaCode) {
+                let json = parseJSONObject(metaData)
+                if let lmStr = json["lastModifiedDateTime"] as? String {
+                    lmMs = Self.parseIso8601Ms(lmStr)
+                }
+            }
+        }
+
+        guard let contentURL = URL(string: "\(Self.appRoot):/\(escapePath(clean)):/content") else {
+            throw OneDriveError.server("无效下载路径")
+        }
+        let (data, code) = try await authedRequest(session: session, url: contentURL, method: "GET", body: nil)
+        if code == 404 { return nil }
+        guard (200...299).contains(code) else {
+            throw OneDriveError.server("OneDrive 下载失败（\(code)）")
+        }
+        return (data, lmMs)
+    }
+
+    /// 按相对路径删除文件（404 视为已删除）
+    func deleteByPath(path: String, timeout: TimeInterval = 15.0) async throws {
+        let clean = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !clean.isEmpty else { return }
+        let session = makeSession(timeout: timeout)
+        defer { session.invalidateAndCancel() }
+        guard let url = URL(string: "\(Self.appRoot):/\(escapePath(clean)):") else { return }
+        let (_, code) = try await authedRequest(session: session, url: url, method: "DELETE", body: nil)
+        if code != 404 && !(200...299).contains(code) {
+            throw OneDriveError.server("OneDrive 删除失败（\(code)）")
+        }
+    }
+
+    private static func parseIso8601Ms(_ raw: String) -> Int64 {
+        let fmtWithFrac = ISO8601DateFormatter()
+        fmtWithFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = fmtWithFrac.date(from: raw) {
+            return Int64((d.timeIntervalSince1970 * 1000.0).rounded())
+        }
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime]
+        if let d = fmt.date(from: raw) {
+            return Int64((d.timeIntervalSince1970 * 1000.0).rounded())
+        }
+        return 0
+    }
+
     // MARK: Token 刷新与认证请求
 
     private func invalidateCachedAccessToken() {

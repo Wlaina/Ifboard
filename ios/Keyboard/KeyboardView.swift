@@ -39,12 +39,16 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardViewDidTapReturn(_ view: KeyboardView)
     func keyboardViewDidTapLangSwitch(_ view: KeyboardView)
     func keyboardViewDidTapGlobe(_ view: KeyboardView)
-    func keyboardViewDidTapEmoji(_ view: KeyboardView)
 
     /// 空格键 / 语言键长按选中输入模式或方案
     func keyboardView(_ view: KeyboardView, didSelectInputMode choice: InputModeChoice)
-    /// 空格键左右滑动移动光标（delta 为 -1 或 +1）
-    func keyboardView(_ view: KeyboardView, didMoveCursorBy delta: Int)
+    /// 进入 / 离开光标触控板模式（长按空格或 iPad 双指滑动）
+    func keyboardViewDidBeginCursorPad(_ view: KeyboardView)
+    func keyboardViewDidEndCursorPad(_ view: KeyboardView)
+    /// 空格键滑动或触控板移动光标（dx：右正左负；dy：下正上负）
+    func keyboardView(_ view: KeyboardView, didMoveCursorX dx: Int, y dy: Int)
+    /// iPad 双指反向拉开/捏合请求切换分体键盘
+    func keyboardView(_ view: KeyboardView, didRequestSplitKeyboard split: Bool)
 
     /// 退格键左滑/右滑批量删字与上滑清空
     func keyboardViewDidBeginBackspaceSwipe(_ view: KeyboardView)
@@ -161,11 +165,79 @@ final class KeyboardView: UIView {
             }
         }
     }
+    /// 非中文/多布局自定义字母行（如 Dvorak / Colemak / Workman / 德 / 法 / 西 / 匈牙利等）；nil 表示用 `englishLayout`
+    var customLetterRows: [[(letter: String, swipe: String)]]? = nil {
+        didSet {
+            if isAsciiMode && layer_ == .letters {
+                relayout()
+            }
+        }
+    }
+    /// 当前英文/外语模式在空格键上显示的语言/布局标签（nil 时按默认显示 English）
+    var activeSpaceLabel: String? = nil {
+        didSet {
+            guard oldValue != activeSpaceLabel else { return }
+            if isAsciiMode {
+                invalidateStaticKeys()
+            }
+        }
+    }
+    /// 当前外语布局专属长按变音表（如德语 äöüß、匈牙利语 áéíóöőúüű 等）
+    var customLongPressMap: [String: [String]]? = nil
+    /// 当前外语 Locale（用于正确大小写转换如 ß→ẞ / ς→Σ）
+    var activeLocale: Locale = Locale(identifier: "en_US")
     var effectiveLetterLayout: EnglishLayout {
         isAsciiMode ? englishLayout : .qwerty
     }
     private var usesSemicolonOnL: Bool {
         !isAsciiMode && activeSchema.usesSemicolonInAlphabet
+    }
+    /// iPad 专属配置（仅在 `traitCollection.userInterfaceIdiom == .pad` 时生效；iPhone 上完全不进入）
+    var ipadTwoFingerCursorEnabled: Bool = true {
+        didSet { syncTabletGestureConfig() }
+    }
+    var ipadSplitKeyboardEnabled: Bool = false {
+        didSet {
+            syncTabletGestureConfig()
+            guard oldValue != ipadSplitKeyboardEnabled else { return }
+            if isPadDevice {
+                relayout()
+            }
+        }
+    }
+    var ipadSplitGapPercent: Int = 26 {
+        didSet {
+            guard oldValue != ipadSplitGapPercent else { return }
+            if isPadDevice && ipadSplitKeyboardEnabled {
+                relayout()
+            }
+        }
+    }
+    var ipadGestureSensitivity: TabletTwoFingerGestureEngine.Sensitivity = .standard {
+        didSet { syncTabletGestureConfig() }
+    }
+    /// 下滑触发距离（短 / 标准 / 长）
+    var swipeTriggerDistance: SwipeTriggerDistance = .standard
+    /// 滑行启动灵敏度（低 / 标准 / 高）
+    var glideStartSensitivity: GlideStartSensitivity = .standard
+
+    private var isPadDevice: Bool {
+        traitCollection.userInterfaceIdiom == .pad
+    }
+    /// 浮动小键盘（宽度 < 480pt）或 iPhone 上始终为 0，按手机连续布局显示
+    private var effectiveSplitGapRatio: CGFloat {
+        guard isPadDevice, ipadSplitKeyboardEnabled, bounds.width >= KeyboardLayout.minimumWidthForSplit else {
+            return 0
+        }
+        return CGFloat(min(38, max(16, ipadSplitGapPercent))) / 100.0
+    }
+    /// 当前是否正处于有效的左右分体显示状态
+    var isEffectivelySplit: Bool {
+        effectiveSplitGapRatio > 0.01
+    }
+    /// 当前是否允许滑行输入（平板分体状态下不启用滑行输入，规格 F）
+    private var canStartGlideNow: Bool {
+        glideTypingEnabled && glideTypingAllowed && !isEffectivelySplit
     }
     var keySwipeEnabled: Bool = false {
         didSet {
@@ -226,7 +298,7 @@ final class KeyboardView: UIView {
     var popupOnKeyPress: Bool = true
     var longPressDelay: TimeInterval = 0.30
     var spaceSwipeMoveCursor: Bool = true
-    var spaceLongPressBehavior: SpaceLongPressBehavior = .showPicker
+    var spaceLongPressBehavior: SpaceLongPressBehavior = .moveCursor
     var expandKeypressArea: Bool = false
     var glideTypingEnabled: Bool = true
     var glideTypingAllowed: Bool = true
@@ -238,11 +310,12 @@ final class KeyboardView: UIView {
     }
 
     /// 对齐安卓 BaseKeyboard.swipeDirectionOf：即使关掉「滑动输入符号」，设了自定义下滑动作的键仍可向下滑触发
-    private func effectiveSwipeDirection(for letter: String) -> SwipeSymbolDirection {
-        if swipeSymbolDirection == .disabled && effectiveKeySwipeBinding(for: letter) != nil {
-            return .down
+    /// 没有下滑符号的键（滑行布局），整个滑动都归滑行输入
+    private func effectiveSwipeDirection(for letter: String, swipe: String) -> SwipeSymbolDirection {
+        if effectiveKeySwipeBinding(for: letter) != nil {
+            return swipeSymbolDirection == .disabled ? .down : swipeSymbolDirection
         }
-        return swipeSymbolDirection
+        return swipe.isEmpty ? .disabled : swipeSymbolDirection
     }
 
     /// 供英文句首自动大写使用（对齐安卓 TextKeyboard.setAutoCaps）
@@ -306,6 +379,7 @@ final class KeyboardView: UIView {
     private static let swipeSymbolThreshold: CGFloat = 36
     private static let swipeSymbolRevertThreshold: CGFloat = 24
     private static let spaceCursorStep: CGFloat = 10
+    private static let cursorLineStep: CGFloat = 22
     private static let backspaceSwipeStep: CGFloat = 14
     private static let backspaceClearMinUp: CGFloat = 28
     private static let backspaceClearPreUp: CGFloat = 16
@@ -353,6 +427,7 @@ final class KeyboardView: UIView {
         case longPressConsumed
         case repeating
         case spaceCursor
+        case spaceCursorPad
         case backspaceSwipeLeft
         case backspaceSwipeUp
         case symbolSlide
@@ -370,6 +445,7 @@ final class KeyboardView: UIView {
         var longPressTimer: Timer?
         var repeatTimer: Timer?
         var swipeAccumX: CGFloat = 0
+        var swipeAccumY: CGFloat = 0
         var backspaceTotalSteps: Int = 0
         var backspaceSwipeStarted: Bool = false
         var symbolSlideMoved: Bool = false
@@ -398,6 +474,32 @@ final class KeyboardView: UIView {
 
     private var activeTouches: [UITouch: TouchState] = [:]
     private weak var symbolSlideTouch: UITouch?
+
+    // 触控板与 iPad 双指手势状态（长按空格进入，或 iPad 双指同向滑 / 按住 0.3 秒转光标 / 反向拉开分体 / 捏合合回）
+    private var isCursorPadActive: Bool = false
+    private let tabletGestureEngine = TabletTwoFingerGestureEngine()
+    private var padTrackedTouches: [UITouch] = []
+    private var padFirstDownTimestamp: TimeInterval = 0
+    private var twoFingerHoldTimer: Timer?
+    private var splitGapRect: CGRect = .zero
+
+    private func syncTabletGestureConfig() {
+        tabletGestureEngine.cursorEnabled = ipadTwoFingerCursorEnabled
+        tabletGestureEngine.splitGestureEnabled = isPadDevice && bounds.width >= KeyboardLayout.minimumWidthForSplit
+        tabletGestureEngine.isCurrentlySplit = ipadSplitKeyboardEnabled
+        tabletGestureEngine.downForKeys = keySwipeEnabled
+        tabletGestureEngine.sensitivity = ipadGestureSensitivity
+        // 赶在第二根手指的长按气泡/退格连删前进入光标模式（longPressDelay 最低 100ms，留 20ms 余量）
+        let longPressMs = Int64((longPressDelay * 1000.0).rounded())
+        tabletGestureEngine.holdToCursorMs = max(80, min(300, longPressMs - 20))
+    }
+
+    /// 双指手势观察期：取消已按下手指尚未触发的长按气泡与退格连删，避免第二根手指落下后第一根手指抢先弹气泡或连删
+    private func cancelPendingLongPressAndRepeat() {
+        for (_, state) in activeTouches {
+            state.invalidateTimers()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -479,6 +581,15 @@ final class KeyboardView: UIView {
     func relayout() {
         metricsDirty = false
         let top = layoutMetrics.candidateBarHeight + layoutMetrics.topInset
+        let splitRatio = effectiveSplitGapRatio
+        let customRows = isAsciiMode ? customLetterRows : nil
+        splitGapRect = KeyboardLayout.splitGapRect(
+            width: bounds.width,
+            top: top,
+            splitGapRatio: splitRatio,
+            metrics: layoutMetrics
+        )
+        syncTabletGestureConfig()
         keys = KeyboardLayout.keys(
             for: layer_,
             width: bounds.width,
@@ -486,13 +597,16 @@ final class KeyboardView: UIView {
             showGlobe: showGlobe,
             showLangSwitchKey: showLangSwitchKey,
             letterLayout: effectiveLetterLayout,
+            customLetterRows: customRows,
             useSemicolonOnL: usesSemicolonOnL,
+            splitGapRatio: splitRatio,
             metrics: layoutMetrics
         )
         if layer_ == .numbers {
             numberStrip.frame = KeyboardLayout.numberStripFrame(
                 width: bounds.width,
                 top: top,
+                splitGapRatio: splitRatio,
                 metrics: layoutMetrics
             )
             if numberStrip.isHidden {
@@ -612,6 +726,7 @@ final class KeyboardView: UIView {
 
     /// 切出面板或键盘隐藏时取消一切进行中的触摸、涟漪与气泡
     func cancelAllInteractions() {
+        let wasPad = isCursorPadActive
         for (_, state) in activeTouches {
             state.invalidateTimers()
             if case .backspaceSwipeLeft = state.mode {
@@ -620,6 +735,14 @@ final class KeyboardView: UIView {
         }
         activeTouches.removeAll()
         symbolSlideTouch = nil
+        twoFingerHoldTimer?.invalidate()
+        twoFingerHoldTimer = nil
+        padTrackedTouches.removeAll()
+        tabletGestureEngine.reset()
+        if wasPad {
+            setCursorPadActive(false, animated: false)
+            delegate?.keyboardViewDidEndCursorPad(self)
+        }
         if glideState == .gliding {
             delegate?.keyboardViewDidCancelGlide(self)
         }
@@ -637,6 +760,209 @@ final class KeyboardView: UIView {
         previewPool.dismissAll()
         scrimFrostView.hide()
         popupView.dismiss(animated: false)
+    }
+
+    /// 进入 / 离开触控板模式：保留键帽轮廓，键帽文字与图标像 Apple 默认键盘一样平滑淡出
+    private func setCursorPadActive(_ active: Bool, animated: Bool = true) {
+        guard isCursorPadActive != active else { return }
+        isCursorPadActive = active
+        staticKeysDirty = true
+        let useAnim = animated && !SharedSettings.shared.disableAnimation
+        if useAnim {
+            UIView.transition(
+                with: staticKeysImageView,
+                duration: 0.14,
+                options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.renderStaticKeysIfNeeded()
+            }
+            if !numberStrip.isHidden {
+                UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.numberStrip.alpha = active ? 0.18 : 1.0
+                }
+            }
+        } else {
+            renderStaticKeysIfNeeded()
+            if !numberStrip.isHidden {
+                numberStrip.alpha = active ? 0.18 : 1.0
+            }
+        }
+    }
+
+    /// 进入双指触控板时中止普通按键触摸与滑行（绝不提交已按下的键）
+    private func abortActiveTouchesForCursorPad() {
+        for (_, state) in activeTouches {
+            state.invalidateTimers()
+            releaseRipple(id: state.rippleId)
+            previewPool.dismiss(id: state.previewId, immediate: true)
+            if case .backspaceSwipeLeft = state.mode {
+                delegate?.keyboardView(self, didEndBackspaceSwipe: true, totalSteps: state.backspaceTotalSteps)
+            } else if case .symbolSlide = state.mode {
+                finishSymbolSlide(state, released: false, endTimestamp: ProcessInfo.processInfo.systemUptime)
+            } else if case .popupActive = state.mode {
+                dismissActivePopup(animated: false)
+            }
+        }
+        activeTouches.removeAll()
+        symbolSlideTouch = nil
+        if glideState == .gliding {
+            finishGlide(commit: false)
+        } else {
+            glideState = .idle
+            glideTouch = nil
+        }
+        scrimFrostView.hide()
+        popupView.dismiss(animated: false)
+        syncEffectsOverlay()
+    }
+
+    /// iPad 双指手势触摸拦截（iPhone 上直接返回 false，不走任何平板逻辑）；
+    /// 返回 `true` 表示已由双指手势接管，不再走按键分发。
+    private func handleTwoFingerPad(action: TabletTwoFingerGestureEngine.Action, touches: Set<UITouch>) -> Bool {
+        guard isPadDevice else { return false }
+        if layer_ == .numbers || symbolSlideTouch != nil || glideState == .gliding {
+            if !padTrackedTouches.isEmpty || tabletGestureEngine.isWatching || tabletGestureEngine.isCursorActive {
+                cancelTwoFingerHoldTimer()
+                padTrackedTouches.removeAll()
+                tabletGestureEngine.reset()
+            }
+            return false
+        }
+        syncTabletGestureConfig()
+
+        let nowMs = Int64((ProcessInfo.processInfo.systemUptime * 1000.0).rounded())
+
+        switch action {
+        case .down:
+            padTrackedTouches.removeAll { $0.phase == .ended || $0.phase == .cancelled }
+            if padTrackedTouches.isEmpty {
+                padFirstDownTimestamp = touches.map(\.timestamp).min() ?? ProcessInfo.processInfo.systemUptime
+            }
+            for t in touches where !padTrackedTouches.contains(t) {
+                padTrackedTouches.append(t)
+            }
+            let xs = padTrackedTouches.map { Double($0.location(in: self).x) }
+            let ys = padTrackedTouches.map { Double($0.location(in: self).y) }
+            let mappedAction: TabletTwoFingerGestureEngine.Action = padTrackedTouches.count == 1 ? .down : .pointerDown
+            let nowTs = touches.map(\.timestamp).max() ?? padFirstDownTimestamp
+            let sinceMs = Int64(max(0, (nowTs - padFirstDownTimestamp) * 1000.0))
+            let res = tabletGestureEngine.onEvent(
+                action: mappedAction,
+                xs: xs,
+                ys: ys,
+                sinceFirstDownMs: sinceMs,
+                nowMs: nowMs
+            )
+            if mappedAction == .pointerDown && tabletGestureEngine.isWatching {
+                // 第二根手指落下进入双指观察态：立刻取消第一根手指待触发的长按气泡 / 退格连删
+                cancelPendingLongPressAndRepeat()
+                if ipadTwoFingerCursorEnabled {
+                    scheduleTwoFingerHoldTimer()
+                } else {
+                    cancelTwoFingerHoldTimer()
+                }
+            } else if !tabletGestureEngine.isWatching {
+                cancelTwoFingerHoldTimer()
+            }
+            return res == .swallow
+
+        case .move:
+            guard !padTrackedTouches.isEmpty else { return false }
+            let xs = padTrackedTouches.map { Double($0.location(in: self).x) }
+            let ys = padTrackedTouches.map { Double($0.location(in: self).y) }
+            let res = tabletGestureEngine.onEvent(
+                action: .move,
+                xs: xs,
+                ys: ys,
+                sinceFirstDownMs: 0,
+                nowMs: nowMs
+            )
+            if !tabletGestureEngine.isWatching {
+                cancelTwoFingerHoldTimer()
+            }
+            return applyTabletGestureResult(res)
+
+        case .pointerUp, .upOrCancel:
+            cancelTwoFingerHoldTimer()
+            for t in touches {
+                padTrackedTouches.removeAll { $0 === t }
+            }
+            let mappedAction: TabletTwoFingerGestureEngine.Action = (action == .upOrCancel || padTrackedTouches.isEmpty) ? .upOrCancel : .pointerUp
+            let xs = padTrackedTouches.map { Double($0.location(in: self).x) }
+            let ys = padTrackedTouches.map { Double($0.location(in: self).y) }
+            let res = tabletGestureEngine.onEvent(
+                action: mappedAction,
+                xs: xs,
+                ys: ys,
+                sinceFirstDownMs: 0,
+                nowMs: nowMs
+            )
+            return applyTabletGestureResult(res)
+
+        case .pointerDown, .tick:
+            return false
+        }
+    }
+
+    private func scheduleTwoFingerHoldTimer() {
+        twoFingerHoldTimer?.invalidate()
+        let delay = TimeInterval(tabletGestureEngine.holdToCursorMs) / 1000.0
+        twoFingerHoldTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self, self.isPadDevice, self.padTrackedTouches.count == 2 else { return }
+            let xs = self.padTrackedTouches.map { Double($0.location(in: self).x) }
+            let ys = self.padTrackedTouches.map { Double($0.location(in: self).y) }
+            let nowMs = Int64((ProcessInfo.processInfo.systemUptime * 1000.0).rounded())
+            let res = self.tabletGestureEngine.onEvent(
+                action: .tick,
+                xs: xs,
+                ys: ys,
+                sinceFirstDownMs: 0,
+                nowMs: nowMs
+            )
+            _ = self.applyTabletGestureResult(res)
+        }
+    }
+
+    private func cancelTwoFingerHoldTimer() {
+        twoFingerHoldTimer?.invalidate()
+        twoFingerHoldTimer = nil
+    }
+
+    private func applyTabletGestureResult(_ res: TabletTwoFingerGestureEngine.Result) -> Bool {
+        switch res {
+        case .cursorStart:
+            cancelTwoFingerHoldTimer()
+            abortActiveTouchesForCursorPad()
+            setCursorPadActive(true)
+            delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+            delegate?.keyboardViewDidBeginCursorPad(self)
+            return true
+        case .cursorMove(let dx, let dy):
+            delegate?.keyboardView(self, didMoveCursorX: dx, y: dy)
+            delegate?.keyboardViewDidTriggerRepeatHaptic(self)
+            return true
+        case .cursorEnd:
+            cancelTwoFingerHoldTimer()
+            setCursorPadActive(false)
+            delegate?.keyboardViewDidEndCursorPad(self)
+            return true
+        case .splitOpen:
+            cancelTwoFingerHoldTimer()
+            abortActiveTouchesForCursorPad()
+            delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+            delegate?.keyboardView(self, didRequestSplitKeyboard: true)
+            return true
+        case .splitClose:
+            cancelTwoFingerHoldTimer()
+            abortActiveTouchesForCursorPad()
+            delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+            delegate?.keyboardView(self, didRequestSplitKeyboard: false)
+            return true
+        case .swallow:
+            return true
+        case .ignore:
+            return false
+        }
     }
 
     // MARK: 涟漪与滑选连线动画驱动
@@ -760,6 +1086,19 @@ final class KeyboardView: UIView {
     // MARK: 绘制（静态键面离屏缓存至 staticKeysImageView，动效由独立透明 effectsOverlayView 轻量绘制）
 
     private func cornerRadius(for key: Key) -> CGFloat {
+        if key.roundedCorners != nil { return 0 }
+        return baseCornerRadius(for: key)
+    }
+
+    private func keyPath(for key: Key) -> UIBezierPath {
+        guard let corners = key.roundedCorners, !corners.isEmpty else {
+            return UIBezierPath(roundedRect: key.frame, cornerRadius: cornerRadius(for: key))
+        }
+        let r = baseCornerRadius(for: key)
+        return UIBezierPath(roundedRect: key.frame, byRoundingCorners: corners, cornerRadii: CGSize(width: r, height: r))
+    }
+
+    private func baseCornerRadius(for key: Key) -> CGFloat {
         if key.isPill {
             return key.frame.height / 2
         }
@@ -823,7 +1162,7 @@ final class KeyboardView: UIView {
         }
 
         // 浅色主题 1pt 柔和底影，深色纯平无阴影（对齐安卓 Theme.Monet + shadowedKeyBackgroundDrawable）
-        if drawsKeyBackground && !theme.isDark {
+        if drawsKeyBackground && !theme.isDark && key.roundedCorners == nil {
             theme.keyShadow.setFill()
             UIBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 1), cornerRadius: radius).fill()
         }
@@ -836,13 +1175,18 @@ final class KeyboardView: UIView {
         }
         if drawsKeyBackground {
             fill.setFill()
-            let path = UIBezierPath(roundedRect: r, cornerRadius: radius)
+            let path = keyPath(for: key)
             path.fill()
             if keyBorder && keyBorderStroke {
                 theme.divider.withAlphaComponent(theme.isDark ? 0.55 : 0.72).setStroke()
                 path.lineWidth = 0.75
                 path.stroke()
             }
+        }
+
+        // 触控板模式下只保留空白键帽，文字与图标全部淡出（对齐 Apple 默认键盘）
+        if isCursorPadActive {
+            return
         }
 
         // 键区被临时压矮（翻译栏展开、宿主遮挡）时，键帽上的文字和图标按高度等比缩小，不会溢出键帽
@@ -930,8 +1274,8 @@ final class KeyboardView: UIView {
                 // 5×6 滑行布局两侧窄空格键：绘制简洁空格图标，避免文字挤压
                 MaterialIcons.draw(.spaceBar, centeredIn: r, size: min(20, r.height * 0.58), color: fg)
             } else {
-                // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示当前方案名或 "English" + 3pt 签名圆点
-                let label = isAsciiMode ? "English" : activeSchema.displayName
+                // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示当前方案名或当前外语/英文布局名 + 3pt 签名圆点
+                let label = isAsciiMode ? (activeSpaceLabel ?? "English") : activeSchema.displayName
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: KeyStyle.spaceLabelFont,
                     .foregroundColor: fg,
@@ -980,16 +1324,13 @@ final class KeyboardView: UIView {
             MaterialIcons.draw(icon, centeredIn: r, size: min(27, r.height * 0.70), color: fg)
 
         case .backspace:
-            MaterialIcons.draw(.backspace, centeredIn: r, size: min(34, r.height * 0.78), color: fg)
+            MaterialIcons.draw(.backspace, centeredIn: r, size: min(36, r.height * 0.82), color: fg)
 
         case .langSwitch:
             drawText(isAsciiMode ? "英" : "中", in: r, font: KeyStyle.langSwitchFont, color: fg)
 
         case .globe:
             MaterialIcons.draw(.language, centeredIn: r, size: min(24, r.height * 0.66), color: fg)
-
-        case .emoji:
-            MaterialIcons.draw(.tagFaces, centeredIn: r, size: min(22, r.height * 0.64), color: fg)
         }
     }
 
@@ -1013,11 +1354,17 @@ final class KeyboardView: UIView {
     }
 
     func drawnLetter(_ c: String) -> String {
-        (keepLettersUppercase || shift != .off) ? c.uppercased() : c.lowercased()
+        if keepLettersUppercase || shift != .off {
+            return isAsciiMode ? KeyboardCatalog.uppercaseChar(c, locale: activeLocale) : c.uppercased()
+        }
+        return c.lowercased()
     }
 
     func displayLetter(_ c: String) -> String {
-        shift == .off ? c.lowercased() : c.uppercased()
+        if shift != .off {
+            return isAsciiMode ? KeyboardCatalog.uppercaseChar(c, locale: activeLocale) : c.uppercased()
+        }
+        return c.lowercased()
     }
 
     private func drawText(_ s: String, in r: CGRect, font: UIFont, color: UIColor, yOffset: CGFloat = 0) {
@@ -1038,11 +1385,18 @@ final class KeyboardView: UIView {
 
     // MARK: 命中检测
 
+    /// 现在画的是 5×6 滑行布局（格子之间只隔 2pt）
+    private var usesFiveRowGlideLayout: Bool {
+        layer_ == .letters && effectiveLetterLayout.isFiveRowGlideLayout
+            && splitGapRect.isEmpty && !(isAsciiMode && customLetterRows != nil)
+    }
+
     private var activeRowGapForHitTest: CGFloat {
         if layer_ == .numbers {
             return layoutMetrics.numberRowGap
         }
-        if layer_ == .letters && effectiveLetterLayout.isFiveRowGlideLayout {
+        if usesFiveRowGlideLayout { return 2 }
+        if layer_ == .letters && isAsciiMode && customLetterRows?.count == 4 {
             return min(layoutMetrics.rowGap, layoutMetrics.isLandscape ? 4.0 : 5.0)
         }
         return layoutMetrics.rowGap
@@ -1050,16 +1404,22 @@ final class KeyboardView: UIView {
 
     private func keyIndex(at p: CGPoint, strict: Bool = false) -> Int? {
         guard p.y > KeyStyle.candidateBarHeight else { return nil }
+        // iPad 分体模式下，点按中间空白区绝不误触任何按键（不做最近邻回退）
+        if !splitGapRect.isEmpty && splitGapRect.contains(p) {
+            return nil
+        }
         if layer_ == .numbers && !numberStrip.isHidden && numberStrip.frame.contains(p) {
             return nil
         }
-        let activeKeyGap = (layer_ == .numbers) ? layoutMetrics.numberKeyGap : layoutMetrics.keyGap
+        let activeKeyGap = usesFiveRowGlideLayout ? 2
+            : (layer_ == .numbers) ? layoutMetrics.numberKeyGap : layoutMetrics.keyGap
         let activeRowGap = activeRowGapForHitTest
         if let i = keys.firstIndex(where: { $0.frame.insetBy(dx: -activeKeyGap / 2, dy: -activeRowGap / 2).contains(p) }) {
             return i
         }
-        if expandKeypressArea {
-            // 将每行两端的空白并入该行最左或最右按键（对齐 expand_keypress_area）
+        // 滑行布局两侧的键高矮不一，按最近的键算更准
+        if expandKeypressArea && !usesFiveRowGlideLayout {
+            // 将每行两端的空白并入该行最左或最右按键（对齐 expand_keypress_area）；不向分体中间空白延伸
             let rowCandidates = keys.enumerated().filter { _, key in
                 let band = key.frame.insetBy(dx: 0, dy: -activeRowGap / 2)
                 return p.y >= band.minY && p.y <= band.maxY
@@ -1076,6 +1436,14 @@ final class KeyboardView: UIView {
             }
         }
         if strict { return nil }
+        // 分体状态下只在同一半边里找最近邻，避免跨空白误触另一半
+        if !splitGapRect.isEmpty {
+            let onLeft = p.x < splitGapRect.midX
+            let sideIndices = keys.indices.filter { idx in
+                onLeft ? (keys[idx].frame.midX < splitGapRect.midX) : (keys[idx].frame.midX > splitGapRect.midX)
+            }
+            return sideIndices.min(by: { distSquared(keys[$0].frame, p) < distSquared(keys[$1].frame, p) })
+        }
         return keys.indices.min(by: { distSquared(keys[$0].frame, p) < distSquared(keys[$1].frame, p) })
     }
 
@@ -1163,8 +1531,8 @@ final class KeyboardView: UIView {
         // 对齐安卓 BaseKeyboard.kt:592-600：仅保留与设置方向一致的短距离纯纵向滑动给单键“滑出符号/下滑动作”，
         // 其余跨键/斜向/较长轨迹立即进入滑行输入（覆盖 d->e, u->h, e->d 等 2~3 键高频词）
         let startSwipeDir: SwipeSymbolDirection
-        if case .letter(let startCh, _) = state.keyKind {
-            startSwipeDir = effectiveSwipeDirection(for: startCh)
+        if case .letter(let startCh, let startSwipe) = state.keyKind {
+            startSwipeDir = effectiveSwipeDirection(for: startCh, swipe: startSwipe)
         } else {
             startSwipeDir = swipeSymbolDirection
         }
@@ -1174,13 +1542,14 @@ final class KeyboardView: UIView {
         case .up: matchesSwipeDir = dy < 0
         case .disabled: matchesSwipeDir = false
         }
+        let sensMul = CGFloat(glideStartSensitivity.thresholdMultiplier)
         let isPureSymbolFlick = matchesSwipeDir &&
-            dx <= 0.35 * CGFloat(g.keyW) &&
-            glidePathLen <= 1.45 * CGFloat(g.keyH)
+            dx <= 0.35 * CGFloat(g.keyW) * sensMul &&
+            glidePathLen <= 1.45 * CGFloat(g.keyH) * sensMul
 
         if (over != nil && over != glideStartKeyIndex && !isPureSymbolFlick) ||
-            dx > 0.42 * CGFloat(g.keyW) ||
-            glidePathLen > 1.55 * CGFloat(g.keyW) {
+            dx > 0.42 * CGFloat(g.keyW) * sensMul ||
+            glidePathLen > 1.55 * CGFloat(g.keyW) * sensMul {
             beginGlide(state: state, now: now, geometry: g)
         }
     }
@@ -1223,6 +1592,9 @@ final class KeyboardView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if handleTwoFingerPad(action: .down, touches: touches) {
+            return
+        }
         for touch in touches {
             // 正在滑行时忽略第二根手指按下（对齐安卓 BaseKeyboard.ACTION_POINTER_DOWN）
             if glideState == .gliding {
@@ -1298,8 +1670,8 @@ final class KeyboardView: UIView {
             activeTouches[touch] = state
             beginKeyInteraction(touch: touch, state: state)
 
-            // 字母层单指起始追踪滑行（若开启滑行输入、当前方案支持滑行且无其他手指在按）
-            if layer_ == .letters && glideTypingEnabled && glideTypingAllowed && activeTouches.count == 1,
+            // 字母层单指起始追踪滑行（若开启滑行输入、当前方案支持滑行、未处于分体状态且无其他手指在按）
+            if layer_ == .letters && canStartGlideNow && activeTouches.count == 1,
                case .letter = key.kind {
                 let now = CACurrentMediaTime()
                 glideState = .tracking
@@ -1319,6 +1691,9 @@ final class KeyboardView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if handleTwoFingerPad(action: .move, touches: touches) {
+            return
+        }
         let now = CACurrentMediaTime()
         for touch in touches {
             guard let state = activeTouches[touch] else { continue }
@@ -1362,6 +1737,9 @@ final class KeyboardView: UIView {
             case .spaceCursor:
                 handleSpaceCursorMove(state, deltaX: p.x - prev.x)
 
+            case .spaceCursorPad:
+                handleSpaceCursorPadMove(state, deltaX: p.x - prev.x, deltaY: p.y - prev.y)
+
             case .backspaceSwipeLeft:
                 handleBackspaceSwipeMove(state, point: p, deltaX: p.x - prev.x)
 
@@ -1385,6 +1763,9 @@ final class KeyboardView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if handleTwoFingerPad(action: .pointerUp, touches: touches) {
+            return
+        }
         for touch in touches {
             guard let state = activeTouches.removeValue(forKey: touch) else { continue }
             state.invalidateTimers()
@@ -1429,6 +1810,11 @@ final class KeyboardView: UIView {
             case .longPressConsumed, .repeating, .spaceCursor:
                 previewPool.dismiss(id: state.previewId, immediate: true)
 
+            case .spaceCursorPad:
+                previewPool.dismiss(id: state.previewId, immediate: true)
+                setCursorPadActive(false)
+                delegate?.keyboardViewDidEndCursorPad(self)
+
             case .backspaceSwipeLeft:
                 delegate?.keyboardView(self, didEndBackspaceSwipe: false, totalSteps: state.backspaceTotalSteps)
 
@@ -1467,6 +1853,9 @@ final class KeyboardView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if handleTwoFingerPad(action: .upOrCancel, touches: touches) {
+            return
+        }
         for touch in touches {
             guard let state = activeTouches.removeValue(forKey: touch) else { continue }
             state.invalidateTimers()
@@ -1480,6 +1869,9 @@ final class KeyboardView: UIView {
                 symbolSlideTouch = nil
             case .popupActive:
                 dismissActivePopup(animated: true)
+            case .spaceCursorPad:
+                setCursorPadActive(false)
+                delegate?.keyboardViewDidEndCursorPad(self)
             case .backspaceSwipeLeft:
                 delegate?.keyboardView(self, didEndBackspaceSwipe: true, totalSteps: state.backspaceTotalSteps)
             case .backspaceSwipeUp:
@@ -1504,14 +1896,37 @@ final class KeyboardView: UIView {
 
     private func beginKeyInteraction(touch: UITouch, state: TouchState) {
         switch state.keyKind {
-        case .letter(let ch, _):
+        case .letter(let ch, let swipe):
             if showsPreview(state.keyKind) {
                 showPreview(id: state.previewId, text: drawnLetter(ch), frame: state.keyFrame)
             }
             let includeSemi = usesSemicolonOnL
+            let customLP = isAsciiMode ? customLongPressMap : nil
+            let localeForCase = activeLocale
             scheduleLongPress(touch: touch, state: state) { [weak self] in
                 guard let self else { return }
-                let items = KeyboardPresets.letterLongPressItems(for: ch, includeSemicolon: includeSemi)
+                let items: [String]
+                if let extras = customLP?[ch.lowercased()], !extras.isEmpty {
+                    var built: [String] = []
+                    if swipe.count == 1 && swipe.first?.isNumber == true {
+                        built.append(swipe)
+                    }
+                    let baseChar = self.shift != .off
+                        ? KeyboardCatalog.uppercaseChar(ch, locale: localeForCase)
+                        : ch.lowercased()
+                    built.append(baseChar)
+                    for ex in extras {
+                        let rendered = self.shift != .off
+                            ? KeyboardCatalog.uppercaseChar(ex, locale: localeForCase)
+                            : ex
+                        if !built.contains(rendered) {
+                            built.append(rendered)
+                        }
+                    }
+                    items = built
+                } else {
+                    items = KeyboardPresets.letterLongPressItems(for: ch, includeSemicolon: includeSemi)
+                }
                 let content = items.map { PopupCandidatesView.ItemContent.text($0) }
                 self.activatePopup(
                     state: state,
@@ -1532,18 +1947,24 @@ final class KeyboardView: UIView {
             if isComma {
                 scheduleLongPress(touch: touch, state: state) { [weak self] in
                     guard let self else { return }
-                    // 对齐安卓 CommaKey PopupMenuUi：左剪贴板 / 中表情（默认聚焦）/ 右设置
-                    let actions: [CommaMenuAction] = [.clipboard, .emoji, .settings]
-                    let items: [PopupCandidatesView.ItemContent] = [
-                        .icon(.contentPaste),
-                        .icon(.sentimentSatisfied),
-                        .icon(.settings),
-                    ]
+                    // 对齐安卓 CommaKey PopupMenuUi：剪贴板开启时 左剪贴板 / 中表情（默认聚焦）/ 右设置；关闭剪贴板时不显示剪贴板项
+                    let actions: [CommaMenuAction]
+                    let items: [PopupCandidatesView.ItemContent]
+                    let focusIdx: Int
+                    if FeatureAvailability.clipboardAvailable {
+                        actions = [.clipboard, .emoji, .settings]
+                        items = [.icon(.contentPaste), .icon(.sentimentSatisfied), .icon(.settings)]
+                        focusIdx = 1
+                    } else {
+                        actions = [.emoji, .settings]
+                        items = [.icon(.sentimentSatisfied), .icon(.settings)]
+                        focusIdx = 0
+                    }
                     self.activatePopup(
                         state: state,
                         context: .commaMenu(actions),
                         items: items,
-                        style: .iconMenu(initialFocus: 1)
+                        style: .iconMenu(initialFocus: focusIdx)
                     )
                 }
             } else {
@@ -1585,6 +2006,18 @@ final class KeyboardView: UIView {
 
         case .space:
             switch spaceLongPressBehavior {
+            case .moveCursor:
+                scheduleLongPress(touch: touch, state: state) { [weak self] in
+                    guard let self else { return }
+                    state.mode = .spaceCursorPad
+                    state.swipeAccumX = 0
+                    state.swipeAccumY = 0
+                    self.previewPool.dismiss(id: state.previewId, immediate: true)
+                    self.releaseRipple(id: state.rippleId)
+                    self.setCursorPadActive(true)
+                    self.delegate?.keyboardViewDidTriggerSelectionHaptic(self)
+                    self.delegate?.keyboardViewDidBeginCursorPad(self)
+                }
             case .none:
                 break
             case .toggleAscii:
@@ -1618,17 +2051,21 @@ final class KeyboardView: UIView {
 
         switch state.keyKind {
         case .letter(let ch, let swipe):
-            let effectiveDir = effectiveSwipeDirection(for: ch)
+            // 滑行输入期间绝不触发按键下滑动作（第 4 条防误触）
+            if glideState == .gliding { return }
+            let effectiveDir = effectiveSwipeDirection(for: ch, swipe: swipe)
             if effectiveDir != .disabled {
+                let triggerDist = CGFloat(swipeTriggerDistance.triggerThresholdPt)
+                let revertDist = CGFloat(swipeTriggerDistance.revertThresholdPt)
                 let isTrigger: Bool
                 let isRevert: Bool
                 switch effectiveDir {
                 case .down:
-                    isTrigger = dy >= Self.swipeSymbolThreshold && dy > abs(dx) * 1.05
-                    isRevert = dy < Self.swipeSymbolRevertThreshold
+                    isTrigger = dy >= triggerDist && dy > abs(dx) * 1.05
+                    isRevert = dy < revertDist
                 case .up:
-                    isTrigger = -dy >= Self.swipeSymbolThreshold && -dy > abs(dx) * 1.05
-                    isRevert = -dy < Self.swipeSymbolRevertThreshold
+                    isTrigger = -dy >= triggerDist && -dy > abs(dx) * 1.05
+                    isRevert = -dy < revertDist
                 case .disabled:
                     isTrigger = false
                     isRevert = true
@@ -1710,12 +2147,35 @@ final class KeyboardView: UIView {
         drainSpaceCursorSteps(state)
     }
 
+    private func handleSpaceCursorPadMove(_ state: TouchState, deltaX: CGFloat, deltaY: CGFloat) {
+        state.swipeAccumX += deltaX
+        state.swipeAccumY += deltaY
+        let stepX = Self.spaceCursorStep
+        let stepY = Self.cursorLineStep
+        var dx = 0
+        var dy = 0
+        while abs(state.swipeAccumX) >= stepX {
+            let dir = state.swipeAccumX > 0 ? 1 : -1
+            state.swipeAccumX -= CGFloat(dir) * stepX
+            dx += dir
+        }
+        while abs(state.swipeAccumY) >= stepY {
+            let dir = state.swipeAccumY > 0 ? 1 : -1
+            state.swipeAccumY -= CGFloat(dir) * stepY
+            dy += dir
+        }
+        if dx != 0 || dy != 0 {
+            delegate?.keyboardView(self, didMoveCursorX: dx, y: dy)
+            delegate?.keyboardViewDidTriggerRepeatHaptic(self)
+        }
+    }
+
     private func drainSpaceCursorSteps(_ state: TouchState) {
         let step = Self.spaceCursorStep
         while abs(state.swipeAccumX) >= step {
             let dir = state.swipeAccumX > 0 ? 1 : -1
             state.swipeAccumX -= CGFloat(dir) * step
-            delegate?.keyboardView(self, didMoveCursorBy: dir)
+            delegate?.keyboardView(self, didMoveCursorX: dir, y: 0)
             delegate?.keyboardViewDidTriggerRepeatHaptic(self)
         }
     }
@@ -1929,8 +2389,6 @@ final class KeyboardView: UIView {
             delegate?.keyboardViewDidTapLangSwitch(self)
         case .globe:
             delegate?.keyboardViewDidTapGlobe(self)
-        case .emoji:
-            delegate?.keyboardViewDidTapEmoji(self)
         case .space, .miniSpace:
             delegate?.keyboardViewDidTapSpace(self)
         case .ret:

@@ -49,6 +49,67 @@ final class SettingsStore: ObservableObject {
     @Published var customSeedARGB: UInt32 { didSet { settings.themeCustomSeedARGB = customSeedARGB } }
     @Published var clipboardSuggestionEnabled: Bool { didSet { settings.clipboardSuggestionEnabled = clipboardSuggestionEnabled } }
     @Published var clipboardListening: Bool { didSet { settings.clipboardListening = clipboardListening } }
+    @Published var featureSyncEnabled: Bool {
+        didSet {
+            settings.featureSyncEnabled = featureSyncEnabled
+            if !featureSyncEnabled {
+                ClipSyncManager.shared.onFeatureSyncDisabled()
+                Task { @MainActor in
+                    FileTransferManager.shared.onFeatureTransferSettingChanged(enabled: false)
+                }
+            } else {
+                ClipSyncManager.shared.onFeatureSyncEnabled()
+                Task { @MainActor in
+                    FileTransferManager.shared.onFeatureTransferSettingChanged(enabled: featureTransferEnabled)
+                }
+            }
+        }
+    }
+    @Published var syncMethod: SyncMethod {
+        didSet {
+            settings.syncMethod = syncMethod
+            let normalizedBackup = settings.syncBackup
+            if syncBackup != normalizedBackup {
+                syncBackup = normalizedBackup
+            }
+            ClipSyncManager.shared.onSyncMethodChanged()
+        }
+    }
+    @Published var syncBackup: SyncBackupMethod {
+        didSet {
+            let normalized = syncBackup.normalized(for: syncMethod)
+            if normalized != syncBackup {
+                syncBackup = normalized
+                return
+            }
+            settings.syncBackup = normalized
+        }
+    }
+    @Published var autoSyncEnabled: Bool { didSet { settings.autoSyncEnabled = autoSyncEnabled } }
+    @Published var autoSyncMode: AutoSyncMode { didSet { settings.autoSyncMode = autoSyncMode } }
+    @Published var autoSyncIntervalMin: Int { didSet { settings.autoSyncIntervalMin = autoSyncIntervalMin } }
+    @Published var autoSyncTimesRaw: String { didSet { settings.autoSyncTimesRaw = autoSyncTimesRaw } }
+    @Published var autoSyncWifiOnly: Bool { didSet { settings.autoSyncWifiOnly = autoSyncWifiOnly } }
+
+    @Published var swipeTriggerDistance: SwipeTriggerDistance { didSet { settings.swipeTriggerDistance = swipeTriggerDistance } }
+    @Published var glideStartSensitivity: GlideStartSensitivity { didSet { settings.glideStartSensitivity = glideStartSensitivity } }
+
+    @Published var ipadTwoFingerCursorEnabled: Bool { didSet { settings.ipadTwoFingerCursorEnabled = ipadTwoFingerCursorEnabled } }
+    @Published var ipadSplitKeyboardEnabled: Bool { didSet { settings.ipadSplitKeyboardEnabled = ipadSplitKeyboardEnabled } }
+    @Published var ipadSplitGapPercent: Double { didSet { settings.ipadSplitGapPercent = Int(ipadSplitGapPercent.rounded()) } }
+    @Published var ipadGestureSensitivity: TabletTwoFingerGestureEngine.Sensitivity { didSet { settings.ipadGestureSensitivity = ipadGestureSensitivity } }
+
+    @Published var enabledKeyboardLayouts: [String] { didSet { settings.enabledKeyboardLayouts = enabledKeyboardLayouts } }
+    @Published var activeKeyboardLayoutId: String { didSet { settings.activeKeyboardLayoutId = activeKeyboardLayoutId } }
+
+    @Published var featureTransferEnabled: Bool {
+        didSet {
+            settings.featureTransferEnabled = featureTransferEnabled
+            Task { @MainActor in
+                FileTransferManager.shared.onFeatureTransferSettingChanged(enabled: featureTransferEnabled && featureSyncEnabled)
+            }
+        }
+    }
     @Published var clipboardHistoryLimit: Int {
         didSet {
             settings.clipboardHistoryLimit = clipboardHistoryLimit
@@ -166,6 +227,23 @@ final class SettingsStore: ObservableObject {
         customSeedARGB = settings.themeCustomSeedARGB
         clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
         clipboardListening = settings.clipboardListening
+        featureSyncEnabled = settings.featureSyncEnabled
+        syncMethod = settings.syncMethod
+        syncBackup = settings.syncBackup
+        autoSyncEnabled = settings.autoSyncEnabled
+        autoSyncMode = settings.autoSyncMode
+        autoSyncIntervalMin = settings.autoSyncIntervalMin
+        autoSyncTimesRaw = settings.autoSyncTimesRaw
+        autoSyncWifiOnly = settings.autoSyncWifiOnly
+        swipeTriggerDistance = settings.swipeTriggerDistance
+        glideStartSensitivity = settings.glideStartSensitivity
+        ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
+        ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
+        ipadSplitGapPercent = Double(settings.ipadSplitGapPercent)
+        ipadGestureSensitivity = settings.ipadGestureSensitivity
+        enabledKeyboardLayouts = settings.enabledKeyboardLayouts
+        activeKeyboardLayoutId = settings.activeKeyboardLayoutId
+        featureTransferEnabled = settings.featureTransferEnabled
         clipboardHistoryLimit = settings.clipboardHistoryLimit
         ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
         clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
@@ -236,6 +314,23 @@ final class SettingsStore: ObservableObject {
         customSeedARGB = settings.themeCustomSeedARGB
         clipboardSuggestionEnabled = settings.clipboardSuggestionEnabled
         clipboardListening = settings.clipboardListening
+        featureSyncEnabled = settings.featureSyncEnabled
+        syncMethod = settings.syncMethod
+        syncBackup = settings.syncBackup
+        autoSyncEnabled = settings.autoSyncEnabled
+        autoSyncMode = settings.autoSyncMode
+        autoSyncIntervalMin = settings.autoSyncIntervalMin
+        autoSyncTimesRaw = settings.autoSyncTimesRaw
+        autoSyncWifiOnly = settings.autoSyncWifiOnly
+        swipeTriggerDistance = settings.swipeTriggerDistance
+        glideStartSensitivity = settings.glideStartSensitivity
+        ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
+        ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
+        ipadSplitGapPercent = Double(settings.ipadSplitGapPercent)
+        ipadGestureSensitivity = settings.ipadGestureSensitivity
+        enabledKeyboardLayouts = settings.enabledKeyboardLayouts
+        activeKeyboardLayoutId = settings.activeKeyboardLayoutId
+        featureTransferEnabled = settings.featureTransferEnabled
         clipboardHistoryLimit = settings.clipboardHistoryLimit
         ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
         clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
@@ -456,6 +551,8 @@ final class DictSyncViewModel: ObservableObject {
     @Published var isSyncing: Bool = false
     @Published var syncConfigured: Bool = false
     @Published var usesCloudStore: Bool = false
+    @Published var backupConfigured: Bool = false
+    @Published var lastViaLabel: String = "WebDAV"
     @Published var syncChannelHint: String = "未配置"
     @Published var fullPhraseLineCount: Int = 0
     @Published var doublePhraseLineCount: Int = 0
@@ -480,6 +577,8 @@ final class DictSyncViewModel: ObservableObject {
         installationId = id
         lastSyncSummary = s.dictSyncLastSummary
         usesCloudStore = mgr.usesCloudStore
+        backupConfigured = mgr.backupConfigured
+        lastViaLabel = mgr.lastViaLabel
         syncConfigured = mgr.isSyncConfigured
         syncChannelHint = mgr.syncChannelHint
         if s.dictSyncLastTimeMs > 0 {
@@ -505,14 +604,14 @@ final class DictSyncViewModel: ObservableObject {
         }
     }
 
-    func syncNow() {
+    func syncNow(conflictResolution: BackupSyncResolution? = nil) {
         guard !isSyncing else { return }
         isSyncing = true
         lastSyncSummary = "正在同步词库、个人设置与自定义短语…"
         Task {
             defer { self.isSyncing = false }
             do {
-                let res = try await RimeDictSyncManager.shared.syncFromMainApp()
+                let res = try await RimeDictSyncManager.shared.syncFromMainApp(conflictResolution: conflictResolution)
                 self.lastSyncSummary = "同步成功：\(res.summaryText)"
                 self.reload()
                 self.onSettingsSynced?()

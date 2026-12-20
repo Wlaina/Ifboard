@@ -46,11 +46,8 @@ public enum EnglishLayout: String, CaseIterable, Identifiable, Equatable, Hashab
     }
 
     /// 5×6 滑行布局下两侧功能键与字母键的宽度比例（对齐安卓 `EnglishLayout.SIDE / LETTER`）
-    public static let sideWeight: Double = 0.14
-    public static let letterWeight: Double = 0.12
-
-    /// 5×6 滑行布局的 26 个默认下滑符号（按从左到右、从上到下顺序先给数字 1~0 再给符号，对齐安卓 `EnglishLayout.SwipeSymbols`）
-    public static let glideSwipeSymbols: [String] = Array("1234567890@#*+-=/()':\"&_~\\").map(String.init)
+    public static let sideWeight: Double = 0.16125
+    public static let letterWeight: Double = 0.1129167
 
     /// 返回每一行的 `(字母, 默认下滑符号)` 列表
     public func letterRowsWithSwipeSymbols() -> [[(letter: String, swipe: String)]] {
@@ -64,14 +61,8 @@ public enum EnglishLayout: String, CaseIterable, Identifiable, Equatable, Hashab
                 [("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\")],
             ]
         case .clearFlow, .kasroz:
-            var symIdx = 0
-            return letterRows.map { row in
-                row.map { ch in
-                    let sym = symIdx < Self.glideSwipeSymbols.count ? Self.glideSwipeSymbols[symIdx] : ""
-                    symIdx += 1
-                    return (String(ch), sym)
-                }
-            }
+            // 滑行布局的字母不带下滑符号：往下划一格也是在滑行输入
+            return letterRows.map { row in row.map { (letter: String($0), swipe: "") } }
         }
     }
 }

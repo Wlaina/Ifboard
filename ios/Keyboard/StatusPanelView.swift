@@ -66,11 +66,12 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private var draggingIndexPath: IndexPath?
     private var lastLayoutWidth: CGFloat = 0
 
-    // 方案切换弹层（支持全拼 + 7 种双拼方案滚动选择）
+    // 方案切换弹层（按「全拼 / 双拼」折叠分类，小鹤双拼收进双拼内）
     private let schemaDimView = UIControl()
     private let schemaCardView = ShadowCardView(cornerRadius: 18)
     private let schemaScrollView = UIScrollView()
     private let schemaStackView = UIStackView()
+    private var schemaDoublePinyinExpanded = false
 
     // 词库同步状态与手动触发弹层（无 App Group 时可在键盘内查看上次同步时间与结果）
     private let dictSyncDimView = UIControl()
@@ -501,8 +502,8 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
 
         addInfoLine("模式", snapshot.modeTitle, lines: 2)
         addInfoLine("设备号", snapshot.installationId)
-        addInfoLine("WebDAV", snapshot.webDavHint)
-        addInfoLine("上次同步", snapshot.lastSuccessTimeText)
+        addInfoLine("同步通道", snapshot.webDavHint)
+        addInfoLine("上次同步", "\(snapshot.lastSuccessTimeText) · \(snapshot.lastVia)")
         if let attempt = snapshot.lastAttemptTimeText {
             addInfoLine("上次尝试", attempt)
         }
@@ -520,7 +521,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         } else if !snapshot.hasFullAccess {
             btnTitle = "需开启「允许完全访问」"
         } else if !snapshot.webDavConfigured {
-            btnTitle = "未配置 WebDAV"
+            btnTitle = "未配置同步通道"
         } else {
             btnTitle = "立即同步词库"
         }
@@ -551,6 +552,19 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     func presentSchemaPicker() {
         dismissThemePicker()
         dismissDictSyncOverlay()
+        schemaDoublePinyinExpanded = currentSchema.isDoublePinyin
+        rebuildSchemaPickerButtons()
+        schemaScrollView.setContentOffset(.zero, animated: false)
+
+        schemaDimView.isHidden = false
+        schemaCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
+            self.schemaDimView.alpha = 1
+            self.schemaCardView.transform = .identity
+        }
+    }
+
+    private func rebuildSchemaPickerButtons() {
         let theme = KeyStyle.theme(isDark)
         schemaDimView.backgroundColor = theme.scrim
         schemaCardView.backgroundColor = theme.popupBackground
@@ -567,7 +581,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         titleLabel.textAlignment = .center
         schemaStackView.addArrangedSubview(titleLabel)
 
-        for schema in RimeSchema.allCases {
+        func makeSchemaButton(_ schema: RimeSchema) -> UIButton {
             let selected = (schema == currentSchema)
             let btn = UIButton(type: .system)
             btn.setTitle(schema.displayName, for: .normal)
@@ -578,16 +592,41 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
             btn.tag = RimeSchema.allCases.firstIndex(of: schema) ?? 0
             btn.addTarget(self, action: #selector(handleSchemaChoiceTap(_:)), for: .touchUpInside)
-            schemaStackView.addArrangedSubview(btn)
+            return btn
         }
-        schemaScrollView.setContentOffset(.zero, animated: false)
 
-        schemaDimView.isHidden = false
-        schemaCardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
-        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
-            self.schemaDimView.alpha = 1
-            self.schemaCardView.transform = .identity
+        // 1. 全拼分组
+        let fullHeader = UILabel()
+        fullHeader.text = "全拼"
+        fullHeader.font = GboardFont.font(ofSize: 11, weight: .semibold)
+        fullHeader.textColor = theme.candidateComment
+        schemaStackView.addArrangedSubview(fullHeader)
+        schemaStackView.addArrangedSubview(makeSchemaButton(.rimeIce))
+
+        // 2. 双拼折叠分组（含小鹤双拼等全部 7 种双拼）
+        let dpSchemas = RimeSchema.allCases.filter(\.isDoublePinyin)
+        let toggleBtn = UIButton(type: .system)
+        let arrow = schemaDoublePinyinExpanded ? "▾" : "▸"
+        let activeTag = currentSchema.isDoublePinyin ? " · \(currentSchema.shortName)" : ""
+        toggleBtn.setTitle("\(arrow) 双拼（\(dpSchemas.count) 种\(activeTag)）", for: .normal)
+        toggleBtn.titleLabel?.font = GboardFont.font(ofSize: 13, weight: .semibold)
+        toggleBtn.setTitleColor(theme.keyText, for: .normal)
+        toggleBtn.backgroundColor = theme.surfaceContainerHigh.withAlphaComponent(0.75)
+        toggleBtn.layer.cornerRadius = 10
+        toggleBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        toggleBtn.addTarget(self, action: #selector(handleToggleDoublePinyinGroup), for: .touchUpInside)
+        schemaStackView.addArrangedSubview(toggleBtn)
+
+        if schemaDoublePinyinExpanded {
+            for schema in dpSchemas {
+                schemaStackView.addArrangedSubview(makeSchemaButton(schema))
+            }
         }
+    }
+
+    @objc private func handleToggleDoublePinyinGroup() {
+        schemaDoublePinyinExpanded.toggle()
+        rebuildSchemaPickerButtons()
     }
 
     @objc private func dismissSchemaPicker() {
@@ -907,6 +946,9 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         oneHandedMode: OneHandedMode,
         clipSyncEnabled: Bool,
         clipSyncShortState: String,
+        transferAvailable: Bool,
+        clipSyncAvailable: Bool,
+        dictSyncAvailable: Bool,
         traditionalization: Bool,
         fullShape: Bool,
         emoji: Bool,
@@ -922,7 +964,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         case .left: oneHandedLabel = "单手·靠左"
         case .right: oneHandedLabel = "单手·靠右"
         }
-        let defaults: [StatusTileItem] = [
+        var defaults: [StatusTileItem] = [
             StatusTileItem(
                 kind: .autoSpace,
                 label: "「. ,」后加空格",
@@ -941,18 +983,24 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                 icon: .material(.cursorMove),
                 active: false
             ),
-            StatusTileItem(
+        ]
+        if transferAvailable {
+            defaults.append(StatusTileItem(
                 kind: .transfer,
                 label: "传输文件",
                 icon: .material(.send),
                 active: false
-            ),
-            StatusTileItem(
+            ))
+        }
+        if clipSyncAvailable {
+            defaults.append(StatusTileItem(
                 kind: .clipSync,
                 label: clipSyncEnabled ? "同步·\(clipSyncShortState)" : "剪贴板同步",
                 icon: .material(.contentPaste),
                 active: clipSyncEnabled
-            ),
+            ))
+        }
+        defaults.append(contentsOf: [
             StatusTileItem(
                 kind: .traditionalization,
                 label: traditionalization ? "繁 → 简" : "简 → 繁",
@@ -1013,13 +1061,15 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                 icon: .material(.code),
                 active: false
             ),
-            StatusTileItem(
+        ])
+        if dictSyncAvailable {
+            defaults.append(StatusTileItem(
                 kind: .dictSync,
                 label: "词库同步",
                 icon: .material(.sync),
                 active: false
-            ),
-        ]
+            ))
+        }
 
         guard !savedOrder.isEmpty else { return defaults }
         var rank: [String: Int] = [:]

@@ -18,7 +18,8 @@ final class EnglishLayoutTests: XCTestCase {
             XCTAssertEqual(Set(pairLetters).count, 26, "\(layout.rawValue) has duplicate letter keys")
             for pair in pairs {
                 XCTAssertEqual(pair.letter.count, 1)
-                XCTAssertFalse(pair.swipe.isEmpty, "\(layout.rawValue) missing swipe symbol for \(pair.letter)")
+                // 滑行布局不带下滑符号，往下划一格也算滑行
+                XCTAssertEqual(pair.swipe.isEmpty, layout.isFiveRowGlideLayout)
             }
         }
     }
@@ -33,10 +34,7 @@ final class EnglishLayoutTests: XCTestCase {
             XCTAssertEqual(layout.letterRows.map(\.count), [4, 6, 6, 6, 4])
         }
 
-        // 两侧 0.14 + 中间 6 列各 0.12 = 1.00
+        // 两侧加中间 6 列正好占满
         XCTAssertEqual(EnglishLayout.sideWeight * 2 + EnglishLayout.letterWeight * 6, 1.0, accuracy: 1e-6)
-        // 5×6 滑行布局默认副标共 26 个，前 10 个依次为数字 1..0
-        XCTAssertEqual(EnglishLayout.glideSwipeSymbols.count, 26)
-        XCTAssertEqual(EnglishLayout.glideSwipeSymbols.prefix(10).joined(), "1234567890")
     }
 }

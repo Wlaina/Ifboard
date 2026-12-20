@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 #if canImport(UIKit)
 import UIKit
@@ -184,14 +185,50 @@ final class FileTransferManager: ObservableObject {
 
     // MARK: 前台生命周期（主 App 前台 `xfer=1`，退后台断开）
 
+    /// 文件传输总开关变化时立即联动：关闭时停掉连接、取消轮询并不再收发；开启时若在前台且已配对则恢复
+    func onFeatureTransferSettingChanged(enabled: Bool) {
+        guard !ClipSyncManager.isExtension else { return }
+        if !enabled {
+            stopAllConnectionsForDisabledFeature()
+        } else if foregroundActive {
+            onAppBecameActive()
+        }
+    }
+
+    private func stopAllConnectionsForDisabledFeature() {
+        connectTask?.cancel()
+        connectTask = nil
+        cloudPollTimerTask?.cancel()
+        cloudPollTimerTask = nil
+        cfPollTimerTask?.cancel()
+        cfPollTimerTask = nil
+        for (_, token) in activeCancelTokens {
+            token.cancel()
+        }
+        activeCancelTokens.removeAll()
+        if let session = activeSession {
+            activeSession = nil
+            session.close(sendBye: true)
+        }
+        isLanConnected = false
+        connectedHubName = nil
+        connectedHubId = nil
+        reloadCachedPeers()
+        statusMessage = "文件传输已关闭"
+    }
+
     func onAppBecameActive() {
         guard !ClipSyncManager.isExtension else { return }
         foregroundActive = true
         reloadCachedPeers()
         refreshReceivedFiles()
+        guard FeatureAvailability.transferEnabled else {
+            stopAllConnectionsForDisabledFeature()
+            return
+        }
         importAvailableHandoffBatches(preferredBatchId: nil)
 
-        guard ClipSyncManager.shared.isEnabled, ClipSyncManager.shared.isPaired else {
+        guard ClipSyncManager.shared.isPaired else {
             refreshStatusMessage()
             return
         }
@@ -229,9 +266,13 @@ final class FileTransferManager: ObservableObject {
         foregroundActive = true
         reloadCachedPeers()
         refreshReceivedFiles()
+        guard FeatureAvailability.transferEnabled else {
+            stopAllConnectionsForDisabledFeature()
+            return
+        }
         importAvailableHandoffBatches(preferredBatchId: nil)
 
-        guard ClipSyncManager.shared.isEnabled, ClipSyncManager.shared.isPaired else {
+        guard ClipSyncManager.shared.isPaired else {
             refreshStatusMessage()
             return
         }
@@ -253,7 +294,11 @@ final class FileTransferManager: ObservableObject {
         guard !ClipSyncManager.isExtension else { return }
         reloadCachedPeers()
         refreshReceivedFiles()
-        guard ClipSyncManager.shared.isEnabled, ClipSyncManager.shared.isPaired else {
+        guard FeatureAvailability.transferEnabled else {
+            stopAllConnectionsForDisabledFeature()
+            return
+        }
+        guard ClipSyncManager.shared.isPaired else {
             refreshStatusMessage()
             return
         }
@@ -267,7 +312,7 @@ final class FileTransferManager: ObservableObject {
 
     /// 中转收到文本帧 `"xfer <xid>"` 时由主 App 回调：立即查待收文件
     func onCloudXferNotice(_ xid: String) {
-        guard !ClipSyncManager.isExtension, foregroundActive else { return }
+        guard !ClipSyncManager.isExtension, foregroundActive, FeatureAvailability.transferEnabled else { return }
         Task {
             await pollCloudXfer(force: true)
         }
@@ -275,7 +320,7 @@ final class FileTransferManager: ObservableObject {
 
     /// 中转长连接建立成功时由主 App 回调：立即查待收文件并刷新状态
     func onRelayConnected() {
-        guard !ClipSyncManager.isExtension, foregroundActive else { return }
+        guard !ClipSyncManager.isExtension, foregroundActive, FeatureAvailability.transferEnabled else { return }
         refreshStatusMessage()
         startCfPollingLoopIfNeeded()
         Task {
@@ -355,8 +400,8 @@ final class FileTransferManager: ObservableObject {
     // MARK: 局域网长连接（xfer = 1）
 
     private func ensureForegroundSession(forceReconnect: Bool) {
-        guard foregroundActive else { return }
-        guard ClipSyncManager.shared.isEnabled, let keys = ClipSyncManager.shared.currentKeys() else {
+        guard foregroundActive, FeatureAvailability.transferEnabled else { return }
+        guard let keys = ClipSyncManager.shared.currentKeys() else {
             refreshStatusMessage()
             return
         }
@@ -497,10 +542,10 @@ final class FileTransferManager: ObservableObject {
                     self.reloadCachedPeers()
                     self.refreshStatusMessage()
                     // 传输页仍然打开且在前台时，3 秒后尝试自动重连
-                    if self.foregroundActive && self.transferPageVisible {
+                    if self.foregroundActive && self.transferPageVisible && FeatureAvailability.transferEnabled {
                         Task { @MainActor [weak self] in
                             try? await Task.sleep(nanoseconds: 3_000_000_000)
-                            guard let self, self.foregroundActive, self.transferPageVisible, !self.isLanConnected else { return }
+                            guard let self, self.foregroundActive, self.transferPageVisible, FeatureAvailability.transferEnabled, !self.isLanConnected else { return }
                             self.ensureForegroundSession(forceReconnect: false)
                         }
                     }
@@ -597,12 +642,12 @@ final class FileTransferManager: ObservableObject {
         cleanupBatchIds: [String] = []
     ) {
         guard !files.isEmpty else { return }
-        guard ClipSyncManager.shared.isEnabled else {
-            bannerNotice = "请先开启「剪贴板同步」（文件互传复用同一条加密通道）"
+        guard FeatureAvailability.transferEnabled else {
+            bannerNotice = "文件传输已关闭，请在「设置 → 同步与传输」中开启"
             return
         }
         guard let keys = ClipSyncManager.shared.currentKeys() else {
-            bannerNotice = "尚未配对：请先在「剪贴板同步与配对」中输入 24 位配对码"
+            bannerNotice = "尚未配对：请先在「同步与传输」中输入配对信息"
             return
         }
 
@@ -1155,6 +1200,7 @@ final class FileTransferManager: ObservableObject {
         cfPollTimerTask = nil
         guard !ClipSyncManager.isExtension,
               foregroundActive,
+              FeatureAvailability.transferEnabled,
               ClipSyncManager.shared.cloudAccess() != nil else {
             return
         }
@@ -1174,7 +1220,7 @@ final class FileTransferManager: ObservableObject {
     func pollCloudXfer(force: Bool) async {
         guard !ClipSyncManager.isExtension,
               foregroundActive,
-              ClipSyncManager.shared.isEnabled,
+              FeatureAvailability.transferEnabled,
               ClipSyncManager.shared.cloudAccess() != nil else {
             return
         }
@@ -1364,10 +1410,10 @@ final class FileTransferManager: ObservableObject {
 
     private func startCloudPollingLoopIfNeeded() {
         cloudPollTimerTask?.cancel()
-        guard OneDriveClient.shared.isLoggedIn else { return }
+        guard FeatureAvailability.transferEnabled, OneDriveClient.shared.isLoggedIn else { return }
         cloudPollTimerTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, self.foregroundActive else { break }
+                guard let self, self.foregroundActive, FeatureAvailability.transferEnabled else { break }
                 if OneDriveClient.shared.isLoggedIn {
                     await self.pollOneDriveFiles(force: false)
                 }
@@ -1378,8 +1424,8 @@ final class FileTransferManager: ObservableObject {
     }
 
     func pollOneDriveFiles(force: Bool) async {
-        guard OneDriveClient.shared.isLoggedIn,
-              ClipSyncManager.shared.isEnabled,
+        guard FeatureAvailability.transferEnabled,
+              OneDriveClient.shared.isLoggedIn,
               let keys = ClipSyncManager.shared.currentKeys() else {
             return
         }
@@ -1663,8 +1709,8 @@ final class FileTransferManager: ObservableObject {
     }
 
     func renameDevice(id: String, newName: String) async -> String? {
-        guard ClipSyncManager.shared.isEnabled else {
-            return "请先开启剪贴板同步"
+        guard FeatureAvailability.transferEnabled else {
+            return "请先开启同步与文件传输"
         }
         guard let session = activeSession, session.isAlive else {
             return "没连上电脑：改名要经电脑同步给所有设备"
@@ -1753,10 +1799,10 @@ final class FileTransferManager: ObservableObject {
     }
 
     private func refreshStatusMessage() {
-        if !ClipSyncManager.shared.isEnabled {
-            statusMessage = "剪贴板同步未开启：请先开启「剪贴板同步」（文件互传复用同一条加密连接）"
+        if !FeatureAvailability.transferEnabled {
+            statusMessage = "文件传输已关闭：请在「同步与传输」中开启同步与文件传输"
         } else if !ClipSyncManager.shared.isPaired {
-            statusMessage = "尚未配对：请先在「剪贴板同步与配对」输入 24 位配对码"
+            statusMessage = "尚未配对：请先在「同步与传输」输入配对信息"
         } else if pcTooOld {
             statusMessage = "电脑端 Ifboard 版本太旧，请升级到 1.3.7 或更新"
         } else if isLanConnected {

@@ -31,6 +31,56 @@ struct KeySwipeSettingsView: View {
                 .warmCardRow()
             }
 
+            Section {
+                SettingToggleRow(
+                    title: "滑行输入",
+                    note: SettingDescriptions.glideTyping,
+                    isOn: $store.glideTyping
+                )
+                .warmCardRow()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("下滑触发距离", selection: $store.swipeTriggerDistance) {
+                        ForEach(SwipeTriggerDistance.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.swipeTriggerDistance)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .warmCardRow()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("滑行启动灵敏度", selection: $store.glideStartSensitivity) {
+                        ForEach(GlideStartSensitivity.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.glideStartSensitivity)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!store.glideTyping)
+                .opacity(store.glideTyping ? 1.0 : 0.45)
+                .warmCardRow()
+
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "hand.raised.slash")
+                        .foregroundStyle(AppTheme.brandInk)
+                        .padding(.top, 2)
+                    Text(SettingDescriptions.glideBlocksKeySwipe)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .warmCardRow()
+            } header: {
+                Text("防误触与滑行协调")
+            } footer: {
+                Text("这里的「滑行输入」开关与「按键与手势」里的滑行输入完全同步。滑行输入过程中不会触发按键下滑动作。")
+            }
+
             Section("快速设置") {
                 Button {
                     store.applyRecommendedKeySwipeBindings()
@@ -211,7 +261,10 @@ private struct KeySwipeActionPickerSheet: View {
                 }
 
                 Section("快捷命令") {
-                    ForEach(KeySwipeCommand.allCases) { cmd in
+                    let availableCommands = KeySwipeCommand.allCases.filter { cmd in
+                        cmd != .clipboard || FeatureAvailability.clipboardAvailable
+                    }
+                    ForEach(availableCommands) { cmd in
                         let isSelected: Bool = {
                             if case .command(let active) = current {
                                 return active == cmd

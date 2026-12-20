@@ -134,6 +134,17 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
     }
 
+    /// 剪贴板功能关闭时隐藏工具栏和标题栏上的剪贴板图标
+    var showClipboardButton: Bool = true {
+        didSet {
+            guard oldValue != showClipboardButton else { return }
+            clipboardButton.isHidden = !showClipboardButton
+            if case .titleBar(_, let showClip) = extendedBarMode {
+                titleClipboardButton.isHidden = !(showClip && showClipboardButton)
+            }
+        }
+    }
+
     var showPasswordNumberRow: Bool = false {
         didSet {
             guard oldValue != showPasswordNumberRow else { return }
@@ -727,7 +738,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             rebuildPickerTabs(tabs)
         case .titleBar(let title, let showClipboard):
             titleLabel.text = title
-            titleClipboardButton.isHidden = !showClipboard
+            titleClipboardButton.isHidden = !(showClipboard && showClipboardButton)
         }
         updateMenuIcon()
         updateVisibility(animated: false)

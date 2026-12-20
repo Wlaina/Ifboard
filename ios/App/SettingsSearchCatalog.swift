@@ -1,39 +1,56 @@
 import Foundation
 
-/// 与 Windows 控制中心严格对齐的 8 个设置分类（同名同序）
+/// 对齐安卓新版分类思路的设置分类（按使用路径分组，iOS 暂无独立语音/翻译设置项故不列空分类）
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case common
-    case keys
-    case candidates
-    case appearance
-    case sync
+    case inputSchema
     case dictionary
+    case candidates
+    case keys
+    case tablet
+    case appearance
+    case soundHaptic
+    case clipboard
+    case syncTransfer
     case advanced
     case about
 
     var id: String { rawValue }
 
+    /// 按当前运行设备返回的可见分类列表：「平板」分类只在 iPad 出现，iPhone 上完全不存在
+    static var visibleCases: [SettingsCategory] {
+        if SharedSettings.isPadDevice {
+            return allCases
+        }
+        return allCases.filter { $0 != .tablet }
+    }
+
     var title: String {
         switch self {
-        case .common: return "常用"
-        case .keys: return "按键"
-        case .candidates: return "候选"
+        case .inputSchema: return "输入方案与语言"
+        case .dictionary: return "词库与联想"
+        case .candidates: return "候选与表情"
+        case .keys: return "按键与手势"
+        case .tablet: return "平板"
         case .appearance: return "外观"
-        case .sync: return "同步"
-        case .dictionary: return "词库"
-        case .advanced: return "高级"
-        case .about: return "关于"
+        case .soundHaptic: return "声音与振动"
+        case .clipboard: return "剪贴板"
+        case .syncTransfer: return "同步与传输"
+        case .advanced: return "备份与高级"
+        case .about: return "关于与帮助"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .common: return "slider.horizontal.3"
-        case .keys: return "keyboard"
-        case .candidates: return "list.bullet.rectangle"
-        case .appearance: return "paintpalette"
-        case .sync: return "icloud"
+        case .inputSchema: return "globe"
         case .dictionary: return "book.closed"
+        case .candidates: return "list.bullet.rectangle"
+        case .keys: return "keyboard"
+        case .tablet: return "ipad"
+        case .appearance: return "paintpalette"
+        case .soundHaptic: return "speaker.wave.2"
+        case .clipboard: return "doc.on.clipboard"
+        case .syncTransfer: return "icloud"
         case .advanced: return "gearshape.2"
         case .about: return "info.circle"
         }
@@ -41,14 +58,17 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     var pageSubtitle: String {
         switch self {
-        case .common: return "启用键盘、试打与默认输入方案。"
-        case .keys: return "英文辅助、按键手势、滑行输入与触感反馈。"
-        case .candidates: return "双拼编码、模糊音、候选网格、邻键纠错与表情。"
-        case .appearance: return "键盘主题配色、尺寸、圆角与动效。"
-        case .sync: return "剪贴板跨设备同步、文件传输与本机剪贴板管理。"
-        case .dictionary: return "跨设备词库、个人设置与自定义短语同步。"
-        case .advanced: return "运行状态、签名诊断与性能日志。"
-        case .about: return "版本信息与开源许可。"
+        case .inputSchema: return "启用键盘、拼音方案、多语言布局与智能空格。"
+        case .dictionary: return "学到的词、个人补全词条、模糊音、邻键纠错与短语。"
+        case .candidates: return "候选网格、双拼显示、Emoji 表情与默认肤色。"
+        case .keys: return "空格触控板、按键下滑、滑行输入与单手模式。"
+        case .tablet: return "双指移动光标、左右分体键盘、分体宽度与双指手势灵敏度。"
+        case .appearance: return "主题配色、键盘高度、圆角与动效。"
+        case .soundHaptic: return "按键振动、强度、松手回弹与按键音。"
+        case .clipboard: return "剪贴板总开关、历史记录、快捷粘贴与自动清理。"
+        case .syncTransfer: return "同步总开关、同步方式、自动同步时间与文件传输。"
+        case .advanced: return "本地与云端备份、一键检查更新、共享空间与排错诊断。"
+        case .about: return "版本号、使用技巧与开源许可。"
         }
     }
 }
@@ -135,14 +155,14 @@ enum PinyinSearchHelper {
 enum SettingsSearchCatalog {
     /// 空结果时展示的快捷搜索词
     static let quickSuggestions: [String] = [
-        "模糊音", "皮肤", "双拼", "滑行", "剪贴板", "传输文件", "振动", "性能日志"
+        "模糊音", "皮肤", "双拼", "触控板", "剪贴板", "同步向导", "振动", "学到的词"
     ]
 
     static let allItems: [SearchableSettingItem] = [
-        // MARK: 常用
+        // MARK: 1. 输入方案与语言
         SearchableSettingItem(
             id: "enableKeyboard",
-            category: .common,
+            category: .inputSchema,
             sectionTitle: "启用键盘",
             title: "启用 Ifboard 键盘",
             subtitle: "添加新键盘并开启「允许完全访问」",
@@ -150,49 +170,55 @@ enum SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id: "tryInput",
-            category: .common,
+            category: .inputSchema,
             sectionTitle: "试一试",
             title: "试一试（普通输入 / 密码框测试）",
-            subtitle: "实时测试中英文输入、自动空格与密码数字行",
+            subtitle: "随时测试中英文打字、自动空格与密码数字行",
             keywords: "试打 测试 输入框 密码框 sys sd cs"
         ),
         SearchableSettingItem(
             id: "schema",
-            category: .common,
-            sectionTitle: "输入方案",
+            category: .inputSchema,
+            sectionTitle: "中文输入方案",
             title: "默认中文方案",
             subtitle: "全拼（雾凇拼音）及小鹤、自然码、微软、搜狗、智能 ABC、紫光、拼音加加双拼",
             keywords: "全拼 双拼 小鹤 自然码 微软 搜狗 智能abc 紫光 拼音加加 雾凇 拼音方案 schema qp sp xhsp zrm wr sg abc zg pyjj ws"
         ),
         SearchableSettingItem(
             id: "rimeAsciiPunct",
-            category: .common,
-            sectionTitle: "输入方案",
+            category: .inputSchema,
+            sectionTitle: "中文输入方案",
             title: "中文输入默认用英文标点",
-            subtitle: "中文模式下直接输出英文半角标点（$）",
+            subtitle: "中文模式下直接输出英文半角标点",
             keywords: "标点 半角 全角 符号 英文标点 ascii_punct bd ywbd"
         ),
         SearchableSettingItem(
             id: "rimeFullShape",
-            category: .common,
-            sectionTitle: "输入方案",
+            category: .inputSchema,
+            sectionTitle: "中文输入方案",
             title: "全角模式",
             subtitle: "切换全角与半角字符及标点输出",
             keywords: "全角 半角 字符 标点 full_shape qj bj"
         ),
         SearchableSettingItem(
             id: "rimeTraditionalization",
-            category: .common,
-            sectionTitle: "输入方案",
+            category: .inputSchema,
+            sectionTitle: "中文输入方案",
             title: "简体转繁体",
-            subtitle: "通过 OpenCC 实时将简体候选转换为繁体",
+            subtitle: "中文打字时实时把简体转为繁体",
             keywords: "简繁 繁体 简体 opencc traditionalization jf ft"
         ),
-
-        // MARK: 按键
+        SearchableSettingItem(
+            id: "englishLayout",
+            category: .inputSchema,
+            sectionTitle: "多语言键盘与智能空格",
+            title: "语言与键盘布局",
+            subtitle: "英文多布局（QWERTY/Dvorak/Colemak/Workman/ClearFlow/KASROZ）及匈牙利、德、法、西等语言与按需词典",
+            keywords: "英文布局 语言 键盘布局 多语言 词典 匈牙利 德语 法语 西班牙语 俄语 dvorak colemak workman clearflow kasroz qwerty qwertz azerty ywbj dyy cd"
+        ),
         SearchableSettingItem(
             id: "autoSpaceAfterPeriod",
-            category: .keys,
+            category: .inputSchema,
             sectionTitle: "英文与智能空格",
             title: "英文模式下「.」「,」后自动加空格",
             subtitle: "句点、逗号后自动补空格，小数与网址不受影响",
@@ -200,7 +226,7 @@ enum SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id: "englishAutoCorrect",
-            category: .keys,
+            category: .inputSchema,
             sectionTitle: "英文与智能空格",
             title: "英文拼写自动更正",
             subtitle: "仅英文：按空格自动纠错，退格可撤销",
@@ -208,7 +234,7 @@ enum SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id: "englishAutoCapitalize",
-            category: .keys,
+            category: .inputSchema,
             sectionTitle: "英文与智能空格",
             title: "英文句首自动大写",
             subtitle: "仅英文：在句首自动切换为大写",
@@ -216,18 +242,144 @@ enum SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id: "englishDoubleSpacePeriod",
-            category: .keys,
+            category: .inputSchema,
             sectionTitle: "英文与智能空格",
             title: "连按两下空格输入句号",
             subtitle: "仅英文：连按两下空格自动输入句号和空格",
             keywords: "双击空格 句号 空格 double space sjkg"
         ),
+
+        // MARK: 2. 词库与联想
+        SearchableSettingItem(
+            id: "learnedWords",
+            category: .dictionary,
+            sectionTitle: "学词与补全",
+            title: "学到的词（中文 / 英文）",
+            subtitle: "查看或删除自动学到的中文词与英文词",
+            keywords: "学到的词 自学习 词库 中文词 英文词 删除 屏蔽 xddc zxx"
+        ),
+        SearchableSettingItem(
+            id: "personalCompletions",
+            category: .dictionary,
+            sectionTitle: "学词与补全",
+            title: "个人补全词条",
+            subtitle: "添加常用邮箱、账号或带数字的词条，打前 4 位自动补全",
+            keywords: "补全 词条 缩写 邮箱 数字 个人词条 completions bq ct"
+        ),
+        SearchableSettingItem(
+            id: "touchModel",
+            category: .dictionary,
+            sectionTitle: "纠错与模糊音",
+            title: "触摸习惯（邻键纠错）",
+            subtitle: "查看或重置拼音打字落点偏移学习记录",
+            keywords: "邻键纠错 拼写纠错 纠错 容错 落点 触摸习惯 typo jc"
+        ),
+        SearchableSettingItem(
+            id: "fuzzyZhChSh",
+            category: .dictionary,
+            sectionTitle: "纠错与模糊音",
+            title: "模糊音：z = zh · c = ch · s = sh",
+            subtitle: "平翘舌模糊音互通",
+            keywords: "模糊音 平翘舌 zh ch sh z c s mhy pqs"
+        ),
+        SearchableSettingItem(
+            id: "fuzzyEnEng",
+            category: .dictionary,
+            sectionTitle: "纠错与模糊音",
+            title: "模糊音：en = eng",
+            subtitle: "前后鼻音 en / eng 互通",
+            keywords: "模糊音 前后鼻音 en eng mhy qhby"
+        ),
+        SearchableSettingItem(
+            id: "fuzzyInIng",
+            category: .dictionary,
+            sectionTitle: "纠错与模糊音",
+            title: "模糊音：in = ing",
+            subtitle: "前后鼻音 in / ing 互通",
+            keywords: "模糊音 前后鼻音 in ing mhy qhby"
+        ),
+        SearchableSettingItem(
+            id: "localCustomPhrases",
+            category: .dictionary,
+            sectionTitle: "自定义短语",
+            title: "已同步的自定义短语",
+            subtitle: "查看全拼 / 双拼自定义短语条数",
+            keywords: "自定义短语 custom_phrase 全拼短语 双拼短语 zdy dy"
+        ),
+        SearchableSettingItem(
+            id: "dictSyncNow",
+            category: .dictionary,
+            sectionTitle: "词库同步",
+            title: "立即同步词库与设置",
+            subtitle: "双向合并词库、个人补全词条与自定义短语",
+            keywords: "词库 同步 词频 userdb 短语 上传 下载 ck tb cktb"
+        ),
+        SearchableSettingItem(
+            id: "dictDeviceId",
+            category: .dictionary,
+            sectionTitle: "词库同步",
+            title: "本机词库设备号与同步通道",
+            subtitle: "查看上次同步通道、同步时间与本机设备编号",
+            keywords: "rime 设备号 installation id 同步通道 同步结果"
+        ),
+
+        // MARK: 3. 候选与表情
+        SearchableSettingItem(
+            id: "flypyShowRawCode",
+            category: .candidates,
+            sectionTitle: "候选与编码",
+            title: "双拼显示按下的字母",
+            subtitle: "输入栏直接显示原始双拼字母，不展开为全拼",
+            keywords: "双拼 原始字母 编码 预编辑 preedit flypy sp"
+        ),
+        SearchableSettingItem(
+            id: "rimeSearchSingleChar",
+            category: .candidates,
+            sectionTitle: "候选与编码",
+            title: "辅码查词单字优先",
+            subtitle: "拆字辅码查词时优先显示单字",
+            keywords: "辅码 拆字 单字 优先 fm dz"
+        ),
+        SearchableSettingItem(
+            id: "expandedCandidateGridSpan",
+            category: .candidates,
+            sectionTitle: "候选与编码",
+            title: "展开候选网格列数（竖屏 / 横屏）",
+            subtitle: "调整展开多行候选词网格时的每行列数",
+            keywords: "候选 网格 列数 竖屏 横屏 展开 hx wg"
+        ),
+        SearchableSettingItem(
+            id: "rimeEmoji",
+            category: .candidates,
+            sectionTitle: "表情与符号",
+            title: "候选词显示 Emoji",
+            subtitle: "打字时在候选词里附带对应的 Emoji 表情",
+            keywords: "emoji 表情 候选 bq"
+        ),
+        SearchableSettingItem(
+            id: "defaultEmojiSkinTone",
+            category: .candidates,
+            sectionTitle: "表情与符号",
+            title: "表情默认肤色",
+            subtitle: "表情面板中人物类 Emoji 的默认肤色",
+            keywords: "肤色 表情 emoji fs bq"
+        ),
+        SearchableSettingItem(
+            id: "hideUnsupportedEmojis",
+            category: .candidates,
+            sectionTitle: "表情与符号",
+            title: "隐藏系统不支持的表情",
+            subtitle: "过滤当前系统无法正常显示的新版 Emoji",
+            keywords: "豆腐块 表情 emoji 隐藏 不支持"
+        ),
+
+        // MARK: 4. 按键与手势
         SearchableSettingItem(
             id: "showLangSwitchKey",
             category: .keys,
             sectionTitle: "按键与手势",
             title: "显示中/英切换键",
-            subtitle: "在空格左边显示地球/语言切换键",
+            subtitle: "在空格左边显示语言切换键",
             keywords: "地球键 语言键 中英切换 切换键 zyqhj dqj"
         ),
         SearchableSettingItem(
@@ -243,16 +395,16 @@ enum SettingsSearchCatalog {
             category: .keys,
             sectionTitle: "按键与手势",
             title: "空格键左右滑动移动光标",
-            subtitle: "在空格键上左右划动移动文本光标",
-            keywords: "光标 空格 滑动 移动光标 gb kg"
+            subtitle: "在空格键上左右划动移动光标",
+            keywords: "光标 空格 滑动 移动光标 触控板 gb kg ckb"
         ),
         SearchableSettingItem(
             id: "spaceLongPressBehavior",
             category: .keys,
             sectionTitle: "按键与手势",
             title: "长按空格键行为",
-            subtitle: "设置长按空格键触发的动作",
-            keywords: "长按空格 方案选择 中英切换 cakg"
+            subtitle: "默认长按空格进入触控板上下左右移动光标",
+            keywords: "长按空格 触控板 上下左右 光标 方案选择 中英切换 cakg ckb"
         ),
         SearchableSettingItem(
             id: "swipeSymbolDirection",
@@ -266,16 +418,16 @@ enum SettingsSearchCatalog {
             id: "keySwipeActions",
             category: .keys,
             sectionTitle: "按键与手势",
-            title: "按键下滑动作",
-            subtitle: "默认关闭。为字母键自定义下滑命令（复制/粘贴/撤销等）或常用文字",
-            keywords: "下滑动作 自定义下滑 快捷命令 快捷键 复制 粘贴 剪切 撤销 重做 行首 行尾 xhdz kjj"
+            title: "按键下滑动作与防误触",
+            subtitle: "自定义字母键下滑动作、下滑触发距离（短/标准/长）与滑行启动灵敏度",
+            keywords: "下滑动作 自定义下滑 下滑触发距离 滑行灵敏度 防误触 快捷命令 快捷键 复制 粘贴 剪切 撤销 重做 行首 行尾 xhdz kjj fwc lmd"
         ),
         SearchableSettingItem(
             id: "longPressDelayMs",
             category: .keys,
             sectionTitle: "按键与手势",
             title: "长按延迟",
-            subtitle: "调节按住多久触发长按弹出字符（100~700 ms）",
+            subtitle: "调节按住多久触发长按（100~700 ms）",
             keywords: "长按 时间 延迟 毫秒 delay cayc"
         ),
         SearchableSettingItem(
@@ -289,7 +441,7 @@ enum SettingsSearchCatalog {
         SearchableSettingItem(
             id: "glideTyping",
             category: .keys,
-            sectionTitle: "按键与手势",
+            sectionTitle: "滑行输入",
             title: "滑行输入",
             subtitle: "划过字母连词输入（支持全拼、小鹤双拼与英文）",
             keywords: "滑行 滑动输入 连词 glide swipe hx hxsr"
@@ -297,25 +449,17 @@ enum SettingsSearchCatalog {
         SearchableSettingItem(
             id: "glideTypingTrail",
             category: .keys,
-            sectionTitle: "按键与手势",
+            sectionTitle: "滑行输入",
             title: "显示滑行轨迹",
             subtitle: "滑行输入时显示渐隐轨迹线",
             keywords: "轨迹 拖尾 滑行 trail gj"
-        ),
-        SearchableSettingItem(
-            id: "englishLayout",
-            category: .keys,
-            sectionTitle: "按键与手势",
-            title: "英文键盘布局",
-            subtitle: "QWERTY、ClearFlow 或 KASROZ 滑行布局（仅影响英文键盘）",
-            keywords: "英文布局 滑行布局 键位 clearflow kasroz qwerty ywbj hxbj"
         ),
         SearchableSettingItem(
             id: "expandToolbarByDefault",
             category: .keys,
             sectionTitle: "键盘行为",
             title: "默认展开工具栏",
-            subtitle: "空闲时一直显示上方工具栏（翻译、剪贴板、表情等）",
+            subtitle: "没在打字时一直显示上方工具栏",
             keywords: "工具栏 顶部栏 toolbar gjl"
         ),
         SearchableSettingItem(
@@ -355,146 +499,66 @@ enum SettingsSearchCatalog {
             category: .keys,
             sectionTitle: "键盘行为",
             title: "单手模式",
-            subtitle: "将键区缩窄至约 82% 靠左或靠右",
+            subtitle: "将键区缩窄靠左或靠右，方便单手打字",
             keywords: "单手 靠左 靠右 缩窄 onehanded ds dsms"
         ),
+
+        // MARK: 4b. 平板（仅 iPad 可搜索与显示）
         SearchableSettingItem(
-            id: "hapticOnKeyPress",
-            category: .keys,
-            sectionTitle: "触感与音效",
-            title: "按键触感反馈",
-            subtitle: "按下按键时手机轻微振动",
-            keywords: "震动 振动 触感 马达 haptic zd cg"
+            id: "ipadTwoFingerCursor",
+            category: .tablet,
+            sectionTitle: "双指手势与分体",
+            title: "双指移动光标",
+            subtitle: "双指同向滑动或按住 0.3 秒后滑动移动光标",
+            keywords: "平板 ipad 双指 光标 触控板 pb sz gb"
         ),
         SearchableSettingItem(
-            id: "hapticIntensity",
-            category: .keys,
-            sectionTitle: "触感与音效",
-            title: "按键触感强度",
-            subtitle: "调节按键振动反馈强度（20%~100%）",
-            keywords: "震动强度 振动强度 触感强度 力度 haptic"
+            id: "ipadSplitKeyboard",
+            category: .tablet,
+            sectionTitle: "双指手势与分体",
+            title: "左右分体键盘",
+            subtitle: "把键盘分成左右两半（双指反向拉开分体、捏合合回）",
+            keywords: "平板 ipad 分体 左右分体 拆分 捏合 pb ft"
         ),
         SearchableSettingItem(
-            id: "hapticOnKeyUp",
-            category: .keys,
-            sectionTitle: "触感与音效",
-            title: "松手时二次轻振",
-            subtitle: "手指离开按键后再额外轻振一次模拟回弹",
-            keywords: "松手 抬起 震动 振动 回弹"
+            id: "ipadSplitGap",
+            category: .tablet,
+            sectionTitle: "双指手势与分体",
+            title: "分体宽度",
+            subtitle: "调节分体键盘中间留白的宽度占比",
+            keywords: "平板 ipad 分体 宽度 间距 留白 pb ftkd"
         ),
         SearchableSettingItem(
-            id: "hapticOnRepeat",
-            category: .keys,
-            sectionTitle: "触感与音效",
-            title: "连续操作步进振动",
-            subtitle: "长按退格连续删除、滑移光标时每步振动",
-            keywords: "退格 连续 步进 震动 振动"
+            id: "ipadGestureSensitivity",
+            category: .tablet,
+            sectionTitle: "双指手势与分体",
+            title: "双指手势灵敏度",
+            subtitle: "调节双指移动光标与分体手势的触发灵敏度",
+            keywords: "平板 ipad 双指 手势 灵敏度 pb lmd"
         ),
         SearchableSettingItem(
-            id: "soundOnKeyPress",
-            category: .keys,
-            sectionTitle: "触感与音效",
-            title: "按键音",
-            subtitle: "按下按键时播放按键音效",
-            keywords: "声音 音效 按键音 sound sy yx ajy"
+            id: "ipadGlideTyping",
+            category: .tablet,
+            sectionTitle: "平板滑行输入",
+            title: "平板滑行输入",
+            subtitle: "平板首次安装默认关闭，分体状态下不启用",
+            keywords: "平板 ipad 滑行输入 滑动输入 pb hx"
         ),
 
-        // MARK: 候选
-        SearchableSettingItem(
-            id: "flypyShowRawCode",
-            category: .candidates,
-            sectionTitle: "候选与编码",
-            title: "双拼显示按下的字母",
-            subtitle: "输入栏直接显示原始双拼字母，不展开为全拼",
-            keywords: "双拼 原始字母 编码 预编辑 preedit flypy sp"
-        ),
-        SearchableSettingItem(
-            id: "rimeSearchSingleChar",
-            category: .candidates,
-            sectionTitle: "候选与编码",
-            title: "辅码查词单字优先",
-            subtitle: "部件拆字辅码查词时优先显示单字",
-            keywords: "辅码 拆字 单字 优先 fm dz"
-        ),
-        SearchableSettingItem(
-            id: "expandedCandidateGridSpan",
-            category: .candidates,
-            sectionTitle: "候选与编码",
-            title: "展开候选网格列数（竖屏 / 横屏）",
-            subtitle: "调整展开多行候选词网格时的每行列数",
-            keywords: "候选 网格 列数 竖屏 横屏 展开 hx wg"
-        ),
-        SearchableSettingItem(
-            id: "touchModel",
-            category: .candidates,
-            sectionTitle: "候选与编码",
-            title: "触摸习惯（邻键纠错）",
-            subtitle: "查看或重置拼音打字落点偏移学习模型",
-            keywords: "邻键纠错 拼写纠错 纠错 容错 落点 触摸习惯 typo jc"
-        ),
-        SearchableSettingItem(
-            id: "fuzzyZhChSh",
-            category: .candidates,
-            sectionTitle: "模糊音",
-            title: "模糊音：z = zh · c = ch · s = sh",
-            subtitle: "平翘舌模糊音互通",
-            keywords: "模糊音 平翘舌 zh ch sh z c s mhy pqs"
-        ),
-        SearchableSettingItem(
-            id: "fuzzyEnEng",
-            category: .candidates,
-            sectionTitle: "模糊音",
-            title: "模糊音：en = eng",
-            subtitle: "前后鼻音 en / eng 互通",
-            keywords: "模糊音 前后鼻音 en eng mhy qhby"
-        ),
-        SearchableSettingItem(
-            id: "fuzzyInIng",
-            category: .candidates,
-            sectionTitle: "模糊音",
-            title: "模糊音：in = ing",
-            subtitle: "前后鼻音 in / ing 互通",
-            keywords: "模糊音 前后鼻音 in ing mhy qhby"
-        ),
-        SearchableSettingItem(
-            id: "rimeEmoji",
-            category: .candidates,
-            sectionTitle: "表情与符号",
-            title: "候选词显示 Emoji",
-            subtitle: "打字时在候选词里附带对应的 Emoji 表情",
-            keywords: "emoji 表情 候选 bq"
-        ),
-        SearchableSettingItem(
-            id: "defaultEmojiSkinTone",
-            category: .candidates,
-            sectionTitle: "表情与符号",
-            title: "表情默认肤色",
-            subtitle: "表情面板中人物类 Emoji 的默认肤色",
-            keywords: "肤色 表情 emoji fs bq"
-        ),
-        SearchableSettingItem(
-            id: "hideUnsupportedEmojis",
-            category: .candidates,
-            sectionTitle: "表情与符号",
-            title: "隐藏系统不支持的表情",
-            subtitle: "过滤当前 iOS 字体无法单字形渲染的新版 Emoji",
-            keywords: "豆腐块 表情 emoji 隐藏 不支持"
-        ),
-
-        // MARK: 外观
+        // MARK: 5. 外观
         SearchableSettingItem(
             id: "themeStyle",
             category: .appearance,
             sectionTitle: "主题与配色",
             title: "配色方案",
-            subtitle: "选择原生无色、安卓同款 Monet 蓝或自定义种子色",
+            subtitle: "选择原生无色、安卓同款蓝或自定义颜色",
             keywords: "皮肤 主题 配色 颜色 种子色 monet 陶土 暖橙 pf zt ps ys"
         ),
         SearchableSettingItem(
             id: "themePresets",
             category: .appearance,
             sectionTitle: "主题与配色",
-            title: "预设与自定义种子色",
+            title: "预设与自定义颜色",
             subtitle: "24 款预设配色与自由取色器",
             keywords: "皮肤 颜色 取色 种子色 陶土 蔚蓝 樱粉 琥珀 pf ys"
         ),
@@ -527,7 +591,7 @@ enum SettingsSearchCatalog {
             category: .appearance,
             sectionTitle: "按键样式与尺寸",
             title: "按键圆角大小",
-            subtitle: "调节普通按键圆角半径（自动 / 4~22 pt）",
+            subtitle: "调节普通按键圆角大小",
             keywords: "圆角 半径 药丸 方形 radius yj"
         ),
         SearchableSettingItem(
@@ -563,42 +627,60 @@ enum SettingsSearchCatalog {
             keywords: "动画 省电 性能 过渡 animation dh"
         ),
 
-        // MARK: 同步
+        // MARK: 6. 声音与振动
         SearchableSettingItem(
-            id: "clipSyncEntry",
-            category: .sync,
-            sectionTitle: "跨设备同步与文件",
-            title: "剪贴板同步与配对",
-            subtitle: "配对码、局域网直连、Cloudflare 云中转、WebDAV 与 OneDrive",
-            keywords: "剪贴板 同步 配对 配对码 局域网 webdav koofr 坚果云 cloudflare relay onedrive 云中转 jtb tb pd"
+            id: "hapticOnKeyPress",
+            category: .soundHaptic,
+            sectionTitle: "触感振动",
+            title: "按键振动反馈",
+            subtitle: "按下按键时手机轻微振动",
+            keywords: "震动 振动 触感 马达 haptic zd cg"
         ),
         SearchableSettingItem(
-            id: "transferFiles",
-            category: .sync,
-            sectionTitle: "跨设备同步与文件",
-            title: "传输文件",
-            subtitle: "与电脑、安卓设备端到端加密互传文件与照片",
-            keywords: "传输 文件 发送 接收 互传 照片 相册 transfer localsend cswj wj"
+            id: "hapticIntensity",
+            category: .soundHaptic,
+            sectionTitle: "触感振动",
+            title: "按键振动强度",
+            subtitle: "调节按键振动反馈力度（20%~100%）",
+            keywords: "震动强度 振动强度 触感强度 力度 haptic zdqd"
         ),
         SearchableSettingItem(
-            id: "localNetworkPerm",
-            category: .sync,
-            sectionTitle: "跨设备同步与文件",
-            title: "本地网络权限",
-            subtitle: "检查局域网发现与直连权限状态",
-            keywords: "本地网络 局域网 权限 bonjour lan"
+            id: "hapticOnKeyUp",
+            category: .soundHaptic,
+            sectionTitle: "触感振动",
+            title: "松手时二次轻振",
+            subtitle: "手指离开按键后再额外轻振一次模拟回弹",
+            keywords: "松手 抬起 震动 振动 回弹"
         ),
+        SearchableSettingItem(
+            id: "hapticOnRepeat",
+            category: .soundHaptic,
+            sectionTitle: "触感振动",
+            title: "连续操作步进振动",
+            subtitle: "长按退格连删、滑动光标时每步振动",
+            keywords: "退格 连续 步进 震动 振动"
+        ),
+        SearchableSettingItem(
+            id: "soundOnKeyPress",
+            category: .soundHaptic,
+            sectionTitle: "按键声音",
+            title: "按键音",
+            subtitle: "按下按键时播放按键提示音",
+            keywords: "声音 音效 按键音 sound sy yx ajy"
+        ),
+
+        // MARK: 7. 剪贴板
         SearchableSettingItem(
             id: "clipboardListening",
-            category: .sync,
-            sectionTitle: "本地剪贴板",
-            title: "记录剪贴板历史",
-            subtitle: "记录复制过的文字并显示在键盘剪贴板面板",
-            keywords: "剪贴板 历史 记录 复制 jtb ls"
+            category: .clipboard,
+            sectionTitle: "剪贴板总开关",
+            title: "启用剪贴板（总开关）",
+            subtitle: "关闭后工具栏、键盘菜单、逗号长按、快捷粘贴条与剪贴板同步入口全部隐藏",
+            keywords: "剪贴板 总开关 开关 历史 记录 复制 jtb zkg ls"
         ),
         SearchableSettingItem(
             id: "clipboardHistoryLimit",
-            category: .sync,
+            category: .clipboard,
             sectionTitle: "本地剪贴板",
             title: "剪贴板历史保留条数",
             subtitle: "设置未固定剪贴板历史条数上限（10~100 条）",
@@ -606,78 +688,142 @@ enum SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id: "clipboardSuggestionEnabled",
-            category: .sync,
+            category: .clipboard,
             sectionTitle: "本地剪贴板",
-            title: "工具栏显示剪贴板快捷粘贴",
-            subtitle: "新复制文本后在工具栏显示一键粘贴胶囊",
+            title: "工具栏显示快捷粘贴",
+            subtitle: "新复制文本后在工具栏显示一键粘贴条",
             keywords: "快捷粘贴 胶囊 剪贴板 粘贴 工具栏 kjzt"
         ),
         SearchableSettingItem(
             id: "clipboardItemTimeoutSec",
-            category: .sync,
+            category: .clipboard,
             sectionTitle: "本地剪贴板",
             title: "快捷粘贴提示保留时间",
-            subtitle: "工具栏剪贴板粘贴胶囊自动隐藏超时",
+            subtitle: "工具栏快捷粘贴条自动隐藏时间",
             keywords: "剪贴板 超时 保留时间 自动隐藏"
         ),
         SearchableSettingItem(
             id: "clipboardReturnAfterPaste",
-            category: .sync,
+            category: .clipboard,
             sectionTitle: "本地剪贴板",
-            title: "剪贴板粘贴后自动返回键盘",
-            subtitle: "从剪贴板面板粘贴后自动切回字母键盘",
+            title: "粘贴后自动返回键盘",
+            subtitle: "从剪贴板点击粘贴后自动切回字母键盘",
             keywords: "粘贴 返回 剪贴板"
         ),
         SearchableSettingItem(
             id: "clearClipboard",
-            category: .sync,
+            category: .clipboard,
             sectionTitle: "本地剪贴板",
             title: "清空未固定剪贴板记录",
             subtitle: "删除所有未固定的本机剪贴板历史",
             keywords: "清空 删除 剪贴板 历史"
         ),
 
-        // MARK: 词库
+        // MARK: 8. 同步与传输
         SearchableSettingItem(
-            id: "dictSyncNow",
-            category: .dictionary,
-            sectionTitle: "词库与短语同步",
-            title: "立即同步词库与设置",
-            subtitle: "双向合并用户词频（userdb）、iOS 设置与自定义短语",
-            keywords: "词库 同步 词频 userdb 短语 自定义短语 上传 下载 ck tb cktb"
+            id: "featureSyncEnabled",
+            category: .syncTransfer,
+            sectionTitle: "同步总开关",
+            title: "启用同步（总开关）",
+            subtitle: "关闭后停止所有同步与文件传输并隐藏相关入口，保留配置",
+            keywords: "同步 总开关 开关 停止 隐藏 tb zkg"
         ),
         SearchableSettingItem(
-            id: "dictDeviceId",
-            category: .dictionary,
-            sectionTitle: "词库与短语同步",
-            title: "本机 Rime 设备号",
-            subtitle: "查看当前同步通道、上次同步时间与 Rime 设备 ID",
-            keywords: "rime 设备号 installation id 同步通道 同步结果"
+            id: "syncMethod",
+            category: .syncTransfer,
+            sectionTitle: "主同步与备用同步",
+            title: "主同步方式（四选一）",
+            subtitle: "在 Cloudflare、WebDAV、OneDrive、仅局域网之间选择主同步方式",
+            keywords: "主同步 同步方式 四选一 cloudflare webdav onedrive 局域网 koofr 坚果云 nextcloud 群晖 ztb tbfs"
         ),
         SearchableSettingItem(
-            id: "localCustomPhrases",
-            category: .dictionary,
-            sectionTitle: "自定义短语",
-            title: "已同步的自定义短语",
-            subtitle: "查看全拼 / 双拼自定义短语条数与同步说明",
-            keywords: "自定义短语 custom_phrase 全拼短语 双拼短语 zdy dy"
+            id: "syncWizard",
+            category: .syncTransfer,
+            sectionTitle: "主同步与备用同步",
+            title: "更换同步方式 / 同步向导",
+            subtitle: "切换主同步方式或一键部署 Cloudflare，换方式不丢其他方式配置",
+            keywords: "更换同步方式 同步向导 引导 部署 cloudflare webdav onedrive 配对码 配对信息 tbxd yd"
+        ),
+        SearchableSettingItem(
+            id: "syncBackup",
+            category: .syncTransfer,
+            sectionTitle: "主同步与备用同步",
+            title: "备用同步",
+            subtitle: "主同步之外可选 WebDAV 或 OneDrive 作备用，主通道失败自动回落",
+            keywords: "备用同步 webdav onedrive 回落 bytb"
+        ),
+        SearchableSettingItem(
+            id: "autoSyncSchedule",
+            category: .syncTransfer,
+            sectionTitle: "自动同步时间",
+            title: "自动同步时间与间隔",
+            subtitle: "支持按间隔、每天固定时间（1~6 个）及仅 Wi-Fi，打开键盘或 App 时补同步",
+            keywords: "自动同步 间隔 固定时间 定时 wifi zdtb ds jg"
+        ),
+        SearchableSettingItem(
+            id: "clipSyncEntry",
+            category: .syncTransfer,
+            sectionTitle: "主同步与备用同步",
+            title: "当前方式设置与配对信息",
+            subtitle: "管理配对信息、局域网直连及当前主同步通道配置",
+            keywords: "剪贴板 同步 配对 配对码 配对信息 局域网 webdav koofr 坚果云 cloudflare relay onedrive 云中转 jtb tb pd"
+        ),
+        SearchableSettingItem(
+            id: "featureTransferEnabled",
+            category: .syncTransfer,
+            sectionTitle: "文件传输",
+            title: "文件传输开关",
+            subtitle: "从属于同步总开关；关闭后不发也不收，隐藏相关入口",
+            keywords: "文件传输 开关 禁用 隐藏 分享扩展 wjcs kg"
+        ),
+        SearchableSettingItem(
+            id: "transferFiles",
+            category: .syncTransfer,
+            sectionTitle: "文件传输",
+            title: "传输文件",
+            subtitle: "与电脑、安卓设备端到端加密互传文件与照片",
+            keywords: "传输 文件 发送 接收 互传 照片 相册 transfer localsend cswj wj"
+        ),
+        SearchableSettingItem(
+            id: "localNetworkPerm",
+            category: .syncTransfer,
+            sectionTitle: "主同步与备用同步",
+            title: "本地网络权限",
+            subtitle: "检查同一 Wi-Fi 下的局域网直连权限状态",
+            keywords: "本地网络 局域网 权限 bonjour lan"
         ),
 
-        // MARK: 高级
+        // MARK: 9. 备份与高级
+        SearchableSettingItem(
+            id: "backupRestore",
+            category: .advanced,
+            sectionTitle: "备份与更新",
+            title: "备份与恢复（本地 / 云端）",
+            subtitle: "导出/导入本地 .zip，或备份到当前主同步的 _backups/（每台设备留 3 份）",
+            keywords: "备份 恢复 导出 导入 云端备份 zip backup bf hf"
+        ),
+        SearchableSettingItem(
+            id: "oneClickCheck",
+            category: .advanced,
+            sectionTitle: "备份与更新",
+            title: "一键检查更新与同步",
+            subtitle: "依次检查软件更新、已下载的语言词典并执行同步",
+            keywords: "检查更新 更新 一键检查 同步 词典 update jcgx gx"
+        ),
         SearchableSettingItem(
             id: "appGroupStatus",
             category: .advanced,
-            sectionTitle: "运行状态与签名",
-            title: "App Group 与签名诊断",
-            subtitle: "查看跨进程容器状态并一键复制签名诊断报告",
-            keywords: "app group 签名 诊断 钥匙串 容器 故障排查 qm zd"
+            sectionTitle: "运行状态与共享空间",
+            title: "共享空间与签名诊断",
+            subtitle: "查看 App Group 跨进程状态并复制签名诊断报告",
+            keywords: "app group 共享空间 签名 诊断 钥匙串 容器 故障排查 qm zd"
         ),
         SearchableSettingItem(
             id: "perfLogging",
             category: .advanced,
             sectionTitle: "性能日志",
             title: "性能日志（记录按键耗时）",
-            subtitle: "记录按键、候选刷新与词库加载耗时，支持查看导出与清空",
+            subtitle: "记录按键、候选刷新与词库加载耗时，支持导出与清空",
             keywords: "性能 日志 耗时 卡顿 诊断 导出 perf log xnrz rz"
         ),
         SearchableSettingItem(
@@ -685,7 +831,7 @@ enum SettingsSearchCatalog {
             category: .advanced,
             sectionTitle: "故障排查",
             title: "键盘几何诊断",
-            subtitle: "菜单栏顶部被切或少一条玻璃时，导出键盘尺寸记录发给开发者",
+            subtitle: "菜单栏顶部显示异常时导出尺寸记录发给开发者",
             keywords: "键盘 几何 诊断 顶冠 玻璃 菜单栏 工具栏 被切 尺寸 jp jh zd dg bl"
         ),
         SearchableSettingItem(
@@ -693,30 +839,34 @@ enum SettingsSearchCatalog {
             category: .advanced,
             sectionTitle: "故障排查",
             title: "重新读取本机设置",
-            subtitle: "刷新设置缓存并经钥匙串同步给键盘扩展",
+            subtitle: "刷新设置缓存并同步给键盘",
             keywords: "刷新 重载 重新读取 同步设置 sx cz"
         ),
 
-        // MARK: 关于
+        // MARK: 10. 关于与帮助
         SearchableSettingItem(
             id: "aboutVersion",
             category: .about,
             sectionTitle: "关于 Ifboard",
             title: "版本与开源许可",
-            subtitle: "查看当前版本号、GitHub 仓库与 Rime / 雾凇拼音许可说明",
-            keywords: "版本 关于 开源 许可 github rime 雾凇 version about bb gy"
+            subtitle: "查看当前版本号、GitHub 仓库、手势说明与开源许可",
+            keywords: "版本 关于 帮助 教程 手势 开源 许可 github rime 雾凇 version about help bb gy bz"
         ),
     ]
 
-    /// 按关键词搜索（支持中文、英文、全拼、拼音首字母、空格分隔多词）
+    /// 按关键词搜索（支持中文、英文、全拼、拼音首字母、空格分隔多词；iPhone 上自动过滤平板专属条目）
     static func search(_ rawQuery: String) -> [SearchableSettingItem] {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return [] }
         let tokens = trimmed.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
         guard !tokens.isEmpty else { return [] }
+        let allowTablet = SharedSettings.isPadDevice
 
         return allItems.filter { item in
-            tokens.allSatisfy { token in
+            if item.category == .tablet && !allowTablet {
+                return false
+            }
+            return tokens.allSatisfy { token in
                 item.searchBlob.contains(token)
             }
         }

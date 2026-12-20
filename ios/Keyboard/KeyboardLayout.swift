@@ -51,8 +51,6 @@ enum KeyKind: Equatable {
     case langSwitch
     /// 非全面屏系统地球键（短按切系统输入法，长按弹方案选择器）
     case globe
-    /// 5×6 英文滑行布局右侧表情切换键（对齐安卓 EnglishLayout ImagePickerSwitchKey）
-    case emoji
     /// 主空格键（短按选首选或输空格，左右滑移光标，长按弹方案选择器）
     case space
     /// 数字层右侧小空格键
@@ -78,6 +76,8 @@ struct Key {
     var isPill: Bool = false
     /// 对应安卓 KeyDef.Appearance.Text.textSize（可选，未指定则由 KeyboardView 按 kind 取默认字号）
     var textSize: CGFloat? = nil
+    /// 不为 nil 时只圆这几个角，也不画底影：滑行布局的字母格紧挨着，只有最外面四个角是圆的
+    var roundedCorners: UIRectCorner? = nil
 }
 
 /// 长按候选与标点映射预设（严格对齐安卓 PopupComponent.kt / PopupPreset.kt / default.yaml）
@@ -156,6 +156,26 @@ enum KeyboardLayout {
         var textSize: CGFloat? = nil
     }
 
+    /// iPad 浮动小键盘宽度通常在 320~380pt；宽度低于此阈值时按 iPhone 连续布局显示，不启用分体
+    static let minimumWidthForSplit: CGFloat = 480
+
+    /// 计算分体模式下中间空白区的矩形（不分体或宽度不足返回 `.zero`），供命中检测拦截防止误触
+    static func splitGapRect(
+        width: CGFloat,
+        top: CGFloat,
+        splitGapRatio: CGFloat,
+        metrics: KeyboardMetrics
+    ) -> CGRect {
+        guard splitGapRatio > 0.01, width >= minimumWidthForSplit else { return .zero }
+        let clampedRatio = min(0.40, max(0.14, splitGapRatio))
+        let usable = width - 2 * metrics.sideInset
+        let gapW = round(usable * clampedRatio)
+        let halfW = floor((usable - gapW) / 2.0)
+        let gapX = metrics.sideInset + halfW
+        let totalH = metrics.keyAreaTotalHeight
+        return CGRect(x: gapX, y: top, width: gapW, height: totalH)
+    }
+
     /// 计算给定宽度和顶部起点下的全部按键 frame
     static func keys(
         for layer: Layer,
@@ -164,19 +184,36 @@ enum KeyboardLayout {
         showGlobe: Bool,
         showLangSwitchKey: Bool = true,
         letterLayout: EnglishLayout = .qwerty,
+        customLetterRows: [[(letter: String, swipe: String)]]? = nil,
         useSemicolonOnL: Bool = false,
+        splitGapRatio: CGFloat = 0,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
+        let isSplit = (splitGapRatio > 0.01) && (width >= minimumWidthForSplit)
+        if isSplit {
+            return splitKeys(
+                for: layer,
+                width: width,
+                top: top,
+                showGlobe: showGlobe,
+                showLangSwitchKey: showLangSwitchKey,
+                customLetterRows: customLetterRows,
+                useSemicolonOnL: useSemicolonOnL,
+                splitGapRatio: splitGapRatio,
+                metrics: metrics
+            )
+        }
         let isNumbers = (layer == .numbers)
-        let isFiveRowGlide = (layer == .letters && letterLayout.isFiveRowGlideLayout)
+        let isFiveRowGlide = (layer == .letters && customLetterRows == nil && letterLayout.isFiveRowGlideLayout)
+        let isFourRowLetters = (layer == .letters && customLetterRows?.count == 4)
         let rowHeight: CGFloat
         let rowGap: CGFloat
         if isNumbers {
             rowHeight = metrics.numberRowHeight
             rowGap = metrics.numberRowGap
-        } else if isFiveRowGlide {
-            // 5×6 英文滑行布局严格保持键盘总高度不变，在 keyAreaTotalHeight 内均分 5 行
+        } else if isFourRowLetters {
+            // 4 字母行外语布局（如匈牙利语）严格保持键盘总高度不变，在 keyAreaTotalHeight 内均分 5 行
             rowGap = min(metrics.rowGap, metrics.isLandscape ? 4.0 : 5.0)
             rowHeight = max(1, (metrics.keyAreaTotalHeight - 4 * rowGap) / 5.0)
         } else {
@@ -216,99 +253,136 @@ enum KeyboardLayout {
         }
 
         switch layer {
-        case .letters where letterLayout.isFiveRowGlideLayout:
-            // 对齐安卓 EnglishLayout.kt：5×6 滑行布局，两侧功能键/空格 0.14，中间 6 列字母/标点各 0.12
-            let side = CGFloat(EnglishLayout.sideWeight)
-            let letter = CGFloat(EnglishLayout.letterWeight)
-            let rows = letterLayout.letterRowsWithSwipeSymbols()
-            func letterSpecs(for rowIndex: Int) -> [Spec] {
-                rows[rowIndex].map { pair in
-                    let isDigitHint = pair.swipe.count == 1 && pair.swipe.first?.isNumber == true
-                    return Spec(
-                        kind: .letter(pair.letter, swipe: pair.swipe),
-                        weight: letter,
-                        cornerHint: isDigitHint ? pair.swipe : nil,
+        case .letters where isFiveRowGlide:
+            // 对齐安卓 EnglishLayout.kt（与 Gboard 同样的排法）：字母格紧挨着连成一片，退格和两边的空格占两行高
+            let cellW = width * CGFloat(EnglishLayout.letterWeight)
+            let sideW = width * CGFloat(EnglishLayout.sideWeight)
+            let cellH = metrics.keyAreaTotalHeight / 5
+
+            func cell(_ kind: KeyKind, row: Int, column: Int, corner: UIRectCorner = []) {
+                out.append(
+                    Key(
+                        kind: kind,
+                        frame: CGRect(
+                            x: sideW + CGFloat(column) * cellW,
+                            y: top + CGFloat(row) * cellH,
+                            width: cellW,
+                            height: cellH
+                        ).insetBy(dx: 1, dy: 1),
                         variant: .normal,
-                        textSize: 22
+                        textSize: 26,
+                        roundedCorners: corner
                     )
+                )
+            }
+
+            func sideKey(_ kind: KeyKind, row: Int, span: Int = 1, left: Bool, variant: KeyVariant = .alternative,
+                         isPill: Bool = false, textSize: CGFloat? = nil, bottomInset: CGFloat = 5) {
+                out.append(
+                    Key(
+                        kind: kind,
+                        frame: CGRect(
+                            x: left ? 10 : width - sideW + 8,
+                            y: top + CGFloat(row) * cellH + 1,
+                            width: max(1, sideW - 18),
+                            height: max(1, CGFloat(span) * cellH - 1 - bottomInset)
+                        ),
+                        variant: variant,
+                        isPill: isPill,
+                        textSize: textSize
+                    )
+                )
+            }
+
+            // 左列：Shift、语言/地球（隐藏时留空）、空格、?123；右列：退格、空格、回车
+            sideKey(.shift, row: 0, left: true)
+            if showGlobe {
+                sideKey(.globe, row: 1, left: true)
+            } else if showLangSwitchKey {
+                sideKey(.langSwitch, row: 1, left: true)
+            }
+            sideKey(.space, row: 2, span: 2, left: true)
+            sideKey(.layer(.symbols1, label: "?123"), row: 4, left: true, isPill: true, textSize: 17)
+            sideKey(.backspace, row: 0, span: 2, left: false)
+            sideKey(.space, row: 2, span: 2, left: false)
+            sideKey(.ret, row: 4, left: false, variant: .accent, isPill: true, bottomInset: 1)
+
+            // 中间 6 列；首行和末行只有 4 个字母，两头是标点
+            cell(.commit("!"), row: 0, column: 0, corner: .topLeft)
+            cell(.commit("?"), row: 0, column: 5, corner: .topRight)
+            cell(.punct(",", isComma: true), row: 4, column: 0, corner: .bottomLeft)
+            cell(.punct(".", isComma: false), row: 4, column: 5, corner: .bottomRight)
+            for (rowIndex, pairs) in letterLayout.letterRowsWithSwipeSymbols().enumerated() {
+                let first = (6 - pairs.count) / 2
+                for (i, pair) in pairs.enumerated() {
+                    cell(.letter(pair.letter, swipe: pair.swipe), row: rowIndex, column: first + i)
                 }
             }
 
-            // 第 1 行：Shift + ! + 4 字母 + ? + Backspace
-            var r0: [Spec] = [
-                Spec(kind: .shift, weight: side, variant: .alternative),
-                Spec(kind: .commit("!"), weight: letter, variant: .alternative, textSize: 22),
-            ]
-            r0.append(contentsOf: letterSpecs(for: 0))
-            r0.append(Spec(kind: .commit("?"), weight: letter, variant: .alternative, textSize: 22))
-            r0.append(Spec(kind: .backspace, weight: side, variant: .alternative))
-            placeRow(r0, row: 0, startWeight: 0)
-
-            // 第 2 行：语言/地球（隐藏时留出 0.14 空位保证列对齐）+ 6 字母 + 表情键
-            var r1: [Spec] = []
-            let r1StartWeight: CGFloat
-            if showGlobe {
-                r1.append(Spec(kind: .globe, weight: side, variant: .altForeground))
-                r1StartWeight = 0
-            } else if showLangSwitchKey {
-                r1.append(Spec(kind: .langSwitch, weight: side, variant: .altForeground))
-                r1StartWeight = 0
-            } else {
-                r1StartWeight = side
-            }
-            r1.append(contentsOf: letterSpecs(for: 1))
-            r1.append(Spec(kind: .emoji, weight: side, variant: .alternative))
-            placeRow(r1, row: 1, startWeight: r1StartWeight)
-
-            // 第 3 行：Space + 6 字母 + Space
-            var r2: [Spec] = [Spec(kind: .space, weight: side, variant: .normal, textSize: 12)]
-            r2.append(contentsOf: letterSpecs(for: 2))
-            r2.append(Spec(kind: .space, weight: side, variant: .normal, textSize: 12))
-            placeRow(r2, row: 2, startWeight: 0)
-
-            // 第 4 行：Space + 6 字母 + Space
-            var r3: [Spec] = [Spec(kind: .space, weight: side, variant: .normal, textSize: 12)]
-            r3.append(contentsOf: letterSpecs(for: 3))
-            r3.append(Spec(kind: .space, weight: side, variant: .normal, textSize: 12))
-            placeRow(r3, row: 3, startWeight: 0)
-
-            // 第 5 行：?123 + , + 4 字母 + . + Return
-            var r4: [Spec] = [
-                Spec(kind: .layer(.symbols1, label: "?123"), weight: side, variant: .alternative, isPill: true, textSize: 17),
-                Spec(kind: .punct(",", isComma: true), weight: letter, variant: .alternative, textSize: 22),
-            ]
-            r4.append(contentsOf: letterSpecs(for: 4))
-            r4.append(Spec(kind: .punct(".", isComma: false), weight: letter, variant: .alternative, textSize: 22))
-            r4.append(Spec(kind: .ret, weight: side, variant: .accent, isPill: true))
-            placeRow(r4, row: 4, startWeight: 0)
-
         case .letters:
-            // 第 1 行：Q(1)~P(0)，每键 0.10，右上角显示数字提示
-            let row0: [(String, String)] = [
-                ("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"),
-                ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0"),
-            ]
-            placeRow(row0.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.1, variant: .normal, textSize: 25) }, row: 0)
+            let bottomRowIndex: Int
+            if let customRows = customLetterRows, (customRows.count == 3 || customRows.count == 4) {
+                let isFour = customRows.count == 4
+                let rowOffset = isFour ? 1 : 0
+                if isFour {
+                    let topAccents = customRows[0]
+                    let wt = 1.0 / CGFloat(max(1, topAccents.count))
+                    placeRow(topAccents.map { pair in
+                        Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: wt, cornerHint: nil, variant: .normal, textSize: 20)
+                    }, row: 0)
+                }
+                let r0 = customRows[rowOffset]
+                let r1 = customRows[rowOffset + 1]
+                let r2 = customRows[rowOffset + 2]
+                let w0 = 1.0 / CGFloat(max(1, r0.count))
+                placeRow(r0.map { pair in
+                    let hint = (pair.swipe.count == 1 && pair.swipe.first?.isNumber == true) ? pair.swipe : nil
+                    return Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w0, cornerHint: hint, variant: .normal, textSize: (isFour || r0.count > 10) ? 21 : 25)
+                }, row: rowOffset)
 
-            // 第 2 行：A(@)~L())，9 键各 0.10，合计 0.90 水平居中；
-            // 微软 / 搜狗 / 紫光双拼中文模式下 L 键下滑输出 `;`（ing 韵母）并显示 `;` 右上角提示
-            let lSwipe = useSemicolonOnL ? ";" : ")"
-            let row1: [(String, String, String?)] = [
-                ("a", "@", nil), ("s", "*", nil), ("d", "+", nil), ("f", "-", nil), ("g", "=", nil),
-                ("h", "/", nil), ("j", "#", nil), ("k", "(", nil), ("l", lSwipe, useSemicolonOnL ? ";" : nil),
-            ]
-            placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.2, variant: .normal, textSize: 25) }, row: 1)
+                let w1 = min(0.10, 1.0 / CGFloat(max(1, r1.count)))
+                placeRow(r1.map { pair in
+                    Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w1, cornerHint: nil, variant: .normal, textSize: (isFour || r1.count > 10) ? 21 : 25)
+                }, row: rowOffset + 1)
 
-            // 第 3 行：Shift(0.15) + Z(')~M(\)(各 0.10) + Backspace(0.15)
-            let row2Letters: [(String, String)] = [
-                ("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\"),
-            ]
-            var row2: [Spec] = [Spec(kind: .shift, weight: 0.15, variant: .alternative)]
-            row2.append(contentsOf: row2Letters.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, variant: .normal, textSize: 25) })
-            row2.append(Spec(kind: .backspace, weight: 0.15, variant: .alternative))
-            placeRow(row2, row: 2)
+                let sideW: CGFloat = r2.count >= 8 ? 0.12 : 0.15
+                let w2 = (1.0 - 2 * sideW) / CGFloat(max(1, r2.count))
+                var row2: [Spec] = [Spec(kind: .shift, weight: sideW, variant: .alternative)]
+                row2.append(contentsOf: r2.map { pair in
+                    Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w2, variant: .normal, textSize: (isFour || r2.count > 8) ? 21 : 25)
+                })
+                row2.append(Spec(kind: .backspace, weight: sideW, variant: .alternative))
+                placeRow(row2, row: rowOffset + 2)
+                bottomRowIndex = rowOffset + 3
+            } else {
+                bottomRowIndex = 3
+                // 第 1 行：Q(1)~P(0)，每键 0.10，右上角显示数字提示
+                let row0: [(String, String)] = [
+                    ("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"),
+                    ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0"),
+                ]
+                placeRow(row0.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.1, variant: .normal, textSize: 25) }, row: 0)
 
-            // 第 4 行：?123(0.15, pill) ,(0.10, alt) 语言/地球(0.10, altFg) Space(0.40) .(0.10, alt) Return(0.15, pill+accent)
+                // 第 2 行：A(@)~L())，9 键各 0.10，合计 0.90 水平居中；
+                // 微软 / 搜狗 / 紫光双拼中文模式下 L 键下滑输出 `;`（ing 韵母）并显示 `;` 右上角提示
+                let lSwipe = useSemicolonOnL ? ";" : ")"
+                let row1: [(String, String, String?)] = [
+                    ("a", "@", nil), ("s", "*", nil), ("d", "+", nil), ("f", "-", nil), ("g", "=", nil),
+                    ("h", "/", nil), ("j", "#", nil), ("k", "(", nil), ("l", lSwipe, useSemicolonOnL ? ";" : nil),
+                ]
+                placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.2, variant: .normal, textSize: 25) }, row: 1)
+
+                // 第 3 行：Shift(0.15) + Z(')~M(\)(各 0.10) + Backspace(0.15)
+                let row2Letters: [(String, String)] = [
+                    ("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\"),
+                ]
+                var row2: [Spec] = [Spec(kind: .shift, weight: 0.15, variant: .alternative)]
+                row2.append(contentsOf: row2Letters.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, variant: .normal, textSize: 25) })
+                row2.append(Spec(kind: .backspace, weight: 0.15, variant: .alternative))
+                placeRow(row2, row: 2)
+            }
+
+            // 底行：?123(0.15, pill) ,(0.10, alt) 语言/地球(0.10, altFg) Space(0.40) .(0.10, alt) Return(0.15, pill+accent)
             // 当全面屏关闭 showLangSwitchKey 时隐藏中/英键，空格自动扩宽至 0.50（对齐安卓 TextKeyboard.updateLangSwitchKey）
             var bottomRow: [Spec] = [
                 Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
@@ -325,7 +399,7 @@ enum KeyboardLayout {
             }
             bottomRow.append(Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26))
             bottomRow.append(Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true))
-            placeRow(bottomRow, row: 3)
+            placeRow(bottomRow, row: bottomRowIndex)
 
         case .symbols1:
             // GboardSymbolKeyboard.Page1
@@ -410,12 +484,287 @@ enum KeyboardLayout {
     static func numberStripFrame(
         width: CGFloat,
         top: CGFloat,
+        splitGapRatio: CGFloat = 0,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> CGRect {
         guard width > 0 else { return .zero }
+        let isSplit = (splitGapRatio > 0.01) && (width >= minimumWidthForSplit)
+        let stripH = 3 * metrics.numberRowHeight + 2 * metrics.numberRowGap
+        if isSplit {
+            let gapRect = splitGapRect(width: width, top: top, splitGapRatio: splitGapRatio, metrics: metrics)
+            let leftWidth = max(1, gapRect.minX - metrics.numberSideInset)
+            let leftSlots = leftWidth + metrics.numberKeyGap
+            let stripW = max(1, 0.28 * leftSlots - metrics.numberKeyGap)
+            return CGRect(x: metrics.numberSideInset, y: top, width: stripW, height: stripH)
+        }
         let totalSlots = width - 2 * metrics.numberSideInset + metrics.numberKeyGap
         let stripW = max(1, 0.15 * totalSlots - metrics.numberKeyGap)
-        let stripH = 3 * metrics.numberRowHeight + 2 * metrics.numberRowGap
         return CGRect(x: metrics.numberSideInset, y: top, width: stripW, height: stripH)
+    }
+
+    /// iPad 左右分体键盘排布：
+    /// - 键位左右各半，中间留出空白区（由 `splitGapRect` 拦截防误触）；
+    /// - 标准 QWERTY 严格保持 T G B 在左、Y H N 在右；
+    /// - 空格键两侧都有，方便双手拇指打字。
+    private static func splitKeys(
+        for layer: Layer,
+        width: CGFloat,
+        top: CGFloat,
+        showGlobe: Bool,
+        showLangSwitchKey: Bool,
+        customLetterRows: [[(letter: String, swipe: String)]]?,
+        useSemicolonOnL: Bool,
+        splitGapRatio: CGFloat,
+        metrics: KeyboardMetrics
+    ) -> [Key] {
+        let isNumbers = (layer == .numbers)
+        let rowHeight = isNumbers ? metrics.numberRowHeight : metrics.rowHeight
+        let rowGap = isNumbers ? metrics.numberRowGap : metrics.rowGap
+        let keyGap = isNumbers ? metrics.numberKeyGap : metrics.keyGap
+        let sideInset = isNumbers ? metrics.numberSideInset : metrics.sideInset
+
+        let gapRect = splitGapRect(width: width, top: top, splitGapRatio: splitGapRatio, metrics: metrics)
+        let leftStartX = sideInset
+        let leftTotalW = max(1, gapRect.minX - sideInset)
+        let rightStartX = gapRect.maxX
+        let rightTotalW = max(1, (width - sideInset) - rightStartX)
+
+        var out: [Key] = []
+
+        func y(_ row: Int) -> CGFloat {
+            top + CGFloat(row) * (rowHeight + rowGap)
+        }
+
+        func placeHalf(_ specs: [Spec], row: Int, isRight: Bool, startWeight: CGFloat? = nil) {
+            let originX = isRight ? rightStartX : leftStartX
+            let halfSlots = (isRight ? rightTotalW : leftTotalW) + keyGap
+            let sumWeight = specs.reduce(CGFloat(0)) { $0 + $1.weight }
+            let leadingWeight = startWeight ?? max(0, (1 - sumWeight) / 2)
+            var x = originX + leadingWeight * halfSlots
+            let rowY = y(row)
+            for spec in specs {
+                let slotW = spec.weight * halfSlots
+                let keyW = max(1, slotW - keyGap)
+                out.append(
+                    Key(
+                        kind: spec.kind,
+                        frame: CGRect(x: x, y: rowY, width: keyW, height: rowHeight),
+                        cornerHint: spec.cornerHint,
+                        variant: spec.variant,
+                        isPill: spec.isPill,
+                        textSize: spec.textSize
+                    )
+                )
+                x += slotW
+            }
+        }
+
+        switch layer {
+        case .letters:
+            let lSwipe = useSemicolonOnL ? ";" : ")"
+            let defaultR0: [(letter: String, swipe: String)] = [
+                ("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"),
+                ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0"),
+            ]
+            let defaultR1: [(letter: String, swipe: String)] = [
+                ("a", "@"), ("s", "*"), ("d", "+"), ("f", "-"), ("g", "="),
+                ("h", "/"), ("j", "#"), ("k", "("), ("l", lSwipe),
+            ]
+            let defaultR2: [(letter: String, swipe: String)] = [
+                ("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\"),
+            ]
+
+            let r0: [(letter: String, swipe: String)]
+            let r1: [(letter: String, swipe: String)]
+            let r2: [(letter: String, swipe: String)]
+            if let custom = customLetterRows, custom.count == 4 {
+                // 4 字母行外语在分体模式下取主体 3 行（变音字母仍可通过长按对应元音一键输入），保持总高不变
+                r0 = custom[1]
+                r1 = custom[2]
+                r2 = custom[3]
+            } else if let custom = customLetterRows, custom.count == 3 {
+                r0 = custom[0]
+                r1 = custom[1]
+                r2 = custom[2]
+            } else {
+                r0 = defaultR0
+                r1 = defaultR1
+                r2 = defaultR2
+            }
+
+            // Row 0: T 在左 (Q W E R T)，Y 在右 (Y U I O P)
+            let r0Split = (r0.count + 1) / 2
+            let r0Left = Array(r0.prefix(r0Split))
+            let r0Right = Array(r0.dropFirst(r0Split))
+            let w0L = 1.0 / CGFloat(max(1, r0Left.count))
+            let w0R = 1.0 / CGFloat(max(1, r0Right.count))
+            placeHalf(r0Left.map { pair in
+                let hint = (pair.swipe.count == 1 && pair.swipe.first?.isNumber == true) ? pair.swipe : nil
+                return Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w0L, cornerHint: hint, variant: .normal, textSize: 22)
+            }, row: 0, isRight: false, startWeight: 0)
+            placeHalf(r0Right.map { pair in
+                let hint = (pair.swipe.count == 1 && pair.swipe.first?.isNumber == true) ? pair.swipe : nil
+                return Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w0R, cornerHint: hint, variant: .normal, textSize: 22)
+            }, row: 0, isRight: true, startWeight: 0)
+
+            // Row 1: G 在左 (A S D F G)，H 在右 (H J K L)
+            let r1Split = (r1.count + 1) / 2
+            let r1Left = Array(r1.prefix(r1Split))
+            let r1Right = Array(r1.dropFirst(r1Split))
+            let w1L = 1.0 / CGFloat(max(1, r1Left.count))
+            let w1R = min(0.225, 1.0 / CGFloat(max(1, r1Right.count)))
+            placeHalf(r1Left.map { pair in
+                Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w1L, cornerHint: nil, variant: .normal, textSize: 22)
+            }, row: 1, isRight: false, startWeight: 0)
+            placeHalf(r1Right.map { pair in
+                let hint: String? = (useSemicolonOnL && pair.letter == "l") ? ";" : nil
+                return Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w1R, cornerHint: hint, variant: .normal, textSize: 22)
+            }, row: 1, isRight: true, startWeight: max(0, 1.0 - w1R * CGFloat(r1Right.count)))
+
+            // Row 2: B 在左 (Shift + Z X C V B)，N 在右 (N M , . Backspace)
+            let r2LeftCount = (r2.count == 7) ? 5 : (r2.count + 1) / 2
+            let r2Left = Array(r2.prefix(r2LeftCount))
+            let r2Right = Array(r2.dropFirst(r2LeftCount))
+            let shiftW: CGFloat = 0.20
+            let w2L = (1.0 - shiftW) / CGFloat(max(1, r2Left.count))
+            var row2LeftSpecs: [Spec] = [Spec(kind: .shift, weight: shiftW, variant: .alternative)]
+            row2LeftSpecs.append(contentsOf: r2Left.map { pair in
+                Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w2L, variant: .normal, textSize: 22)
+            })
+            placeHalf(row2LeftSpecs, row: 2, isRight: false, startWeight: 0)
+
+            let bsW: CGFloat = 0.24
+            let punctW: CGFloat = 0.16
+            let w2R = max(0.14, (1.0 - bsW - 2 * punctW) / CGFloat(max(1, r2Right.count)))
+            var row2RightSpecs: [Spec] = r2Right.map { pair in
+                Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w2R, variant: .normal, textSize: 22)
+            }
+            row2RightSpecs.append(Spec(kind: .punct(",", isComma: true), weight: punctW, variant: .alternative, textSize: 22))
+            row2RightSpecs.append(Spec(kind: .punct(".", isComma: false), weight: punctW, variant: .alternative, textSize: 22))
+            row2RightSpecs.append(Spec(kind: .backspace, weight: bsW, variant: .alternative))
+            placeHalf(row2RightSpecs, row: 2, isRight: true, startWeight: 0)
+
+            // Row 3: 两侧都有空格键
+            var row3LeftSpecs: [Spec] = [
+                Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.28, variant: .alternative, isPill: true, textSize: 17.5),
+            ]
+            if showGlobe {
+                row3LeftSpecs.append(Spec(kind: .globe, weight: 0.20, variant: .altForeground))
+                row3LeftSpecs.append(Spec(kind: .space, weight: 0.52, variant: .normal, textSize: 12))
+            } else if showLangSwitchKey {
+                row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.20, variant: .altForeground))
+                row3LeftSpecs.append(Spec(kind: .space, weight: 0.52, variant: .normal, textSize: 12))
+            } else {
+                row3LeftSpecs.append(Spec(kind: .space, weight: 0.72, variant: .normal, textSize: 12))
+            }
+            placeHalf(row3LeftSpecs, row: 3, isRight: false, startWeight: 0)
+
+            placeHalf([
+                Spec(kind: .space, weight: 0.64, variant: .normal, textSize: 12),
+                Spec(kind: .ret, weight: 0.36, variant: .accent, isPill: true),
+            ], row: 3, isRight: true, startWeight: 0)
+
+        case .symbols1:
+            let r0L = ["1", "2", "3", "4", "5"]
+            let r0R = ["6", "7", "8", "9", "0"]
+            let r1L = ["@", "#", "$", "_", "&"]
+            let r1R = ["-", "+", "(", ")", "/"]
+            let r2L = ["、", "“", "”", ":"]
+            let r2R = [";", "!", "?"]
+            placeHalf(r0L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: false, startWeight: 0)
+            placeHalf(r0R.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: true, startWeight: 0)
+            placeHalf(r1L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 1, isRight: false, startWeight: 0)
+            placeHalf(r1R.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 1, isRight: true, startWeight: 0)
+            var s2L: [Spec] = [Spec(kind: .layer(.symbols2, label: "=\\<"), weight: 0.24, variant: .alternative, textSize: 17)]
+            s2L.append(contentsOf: r2L.map { Spec(kind: .commit($0), weight: 0.19, variant: .normal, textSize: 23) })
+            placeHalf(s2L, row: 2, isRight: false, startWeight: 0)
+            var s2R = r2R.map { Spec(kind: .commit($0), weight: 0.24, variant: .normal, textSize: 23) }
+            s2R.append(Spec(kind: .backspace, weight: 0.28, variant: .alternative))
+            placeHalf(s2R, row: 2, isRight: true, startWeight: 0)
+            placeHalf([
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.28, variant: .alternative, isPill: true, textSize: 17.5),
+                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.22, variant: .normal),
+                Spec(kind: .space, weight: 0.50, variant: .normal, textSize: 12),
+            ], row: 3, isRight: false, startWeight: 0)
+            placeHalf([
+                Spec(kind: .space, weight: 0.44, variant: .normal, textSize: 12),
+                Spec(kind: .commit(","), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .commit("."), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .ret, weight: 0.32, variant: .accent, isPill: true),
+            ], row: 3, isRight: true, startWeight: 0)
+
+        case .symbols2:
+            let r0L = ["~", "`", "|", "•", "√"]
+            let r0R = ["π", "÷", "×", "*", "§"]
+            let r1L = ["£", "¢", "€", "¥", "^"]
+            let r1R = ["°", "=", "「", "」", "\\"]
+            let r2L = ["%", "‘", "’", "™"]
+            let r2R = ["✓", "[", "]"]
+            placeHalf(r0L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: false, startWeight: 0)
+            placeHalf(r0R.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: true, startWeight: 0)
+            placeHalf(r1L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 1, isRight: false, startWeight: 0)
+            placeHalf(r1R.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 1, isRight: true, startWeight: 0)
+            var s2L: [Spec] = [Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.24, variant: .alternative, isPill: true, textSize: 17)]
+            s2L.append(contentsOf: r2L.map { Spec(kind: .commit($0), weight: 0.19, variant: .normal, textSize: 23) })
+            placeHalf(s2L, row: 2, isRight: false, startWeight: 0)
+            var s2R = r2R.map { Spec(kind: .commit($0), weight: 0.24, variant: .normal, textSize: 23) }
+            s2R.append(Spec(kind: .backspace, weight: 0.28, variant: .alternative))
+            placeHalf(s2R, row: 2, isRight: true, startWeight: 0)
+            placeHalf([
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.28, variant: .alternative, isPill: true, textSize: 17.5),
+                Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.22, variant: .normal),
+                Spec(kind: .space, weight: 0.50, variant: .normal, textSize: 12),
+            ], row: 3, isRight: false, startWeight: 0)
+            placeHalf([
+                Spec(kind: .space, weight: 0.44, variant: .normal, textSize: 12),
+                Spec(kind: .commit("<"), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .commit(">"), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .ret, weight: 0.32, variant: .accent, isPill: true),
+            ], row: 3, isRight: true, startWeight: 0)
+
+        case .numbers:
+            // 左半边：左侧 0.28 为符号条，其余为 1/4/7 与 2/5/8；右半边：3/6/9 与 %/空格/退格；底行两侧均有空格
+            placeHalf([
+                Spec(kind: .commit("1"), weight: 0.36, variant: .normal, textSize: 26),
+                Spec(kind: .commit("2"), weight: 0.36, variant: .normal, textSize: 26),
+            ], row: 0, isRight: false, startWeight: 0.28)
+            placeHalf([
+                Spec(kind: .commit("3"), weight: 0.42, variant: .normal, textSize: 26),
+                Spec(kind: .commit("%"), weight: 0.29, variant: .alternative, textSize: 22),
+                Spec(kind: .commit("="), weight: 0.29, variant: .alternative, textSize: 22),
+            ], row: 0, isRight: true, startWeight: 0)
+
+            placeHalf([
+                Spec(kind: .commit("4"), weight: 0.36, variant: .normal, textSize: 26),
+                Spec(kind: .commit("5"), weight: 0.36, variant: .normal, textSize: 26),
+            ], row: 1, isRight: false, startWeight: 0.28)
+            placeHalf([
+                Spec(kind: .commit("6"), weight: 0.42, variant: .normal, textSize: 26),
+                Spec(kind: .miniSpace, weight: 0.58, variant: .alternative),
+            ], row: 1, isRight: true, startWeight: 0)
+
+            placeHalf([
+                Spec(kind: .commit("7"), weight: 0.36, variant: .normal, textSize: 26),
+                Spec(kind: .commit("8"), weight: 0.36, variant: .normal, textSize: 26),
+            ], row: 2, isRight: false, startWeight: 0.28)
+            placeHalf([
+                Spec(kind: .commit("9"), weight: 0.42, variant: .normal, textSize: 26),
+                Spec(kind: .backspace, weight: 0.58, variant: .alternative),
+            ], row: 2, isRight: true, startWeight: 0)
+
+            placeHalf([
+                Spec(kind: .layer(.letters, label: "返回"), weight: 0.30, variant: .alternative, isPill: true, textSize: 17.5),
+                Spec(kind: .layer(.symbols1, label: "!?#"), weight: 0.24, variant: .altForeground, textSize: 17),
+                Spec(kind: .space, weight: 0.46, variant: .normal, textSize: 12),
+            ], row: 3, isRight: false, startWeight: 0)
+            placeHalf([
+                Spec(kind: .commit("0"), weight: 0.34, variant: .normal, textSize: 26),
+                Spec(kind: .commit(","), weight: 0.16, variant: .alternative, textSize: 22),
+                Spec(kind: .commit("."), weight: 0.16, variant: .alternative, textSize: 22),
+                Spec(kind: .ret, weight: 0.34, variant: .accent, isPill: true),
+            ], row: 3, isRight: true, startWeight: 0)
+        }
+
+        return out
     }
 }

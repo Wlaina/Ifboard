@@ -18,7 +18,8 @@ final class SettingsBridge {
     /// 只同步用户偏好；运行时状态、去重记录、设备号、词库同步状态等各进程自己的东西不同步
     private static let includedPrefixes = [
         "ifboard.rime.", "ifboard.kb.", "ifboard.adv.", "ifboard.theme.", "ifboard.status_area.",
-        "ifboard.emoji.", "ifboard.picker.", "ifboard.translate.", "ifboard.webdav.",
+        "ifboard.emoji.", "ifboard.picker.", "ifboard.translate.", "ifboard.webdav.", "ifboard.feature.",
+        "ifboard.ipad.", "ifboard.lang.",
     ]
     private static let includedKeys: Set<String> = [
         "ifboard.perf.logging_enabled",
@@ -31,6 +32,10 @@ final class SettingsBridge {
         // Cloudflare 中转地址：主 App 里填，键盘要读到；两个进程各自的设备号互相告知，补发时认出「自己另一半」发的内容
         "ifboard.clip.relay_url", "ifboard.clip.dev_app", "ifboard.clip.dev_kb",
         "ifboard.od.client_id", "ifboard.od.account",
+        // 第四批三端统一同步键
+        "ifb_sync_method", "ifb_sync_backup", "ifb_feature_sync",
+        "ifb_auto_sync_daily", "ifb_auto_sync_mode", "ifb_auto_sync_interval_min",
+        "ifb_auto_sync_times", "ifb_auto_sync_wifi_only",
     ]
     private static let excludedKeys: Set<String> = [
         "ifboard.rime.reload_token",

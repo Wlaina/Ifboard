@@ -9,10 +9,10 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "1.4.0"
-    CURRENT_PROJECT_VERSION: "15"
+    MARKETING_VERSION: "1.5.0"
+    CURRENT_PROJECT_VERSION: "16"
     SWIFT_VERSION: "5.0"
-    TARGETED_DEVICE_FAMILY: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Manual
 targets:
@@ -30,8 +30,19 @@ targets:
       - target: IfboardShare
       - framework: Vendor/librime-static.xcframework
         embed: false
+    postBuildScripts:
+      - name: Bundle Cloudflare Relay Script
+        script: |
+          RELAY_SRC="${SRCROOT}/../cloudflare/relay/src/index.js"
+          RELAY_DST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/relay.js"
+          if [ -f "${RELAY_SRC}" ]; then
+            cp "${RELAY_SRC}" "${RELAY_DST}"
+          else
+            echo "warning: cloudflare/relay/src/index.js not found; skipping relay.js bundling"
+          fi
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/Ifboard.entitlements
@@ -56,6 +67,7 @@ targets:
         embed: false
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.keyboard
         INFOPLIST_FILE: Keyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: Keyboard/IfboardKeyboard.entitlements
@@ -73,6 +85,7 @@ targets:
           - RimeDictSyncManager.swift
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.share
         INFOPLIST_FILE: ShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: ShareExtension/IfboardShare.entitlements

@@ -66,7 +66,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     private let actionCardView = ShadowCardView(cornerRadius: 16)
     private let actionStackView = UIStackView()
 
-    // 键盘内配对码弹层（支持明文输入 24 位 Crockford 码、从剪贴板粘贴、生成新码）
+    // 键盘内配对码弹层（支持明文输入 24 位配对码、从剪贴板粘贴「配对码@中转地址」、生成新码）
     private let pairDimView = UIControl()
     private let pairCardView = ShadowCardView(cornerRadius: 16)
     private let pairTitleLabel = UILabel()
@@ -75,6 +75,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     private let pairPadStack = UIStackView()
     private let pairActionsStack = UIStackView()
     private var pairKeyButtons: [UIButton] = []
+    private var pendingRelayUrl: String?
     private var hasSetupPairingOverlay = false
 
     override init(frame: CGRect) {
@@ -132,6 +133,10 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     }
 
     func refreshSyncChip() {
+        let showSync = FeatureAvailability.syncEnabled
+        syncChipButton.isHidden = !showSync
+        pairButton.isHidden = !showSync
+        guard showSync else { return }
         let mgr = ClipSyncManager.shared
         let label = mgr.isEnabled ? "同步·\(mgr.shortState())" : "同步·未开"
         syncChipButton.setTitle(label, for: .normal)
@@ -716,10 +721,19 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
             if idx > 0 && idx % 4 == 0 { formatted.append("-") }
             formatted.append(ch)
         }
-        pairCodeLabel.text = formatted.isEmpty ? "点下方按键输入或点「粘贴」" : formatted
+        let relayPreview = pendingRelayUrl ?? SharedSettings.shared.clipRelayUrl
+        if formatted.isEmpty {
+            pairCodeLabel.text = "点下方按键输入，或点「粘贴」配对信息"
+        } else if pairingInputChars.count == PairingCode.length, !relayPreview.isEmpty {
+            pairCodeLabel.text = SyncInvite.format(code: formatted, relay: relayPreview)
+        } else {
+            pairCodeLabel.text = formatted
+        }
         let currentFP = ClipSyncManager.shared.fingerprint()
-        if let fp = currentFP {
-            pairFingerprintLabel.text = "已输入 \(pairingInputChars.count)/24 · 当前钥匙指纹：\(fp)"
+        if let pending = pendingRelayUrl, !pending.isEmpty {
+            pairFingerprintLabel.text = "已识别中转地址，点「保存」一起生效"
+        } else if let fp = currentFP {
+            pairFingerprintLabel.text = "已输入 \(pairingInputChars.count)/24 · 当前核对码：\(fp)"
         } else {
             pairFingerprintLabel.text = "已输入 \(pairingInputChars.count)/24 · 尚未配对"
         }
@@ -727,6 +741,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
     @objc private func dismissPairingOverlay() {
         guard hasSetupPairingOverlay, !pairDimView.isHidden else { return }
+        pendingRelayUrl = nil
         UIView.animate(withDuration: 0.12, animations: {
             self.pairDimView.alpha = 0
         }) { _ in
@@ -759,43 +774,59 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
             delegate?.clipboardPanel(self, showToast: "系统剪贴板为空")
             return
         }
-        guard let secret = PairingCode.parse(raw) else {
-            delegate?.clipboardPanel(self, showToast: "剪贴板内容不是有效的 24 位配对码")
+        guard let parsed = SyncInvite.parse(raw),
+              let secret = PairingCode.parse(parsed.code) else {
+            delegate?.clipboardPanel(self, showToast: "剪贴板内容不是有效的配对码或配对信息")
             return
         }
         let formatted = PairingCode.format(secret)
         pairingInputChars = Array(formatted.filter { $0 != "-" })
+        pendingRelayUrl = parsed.relay
         refreshPairingOverlayUI()
-        delegate?.clipboardPanel(self, showToast: "已填入配对码，点「保存」生效")
+        let msg = parsed.relay != nil ? "已填入配对码与中转地址，点「保存」生效" : "已填入配对码，点「保存」生效"
+        delegate?.clipboardPanel(self, showToast: msg)
     }
 
     @objc private func handlePairGenerateTap() {
         delegate?.clipboardPanelDidTriggerHaptic(self)
         let code = ClipSyncManager.shared.generatePairing()
         ClipSyncManager.shared.setEnabled(true)
+        pendingRelayUrl = nil
         pairingInputChars = Array(code.filter { $0 != "-" })
+        let invite = ClipSyncManager.shared.syncInviteText() ?? code
         if hasFullAccess {
-            UIPasteboard.general.string = code
+            ClipSyncManager.copySensitiveToPasteboard(invite)
         }
         refreshPairingOverlayUI()
         refreshSyncChip()
         delegate?.clipboardPanelDidUpdatePairing(self)
         let fp = ClipSyncManager.shared.fingerprint() ?? ""
-        delegate?.clipboardPanel(self, showToast: "已生成新配对码（指纹 \(fp)）" + (hasFullAccess ? "并已复制" : ""))
+        let copiedTip = hasFullAccess ? "并已复制（仅本机 2 分钟有效）" : ""
+        delegate?.clipboardPanel(self, showToast: "已生成新配对信息（核对码 \(fp)）\(copiedTip)")
     }
 
     @objc private func handlePairSaveTap() {
         delegate?.clipboardPanelDidTriggerHaptic(self)
-        let raw = String(pairingInputChars)
-        guard let fp = ClipSyncManager.shared.setPairingCode(raw) else {
-            delegate?.clipboardPanel(self, showToast: "配对码格式不对（需 24 位 Crockford 字符）")
+        let rawCode = String(pairingInputChars)
+        let fullInput: String
+        if let pending = pendingRelayUrl, !pending.isEmpty {
+            fullInput = SyncInvite.format(code: rawCode, relay: pending)
+        } else {
+            fullInput = rawCode
+        }
+        guard let res = ClipSyncManager.shared.setPairingInvite(fullInput) else {
+            delegate?.clipboardPanel(self, showToast: "配对码格式不对（需 24 位字母和数字）")
             return
         }
+        pendingRelayUrl = nil
         ClipSyncManager.shared.setEnabled(true)
         dismissPairingOverlay()
         refreshSyncChip()
         delegate?.clipboardPanelDidUpdatePairing(self)
-        delegate?.clipboardPanel(self, showToast: "配对成功（钥匙指纹 \(fp)）")
+        let msg = res.relaySaved
+            ? "已配对并保存中转地址（核对码 \(res.fingerprint)）"
+            : "配对成功（核对码 \(res.fingerprint)）"
+        delegate?.clipboardPanel(self, showToast: msg)
         delegate?.clipboardPanelDidRequestSync(self)
     }
 

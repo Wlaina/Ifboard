@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 雾凇拼音支持的输入方案（默认全拼）
 enum RimeSchema: String, CaseIterable, Identifiable {
@@ -111,8 +114,9 @@ enum SwipeSymbolDirection: String, CaseIterable, Identifiable {
     }
 }
 
-/// 长按空格键行为（对齐安卓 SpaceLongPressBehavior，默认弹出方案选择）
+/// 长按空格键行为（对齐安卓 SpaceLongPressBehavior，默认长按进入触控板移动光标）
 enum SpaceLongPressBehavior: String, CaseIterable, Identifiable {
+    case moveCursor = "move_cursor"
     case none
     case toggleAscii
     case showPicker
@@ -121,9 +125,10 @@ enum SpaceLongPressBehavior: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .moveCursor: return "移动光标（默认）"
         case .none: return "无动作"
         case .toggleAscii: return "切换中 / 英文"
-        case .showPicker: return "弹出方案选择（默认）"
+        case .showPicker: return "弹出方案选择"
         }
     }
 }
@@ -252,7 +257,7 @@ enum SettingDescriptions {
     static let swipeSymbolDirection = "在字母键上向这个方向划一下，输入键帽角上的符号或数字"
     static let longPressDelay = "按住多久算长按（弹出更多字符）。越小越快，太小容易误触"
     static let spaceSwipeMoveCursor = "在空格键上左右划动来移动光标"
-    static let spaceLongPressBehavior = "长按空格键要做什么，例如弹出输入法选择"
+    static let spaceLongPressBehavior = "长按空格键要做什么，默认长按后进入触控板上下左右移动光标"
     static let showLangSwitchKey = "在空格左边显示地球键，用来切换中文 / 英文"
     static let expandKeypressArea = "把每行两端的空白也算进最边上的按键，边缘更好按"
 
@@ -349,15 +354,19 @@ final class SharedSettings {
         static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
         static let clipSyncPeersJSON = "ifboard.clip.peers_json"
         static let clipSyncCloudFileSeen = "ifboard.clip.cloud_file_seen"
+        static let featureTransferEnabled = "ifboard.feature.transfer_enabled"
 
         // 词库与输入习惯同步（Cloudflare 文件存储 / WebDAV）
         static let dictSyncLastTimeMs = "ifboard.dict.last_sync_ms"
         static let dictSyncLastSummary = "ifboard.dict.last_summary"
+        static let dictSyncLastVia = "ifboard.dict.last_via"
+        static let dictSyncLastBackupMs = "ifboard.dict.last_backup_ms"
         static let dictSyncLastAutoAttemptMs = "ifboard.dict.last_auto_attempt_ms"
         static let dictSyncInstallationId = "ifboard.dict.installation_id"
         static let dictSyncPendingInKeyboard = "ifboard.dict.pending_in_keyboard"
         static let dictSyncCfMigrated = "ifboard.dict.cf_migrated"
         static let rimeDataReloadToken = "ifboard.rime.reload_token"
+        static let onboardingSyncCompleted = "ifboard.onboarding.sync_done"
 
         // WebDAV 中转配置（密码存 Keychain，不放 UserDefaults）
         static let webDavUrl = "ifboard.webdav.url"
@@ -399,6 +408,15 @@ final class SharedSettings {
     private init() {
         _ = reverifyAppGroupAvailability()
         reloadHotCache()
+    }
+
+    /// 运行时设备形态判断（`UIDevice.current.userInterfaceIdiom == .pad`）
+    static var isPadDevice: Bool {
+        #if canImport(UIKit)
+        return UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        return false
+        #endif
     }
 
     /// 原始系统返回的 App Group 容器路径（仅用于排查，不做可用性结论）
@@ -529,7 +547,7 @@ final class SharedSettings {
         if let raw = d.string(forKey: Key.defaultEmojiSkinTone), let tone = EmojiSkinTone(rawValue: raw) {
             next.defaultEmojiSkinTone = tone
         }
-        next.glideTyping = readBool(d, key: Key.glideTyping, default: true)
+        next.glideTyping = readBool(d, key: Key.glideTyping, default: !Self.isPadDevice)
         next.glideTypingTrail = readBool(d, key: Key.glideTypingTrail, default: true)
         if let raw = d.string(forKey: Key.oneHandedMode), let om = OneHandedMode(rawValue: raw) {
             next.oneHandedMode = om
@@ -752,12 +770,12 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: Key.spaceSwipeMoveCursor) }
     }
 
-    /// 空格键长按行为（默认弹出方案选择）
+    /// 空格键长按行为（默认进入触控板移动光标）
     var spaceLongPressBehavior: SpaceLongPressBehavior {
         get {
             guard let raw = defaults.string(forKey: Key.spaceLongPressBehavior),
                   let beh = SpaceLongPressBehavior(rawValue: raw) else {
-                return .showPicker
+                return .moveCursor
             }
             return beh
         }
@@ -1102,6 +1120,12 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: Key.clipSyncEnabled) }
     }
 
+    /// 文件传输总开关（默认开启，对齐安卓 Features.PREF_TRANSFER；关闭后不发也不收）
+    var featureTransferEnabled: Bool {
+        get { bool(forKey: Key.featureTransferEnabled, default: true) }
+        set { defaults.set(newValue, forKey: Key.featureTransferEnabled) }
+    }
+
     /// 本机唯一设备号（形如 `is` + 10 位十六进制）
     var clipSyncDeviceId: String {
         if let existing = defaults.string(forKey: Key.clipSyncDeviceId), !existing.isEmpty {
@@ -1315,6 +1339,24 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: Key.dictSyncLastSummary) }
     }
 
+    /// 上次词库同步实际走的通道（"Cloudflare" / "网盘" / "备用网盘"）
+    var dictSyncLastVia: String? {
+        get { defaults.string(forKey: Key.dictSyncLastVia) }
+        set { defaults.set(newValue, forKey: Key.dictSyncLastVia) }
+    }
+
+    /// 上次同步备用网盘的时间戳（毫秒，用于每 7 天顺带同步一次）
+    var dictSyncLastBackupMs: Int64 {
+        get { Int64(defaults.double(forKey: Key.dictSyncLastBackupMs)) }
+        set { defaults.set(Double(newValue), forKey: Key.dictSyncLastBackupMs) }
+    }
+
+    /// 首次安装引导里的同步设置向导是否已完成或跳过
+    var onboardingSyncCompleted: Bool {
+        get { bool(forKey: Key.onboardingSyncCompleted, default: false) }
+        set { defaults.set(newValue, forKey: Key.onboardingSyncCompleted) }
+    }
+
     /// 键盘空闲自动词库同步上次尝试时间（毫秒，用于 30 分钟限频）
     var dictSyncLastAutoAttemptMs: Int64 {
         get { Int64(defaults.double(forKey: Key.dictSyncLastAutoAttemptMs)) }
@@ -1466,6 +1508,17 @@ extension SettingDescriptions {
     static let keyRippleEffect = "按下按键时显示水波纹动效"
     static let clipboardListening = "记录你复制过的文字，并结合跨设备同步显示在键盘剪贴板里"
     static let clipboardHistoryLimit = "未固定剪贴板条目最多保留多少条（超过 24 小时仍会自动清理，已固定条目不受限制）"
+    static let featureTransferEnabled = "在手机和电脑之间互相发送文件与照片。关闭后不发也不收，相关入口会隐藏"
+    static let featureSyncEnabled = "关闭后停止所有剪贴板同步、词库设置同步和文件传输，相关入口和快捷开关都会隐藏；已有配置会保留，重新打开即恢复"
+    static let ipadTwoFingerCursor = "在键盘上用两根手指同向滑动，或双指按住约 0.3 秒后滑动，直接上下左右移动光标"
+    static let ipadSplitKeyboard = "把键盘分成左右两半方便双手拇指打字；也可以在键盘上用双指反向拉开分体、捏合合回。浮动小键盘下仍按手机布局显示"
+    static let ipadSplitGap = "调节分体键盘中间留白的宽度占比"
+    static let ipadGestureSensitivity = "调节双指移动光标与双指拉开/捏合分体的触发灵敏度"
+    static let ipadGlideNote = "平板首次安装默认关闭滑行输入；分体状态下不启用滑行输入，合并键盘后生效"
+    static let swipeTriggerDistance = "调节在字母键上向下滑多远才触发下滑动作或副标符号，距离越长越不容易误触"
+    static let glideStartSensitivity = "调节开始滑行输入所需的划动门槛；降低灵敏度可减少与下滑动作冲突"
+    static let glideBlocksKeySwipe = "滑行输入进行中不会触发按键下滑动作，避免连滑时误执行复制、粘贴或清空"
+    static let autoSyncIosNote = "iOS 后台不能保证准时运行：到点未触发时，会在下次打开键盘或主 App 时自动补同步一次（错过多个时间点也只补一次）"
 }
 
 private enum PolishSettingsKey {
@@ -1496,6 +1549,29 @@ private enum PolishSettingsKey {
     static let keySwipeEnabled = "ifboard.kb.key_swipe_enabled"
     static let keySwipeActions = "ifboard.kb.key_swipe_actions"
     static let englishLayout = "ifboard.kb.english_layout"
+
+    // 第 4 批新增键（严格对齐三端共同规格）
+    static let syncMethod = "ifb_sync_method"
+    static let syncBackup = "ifb_sync_backup"
+    static let featureSync = "ifb_feature_sync"
+    static let autoSyncDaily = "ifb_auto_sync_daily"
+    static let autoSyncMode = "ifb_auto_sync_mode"
+    static let autoSyncIntervalMin = "ifb_auto_sync_interval_min"
+    static let autoSyncTimes = "ifb_auto_sync_times"
+    static let autoSyncWifiOnly = "ifb_auto_sync_wifi_only"
+    static let backupPendingConflict = "ifb_backup_pending_conflict"
+
+    static let ipadTwoFingerCursor = "ifboard.ipad.two_finger_cursor"
+    static let ipadSplitKeyboard = "ifboard.ipad.split_keyboard"
+    static let ipadSplitGapPercent = "ifboard.ipad.split_gap_percent"
+    static let ipadGestureSensitivity = "ifboard.ipad.gesture_sensitivity"
+
+    static let swipeTriggerDistance = "ifboard.kb.swipe_trigger_distance"
+    static let glideStartSensitivity = "ifboard.kb.glide_start_sensitivity"
+
+    static let enabledKeyboardLayouts = "ifboard.lang.enabled_layouts"
+    static let activeKeyboardLayoutId = "ifboard.lang.active_layout_id"
+    static let downloadedDictLanguages = "ifboard.lang.downloaded_dicts"
 }
 
 private final class PolishHotCacheBox {
@@ -1526,6 +1602,14 @@ private final class PolishHotCacheBox {
         var keySwipeActionsRaw: String = ""
         var keySwipeBindings: [Character: KeySwipeBinding] = [:]
         var englishLayout: EnglishLayout = .qwerty
+        var ipadTwoFingerCursor: Bool = true
+        var ipadSplitKeyboard: Bool = false
+        var ipadSplitGapPercent: Int = 26
+        var ipadGestureSensitivity: TabletTwoFingerGestureEngine.Sensitivity = .standard
+        var swipeTriggerDistance: SwipeTriggerDistance = .standard
+        var glideStartSensitivity: GlideStartSensitivity = .standard
+        var enabledKeyboardLayouts: [String] = []
+        var activeKeyboardLayoutId: String = "en_qwerty"
     }
 
     let lock = NSLock()
@@ -1598,6 +1682,42 @@ extension SharedSettings {
         if let rawLayout = d.string(forKey: PolishSettingsKey.englishLayout),
            let layout = EnglishLayout(rawValue: rawLayout) {
             next.englishLayout = layout
+        }
+        next.ipadTwoFingerCursor = (d.object(forKey: PolishSettingsKey.ipadTwoFingerCursor) != nil)
+            ? d.bool(forKey: PolishSettingsKey.ipadTwoFingerCursor) : true
+        next.ipadSplitKeyboard = (d.object(forKey: PolishSettingsKey.ipadSplitKeyboard) != nil)
+            ? d.bool(forKey: PolishSettingsKey.ipadSplitKeyboard) : false
+        if d.object(forKey: PolishSettingsKey.ipadSplitGapPercent) != nil {
+            next.ipadSplitGapPercent = min(38, max(16, d.integer(forKey: PolishSettingsKey.ipadSplitGapPercent)))
+        }
+        if let rawSens = d.string(forKey: PolishSettingsKey.ipadGestureSensitivity),
+           let sens = TabletTwoFingerGestureEngine.Sensitivity(rawValue: rawSens) {
+            next.ipadGestureSensitivity = sens
+        }
+        if let rawDist = d.string(forKey: PolishSettingsKey.swipeTriggerDistance),
+           let dist = SwipeTriggerDistance(rawValue: rawDist) {
+            next.swipeTriggerDistance = dist
+        }
+        if let rawGlide = d.string(forKey: PolishSettingsKey.glideStartSensitivity),
+           let gs = GlideStartSensitivity(rawValue: rawGlide) {
+            next.glideStartSensitivity = gs
+        }
+        if let savedLayouts = d.stringArray(forKey: PolishSettingsKey.enabledKeyboardLayouts), !savedLayouts.isEmpty {
+            next.enabledKeyboardLayouts = savedLayouts
+        } else {
+            let legacyId: String
+            switch next.englishLayout {
+            case .qwerty: legacyId = "en_qwerty"
+            case .clearFlow: legacyId = "en_clearflow"
+            case .kasroz: legacyId = "en_kasroz"
+            }
+            next.enabledKeyboardLayouts = [legacyId]
+        }
+        if let activeId = d.string(forKey: PolishSettingsKey.activeKeyboardLayoutId),
+           next.enabledKeyboardLayouts.contains(activeId) {
+            next.activeKeyboardLayoutId = activeId
+        } else {
+            next.activeKeyboardLayoutId = next.enabledKeyboardLayouts.first ?? "en_qwerty"
         }
 
         let box = PolishHotCacheBox.shared
@@ -2128,5 +2248,444 @@ extension SharedSettings {
             box.lock.unlock()
             defaults.set(newValue.rawValue, forKey: PolishSettingsKey.englishLayout)
         }
+    }
+
+    // MARK: - 1.6 第四批新增设置（同步方式、总开关、自动同步、iPad、下滑防误触、多布局）
+
+    /// 「同步」总开关（规格 B1，存储键 `ifb_feature_sync`，默认开）
+    var featureSyncEnabled: Bool {
+        get {
+            guard defaults.object(forKey: PolishSettingsKey.featureSync) != nil else { return true }
+            return defaults.bool(forKey: PolishSettingsKey.featureSync)
+        }
+        set {
+            defaults.set(newValue, forKey: PolishSettingsKey.featureSync)
+        }
+    }
+
+    /// 主同步方式四选一（规格 A1，存储键 `ifb_sync_method`；老用户按现状自动推断，不覆盖已有配置）
+    var syncMethod: SyncMethod {
+        get {
+            if let raw = defaults.string(forKey: PolishSettingsKey.syncMethod),
+               let m = SyncMethod(rawValue: raw) {
+                return m
+            }
+            let hasRelay = !clipRelayUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (PairingKeychain.shared.loadPairingSecret() != nil)
+            let hasDav = !webDavUser.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !(PairingKeychain.shared.loadString(for: .webDavPassword) ?? "").isEmpty
+            let hasOd = !(PairingKeychain.shared.loadString(for: .oneDriveRefreshToken) ?? "").isEmpty
+            return SyncMethod.inferLegacy(
+                hasRelayAndPaired: hasRelay,
+                hasWebDav: hasDav,
+                hasOneDrive: hasOd
+            )
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.syncMethod)
+            // 主备冲突时自动清理备用选择（不删底层凭证，只改选择键）
+            let normalizedBackup = syncBackup.normalized(for: newValue)
+            if normalizedBackup != syncBackup {
+                defaults.set(normalizedBackup.rawValue, forKey: PolishSettingsKey.syncBackup)
+            }
+        }
+    }
+
+    /// 备用同步方式（规格 A7，存储键 `ifb_sync_backup`）
+    var syncBackup: SyncBackupMethod {
+        get {
+            let primary = syncMethod
+            if let raw = defaults.string(forKey: PolishSettingsKey.syncBackup),
+               let b = SyncBackupMethod(rawValue: raw) {
+                return b.normalized(for: primary)
+            }
+            // 兼容第三批老用户：主同步为 Cloudflare 且已配 WebDAV 时默认识别为备用 WebDAV
+            if primary == .cloudflare {
+                let hasDav = !webDavUser.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !(PairingKeychain.shared.loadString(for: .webDavPassword) ?? "").isEmpty
+                if hasDav { return .webdav }
+            }
+            return .none
+        }
+        set {
+            let normalized = newValue.normalized(for: syncMethod)
+            defaults.set(normalized.rawValue, forKey: PolishSettingsKey.syncBackup)
+        }
+    }
+
+    /// 自动同步开关（规格 C，存储键 `ifb_auto_sync_daily`，默认开）
+    var autoSyncEnabled: Bool {
+        get {
+            guard defaults.object(forKey: PolishSettingsKey.autoSyncDaily) != nil else { return true }
+            return defaults.bool(forKey: PolishSettingsKey.autoSyncDaily)
+        }
+        set {
+            defaults.set(newValue, forKey: PolishSettingsKey.autoSyncDaily)
+        }
+    }
+
+    /// 自动同步模式（规格 C，`interval` / `times`，默认 `interval`）
+    var autoSyncMode: AutoSyncMode {
+        get {
+            if let raw = defaults.string(forKey: PolishSettingsKey.autoSyncMode),
+               let m = AutoSyncMode(rawValue: raw) {
+                return m
+            }
+            return .interval
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.autoSyncMode)
+        }
+    }
+
+    /// 自动同步间隔分钟数（规格 C，默认 1440）
+    var autoSyncIntervalMin: Int {
+        get {
+            guard defaults.object(forKey: PolishSettingsKey.autoSyncIntervalMin) != nil else {
+                return AutoSyncScheduleConfig.defaultIntervalMin
+            }
+            return AutoSyncScheduleConfig.sanitizeInterval(defaults.integer(forKey: PolishSettingsKey.autoSyncIntervalMin))
+        }
+        set {
+            defaults.set(AutoSyncScheduleConfig.sanitizeInterval(newValue), forKey: PolishSettingsKey.autoSyncIntervalMin)
+        }
+    }
+
+    /// 自动同步固定时间列表（规格 C，`HH:mm` 逗号隔开，1~6 个）
+    var autoSyncTimesRaw: String {
+        get {
+            defaults.string(forKey: PolishSettingsKey.autoSyncTimes) ?? "09:00,21:00"
+        }
+        set {
+            let parsed = AutoSyncScheduleConfig.parseTimes(newValue)
+            defaults.set(AutoSyncScheduleConfig.formatTimes(parsed), forKey: PolishSettingsKey.autoSyncTimes)
+        }
+    }
+
+    /// 只在 Wi-Fi 下自动同步（规格 C，默认关）
+    var autoSyncWifiOnly: Bool {
+        get {
+            guard defaults.object(forKey: PolishSettingsKey.autoSyncWifiOnly) != nil else { return false }
+            return defaults.bool(forKey: PolishSettingsKey.autoSyncWifiOnly)
+        }
+        set {
+            defaults.set(newValue, forKey: PolishSettingsKey.autoSyncWifiOnly)
+        }
+    }
+
+    /// 汇总的自动同步计划配置
+    var autoSyncScheduleConfig: AutoSyncScheduleConfig {
+        AutoSyncScheduleConfig(
+            enabled: autoSyncEnabled,
+            mode: autoSyncMode,
+            intervalMin: autoSyncIntervalMin,
+            timesRaw: autoSyncTimesRaw,
+            wifiOnly: autoSyncWifiOnly
+        )
+    }
+
+    /// 导入备份后待首次同步前询问「以备份为准 / 以云端为准（推荐）」（规格 D）
+    var backupPendingSyncConflict: Bool {
+        get { defaults.bool(forKey: PolishSettingsKey.backupPendingConflict) }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.backupPendingConflict) }
+    }
+
+    /// 导入备份后清空本机同步进度记录（不触碰本机设备号、配对密钥与账号凭证）
+    func clearSyncProgressForBackupImport() {
+        dictSyncLastTimeMs = 0
+        dictSyncLastBackupMs = 0
+        dictSyncLastAutoAttemptMs = 0
+        dictSyncLastSummary = "已导入备份，等待首次同步确认"
+        clipSyncLastPcClipId = ""
+        clipSyncDavEtags = [:]
+        clipSyncCloudSeen = []
+        clipSyncCloudFileSeen = []
+        touchModelLastSyncedRemoteAt = 0
+        backupPendingSyncConflict = true
+
+        let rimeDir = rimeUserDataDirectory()
+        for name in ["ifboard_settings_sync.json", "ifboard_settings_sync_cf.json", "ifboard_settings_sync_od.json"] {
+            try? FileManager.default.removeItem(at: rimeDir.appendingPathComponent(name))
+        }
+    }
+
+    /// iPad：双指移动光标开关（默认开）
+    var ipadTwoFingerCursorEnabled: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.ipadTwoFingerCursor
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.ipadTwoFingerCursor = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.ipadTwoFingerCursor)
+        }
+    }
+
+    /// iPad：左右分体键盘开关（默认关）
+    var ipadSplitKeyboardEnabled: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.ipadSplitKeyboard
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.ipadSplitKeyboard = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.ipadSplitKeyboard)
+        }
+    }
+
+    /// iPad：分体中间空白宽度百分比（16~38，默认 26）
+    var ipadSplitGapPercent: Int {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.ipadSplitGapPercent
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let clamped = min(38, max(16, newValue))
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.ipadSplitGapPercent = clamped
+            box.lock.unlock()
+            defaults.set(clamped, forKey: PolishSettingsKey.ipadSplitGapPercent)
+        }
+    }
+
+    /// iPad：双指手势灵敏度（低 / 标准 / 高）
+    var ipadGestureSensitivity: TabletTwoFingerGestureEngine.Sensitivity {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.ipadGestureSensitivity
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.ipadGestureSensitivity = newValue
+            box.lock.unlock()
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.ipadGestureSensitivity)
+        }
+    }
+
+    /// 下滑触发距离（短 / 标准 / 长）
+    var swipeTriggerDistance: SwipeTriggerDistance {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.swipeTriggerDistance
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.swipeTriggerDistance = newValue
+            box.lock.unlock()
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.swipeTriggerDistance)
+        }
+    }
+
+    /// 滑行启动灵敏度（低 / 标准 / 高）
+    var glideStartSensitivity: GlideStartSensitivity {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.glideStartSensitivity
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.glideStartSensitivity = newValue
+            box.lock.unlock()
+            defaults.set(newValue.rawValue, forKey: PolishSettingsKey.glideStartSensitivity)
+        }
+    }
+
+    /// 已启用的多语言/英文布局 ID 列表（有序，至少保留 1 项）
+    var enabledKeyboardLayouts: [String] {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.enabledKeyboardLayouts
+            box.lock.unlock()
+            return v.isEmpty ? ["en_qwerty"] : v
+        }
+        set {
+            var deduped: [String] = []
+            for item in newValue where !item.isEmpty && !deduped.contains(item) {
+                deduped.append(item)
+            }
+            if deduped.isEmpty { deduped = ["en_qwerty"] }
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            var resetActiveId: String?
+            box.lock.lock()
+            box.values.enabledKeyboardLayouts = deduped
+            if !deduped.contains(box.values.activeKeyboardLayoutId) {
+                box.values.activeKeyboardLayoutId = deduped[0]
+                resetActiveId = deduped[0]
+            }
+            box.lock.unlock()
+            if let resetActiveId {
+                defaults.set(resetActiveId, forKey: PolishSettingsKey.activeKeyboardLayoutId)
+            }
+            defaults.set(deduped, forKey: PolishSettingsKey.enabledKeyboardLayouts)
+        }
+    }
+
+    /// 当前英文/外语模式选中的布局 ID
+    var activeKeyboardLayoutId: String {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.activeKeyboardLayoutId
+            box.lock.unlock()
+            return v
+        }
+        set {
+            let valid = newValue.isEmpty ? "en_qwerty" : newValue
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.activeKeyboardLayoutId = valid
+            box.lock.unlock()
+            defaults.set(valid, forKey: PolishSettingsKey.activeKeyboardLayoutId)
+        }
+    }
+
+    /// 已下载的外语词典语言代码列表（如 `["hu", "de", "fr"]`）
+    var downloadedDictLanguages: [String] {
+        get { defaults.stringArray(forKey: PolishSettingsKey.downloadedDictLanguages) ?? [] }
+        set {
+            let clean = Array(Set(newValue.map { $0.lowercased() }.filter { !$0.isEmpty })).sorted()
+            defaults.set(clean, forKey: PolishSettingsKey.downloadedDictLanguages)
+        }
+    }
+
+    /// 按需下载的语言词典目录（优先 App Group 共享目录；无 App Group 时返回 nil）
+    func sharedLanguageDictDirectory() -> URL? {
+        guard let root = verifiedAppGroupContainerURL else { return nil }
+        let dir = root
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("LanguageDicts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// 导出可备份的偏好设置字典（严格排除设备号、配对密钥、密码、登录令牌与同步进度，规格 D）
+    func exportBackupPreferences() -> [String: Any] {
+        let excludedExact: Set<String> = [
+            "ifboard.clip.device_id",
+            "ifboard.clip.dev_app",
+            "ifboard.clip.dev_kb",
+            "ifboard.clip.last_pc_addr",
+            "ifboard.clip.cached_peer_addrs",
+            "ifboard.clip.last_pc_clip_id",
+            "ifboard.clip.last_pushed_hash",
+            "ifboard.clip.last_clip_ts",
+            "ifboard.clip.last_peer_fetch_ms",
+            "ifboard.clip.last_pasteboard_change_count",
+            "ifboard.clip.last_suggested_clip_id",
+            "ifboard.clip.lan_fail_ms",
+            "ifboard.clip.last_away_mark_ms",
+            "ifboard.clip.dav_etags",
+            "ifboard.clip.cloud_seen",
+            "ifboard.clip.peers_json",
+            "ifboard.clip.cloud_file_seen",
+            "ifboard.dict.installation_id",
+            "ifboard.dict.last_sync_ms",
+            "ifboard.dict.last_summary",
+            "ifboard.dict.last_via",
+            "ifboard.dict.last_backup_ms",
+            "ifboard.dict.last_auto_attempt_ms",
+            "ifboard.dict.pending_in_keyboard",
+            "ifboard.dict.cf_migrated",
+            "ifboard.dict.touch_model_remote_ts",
+            "ifboard.rime.reload_token",
+            "ifboard.od.cid_used",
+            "ifboard.od.account",
+            "ifboard.bridge.snapshot",
+            "ifboard.bridge.key_ts",
+            "ifboard.diag.layout",
+            "ifboard.kb.seen",
+            "ifb_backup_pending_conflict",
+        ]
+        var result: [String: Any] = [:]
+        for (k, v) in defaults.dictionaryRepresentation() {
+            guard k.hasPrefix("ifboard.") || k.hasPrefix("ifb_") else { continue }
+            if excludedExact.contains(k) { continue }
+            // 只保留 JSON 安全的基础类型
+            if v is String || v is Bool || v is Int || v is Double || v is [String] {
+                result[k] = v
+            }
+        }
+        return result
+    }
+
+    /// 恢复备份偏好设置（保留本机设备号、同步进度；本机已设置过同步时整组保留本机同步方式、中转地址与 WebDAV 账号）
+    @discardableResult
+    func applyBackupPreferences(_ dict: [String: Any], hasLocalSyncCredentials: Bool = false) -> Int {
+        let protectedKeys: Set<String> = [
+            "ifboard.clip.device_id",
+            "ifboard.clip.dev_app",
+            "ifboard.clip.dev_kb",
+            "ifboard.dict.installation_id",
+            "ifboard.dict.last_sync_ms",
+            "ifboard.dict.last_backup_ms",
+            "ifboard.dict.last_auto_attempt_ms",
+            "ifboard.od.cid_used",
+            "ifboard.od.account",
+            "ifboard.bridge.snapshot",
+            "ifboard.bridge.key_ts",
+            "ifboard.rime.reload_token",
+        ]
+        let localSnapshot = defaults.dictionaryRepresentation()
+        let effective = BackupPolicy.preferencesToApplyOnRestore(
+            backupPrefs: dict,
+            localPrefs: localSnapshot,
+            hasLocalSyncCredentials: hasLocalSyncCredentials
+        )
+        var applied = 0
+        for (k, v) in effective {
+            guard k.hasPrefix("ifboard.") || k.hasPrefix("ifb_") else { continue }
+            if protectedKeys.contains(k) { continue }
+            defaults.set(v, forKey: k)
+            applied += 1
+        }
+        reloadHotCache()
+        reloadPolishHotCache()
+        return applied
     }
 }

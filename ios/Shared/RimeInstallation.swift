@@ -309,3 +309,80 @@ public enum RimeSyncSchedule {
         return df.string(from: date)
     }
 }
+
+/// 主同步（Cloudflare）+ 备用同步（WebDAV 网盘）协调器（纯逻辑，行为对齐安卓 `IfboardSync.syncNow`）：
+/// - 优先走 Cloudflare；失败且网盘已配好时改走备用网盘；
+/// - 取消（`CancellationError` 或 `URLError.cancelled`）绝不触发回落；
+/// - 主同步成功且距上次网盘同步超过 7 天时，顺带同步一次网盘（顺带同步失败不影响主同步结果）。
+public enum SyncFailoverCoordinator {
+    /// 顺带同步备用网盘的间隔：7 天（毫秒）
+    public static let backupIntervalMs: Int64 = 7 * 24 * 60 * 60 * 1000
+
+    public enum SyncVia: String, Equatable {
+        case cloudflare = "Cloudflare"
+        case webdav = "网盘"
+        case backupWebdav = "备用网盘"
+    }
+
+    public struct Outcome<T> {
+        public let value: T
+        public let via: SyncVia
+        public let didBackupSync: Bool
+
+        public init(value: T, via: SyncVia, didBackupSync: Bool) {
+            self.value = value
+            self.via = via
+            self.didBackupSync = didBackupSync
+        }
+    }
+
+    public static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
+    }
+
+    public static func run<T>(
+        hasCloud: Bool,
+        hasBackup: Bool,
+        lastBackupMs: Int64,
+        nowMs: Int64,
+        runCloud: () async throws -> T,
+        runBackup: () async throws -> T
+    ) async throws -> Outcome<T> {
+        if !hasCloud {
+            let value = try await runBackup()
+            return Outcome(value: value, via: .webdav, didBackupSync: true)
+        }
+
+        let cloudValue: T
+        do {
+            cloudValue = try await runCloud()
+        } catch {
+            if isCancellation(error) {
+                throw error
+            }
+            guard hasBackup else {
+                throw error
+            }
+            let backupValue = try await runBackup()
+            return Outcome(value: backupValue, via: .backupWebdav, didBackupSync: true)
+        }
+
+        var didWeeklyBackup = false
+        if hasBackup && (nowMs - lastBackupMs > backupIntervalMs) {
+            do {
+                _ = try await runBackup()
+                didWeeklyBackup = true
+            } catch {
+                if isCancellation(error) {
+                    throw error
+                }
+                // 每周顺带备份网盘失败不影响主同步结果
+            }
+        }
+        return Outcome(value: cloudValue, via: .cloudflare, didBackupSync: didWeeklyBackup)
+    }
+}
+

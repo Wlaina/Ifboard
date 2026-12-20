@@ -24,10 +24,15 @@ struct ContentView: View {
     @ObservedObject private var transferManager = FileTransferManager.shared
 
     @State private var navPath = NavigationPath()
+    @State private var selectedPadRoute: AppRoute? = .category(CategoryRoute(.inputSchema))
     @State private var searchText = ""
     @State private var isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
     /// 首页 onAppear 在每次从分类页返回时都会触发：网络与回调初始化只做一次
     @State private var didBootstrap = false
+    @State private var showSyncWizard = false
+    @State private var syncWizardIsOnboarding = false
+
+    private var isPad: Bool { SharedSettings.isPadDevice }
 
     private var searchResults: [SearchableSettingItem] {
         SettingsSearchCatalog.search(searchText)
@@ -42,7 +47,54 @@ struct ContentView: View {
     }
 
     var body: some View {
+        Group {
+            if isPad {
+                padSplitBody
+            } else {
+                phoneStackBody
+            }
+        }
+        .tint(AppTheme.brand)
+        .onAppear {
+            bootstrapIfNeeded()
+        }
+        .onOpenURL { url in
+            handleOpenURL(url)
+        }
+        .onChange(of: scenePhase) { newPhase in
+            handleScenePhaseChange(newPhase)
+        }
+        // 在主 App 里改了设置后马上写进钥匙串：用「输入方案与语言 → 试一试」直接弹键盘也能用上新设置
+        .onReceive(store.objectWillChange.debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { _ in
+            // 合并时若拉到了键盘那边改过的值（回调只在有变化时触发），刷新界面
+            SettingsBridge.shared.syncInBackground { [weak settingsStore = store] in
+                settingsStore?.reload()
+            }
+        }
+        .sheet(isPresented: $showSyncWizard) {
+            SyncWizardView(
+                isOnboarding: syncWizardIsOnboarding,
+                isKeyboardEnabled: isKeyboardEnabled
+            ) {
+                store.reload()
+                clipSyncVM.reload()
+                dictSyncVM.reload()
+                isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
+            }
+        }
+    }
+
+    private var phoneStackBody: some View {
         NavigationStack(path: $navPath) {
+            homeListView
+                .navigationDestination(for: AppRoute.self) { appRoute in
+                    destinationView(for: appRoute)
+                }
+        }
+    }
+
+    private var padSplitBody: some View {
+        NavigationSplitView {
             List {
                 if isSearching {
                     searchResultsSection
@@ -51,142 +103,196 @@ struct ContentView: View {
                         keyboardSetupBannerSection
                     }
                     brandSummarySection
-                    categoriesSection
+                    padCategoriesSection
                 }
             }
             .listStyle(.insetGrouped)
-            .warmFormStyle()
+            .warmFormStyle(applyPadMaxWidth: false)
             .navigationTitle("Ifboard")
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "搜索设置，例如 模糊音 / mhy / 皮肤"
+                prompt: "搜索设置，例如 模糊音 / 分体 / 皮肤"
             )
-            .navigationDestination(for: AppRoute.self) { appRoute in
-                switch appRoute {
-                case .category(let route):
-                    CategoryDetailRouter(
-                        route: route,
-                        store: store,
-                        clipSyncVM: clipSyncVM,
-                        dictSyncVM: dictSyncVM,
-                        isKeyboardEnabled: isKeyboardEnabled,
-                        onRefreshAll: {
-                            SettingsBridge.shared.sync()
-                            store.reload()
-                            clipSyncVM.reload()
-                            dictSyncVM.reload()
-                            isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
-                        }
-                    )
-                case .transfer:
-                    TransferView()
+        } detail: {
+            NavigationStack {
+                if let route = selectedPadRoute {
+                    destinationView(for: route)
+                } else {
+                    destinationView(for: .category(CategoryRoute(.inputSchema)))
                 }
             }
-            .onAppear {
-                guard !didBootstrap else {
-                    isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
-                    return
+            .id(selectedPadRoute)
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    private var homeListView: some View {
+        List {
+            if isSearching {
+                searchResultsSection
+            } else {
+                if !isKeyboardEnabled {
+                    keyboardSetupBannerSection
                 }
-                didBootstrap = true
-                // 冷启动不会触发 scenePhase 的 .active 变化：先把键盘写回钥匙串的设置拉过来再读
-                SettingsBridge.shared.sync()
-                let settingsStore = store
-                dictSyncVM.onSettingsSynced = { [weak settingsStore] in
-                    // 词库同步会顺带拉回云端的个人设置与触摸习惯，刷新界面上的值
-                    settingsStore?.reload()
-                }
-                ClipSyncManager.shared.onCloudFilesChanged = {
-                    RimeDictSyncManager.shared.onCloudFilesChanged()
-                }
-                ClipSyncManager.shared.onCloudXferNotice = { xid in
-                    Task { @MainActor in
-                        FileTransferManager.shared.onCloudXferNotice(xid)
-                    }
-                }
-                ClipSyncManager.shared.onRelayConnected = {
-                    Task { @MainActor in
-                        FileTransferManager.shared.onRelayConnected()
-                    }
-                }
-                store.reload()
-                clipSyncVM.reload()
-                dictSyncVM.reload()
-                isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
-                Task {
-                    await LocalNetworkPermissionChecker.shared.probe(force: false)
-                    FileTransferManager.shared.onAppBecameActive()
-                    ClipSyncManager.shared.onAppBecameActive()
-                }
+                brandSummarySection
+                categoriesSection
             }
-            .onOpenURL { url in
-                SettingsBridge.shared.sync()
-                store.reload()
-                clipSyncVM.reload()
-                dictSyncVM.reload()
-                isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
-                let host = url.host?.lowercased() ?? ""
-                let path = url.path.lowercased()
-                if host == "transfer" || path.hasPrefix("/transfer") {
-                    FileTransferManager.shared.handleOpenTransferURL(url)
-                    // 回到首页再进传输页：从键盘反复点「传输文件」不会一层层叠出好几个传输页
-                    var newPath = NavigationPath()
-                    newPath.append(AppRoute.transfer)
-                    navPath = newPath
-                } else if host == "keyboard" || path.hasPrefix("/keyboard") {
-                    // 键盘状态面板「虚拟键盘」→「按键」分类
-                    var newPath = NavigationPath()
-                    newPath.append(AppRoute.category(CategoryRoute(.keys)))
-                    navPath = newPath
-                } else if host == "settings" || path.hasPrefix("/settings") {
-                    // 键盘工具栏「设置」→ 设置首页
-                    navPath = NavigationPath()
-                    searchText = ""
-                }
-            }
-            .onChange(of: scenePhase) { newPhase in
-                switch newPhase {
-                case .active:
+        }
+        .listStyle(.insetGrouped)
+        .warmFormStyle(applyPadMaxWidth: false)
+        .navigationTitle("Ifboard")
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "搜索设置，例如 模糊音 / mhy / 皮肤"
+        )
+    }
+
+    @ViewBuilder
+    private func destinationView(for appRoute: AppRoute) -> some View {
+        switch appRoute {
+        case .category(let route):
+            CategoryDetailRouter(
+                route: route,
+                store: store,
+                clipSyncVM: clipSyncVM,
+                dictSyncVM: dictSyncVM,
+                isKeyboardEnabled: isKeyboardEnabled,
+                onOpenSyncWizard: {
+                    syncWizardIsOnboarding = false
+                    showSyncWizard = true
+                },
+                onRefreshAll: {
                     SettingsBridge.shared.sync()
                     store.reload()
                     clipSyncVM.reload()
                     dictSyncVM.reload()
                     isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
-                    Task {
-                        await LocalNetworkPermissionChecker.shared.probe(force: false)
-                        if ClipSyncManager.shared.isEnabled && ClipSyncManager.shared.isPaired {
-                            // 若文件传输长连接尚未建立，先完成一次剪贴板同步再建立前台 xfer=1 长连接，避免同 deviceId 连接互踢
-                            if !FileTransferManager.shared.isLanConnected {
-                                _ = await ClipSyncManager.shared.syncNow(readPasteboard: true)
-                                clipSyncVM.reload()
-                            }
-                            FileTransferManager.shared.onAppBecameActive()
-                        } else {
-                            FileTransferManager.shared.onAppBecameActive()
-                        }
-                        // 中转前台长连接（设备号与键盘不同，不会互踢；与 xfer=1 局域网长连接也互不影响）
-                        ClipSyncManager.shared.onAppBecameActive()
-                    }
-                case .background:
-                    SettingsBridge.shared.sync()
-                    RimeDictSyncManager.shared.onAppEnteredBackground()
-                    FileTransferManager.shared.onAppEnteredBackground()
-                    ClipSyncManager.shared.onAppEnteredBackground()
-                case .inactive:
-                    // 切到键盘所在 App 之前先把刚改的设置写进钥匙串
-                    SettingsBridge.shared.sync()
-                default:
-                    break
                 }
+            )
+        case .transfer:
+            TransferView()
+        }
+    }
+
+    private func openRoute(_ route: AppRoute) {
+        if isPad {
+            selectedPadRoute = route
+        } else {
+            navPath.append(route)
+        }
+    }
+
+    private func bootstrapIfNeeded() {
+        guard !didBootstrap else {
+            isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
+            return
+        }
+        didBootstrap = true
+        // 冷启动不会触发 scenePhase 的 .active 变化：先把键盘写回钥匙串的设置拉过来再读
+        SettingsBridge.shared.sync()
+        let settingsStore = store
+        dictSyncVM.onSettingsSynced = { [weak settingsStore] in
+            // 词库同步会顺带拉回云端的个人设置与触摸习惯，刷新界面上的值
+            settingsStore?.reload()
+        }
+        ClipSyncManager.shared.onCloudFilesChanged = {
+            RimeDictSyncManager.shared.onCloudFilesChanged()
+        }
+        ClipSyncManager.shared.onCloudXferNotice = { xid in
+            Task { @MainActor in
+                FileTransferManager.shared.onCloudXferNotice(xid)
             }
         }
-        .tint(AppTheme.brand)
-        // 在主 App 里改了设置后马上写进钥匙串：用「常用 → 试一试」直接弹键盘也能用上新设置
-        .onReceive(store.objectWillChange.debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { _ in
-            // 合并时若拉到了键盘那边改过的值（回调只在有变化时触发），刷新界面
-            SettingsBridge.shared.syncInBackground { [weak settingsStore = store] in
-                settingsStore?.reload()
+        ClipSyncManager.shared.onRelayConnected = {
+            Task { @MainActor in
+                FileTransferManager.shared.onRelayConnected()
             }
+        }
+        store.reload()
+        clipSyncVM.reload()
+        dictSyncVM.reload()
+        isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
+        // 首次安装且尚未配置过任何同步时自动弹出引导向导；已配置过的老用户不弹
+        if !SharedSettings.shared.onboardingSyncCompleted
+            && !ClipSyncManager.shared.isPaired
+            && !RimeDictSyncManager.shared.isSyncConfigured {
+            syncWizardIsOnboarding = true
+            showSyncWizard = true
+        }
+        Task {
+            await LocalNetworkPermissionChecker.shared.probe(force: false)
+            FileTransferManager.shared.onAppBecameActive()
+            ClipSyncManager.shared.onAppBecameActive()
+            await RimeDictSyncManager.shared.runAutoSyncIfDueFromMainApp()
+        }
+    }
+
+    private func handleOpenURL(_ url: URL) {
+        SettingsBridge.shared.sync()
+        store.reload()
+        clipSyncVM.reload()
+        dictSyncVM.reload()
+        isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path.lowercased()
+        if host == "transfer" || path.hasPrefix("/transfer") {
+            if FeatureAvailability.transferEnabled {
+                FileTransferManager.shared.handleOpenTransferURL(url)
+            }
+            if isPad {
+                selectedPadRoute = .transfer
+            } else {
+                var newPath = NavigationPath()
+                newPath.append(AppRoute.transfer)
+                navPath = newPath
+            }
+        } else if host == "keyboard" || path.hasPrefix("/keyboard") {
+            if isPad {
+                selectedPadRoute = .category(CategoryRoute(.keys))
+            } else {
+                var newPath = NavigationPath()
+                newPath.append(AppRoute.category(CategoryRoute(.keys)))
+                navPath = newPath
+            }
+        } else if host == "settings" || path.hasPrefix("/settings") {
+            navPath = NavigationPath()
+            searchText = ""
+        }
+    }
+
+    private func handleScenePhaseChange(_ newPhase: ScenePhase) {
+        switch newPhase {
+        case .active:
+            SettingsBridge.shared.sync()
+            store.reload()
+            clipSyncVM.reload()
+            dictSyncVM.reload()
+            isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
+            Task {
+                await LocalNetworkPermissionChecker.shared.probe(force: false)
+                if FeatureAvailability.syncEnabled && ClipSyncManager.shared.isEnabled && ClipSyncManager.shared.isPaired {
+                    if !FileTransferManager.shared.isLanConnected {
+                        _ = await ClipSyncManager.shared.syncNow(readPasteboard: true)
+                        clipSyncVM.reload()
+                    }
+                    FileTransferManager.shared.onAppBecameActive()
+                } else {
+                    FileTransferManager.shared.onAppBecameActive()
+                }
+                ClipSyncManager.shared.onAppBecameActive()
+                await RimeDictSyncManager.shared.runAutoSyncIfDueFromMainApp()
+            }
+        case .background:
+            SettingsBridge.shared.sync()
+            RimeDictSyncManager.shared.onAppEnteredBackground()
+            FileTransferManager.shared.onAppEnteredBackground()
+            ClipSyncManager.shared.onAppEnteredBackground()
+        case .inactive:
+            SettingsBridge.shared.sync()
+        default:
+            break
         }
     }
 
@@ -227,7 +333,7 @@ struct ContentView: View {
                     .tint(AppTheme.brand)
 
                     Button {
-                        navPath.append(AppRoute.category(CategoryRoute(.common, highlightSettingId: "enableKeyboard")))
+                        openRoute(.category(CategoryRoute(.inputSchema, highlightSettingId: "enableKeyboard")))
                     } label: {
                         Text("详细引导")
                             .font(.subheadline.weight(.medium))
@@ -283,66 +389,97 @@ struct ContentView: View {
 
     private var categoriesSection: some View {
         Section("设置分类") {
-            ForEach(SettingsCategory.allCases) { category in
+            ForEach(SettingsCategory.visibleCases) { category in
                 NavigationLink(value: AppRoute.category(CategoryRoute(category))) {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: category.systemImage)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(category.title)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Text(subtitle(for: category))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        if category == .sync && !transferManager.stagedFiles.isEmpty {
-                            StatusPillBadge(
-                                text: "待发 \(transferManager.stagedFiles.count)",
-                                tint: AppTheme.brandInk,
-                                background: AppTheme.brandSoft
-                            )
-                        }
-                    }
-                    .padding(.vertical, 3)
+                    categoryRowContent(category)
                 }
                 .warmCardRow()
             }
         }
     }
 
+    private var padCategoriesSection: some View {
+        Section("设置分类") {
+            ForEach(SettingsCategory.visibleCases) { category in
+                let isSelected: Bool = {
+                    if case .category(let r) = selectedPadRoute {
+                        return r.category == category
+                    }
+                    return false
+                }()
+                Button {
+                    selectedPadRoute = .category(CategoryRoute(category))
+                } label: {
+                    categoryRowContent(category)
+                }
+                .listRowBackground(isSelected ? AppTheme.brandSoft : AppTheme.card)
+            }
+        }
+    }
+
+    private func categoryRowContent(_ category: SettingsCategory) -> some View {
+        HStack(spacing: 12) {
+            CategoryIconBadge(systemName: category.systemImage)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(category.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text(subtitle(for: category))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if category == .syncTransfer && store.featureSyncEnabled && store.featureTransferEnabled && !transferManager.stagedFiles.isEmpty {
+                StatusPillBadge(
+                    text: "待发 \(transferManager.stagedFiles.count)",
+                    tint: AppTheme.brandInk,
+                    background: AppTheme.brandSoft
+                )
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
     private func subtitle(for category: SettingsCategory) -> String {
         switch category {
-        case .common:
-            return "\(store.schema.statusLabel) · 启用引导与试打"
-        case .keys:
-            let glide = store.glideTyping ? "滑行开" : "滑行关"
-            let haptic = store.hapticOnKeyPress ? "触感开" : "触感关"
-            return "英文辅助 · 手势 · \(glide) · \(haptic)"
-        case .candidates:
+        case .inputSchema:
+            return "\(store.schema.statusLabel) · \(store.enabledKeyboardLayouts.count) 个外语布局"
+        case .dictionary:
             var fuzzyCount = 0
             if store.fuzzyZhChSh { fuzzyCount += 1 }
             if store.fuzzyEnEng { fuzzyCount += 1 }
             if store.fuzzyInIng { fuzzyCount += 1 }
-            return "模糊音（\(fuzzyCount) 项开）· 双拼编码 · 网格与表情"
+            return "学到的词 · 补全词条 · 模糊音（\(fuzzyCount) 项开）"
+        case .candidates:
+            return "双拼编码 · 候选网格 · 表情与默认肤色"
+        case .keys:
+            let glide = store.glideTyping ? "滑行开" : "滑行关"
+            return "空格触控板 · 按键手势 · \(glide) · 单手模式"
+        case .tablet:
+            let split = store.ipadSplitKeyboardEnabled ? "分体开" : "分体关"
+            let cursor = store.ipadTwoFingerCursorEnabled ? "双指光标开" : "双指光标关"
+            return "\(cursor) · \(split) · 分体宽度 \(Int(store.ipadSplitGapPercent.rounded()))%"
         case .appearance:
             return "\(store.themeStyle.shortName) · \(store.themeAppearance.displayName) · 高度 \(Int(store.keyboardHeightScalePercent.rounded()))%"
-        case .sync:
-            if transferManager.isLanConnected {
-                return "已连 \(transferManager.connectedHubName ?? "电脑") · 剪贴板与文件传输"
+        case .soundHaptic:
+            let haptic = store.hapticOnKeyPress ? "振动开" : "振动关"
+            let sound = store.soundOnKeyPress ? "按键音开" : "按键音关"
+            return "\(haptic) · \(sound)"
+        case .clipboard:
+            return store.clipboardListening ? "已开启剪贴板（保留 \(store.clipboardHistoryLimit) 条）" : "已关闭剪贴板"
+        case .syncTransfer:
+            if !store.featureSyncEnabled {
+                return "同步已关闭"
             }
-            return clipSyncVM.syncEnabled
-                ? "剪贴板\(clipSyncVM.shortState) · 文件传输与历史"
-                : "剪贴板同步、文件传输与本地历史"
-        case .dictionary:
-            return dictSyncVM.syncConfigured
-                ? "上次同步：\(dictSyncVM.lastSyncTimeText)"
-                : "词库、个人设置与自定义短语同步"
+            if store.featureTransferEnabled && transferManager.isLanConnected {
+                return "\(store.syncMethod.shortName) · 已连 \(transferManager.connectedHubName ?? "电脑")"
+            }
+            return "主同步：\(store.syncMethod.displayName) · \(store.autoSyncEnabled ? "自动同步开" : "仅手动")"
         case .advanced:
-            return "App Group \(store.appGroupAvailable ? "可用" : "独立容器") · 签名诊断与性能日志"
+            return "本地与云端备份 · 一键检查更新 · 诊断"
         case .about:
-            return "版本 \(appShortVersion) · 开源许可"
+            return "版本 \(appShortVersion) · 手势速查与开源许可"
         }
     }
 
@@ -393,7 +530,7 @@ struct ContentView: View {
             Section("搜索结果（\(results.count)）") {
                 ForEach(results) { item in
                     Button {
-                        navPath.append(AppRoute.category(CategoryRoute(item.category, highlightSettingId: item.id)))
+                        openRoute(.category(CategoryRoute(item.category, highlightSettingId: item.id)))
                     } label: {
                         HStack(spacing: 12) {
                             CategoryIconBadge(systemName: item.category.systemImage, size: 30)

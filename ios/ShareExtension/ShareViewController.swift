@@ -90,6 +90,7 @@ private final class ShareExtensionViewModel: ObservableObject {
     }
 
     enum Phase: Equatable {
+        case disabledBySetting
         case loadingAttachments
         case ready
         case sending
@@ -117,7 +118,7 @@ private final class ShareExtensionViewModel: ObservableObject {
     @Published var appGroupAvailable: Bool = SharedSettings.shared.reverifyAppGroupAvailability()
     @Published var isPaired: Bool = ClipSyncManager.shared.isPaired
     @Published var showStandaloneConfig: Bool = false
-    @Published var pairingCodeInput: String = ClipSyncManager.shared.pairingCode() ?? ""
+    @Published var pairingCodeInput: String = ClipSyncManager.shared.syncInviteText() ?? ""
     @Published var manualPcAddrInput: String = SharedSettings.shared.clipSyncManualPcAddr
     @Published var configMessage: String? = nil
 
@@ -155,8 +156,15 @@ private final class ShareExtensionViewModel: ObservableObject {
     }
 
     func startLoading(extensionItems: [NSExtensionItem]) {
-        phase = .loadingAttachments
         appGroupAvailable = SharedSettings.shared.reverifyAppGroupAvailability()
+        SettingsBridge.shared.sync()
+        guard FeatureAvailability.transferEnabled else {
+            phase = .disabledBySetting
+            statusLine = FeatureAvailability.syncEnabled ? "文件传输已关闭" : "同步已关闭"
+            return
+        }
+
+        phase = .loadingAttachments
         isPaired = ClipSyncManager.shared.isPaired
         if !isPaired && !appGroupAvailable {
             showStandaloneConfig = true
@@ -187,17 +195,19 @@ private final class ShareExtensionViewModel: ObservableObject {
     func saveStandaloneConfig() {
         SharedSettings.shared.clipSyncManualPcAddr = manualPcAddrInput
         if !pairingCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let fp = ClipSyncManager.shared.setPairingCode(pairingCodeInput) {
+            if let res = ClipSyncManager.shared.setPairingInvite(pairingCodeInput) {
                 ClipSyncManager.shared.setEnabled(true)
                 isPaired = true
-                configMessage = "已保存配对码（指纹 \(fp)），正在发现局域网设备…"
+                configMessage = res.relaySaved
+                    ? "已保存配对码与中转地址（核对码 \(res.fingerprint)），正在发现局域网设备…"
+                    : "已保存配对码（核对码 \(res.fingerprint)），正在发现局域网设备…"
                 showStandaloneConfig = false
                 Task {
                     await connectLanForDiscovery()
                 }
                 return
             } else {
-                configMessage = "配对码格式不对：需要 24 位 Crockford 字符（不含 I / L / O / U）"
+                configMessage = "格式不对：请填写 24 位配对码，或「配对码@中转地址」"
                 return
             }
         }
@@ -304,6 +314,10 @@ private final class ShareExtensionViewModel: ObservableObject {
 
     /// 有 App Group 时：将文件流式复制到共享目录并打开主 App `ifboard://transfer?batch=...`
     func handoffToMainApp() {
+        guard FeatureAvailability.transferEnabled else {
+            phase = .disabledBySetting
+            return
+        }
         guard appGroupAvailable else {
             statusLine = "App Group 不可用，请点击「直接发送」或在 Ifboard 主 App 内选择文件发送"
             return
@@ -332,6 +346,10 @@ private final class ShareExtensionViewModel: ObservableObject {
     }
 
     func sendDirectly() {
+        guard FeatureAvailability.transferEnabled else {
+            phase = .disabledBySetting
+            return
+        }
         if files.isEmpty, let text = sharedText, !text.isEmpty {
             sendSharedText(text)
             return
@@ -761,11 +779,30 @@ private struct ShareExtensionRootView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if vm.phase == .disabledBySetting {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("文件传输已关闭", systemImage: "slash.circle")
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                            Text("你已在 Ifboard 设置中关闭了「文件传输」。关闭后不发送也不接收文件。\n\n如需继续使用，请打开 Ifboard 主 App，在「同步与传输」中重新开启。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("关闭") {
+                                vm.onClose?()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .padding(.top, 4)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                } else {
                 if !vm.appGroupAvailable {
                     Section {
                         DisclosureGroup(isExpanded: $vm.showStandaloneConfig) {
-                            TextField("24 位配对码（如 XXXX-XXXX-…）", text: $vm.pairingCodeInput)
-                                .textInputAutocapitalization(.characters)
+                            TextField("配对码，或「配对码@中转地址」", text: $vm.pairingCodeInput)
+                                .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(.system(.footnote, design: .monospaced))
                             TextField("可选：电脑局域网地址（如 192.168.1.5:47321）", text: $vm.manualPcAddrInput)
@@ -972,8 +1009,9 @@ private struct ShareExtensionRootView: View {
                         }
                     }
 
-                case .loadingAttachments:
+                case .loadingAttachments, .disabledBySetting:
                     EmptyView()
+                }
                 }
             }
             .navigationTitle("Ifboard 传输")

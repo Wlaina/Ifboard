@@ -32,7 +32,7 @@ enum WebDavError: Error, LocalizedError {
         switch self {
         case .invalidURL: return "WebDAV 地址无效"
         case .unauthorized: return "账号或密码不对（401）"
-        case .locked: return "网盘文件被锁定（423）"
+        case .locked: return "WebDAV 文件被锁定（423）"
         case .httpStatus(let code, let action): return "\(action)失败（HTTP \(code)）"
         }
     }
@@ -201,6 +201,18 @@ final class WebDavClient {
         if code == 423 { throw WebDavError.locked }
         guard (200...299).contains(code) else {
             throw WebDavError.httpStatus(code, "上传")
+        }
+    }
+
+    func delete(_ path: String) async throws {
+        let url = try buildURL(path, trailingSlash: false)
+        let req = makeRequest(url: url, method: "DELETE")
+        let (_, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw WebDavError.unauthorized }
+        if code == 404 { return }
+        guard (200...299).contains(code) else {
+            throw WebDavError.httpStatus(code, "删除")
         }
     }
 

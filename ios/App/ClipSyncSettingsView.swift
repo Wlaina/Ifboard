@@ -15,8 +15,8 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     @Published var shortState: String = ClipSyncManager.shared.shortState()
     @Published var isSyncing: Bool = false
 
-    // 配对码（明文显示与编辑，绝不打码）
-    @Published var pairingCodeInput: String = ClipSyncManager.shared.pairingCode() ?? ""
+    // 配对信息（明文显示与编辑，有中转地址时显示「配对码@中转地址」）
+    @Published var pairingCodeInput: String = ClipSyncManager.shared.syncInviteText() ?? ""
     @Published var fingerprint: String? = ClipSyncManager.shared.fingerprint()
     @Published var pairingMessage: String?
 
@@ -31,12 +31,18 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     @Published var diagnosticCopiedTip: String?
 
     // WebDAV
+    @Published var webDavPreset: WebDavProviderPreset = WebDavProviderPreset.detect(from: SharedSettings.shared.webDavUrl)
     @Published var webDavUrl: String = SharedSettings.shared.webDavUrl
     @Published var webDavUser: String = SharedSettings.shared.webDavUser
     @Published var webDavPassword: String = PairingKeychain.shared.loadString(for: .webDavPassword) ?? ""
     @Published var webDavDir: String = SharedSettings.shared.webDavDir
+    @Published var webDavUrlWarning: String?
     @Published var webDavTestStatus: String?
     @Published var isTestingWebDav: Bool = false
+
+    // 当前主 / 备同步方式
+    @Published var syncMethod: SyncMethod = SharedSettings.shared.syncMethod
+    @Published var syncBackup: SyncBackupMethod = SharedSettings.shared.syncBackup
 
     // OneDrive
     @Published var oneDriveLoggedIn: Bool = OneDriveClient.shared.isLoggedIn
@@ -63,16 +69,22 @@ final class ClipSyncSettingsViewModel: ObservableObject {
         statusText = mgr.statusText
         shortState = mgr.shortState()
         fingerprint = mgr.fingerprint()
-        if let code = mgr.pairingCode(), pairingCodeInput.isEmpty {
-            pairingCodeInput = code
+        if let invite = mgr.syncInviteText(), pairingCodeInput.isEmpty {
+            pairingCodeInput = invite
         }
         lastPcAddr = s.clipSyncLastPcAddr ?? "尚未连接"
         manualPcAddr = s.clipSyncManualPcAddr
+        relayUrl = s.clipRelayUrl
 
         webDavUrl = s.webDavUrl
+        webDavPreset = WebDavProviderPreset.detect(from: s.webDavUrl)
         webDavUser = s.webDavUser
         webDavPassword = PairingKeychain.shared.loadString(for: .webDavPassword) ?? ""
         webDavDir = s.webDavDir
+        webDavUrlWarning = WebDavUrlValidator.validate(s.webDavUrl).warningMessage
+
+        syncMethod = s.syncMethod
+        syncBackup = s.syncBackup
 
         oneDriveLoggedIn = OneDriveClient.shared.isLoggedIn
         oneDriveAccount = OneDriveClient.shared.account ?? ""
@@ -102,15 +114,18 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     }
 
     func savePairingCode() {
-        guard let fp = ClipSyncManager.shared.setPairingCode(pairingCodeInput) else {
-            pairingMessage = "配对码格式不对：需要 24 位 Crockford 字符（不含 I / L / O / U）"
+        guard let res = ClipSyncManager.shared.setPairingInvite(pairingCodeInput) else {
+            pairingMessage = "格式不对：请填写 24 位配对码，或「配对码@中转地址」"
             return
         }
-        if let canonical = ClipSyncManager.shared.pairingCode() {
+        relayUrl = SharedSettings.shared.clipRelayUrl
+        if let canonical = ClipSyncManager.shared.syncInviteText() {
             pairingCodeInput = canonical
         }
-        fingerprint = fp
-        pairingMessage = "配对成功（钥匙指纹 \(fp)）"
+        fingerprint = res.fingerprint
+        pairingMessage = res.relaySaved
+            ? "已配对并填入中转地址（核对码 \(res.fingerprint)）"
+            : "配对成功（核对码 \(res.fingerprint)）"
         if !syncEnabled {
             setSyncEnabled(true)
         } else {
@@ -119,10 +134,13 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     }
 
     func generatePairingCode() {
-        let code = ClipSyncManager.shared.generatePairing()
-        pairingCodeInput = code
+        _ = ClipSyncManager.shared.generatePairing()
+        pairingCodeInput = ClipSyncManager.shared.syncInviteText() ?? ""
         fingerprint = ClipSyncManager.shared.fingerprint()
-        pairingMessage = "已生成新配对码（指纹 \(fingerprint ?? "-")），请在电脑或安卓端输入"
+        let hasRelay = !SharedSettings.shared.clipRelayUrl.isEmpty
+        pairingMessage = hasRelay
+            ? "已生成新配对信息（核对码 \(fingerprint ?? "-")），在另一台设备粘贴即可一次填好"
+            : "已生成新配对码（核对码 \(fingerprint ?? "-")），请在电脑或安卓端输入"
         if !syncEnabled {
             setSyncEnabled(true)
         } else {
@@ -131,12 +149,15 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     }
 
     func copyPairingCode() {
-        guard let code = ClipSyncManager.shared.pairingCode() else {
+        guard let invite = ClipSyncManager.shared.syncInviteText() else {
             pairingMessage = "尚未设置配对码"
             return
         }
-        UIPasteboard.general.string = code
-        pairingMessage = "已复制配对码到剪贴板"
+        ClipSyncManager.copySensitiveToPasteboard(invite)
+        let hasRelay = invite.contains("@")
+        pairingMessage = hasRelay
+            ? "已复制完整配对信息（仅本机有效，2 分钟后自动清除）"
+            : "已复制配对码（仅本机有效，2 分钟后自动清除）"
     }
 
     func clearPairing() {
@@ -160,6 +181,9 @@ final class ClipSyncSettingsViewModel: ObservableObject {
         SharedSettings.shared.clipRelayUrl = v
         SettingsBridge.shared.sync() // 经钥匙串同步给键盘
         ClipSyncManager.shared.onRelayConfigChanged()
+        if let invite = ClipSyncManager.shared.syncInviteText() {
+            pairingCodeInput = invite
+        }
         relayMessage = v.isEmpty ? "已清除，不再使用云中转" : "已保存；本 App 在前台时保持连接，键盘弹出时补收一次"
     }
 
@@ -188,18 +212,44 @@ final class ClipSyncSettingsViewModel: ObservableObject {
         }
     }
 
+    func selectWebDavPreset(_ preset: WebDavProviderPreset) {
+        webDavPreset = preset
+        if let u = preset.defaultURL {
+            webDavUrl = u
+        } else if WebDavProviderPreset.detect(from: webDavUrl) != .custom {
+            webDavUrl = ""
+        }
+        webDavUrlWarning = WebDavUrlValidator.validate(webDavUrl).warningMessage
+    }
+
     func saveWebDav() {
+        let validation = WebDavUrlValidator.validate(webDavUrl)
+        guard let normalized = validation.normalizedUrl else {
+            if case .invalid(let reason) = validation {
+                webDavTestStatus = reason
+            }
+            return
+        }
+        webDavUrlWarning = validation.warningMessage
         let s = SharedSettings.shared
-        s.webDavUrl = webDavUrl
+        s.webDavUrl = normalized
         s.webDavUser = webDavUser
         s.webDavDir = webDavDir
         PairingKeychain.shared.saveString(webDavPassword, for: .webDavPassword)
         webDavUrl = s.webDavUrl
         webDavDir = s.webDavDir
-        webDavTestStatus = "已保存 WebDAV 配置（密码已存入系统 Keychain）"
+        SettingsBridge.shared.sync()
+        webDavTestStatus = "已保存 WebDAV 配置（密码已存入系统钥匙串）"
     }
 
     func testWebDav() {
+        let validation = WebDavUrlValidator.validate(webDavUrl)
+        guard validation.isAllowed else {
+            if case .invalid(let reason) = validation {
+                webDavTestStatus = reason
+            }
+            return
+        }
         saveWebDav()
         guard let creds = ClipSyncManager.shared.webDavCredentials else {
             webDavTestStatus = "请先填写 WebDAV 账号与应用专用密码"
@@ -217,6 +267,12 @@ final class ClipSyncSettingsViewModel: ObservableObject {
                 self.webDavTestStatus = "连接失败：\(error.localizedDescription)"
             }
         }
+    }
+
+    func setBackupMethod(_ backup: SyncBackupMethod) {
+        SharedSettings.shared.syncBackup = backup
+        syncBackup = SharedSettings.shared.syncBackup
+        SettingsBridge.shared.sync()
     }
 
     func startOneDriveLogin() {
@@ -305,58 +361,84 @@ final class ClipSyncSettingsViewModel: ObservableObject {
 
 struct ClipSyncSettingsView: View {
     @ObservedObject var vm: ClipSyncSettingsViewModel
+    var onOpenSyncWizard: (() -> Void)? = nil
     @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
     private let appGroupAvailable = SharedSettings.shared.isAppGroupAvailable
+    @State private var backupExpanded: Bool = false
 
     var body: some View {
         Form {
             Section {
-                Toggle("启用剪贴板同步", isOn: Binding(
-                    get: { vm.syncEnabled },
-                    set: { vm.setSyncEnabled($0) }
-                ))
-                Toggle("记录本地剪贴板历史", isOn: Binding(
-                    get: { vm.clipboardListening },
-                    set: { vm.setClipboardListening($0) }
-                ))
                 HStack {
-                    Text("当前状态")
+                    Text("当前主同步")
                     Spacer()
-                    Text(vm.shortState)
+                    Text(vm.syncMethod.displayName)
                         .foregroundStyle(.secondary)
                 }
-                Text(vm.statusText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    vm.syncNow(readPasteboard: true)
-                } label: {
-                    HStack {
-                        Text(vm.isSyncing ? "正在同步…" : "立即同步")
-                        if vm.isSyncing {
+                if let openWizard = onOpenSyncWizard {
+                    Button {
+                        openWizard()
+                    } label: {
+                        HStack {
+                            Label("更换同步方式", systemImage: "arrow.left.arrow.right")
                             Spacer()
-                            ProgressView()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
                     }
                 }
-                .disabled(vm.isSyncing || !vm.syncEnabled)
             } header: {
-                Text("同步状态")
+                Text("同步方式")
             } footer: {
-                Text("iOS 不做后台常驻：弹出键盘或切回本 App 前台时自动同步一次（网络请求带短超时，失败静默跳过，不卡键盘）。本机设备号：\(ClipSyncManager.shared.deviceId)")
+                Text("换方式不会删除其他方式已经填好的配置；这里只显示当前主同步的相关设置。")
+            }
+
+            if vm.clipboardListening {
+                Section {
+                    Toggle("启用剪贴板同步", isOn: Binding(
+                        get: { vm.syncEnabled },
+                        set: { vm.setSyncEnabled($0) }
+                    ))
+                    HStack {
+                        Text("当前状态")
+                        Spacer()
+                        Text(vm.shortState)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(vm.statusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        vm.syncNow(readPasteboard: true)
+                    } label: {
+                        HStack {
+                            Text(vm.isSyncing ? "正在同步…" : "立即同步")
+                            if vm.isSyncing {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(vm.isSyncing || !vm.syncEnabled)
+                } header: {
+                    Text("同步状态")
+                } footer: {
+                    Text("iOS 不做后台常驻：弹出键盘或切回本 App 前台时自动同步一次。本机设备号：\(ClipSyncManager.shared.deviceId)")
+                }
             }
 
             Section {
-                TextField("输入 24 位配对码（如 0CA2-ADJ7-...）", text: $vm.pairingCodeInput)
+                TextField("配对码，或「配对码@中转地址」", text: $vm.pairingCodeInput)
                     .font(.system(.body, design: .monospaced))
-                    .textInputAutocapitalization(.characters)
+                    .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.asciiCapable)
 
                 if let fp = vm.fingerprint {
                     HStack {
-                        Text("钥匙指纹")
+                        Text("核对码")
                         Spacer()
                         Text(fp)
                             .font(.system(.body, design: .monospaced))
@@ -365,7 +447,7 @@ struct ClipSyncSettingsView: View {
                 }
 
                 HStack(spacing: 10) {
-                    Button("保存配对码") { vm.savePairingCode() }
+                    Button("保存") { vm.savePairingCode() }
                         .buttonStyle(.borderedProminent)
                     Button("生成新码") { vm.generatePairingCode() }
                         .buttonStyle(.bordered)
@@ -387,227 +469,312 @@ struct ClipSyncSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("配对码（v3 端到端加密）")
+                Text("配对信息（端到端加密）")
             } footer: {
                 if appGroupAvailable {
-                    Text("配对码采用 120 位 Crockford Base32 编码，明文输入不打码，保存在共享 Keychain 中，主 App 与键盘自动互通。请与电脑端 / 安卓端核对 8 位钥匙指纹一致。")
+                    Text("直接粘贴另一台设备的「配对码@中转地址」即可一次填好两样，也支持只填 24 位配对码。复制的配对信息仅本机有效并在 2 分钟后自动清除。")
                 } else {
-                    Text("当前签名未启用 App Group，主 App 与键盘各自独立保存 Keychain。请同时在键盘的「剪贴板面板 → 钥匙图标」里粘贴同一配对码。")
+                    Text("直接粘贴「配对码@中转地址」可一次填好两样。当前安装方式主 App 与键盘各自保存配对信息，请同时在键盘的「剪贴板面板 → 钥匙图标」里点一次粘贴。")
                 }
             }
 
+            // 规格 A8：只显示当前主同步方式的配置区
+            switch vm.syncMethod {
+            case .cloudflare:
+                cloudflareConfigSection
+            case .webdav:
+                webDavConfigSection(title: "主同步 · WebDAV")
+            case .onedrive:
+                oneDriveConfigSection(title: "主同步 · OneDrive")
+            case .lan:
+                lanSection
+            }
+
+            // 非仅局域网模式下，局域网直连仍作为同一 Wi-Fi 下的低延迟通道折叠/提供
+            if vm.syncMethod != .lan {
+                lanSection
+            }
+
+            // 规格 A7 & A8：备用同步折叠成一行，点开才展开
             Section {
-                HStack {
-                    Text("本地网络权限")
-                    Spacer()
-                    Text(localNetPerm.state.title)
-                        .font(.footnote)
-                        .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
-                }
-                if let guidance = localNetPerm.state.guidanceText {
-                    Text(guidance)
-                        .font(.caption)
-                        .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("前往系统设置打开本地网络权限") {
-                        vm.openSystemSettings()
-                    }
-                }
-                HStack {
-                    Text("上次连上的电脑")
-                    Spacer()
-                    Text(vm.lastPcAddr)
-                        .font(.system(.footnote, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                TextField("手动指定电脑地址（可选，如 192.168.1.10:47321）", text: $vm.manualPcAddr)
-                    .font(.system(.footnote, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    .onSubmit { vm.saveManualPcAddr() }
-                HStack(spacing: 12) {
-                    Button("保存电脑地址") {
-                        vm.saveManualPcAddr()
-                    }
-                    .buttonStyle(.bordered)
-                    Button {
-                        vm.runLanDiagnostics()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(vm.isRunningDiagnostics ? "诊断中…" : "局域网诊断")
-                            if vm.isRunningDiagnostics {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
+                DisclosureGroup(isExpanded: $backupExpanded) {
+                    Picker("备用同步", selection: Binding(
+                        get: { vm.syncBackup },
+                        set: { vm.setBackupMethod($0) }
+                    )) {
+                        ForEach(SyncBackupMethod.availableOptions(for: vm.syncMethod)) { option in
+                            Text(option.displayName).tag(option)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(vm.isRunningDiagnostics)
-                }
 
-                if let diag = vm.diagnosticSnapshot {
-                    lanDiagnosticsCard(diag)
-                }
-            } header: {
-                Text("局域网直连（TCP 47321 / Bonjour）")
-            } footer: {
-                Text("优先直连手动地址、上次连上的电脑 IP 与 WebDAV 里的电脑地址（peer-*.dat），也兼容 Bonjour 发现。若连不上，点「局域网诊断」可逐项排查并一键复制报告。")
-            }
-
-            Section {
-                TextField("云中转地址，如 https://xxx.workers.dev", text: $vm.relayUrl)
-                    .font(.system(.footnote, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    .onSubmit { vm.saveRelayUrl() }
-                Button("保存中转地址") { vm.saveRelayUrl() }
-                    .buttonStyle(.bordered)
-                if let msg = vm.relayMessage {
-                    Text(msg)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("云中转（Cloudflare）")
-            } footer: {
-                Text("填自己部署的 Ifboard 中转（仓库 cloudflare/relay）。不在同一局域网时，弹出键盘就能补收电脑和其他手机的最新内容，键盘开着时实时收发。内容端到端加密，中转看不到。留空则不用。")
-            }
-
-            Section {
-                HStack(spacing: 8) {
-                    Button("Koofr（默认）") {
-                        vm.webDavUrl = SharedSettings.defaultWebDavURL
+                    switch vm.syncBackup {
+                    case .none:
+                        Text("未设置备用同步。主同步连不上时不会自动切换其他云通道。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    case .webdav:
+                        webDavFieldsInline
+                    case .onedrive:
+                        oneDriveFieldsInline
                     }
-                    .buttonStyle(.bordered)
-                    Button("坚果云") {
-                        vm.webDavUrl = SharedSettings.jianguoyunWebDavURL
-                    }
-                    .buttonStyle(.bordered)
-                }
-                TextField("WebDAV 服务器地址", text: $vm.webDavUrl)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                TextField("WebDAV 账号（邮箱）", text: $vm.webDavUser)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                SecureField("应用专用密码（存 Keychain）", text: $vm.webDavPassword)
-                TextField("远程目录（默认 Ifboard）", text: $vm.webDavDir)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-
-                HStack(spacing: 12) {
-                    Button("保存 WebDAV") { vm.saveWebDav() }
-                        .buttonStyle(.borderedProminent)
-                    Button(vm.isTestingWebDav ? "测试中…" : "测试连接") { vm.testWebDav() }
-                        .buttonStyle(.bordered)
-                        .disabled(vm.isTestingWebDav)
-                }
-
-                if let testMsg = vm.webDavTestStatus {
-                    Text(testMsg)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("云端中转 · WebDAV")
-            } footer: {
-                Text("手机离开电脑局域网时自动加密写入 <目录>/_clipboard/（使用配对码派生密钥，与 WebDAV 密码彻底隔离）。")
-            }
-
-            Section {
-                if vm.oneDriveLoggedIn {
+                } label: {
                     HStack {
-                        Text("已登录账号")
+                        Text("备用同步")
                         Spacer()
-                        Text(vm.oneDriveAccount.isEmpty ? "OneDrive" : vm.oneDriveAccount)
+                        Text(vm.syncBackup.displayName)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    Button("退出 OneDrive", role: .destructive) {
-                        vm.logoutOneDrive()
-                    }
-                } else {
-                    TextField("Azure 应用 ID（留空用默认）", text: $vm.oneDriveClientId)
-                        .font(.system(.footnote, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-
-                    if let dc = vm.oneDriveDeviceCode {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("一次性验证码：\(dc.userCode)")
-                                .font(.system(.headline, design: .monospaced))
-                            HStack(spacing: 10) {
-                                Button("复制验证码并打开浏览器") {
-                                    UIPasteboard.general.string = dc.userCode
-                                    if let url = URL(string: dc.verificationURI) {
-                                        UIApplication.shared.open(url)
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                Button("取消") {
-                                    vm.cancelOneDriveLogin()
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                    } else {
-                        Button(vm.isLoggingInOneDrive ? "等待授权…" : "登录 OneDrive（浏览器设备码）") {
-                            vm.startOneDriveLogin()
-                        }
-                        .disabled(vm.isLoggingInOneDrive)
-                    }
-                }
-
-                if let msg = vm.oneDriveMessage {
-                    Text(msg)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("云端中转 · OneDrive（可选）")
+                Text("备用同步（可选）")
             } footer: {
-                Text("仅使用「应用/Ifboard」专属目录，与安卓、Windows 共用同一事件通道（登录 OneDrive 后优先走 OneDrive，未登录时走 WebDAV）。")
+                Text("主同步之外可再选 WebDAV 或 OneDrive 作备用：主通道连不上时自动回落，正常时每 7 天顺带备份一次。")
             }
 
-            Section {
-                if vm.recentItems.isEmpty && vm.pinnedItems.isEmpty {
-                    Text("暂无本地剪贴板历史")
-                        .foregroundStyle(.secondary)
-                } else {
-                    if !vm.pinnedItems.isEmpty {
-                        Text("已固定（\(vm.pinnedItems.count)）")
-                            .font(.caption)
+            if vm.clipboardListening {
+                Section {
+                    if vm.recentItems.isEmpty && vm.pinnedItems.isEmpty {
+                        Text("暂无本地剪贴板历史")
                             .foregroundStyle(.secondary)
-                        ForEach(vm.pinnedItems) { item in
-                            historyRow(item)
+                    } else {
+                        if !vm.pinnedItems.isEmpty {
+                            Text("已固定（\(vm.pinnedItems.count)）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ForEach(vm.pinnedItems) { item in
+                                historyRow(item)
+                            }
+                        }
+                        if !vm.recentItems.isEmpty {
+                            Text("最近（\(vm.recentItems.count)）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ForEach(vm.recentItems) { item in
+                                historyRow(item)
+                            }
+                            Button("清空所有未固定条目", role: .destructive) {
+                                vm.clearUnpinned()
+                            }
                         }
                     }
-                    if !vm.recentItems.isEmpty {
-                        Text("最近（\(vm.recentItems.count)，1 天 / 最多 20 条）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(vm.recentItems) { item in
-                            historyRow(item)
-                        }
-                        Button("清空所有未固定条目", role: .destructive) {
-                            vm.clearUnpinned()
-                        }
-                    }
+                } header: {
+                    Text("剪贴板历史")
                 }
-            } header: {
-                Text("剪贴板历史")
             }
         }
         .warmFormStyle()
-        .navigationTitle("剪贴板同步")
+        .navigationTitle("同步详情与配对")
         .onAppear {
             vm.reload()
             Task {
                 await LocalNetworkPermissionChecker.shared.probe(force: false)
             }
+        }
+    }
+
+    private var lanSection: some View {
+        Section {
+            HStack {
+                Text("本地网络权限")
+                Spacer()
+                Text(localNetPerm.state.title)
+                    .font(.footnote)
+                    .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
+            }
+            if let guidance = localNetPerm.state.guidanceText {
+                Text(guidance)
+                    .font(.caption)
+                    .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("前往系统设置打开本地网络权限") {
+                    vm.openSystemSettings()
+                }
+            }
+            HStack {
+                Text("上次连上的电脑")
+                Spacer()
+                Text(vm.lastPcAddr)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            TextField("手动指定电脑地址（可选，如 192.168.1.10:47321）", text: $vm.manualPcAddr)
+                .font(.system(.footnote, design: .monospaced))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                .onSubmit { vm.saveManualPcAddr() }
+            HStack(spacing: 12) {
+                Button("保存电脑地址") {
+                    vm.saveManualPcAddr()
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    vm.runLanDiagnostics()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(vm.isRunningDiagnostics ? "诊断中…" : "局域网诊断")
+                        if vm.isRunningDiagnostics {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(vm.isRunningDiagnostics)
+            }
+
+            if let diag = vm.diagnosticSnapshot {
+                lanDiagnosticsCard(diag)
+            }
+        } header: {
+            Text("局域网直连（TCP 47321 / Bonjour）")
+        } footer: {
+            Text("同一 Wi-Fi 下优先直连电脑，速度最快且不走流量。连不上时点「局域网诊断」逐项排查。")
+        }
+    }
+
+    private var cloudflareConfigSection: some View {
+        Section {
+            TextField("Cloudflare 中转地址，如 https://xxx.workers.dev", text: $vm.relayUrl)
+                .font(.system(.footnote, design: .monospaced))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                .onSubmit { vm.saveRelayUrl() }
+            Button("保存中转地址") { vm.saveRelayUrl() }
+                .buttonStyle(.bordered)
+            if let msg = vm.relayMessage {
+                Text(msg)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("主同步 · Cloudflare 中转")
+        } footer: {
+            Text("不在同一局域网时，弹出键盘就能补收最新内容，键盘开着时实时收发。内容端到端加密，中转看不到明文。")
+        }
+    }
+
+    private func webDavConfigSection(title: String) -> some View {
+        Section {
+            webDavFieldsInline
+        } header: {
+            Text(title)
+        } footer: {
+            Text("支持 Koofr、坚果云、自己搭的 Nextcloud / 群晖等。自定义地址仅允许 HTTPS；局域网 HTTP 会以明文传输密码。")
+        }
+    }
+
+    @ViewBuilder
+    private var webDavFieldsInline: some View {
+        Picker("服务商", selection: Binding(
+            get: { vm.webDavPreset },
+            set: { vm.selectWebDavPreset($0) }
+        )) {
+            ForEach(WebDavProviderPreset.allCases) { preset in
+                Text(preset.displayName).tag(preset)
+            }
+        }
+        .pickerStyle(.segmented)
+
+        TextField("WebDAV 服务器地址", text: $vm.webDavUrl)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .keyboardType(.URL)
+            .onChange(of: vm.webDavUrl) { newVal in
+                vm.webDavUrlWarning = WebDavUrlValidator.validate(newVal).warningMessage
+            }
+
+        if let warn = vm.webDavUrlWarning {
+            Label(warn, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(AppTheme.amber)
+        }
+
+        TextField("WebDAV 账号（邮箱或用户名）", text: $vm.webDavUser)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .keyboardType(.emailAddress)
+        SecureField("应用专用密码（存系统钥匙串）", text: $vm.webDavPassword)
+        TextField("远程目录（默认 Ifboard）", text: $vm.webDavDir)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+
+        HStack(spacing: 12) {
+            Button("保存 WebDAV") { vm.saveWebDav() }
+                .buttonStyle(.borderedProminent)
+            Button(vm.isTestingWebDav ? "测试中…" : "测试连接") { vm.testWebDav() }
+                .buttonStyle(.bordered)
+                .disabled(vm.isTestingWebDav)
+        }
+
+        if let testMsg = vm.webDavTestStatus {
+            Text(testMsg)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func oneDriveConfigSection(title: String) -> some View {
+        Section {
+            oneDriveFieldsInline
+        } header: {
+            Text(title)
+        } footer: {
+            Text("仅使用「应用/Ifboard」专属文件夹，剪贴板、文件、词库与设置目录结构与 WebDAV 完全一致。")
+        }
+    }
+
+    @ViewBuilder
+    private var oneDriveFieldsInline: some View {
+        if vm.oneDriveLoggedIn {
+            HStack {
+                Text("已登录账号")
+                Spacer()
+                Text(vm.oneDriveAccount.isEmpty ? "OneDrive" : vm.oneDriveAccount)
+                    .foregroundStyle(.secondary)
+            }
+            Button("退出 OneDrive", role: .destructive) {
+                vm.logoutOneDrive()
+            }
+        } else {
+            TextField("Azure 应用 ID（留空用默认）", text: $vm.oneDriveClientId)
+                .font(.system(.footnote, design: .monospaced))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+
+            if let dc = vm.oneDriveDeviceCode {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("一次性验证码：\(dc.userCode)")
+                        .font(.system(.headline, design: .monospaced))
+                    HStack(spacing: 10) {
+                        Button("复制验证码并打开浏览器") {
+                            UIPasteboard.general.string = dc.userCode
+                            ClipSyncManager.shared.noteSelfPasteboardWrite()
+                            if let url = URL(string: dc.verificationURI) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("取消") {
+                            vm.cancelOneDriveLogin()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            } else {
+                Button(vm.isLoggingInOneDrive ? "等待授权…" : "登录 OneDrive（浏览器设备码）") {
+                    vm.startOneDriveLogin()
+                }
+                .disabled(vm.isLoggingInOneDrive)
+            }
+        }
+
+        if let msg = vm.oneDriveMessage {
+            Text(msg)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

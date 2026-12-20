@@ -46,9 +46,7 @@ final class ClipSyncManager {
     private var recentOutgoing: [HistoryRecord] = []
     private var lastSyncStartDate: Date = .distantPast
     private var lastCloudCleanupMs: Int64 = 0
-    private var lastPasteboardChangeCount: Int = SharedSettings.shared.clipLastPasteboardChangeCount {
-        didSet { SharedSettings.shared.clipLastPasteboardChangeCount = lastPasteboardChangeCount }
-    }
+    private var lastPasteboardChangeCount: Int = SharedSettings.shared.clipLastPasteboardChangeCount
     /// 局域网全部失败后的退避时长（仅键盘弹出时的自动同步生效；主 App 手动同步总会重试局域网）
     private static let lanFailBackoffMs: Int64 = 5 * 60 * 1000
     private var isSyncing: Bool = false
@@ -132,11 +130,49 @@ final class ClipSyncManager {
         }
     }
 
-    // MARK: Cloudflare 中转
+    // MARK: Cloudflare 中转（规格 A3 & B1：仅当同步总开关开启且主同步为 cloudflare 时生效）
 
-    var relayBase: String? { RelayClient.normalize(SharedSettings.shared.clipRelayUrl) }
+    var relayBase: String? {
+        guard SharedSettings.shared.featureSyncEnabled,
+              SharedSettings.shared.syncMethod == .cloudflare else {
+            return nil
+        }
+        return RelayClient.normalize(SharedSettings.shared.clipRelayUrl)
+    }
 
     var isRelayConnected: Bool { relay.isConnected }
+
+    /// 关闭「同步」总开关时立刻断开一切连接与轮询（配置保留，重开即恢复）
+    func onFeatureSyncDisabled() {
+        stateLock.lock()
+        foregroundRelayWanted = false
+        lastTransport = .none
+        pcTooOld = false
+        stateLock.unlock()
+        relay.close()
+        updateStatus("同步已关闭")
+    }
+
+    /// 重新打开「同步」总开关时恢复状态并按需重连
+    func onFeatureSyncEnabled() {
+        refreshInitialStatus()
+        if !Self.isExtension {
+            onAppBecameActive()
+        }
+    }
+
+    /// 切换主同步方式后按新方式断开/重连（不删除任何其他方式已填好的配置）
+    func onSyncMethodChanged() {
+        relay.close()
+        if SharedSettings.shared.featureSyncEnabled && SharedSettings.shared.syncMethod == .cloudflare {
+            startForegroundRelay()
+        } else {
+            stateLock.lock()
+            if case .relay = lastTransport { lastTransport = .none }
+            stateLock.unlock()
+            refreshInitialStatus()
+        }
+    }
 
     /// 键盘收起：键盘不能在后台运行，断开中转
     func onKeyboardWillDisappear() {
@@ -291,7 +327,9 @@ final class ClipSyncManager {
     // MARK: 公开状态与配对 API
 
     var isEnabled: Bool {
-        SharedSettings.shared.clipSyncEnabled
+        SharedSettings.shared.featureSyncEnabled
+            && SharedSettings.shared.clipboardListening
+            && SharedSettings.shared.clipSyncEnabled
     }
 
     func setEnabled(_ on: Bool) {
@@ -320,6 +358,24 @@ final class ClipSyncManager {
         return PairingCode.format(secret)
     }
 
+    /// 完整配对信息：仅在当前主同步为 Cloudflare 且中转地址有效时拼接 `配对码@中转地址`，否则只有配对码
+    func syncInviteText() -> String? {
+        guard let code = pairingCode() else { return nil }
+        return SyncInvite.format(code: code, relay: relayBase)
+    }
+
+    /// 复制配对信息等敏感内容到系统剪贴板：仅本机有效（不走 Handoff/通用剪贴板）且自动过期，同时不进入 Ifboard 历史与同步
+    static func copySensitiveToPasteboard(_ text: String, expireAfter seconds: TimeInterval = 120) {
+        #if canImport(UIKit)
+        let options: [UIPasteboard.OptionsKey: Any] = [
+            .localOnly: true,
+            .expirationDate: Date().addingTimeInterval(seconds),
+        ]
+        UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: options)
+        ClipSyncManager.shared.noteSelfPasteboardWrite()
+        #endif
+    }
+
     @discardableResult
     func generatePairing() -> String {
         var secret = PairingCode.generate()
@@ -329,24 +385,41 @@ final class ClipSyncManager {
         return formatted
     }
 
-    /// 输入另一台设备上的配对码；成功返回钥匙指纹，格式不对返回 nil
+    /// 输入另一台设备上的配对码或配对信息（`配对码@中转地址`）；成功返回钥匙指纹与是否一并写入了中转地址，格式不对返回 nil
+    @discardableResult
+    func setPairingInvite(_ input: String) -> (fingerprint: String, relaySaved: Bool)? {
+        guard let parsed = SyncInvite.parse(input),
+              var secret = PairingCode.parse(parsed.code) else {
+            return nil
+        }
+        applyPairingSecret(secret)
+        secret.resetBytes(in: 0..<secret.count)
+        var relaySaved = false
+        if let relay = parsed.relay, !relay.isEmpty {
+            SharedSettings.shared.clipRelayUrl = relay
+            SharedSettings.shared.syncMethod = .cloudflare
+            SettingsBridge.shared.sync()
+            onRelayConfigChanged()
+            relaySaved = true
+        }
+        guard let fp = keys()?.fingerprint else { return nil }
+        return (fp, relaySaved)
+    }
+
+    /// 输入另一台设备上的配对码（也兼容 `配对码@中转地址`）；成功返回钥匙指纹，格式不对返回 nil
     @discardableResult
     func setPairingCode(_ input: String) -> String? {
-        guard var secret = PairingCode.parse(input) else { return nil }
-        applyPairingSecret(secret)
-        let fp = keys()?.fingerprint
-        secret.resetBytes(in: 0..<secret.count)
-        return fp
+        setPairingInvite(input)?.fingerprint
     }
 
     func clearPairing() {
         PairingKeychain.shared.deletePairingSecret()
         stateLock.lock()
         cachedKeys = nil
-        relay.close() // 房间号随配对码变化
         lastTransport = .none
         pcTooOld = false
         stateLock.unlock()
+        relay.close() // 房间号随配对码变化，解锁后关闭避免锁序交叉
         SharedSettings.shared.clipSyncLastPcAddr = nil
         SharedSettings.shared.clipSyncCachedPeerAddrs = []
         SharedSettings.shared.clipSyncDavEtags = [:]
@@ -357,10 +430,10 @@ final class ClipSyncManager {
         _ = PairingKeychain.shared.savePairingSecret(secret)
         stateLock.lock()
         cachedKeys = nil
-        relay.close() // 房间号随配对码变化
         lastTransport = .none
         pcTooOld = false
         stateLock.unlock()
+        relay.close() // 房间号随配对码变化，解锁后关闭避免锁序交叉
         SharedSettings.shared.clipSyncLastPcAddr = nil
         SharedSettings.shared.clipSyncCachedPeerAddrs = []
         SharedSettings.shared.clipSyncDavEtags = [:]
@@ -380,8 +453,8 @@ final class ClipSyncManager {
         switch transport {
         case .lan: return "已连电脑"
         case .oneDrive: return "OneDrive"
-        case .webDav: return "云端"
-        case .relay: return "中转"
+        case .webDav: return "WebDAV"
+        case .relay: return "Cloudflare"
         case .none: return "待机"
         }
     }
@@ -676,6 +749,7 @@ final class ClipSyncManager {
         stateLock.lock()
         lastPasteboardChangeCount = cc
         stateLock.unlock()
+        SharedSettings.shared.clipLastPasteboardChangeCount = cc
         #endif
     }
 
@@ -708,6 +782,7 @@ final class ClipSyncManager {
         let changed = forceRead || (cc != lastPasteboardChangeCount)
         lastPasteboardChangeCount = cc
         stateLock.unlock()
+        SharedSettings.shared.clipLastPasteboardChangeCount = cc
         guard changed else { return nil }
 
         if pb.hasStrings, let text = pb.string, !text.isEmpty {
@@ -842,8 +917,11 @@ final class ClipSyncManager {
                 updateStatus("已连接 \(result.peerName)（局域网）")
             }
 
-            // 如果同时登录了 OneDrive 且是主动同步，也顺手拉一眼跨网设备发来的新条目
-            if force && OneDriveClient.shared.isLoggedIn {
+            // 如果同时配置了 OneDrive 且当前主/备启用了 OneDrive，主动同步时顺手拉一眼跨网设备发来的新条目
+            let curMethod = SharedSettings.shared.syncMethod
+            let curBackup = SharedSettings.shared.syncBackup
+            let allowsOneDrive = (curMethod == .onedrive || curBackup == .onedrive)
+            if force && allowsOneDrive && OneDriveClient.shared.isLoggedIn {
                 _ = await pullFromOneDrive(keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
             }
             return
@@ -852,69 +930,95 @@ final class ClipSyncManager {
             break
         }
 
-        // 2. 局域网连不上：中转已连上时就够了（各设备的最新内容已补收，本机内容已送出）
+        // 2. 局域网连不上：主同步为 Cloudflare 且中转已连上时就够了
         if relayResult.connected {
             stateLock.lock()
             lastTransport = .relay
             stateLock.unlock()
-            updateStatus(relayResult.pushed ? "已通过云中转同步" : "已连接云中转")
+            updateStatus(relayResult.pushed ? "已通过 Cloudflare 中转同步" : "已连接 Cloudflare 中转")
             return
         }
 
-        // 3. 中转也不可用：走 OneDrive（已登录时）或 WebDAV（已配置时）
-        if OneDriveClient.shared.isLoggedIn {
-            let pulled = await pullFromOneDrive(keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
-            var pushed = false
-            if let out = pendingOut, let hash = pendingHash {
-                pushed = await pushToOneDrive(keys: keys, outgoing: out, timeout: timeout)
-                if pushed {
-                    SharedSettings.shared.clipSyncLastPushedHash = hash
-                }
-            }
-            stateLock.lock()
-            lastTransport = .oneDrive
-            stateLock.unlock()
-            if pushed && pulled > 0 {
-                updateStatus("已通过 OneDrive 双向同步")
-            } else if pushed {
-                updateStatus("已通过 OneDrive 同步")
-            } else if pulled > 0 {
-                updateStatus("已从 OneDrive 收到新内容")
-            } else {
-                updateStatus("不在电脑的局域网，经 OneDrive 同步")
-            }
-            return
+        // 3. 按当前主同步方式 + 备用同步方式顺序尝试云端通道（规格 A1 / A3 / A7）
+        let method = SharedSettings.shared.syncMethod
+        let backup = SharedSettings.shared.syncBackup
+        var cloudChannels: [SyncMethod] = []
+        if method == .onedrive || method == .webdav {
+            cloudChannels.append(method)
+        }
+        switch backup {
+        case .onedrive:
+            if !cloudChannels.contains(.onedrive) { cloudChannels.append(.onedrive) }
+        case .webdav:
+            if !cloudChannels.contains(.webdav) { cloudChannels.append(.webdav) }
+        case .none:
+            break
         }
 
-        if let creds = webDavCredentials {
-            await markAwayOnWebDavIfNeeded(creds: creds, keys: keys, timeout: timeout)
-            let pulled = await pullFromWebDav(creds: creds, keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
-            var pushed = false
-            if let out = pendingOut, let hash = pendingHash {
-                pushed = await pushToWebDav(creds: creds, keys: keys, outgoing: out, timeout: timeout)
-                if pushed {
-                    SharedSettings.shared.clipSyncLastPushedHash = hash
+        for channel in cloudChannels {
+            switch channel {
+            case .onedrive:
+                guard OneDriveClient.shared.isLoggedIn else { continue }
+                let pulled = await pullFromOneDrive(keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
+                var pushed = false
+                if let out = pendingOut, let hash = pendingHash {
+                    pushed = await pushToOneDrive(keys: keys, outgoing: out, timeout: timeout)
+                    if pushed {
+                        SharedSettings.shared.clipSyncLastPushedHash = hash
+                    }
                 }
+                stateLock.lock()
+                lastTransport = .oneDrive
+                stateLock.unlock()
+                if pushed && pulled > 0 {
+                    updateStatus("已通过 OneDrive 双向同步")
+                } else if pushed {
+                    updateStatus("已通过 OneDrive 同步")
+                } else if pulled > 0 {
+                    updateStatus("已从 OneDrive 收到新内容")
+                } else {
+                    updateStatus("不在电脑的局域网，经 OneDrive 同步")
+                }
+                return
+
+            case .webdav:
+                guard let creds = webDavCredentials else { continue }
+                await markAwayOnWebDavIfNeeded(creds: creds, keys: keys, timeout: timeout)
+                let pulled = await pullFromWebDav(creds: creds, keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
+                var pushed = false
+                if let out = pendingOut, let hash = pendingHash {
+                    pushed = await pushToWebDav(creds: creds, keys: keys, outgoing: out, timeout: timeout)
+                    if pushed {
+                        SharedSettings.shared.clipSyncLastPushedHash = hash
+                    }
+                }
+                stateLock.lock()
+                lastTransport = .webDav
+                stateLock.unlock()
+                if pushed && pulled > 0 {
+                    updateStatus("已通过 WebDAV 双向同步")
+                } else if pushed {
+                    updateStatus("已通过 WebDAV 同步（未找到电脑）")
+                } else if pulled > 0 {
+                    updateStatus("已从 WebDAV 收到新内容")
+                } else {
+                    updateStatus("不在电脑的局域网，经 WebDAV 中转")
+                }
+                return
+
+            case .cloudflare, .lan:
+                break
             }
-            stateLock.lock()
-            lastTransport = .webDav
-            stateLock.unlock()
-            if pushed && pulled > 0 {
-                updateStatus("已通过网盘双向同步")
-            } else if pushed {
-                updateStatus("已通过网盘同步（未找到电脑）")
-            } else if pulled > 0 {
-                updateStatus("已从网盘收到新内容")
-            } else {
-                updateStatus("不在电脑的局域网，经网盘中转")
-            }
-            return
         }
 
         stateLock.lock()
         lastTransport = .none
         stateLock.unlock()
-        updateStatus("未找到电脑（请确认同一网络或配置云端中转）")
+        if method == .lan && backup == .none {
+            updateStatus("仅局域网模式：未找到同一 Wi-Fi 下的电脑")
+        } else {
+            updateStatus("未找到电脑（请确认同一网络或检查当前同步配置）")
+        }
     }
 
     // MARK: 局域网发现与直连
@@ -1137,7 +1241,7 @@ final class ClipSyncManager {
         if etagsChanged {
             SharedSettings.shared.clipSyncDavEtags = etags
         }
-        return await applyRemoteClips(collected, via: "网盘", defaultPeerName: "电脑", allowWritePasteboard: allowWritePasteboard)
+        return await applyRemoteClips(collected, via: "WebDAV", defaultPeerName: "电脑", allowWritePasteboard: allowWritePasteboard)
     }
 
     private func pushToWebDav(
@@ -1359,17 +1463,21 @@ final class ClipSyncManager {
                 await MainActor.run {
                     SharedSettings.shared.clipSyncLastPushedHash = latestText.hash
                     UIPasteboard.general.string = latestText.text
+                    let cc = UIPasteboard.general.changeCount
                     self.stateLock.lock()
-                    self.lastPasteboardChangeCount = UIPasteboard.general.changeCount
+                    self.lastPasteboardChangeCount = cc
                     self.stateLock.unlock()
+                    SharedSettings.shared.clipLastPasteboardChangeCount = cc
                 }
             } else if let latestImage = latestImageToPasteboard, let img = UIImage(data: latestImage.data) {
                 await MainActor.run {
                     SharedSettings.shared.clipSyncLastPushedHash = latestImage.hash
                     UIPasteboard.general.image = img
+                    let cc = UIPasteboard.general.changeCount
                     self.stateLock.lock()
-                    self.lastPasteboardChangeCount = UIPasteboard.general.changeCount
+                    self.lastPasteboardChangeCount = cc
                     self.stateLock.unlock()
+                    SharedSettings.shared.clipLastPasteboardChangeCount = cc
                 }
             }
             #endif

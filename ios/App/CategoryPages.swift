@@ -8,6 +8,7 @@ struct CategoryDetailRouter: View {
     @ObservedObject var clipSyncVM: ClipSyncSettingsViewModel
     @ObservedObject var dictSyncVM: DictSyncViewModel
     let isKeyboardEnabled: Bool
+    let onOpenSyncWizard: () -> Void
     let onRefreshAll: () -> Void
 
     @State private var highlightedId: String?
@@ -42,34 +43,48 @@ struct CategoryDetailRouter: View {
     @ViewBuilder
     private var destinationContent: some View {
         switch route.category {
-        case .common:
-            CommonSettingsView(
+        case .inputSchema:
+            InputSchemaSettingsView(
                 store: store,
                 isKeyboardEnabled: isKeyboardEnabled,
                 highlightedId: highlightedId
             )
-        case .keys:
-            KeysSettingsView(store: store, highlightedId: highlightedId)
+        case .dictionary:
+            DictionarySettingsView(
+                store: store,
+                dictSyncVM: dictSyncVM,
+                clipSyncVM: clipSyncVM,
+                onOpenSyncWizard: onOpenSyncWizard,
+                highlightedId: highlightedId
+            )
         case .candidates:
             CandidatesSettingsView(store: store, highlightedId: highlightedId)
+        case .keys:
+            KeysSettingsView(store: store, highlightedId: highlightedId)
+        case .tablet:
+            if SharedSettings.isPadDevice {
+                TabletSettingsView(store: store, highlightedId: highlightedId)
+            } else {
+                KeysSettingsView(store: store, highlightedId: highlightedId)
+            }
         case .appearance:
             AppearanceSettingsView(store: store, highlightedId: highlightedId)
-        case .sync:
-            SyncSettingsView(
+        case .soundHaptic:
+            SoundHapticSettingsView(store: store, highlightedId: highlightedId)
+        case .clipboard:
+            ClipboardSettingsView(store: store, highlightedId: highlightedId)
+        case .syncTransfer:
+            SyncTransferSettingsView(
                 store: store,
                 clipSyncVM: clipSyncVM,
                 dictSyncVM: dictSyncVM,
-                highlightedId: highlightedId
-            )
-        case .dictionary:
-            DictionarySettingsView(
-                dictSyncVM: dictSyncVM,
-                clipSyncVM: clipSyncVM,
+                onOpenSyncWizard: onOpenSyncWizard,
                 highlightedId: highlightedId
             )
         case .advanced:
             AdvancedSettingsView(
                 store: store,
+                dictSyncVM: dictSyncVM,
                 highlightedId: highlightedId,
                 onRefreshAll: onRefreshAll
             )
@@ -79,15 +94,23 @@ struct CategoryDetailRouter: View {
     }
 }
 
-// MARK: - 1. 常用
+// MARK: - 1. 输入方案与语言
 
-struct CommonSettingsView: View {
+struct InputSchemaSettingsView: View {
     @ObservedObject var store: SettingsStore
     let isKeyboardEnabled: Bool
     let highlightedId: String?
 
     @State private var sample = ""
     @State private var samplePassword = ""
+    @State private var doublePinyinExpanded = SharedSettings.shared.selectedSchema.isDoublePinyin
+    @State private var yinxingExpanded = false
+
+    private var enabledLayoutsSummary: String {
+        let names = store.enabledKeyboardLayouts.compactMap { KeyboardCatalog.findLayout($0)?.spaceLabel }
+        if names.isEmpty { return "English" }
+        return names.prefix(3).joined(separator: "、") + (names.count > 3 ? " 等 \(names.count) 个" : "")
+    }
 
     var body: some View {
         Form {
@@ -109,7 +132,7 @@ struct CommonSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("1. 打开「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选择 Ifboard。")
                         .font(.subheadline)
-                    Text("2. 点进 Ifboard，打开「允许完全访问」（触感反馈、跳转设置、跨设备同步需要）。")
+                    Text("2. 点进 Ifboard，打开「允许完全访问」（触感反馈、跳转设置、多设备同步需要）。")
                         .font(.subheadline)
                 }
                 .warmCardRow()
@@ -137,18 +160,80 @@ struct CommonSettingsView: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker("默认中文方案", selection: $store.schema) {
-                        ForEach(RimeSchema.allCases) { item in
-                            Text(item.displayName).tag(item)
+                // 1. 全拼分组
+                Button {
+                    store.schema = .rimeIce
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("全拼 · \(RimeSchema.rimeIce.displayName)")
+                                .foregroundStyle(.primary)
+                            Text(RimeSchema.rimeIce.note)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if store.schema == .rimeIce {
+                            Image(systemName: "checkmark")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(AppTheme.brand)
                         }
                     }
-                    Text(store.schema.note)
+                }
+                .settingAnchor("schema", highlightedId: highlightedId)
+
+                // 2. 双拼折叠分组（小鹤双拼在内的全部 7 种双拼均收进此组）
+                DisclosureGroup(isExpanded: $doublePinyinExpanded) {
+                    ForEach(RimeSchema.allCases.filter(\.isDoublePinyin)) { item in
+                        Button {
+                            store.schema = item
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.displayName)
+                                        .foregroundStyle(.primary)
+                                    Text(item.note)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if store.schema == item {
+                                    Image(systemName: "checkmark")
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(AppTheme.brand)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text("双拼（7 种方案，含小鹤）")
+                        Spacer()
+                        if store.schema.isDoublePinyin {
+                            Text(store.schema.shortName)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.brandInk)
+                        }
+                    }
+                }
+                .warmCardRow()
+
+                // 3. 音形折叠分组（如实说明 iOS 端受包体与键盘扩展内存限制暂未随包内置）
+                DisclosureGroup(isExpanded: $yinxingExpanded) {
+                    Text("iOS 键盘扩展内存受限且词库需随安装包预编译，当前版本暂未随包内置音形方案，也暂未加入九键 / 14 键 / 18 键变体。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } label: {
+                    HStack {
+                        Text("音形")
+                        Spacer()
+                        Text("暂未内置")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .padding(.vertical, 2)
-                .settingAnchor("schema", highlightedId: highlightedId)
+                .warmCardRow()
 
                 SettingToggleRow(
                     title: "中文输入默认用英文标点",
@@ -171,24 +256,28 @@ struct CommonSettingsView: View {
                 )
                 .settingAnchor("rimeTraditionalization", highlightedId: highlightedId)
             } header: {
-                Text("输入方案")
+                Text("中文输入方案")
             } footer: {
-                Text("修改后重新弹出键盘或点击状态面板「重载配置」即可生效。")
+                Text("修改后重新弹出键盘或点击键盘菜单「重载配置」即可生效。")
             }
-        }
-        .warmFormStyle()
-    }
-}
 
-// MARK: - 2. 按键
+            Section("多语言键盘与智能空格") {
+                NavigationLink {
+                    LanguageLayoutsView(store: store)
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIconBadge(systemName: "globe", size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("语言与键盘布局")
+                            Text("已启用 \(store.enabledKeyboardLayouts.count) 个：\(enabledLayoutsSummary)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .settingAnchor("englishLayout", highlightedId: highlightedId)
 
-struct KeysSettingsView: View {
-    @ObservedObject var store: SettingsStore
-    let highlightedId: String?
-
-    var body: some View {
-        Form {
-            Section("英文与智能空格") {
                 SettingToggleRow(
                     title: "英文模式下「.」「,」后自动加空格",
                     note: SettingDescriptions.autoSpaceAfterPeriod,
@@ -217,7 +306,325 @@ struct KeysSettingsView: View {
                 )
                 .settingAnchor("englishDoubleSpacePeriod", highlightedId: highlightedId)
             }
+        }
+        .warmFormStyle()
+    }
+}
 
+// MARK: - 2. 词库与联想
+
+struct DictionarySettingsView: View {
+    @ObservedObject var store: SettingsStore
+    @ObservedObject var dictSyncVM: DictSyncViewModel
+    @ObservedObject var clipSyncVM: ClipSyncSettingsViewModel
+    let onOpenSyncWizard: () -> Void
+    let highlightedId: String?
+
+    @State private var showTouchModelAlert = false
+    @State private var showBackupConflictDialog = false
+
+    var body: some View {
+        Form {
+            Section("学词与补全") {
+                NavigationLink {
+                    LearnedWordsView()
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIconBadge(systemName: "text.book.closed", size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("学到的词")
+                            Text("分「中文」「英文」查看和删除自动学到的词")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .settingAnchor("learnedWords", highlightedId: highlightedId)
+
+                NavigationLink {
+                    PersonalCompletionsView()
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIconBadge(systemName: "text.badge.plus", size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("个人补全词条")
+                            Text("常用邮箱、带数字的词条或缩写，打前 4 位自动提示")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .settingAnchor("personalCompletions", highlightedId: highlightedId)
+            }
+
+            Section {
+                Button {
+                    showTouchModelAlert = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("触摸习惯（邻键纠错）")
+                                .foregroundStyle(.primary)
+                            Text(store.touchModelSummaryText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .settingAnchor("touchModel", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "z = zh · c = ch · s = sh",
+                    note: SettingDescriptions.fuzzyZhChSh,
+                    isOn: $store.fuzzyZhChSh
+                )
+                .settingAnchor("fuzzyZhChSh", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "en = eng",
+                    note: SettingDescriptions.fuzzyEnEng,
+                    isOn: $store.fuzzyEnEng
+                )
+                .settingAnchor("fuzzyEnEng", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "in = ing",
+                    note: SettingDescriptions.fuzzyInIng,
+                    isOn: $store.fuzzyInIng
+                )
+                .settingAnchor("fuzzyInIng", highlightedId: highlightedId)
+            } header: {
+                Text("纠错与模糊音")
+            } footer: {
+                Text("模糊音选中后两边互通，全拼与全部双拼方案均生效。")
+            }
+
+            Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("全拼自定义短语")
+                        Text("custom_phrase.txt")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(dictSyncVM.fullPhraseLineCount > 0 ? "\(dictSyncVM.fullPhraseLineCount) 条" : "未同步 / 空")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .settingAnchor("localCustomPhrases", highlightedId: highlightedId)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("双拼自定义短语")
+                        Text("custom_phrase_double.txt")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(dictSyncVM.doublePhraseLineCount > 0 ? "\(dictSyncVM.doublePhraseLineCount) 条" : "未同步 / 空")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .warmCardRow()
+            } header: {
+                Text("自定义短语")
+            } footer: {
+                Text("在电脑或安卓端编辑自定义短语并同步后，点下方「立即同步词库与设置」即可合入本机词库。")
+            }
+
+            if store.featureSyncEnabled {
+                Section {
+                    HStack {
+                        Text("当前通道")
+                        Spacer()
+                        Text(dictSyncVM.syncChannelHint)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .warmCardRow()
+
+                    HStack {
+                        Text("上次同步")
+                        Spacer()
+                        Text("\(dictSyncVM.lastSyncTimeText) · \(dictSyncVM.lastViaLabel)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .warmCardRow()
+
+                    HStack {
+                        Text("本机词库编号")
+                        Spacer()
+                        Text(dictSyncVM.installationId)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .settingAnchor("dictDeviceId", highlightedId: highlightedId)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("同步结果")
+                            .font(.subheadline)
+                        Text(dictSyncVM.lastSyncSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .warmCardRow()
+
+                    Button {
+                        // 刚导入过备份：先问以哪边为准，和「同步与传输」页一致
+                        if SharedSettings.shared.backupPendingSyncConflict {
+                            showBackupConflictDialog = true
+                        } else {
+                            dictSyncVM.syncNow()
+                        }
+                    } label: {
+                        HStack {
+                            Label(dictSyncVM.isSyncing ? "正在同步词库…" : "立即同步词库与设置", systemImage: "arrow.triangle.2.circlepath")
+                                .fontWeight(.medium)
+                            if dictSyncVM.isSyncing {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
+                    .settingAnchor("dictSyncNow", highlightedId: highlightedId)
+
+                    if !dictSyncVM.syncConfigured {
+                        Button {
+                            onOpenSyncWizard()
+                        } label: {
+                            Label("配置同步方式", systemImage: "wand.and.stars")
+                        }
+                        .warmCardRow()
+                    }
+                } header: {
+                    Text("词库同步")
+                } footer: {
+                    Text("按「同步与传输」中选定的主同步方式同步；若配置了备用同步，主通道不可用时自动回落，平时每 7 天顺带备份一次。")
+                }
+            }
+        }
+        .warmFormStyle()
+        .onAppear {
+            dictSyncVM.reload()
+        }
+        .confirmationDialog(
+            "导入备份后的首次同步",
+            isPresented: $showBackupConflictDialog,
+            titleVisibility: .visible
+        ) {
+            Button("以云端为准（推荐）") {
+                dictSyncVM.syncNow(conflictResolution: .preferCloud)
+            }
+            Button("以备份为准（用本机备份覆盖云端）", role: .destructive) {
+                dictSyncVM.syncNow(conflictResolution: .preferBackup)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("为了防止较旧的备份盖掉云端里更新的词条和设置，请选择本次同步的合并策略。")
+        }
+        .alert("触摸习惯（邻键纠错）", isPresented: $showTouchModelAlert) {
+            if store.touchModelSnapshot.samples > 0 {
+                Button("重置", role: .destructive) {
+                    store.resetTouchModel()
+                }
+            }
+            Button("关闭", role: .cancel) {}
+        } message: {
+            Text(store.touchModelDetailText)
+        }
+    }
+}
+
+// MARK: - 3. 候选与表情
+
+struct CandidatesSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
+            Section("候选与编码") {
+                SettingToggleRow(
+                    title: "双拼显示按下的字母",
+                    note: SettingDescriptions.flypyShowRawCode,
+                    isOn: $store.flypyShowRawCode
+                )
+                .settingAnchor("flypyShowRawCode", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "辅码查词单字优先",
+                    note: SettingDescriptions.searchSingleChar,
+                    isOn: $store.rimeSearchSingleChar
+                )
+                .settingAnchor("rimeSearchSingleChar", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("展开候选网格列数（竖屏）", selection: $store.expandedCandidateGridSpanPortrait) {
+                        ForEach(4...10, id: \.self) { n in
+                            Text(n == 6 ? "6 列（默认）" : "\(n) 列").tag(n)
+                        }
+                    }
+                    Picker("展开候选网格列数（横屏）", selection: $store.expandedCandidateGridSpanLandscape) {
+                        ForEach(4...12, id: \.self) { n in
+                            Text(n == 8 ? "8 列（默认）" : "\(n) 列").tag(n)
+                        }
+                    }
+                    Text(SettingDescriptions.expandedCandidateGridSpan)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .settingAnchor("expandedCandidateGridSpan", highlightedId: highlightedId)
+            }
+
+            Section("表情与符号") {
+                SettingToggleRow(
+                    title: "候选词显示 Emoji",
+                    note: SettingDescriptions.emoji,
+                    isOn: $store.rimeEmoji
+                )
+                .settingAnchor("rimeEmoji", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("表情默认肤色", selection: $store.defaultEmojiSkinTone) {
+                        ForEach(EmojiSkinTone.allCases) { tone in
+                            Text(tone.displayName).tag(tone)
+                        }
+                    }
+                    Text(SettingDescriptions.defaultEmojiSkinTone)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .settingAnchor("defaultEmojiSkinTone", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "隐藏系统不支持的表情",
+                    note: SettingDescriptions.hideUnsupportedEmojis,
+                    isOn: $store.hideUnsupportedEmojis
+                )
+                .settingAnchor("hideUnsupportedEmojis", highlightedId: highlightedId)
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 4. 按键与手势
+
+struct KeysSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
             Section("按键与手势") {
                 SettingToggleRow(
                     title: "显示中/英切换键",
@@ -310,7 +717,9 @@ struct KeysSettingsView: View {
                     isOn: $store.expandKeypressArea
                 )
                 .settingAnchor("expandKeypressArea", highlightedId: highlightedId)
+            }
 
+            Section("滑行输入") {
                 SettingToggleRow(
                     title: "滑行输入",
                     note: SettingDescriptions.glideTyping,
@@ -326,18 +735,6 @@ struct KeysSettingsView: View {
                 .disabled(!store.glideTyping)
                 .opacity(store.glideTyping ? 1.0 : 0.45)
                 .settingAnchor("glideTypingTrail", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("英文键盘布局", selection: $store.englishLayout) {
-                        ForEach(EnglishLayout.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.englishLayout)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .settingAnchor("englishLayout", highlightedId: highlightedId)
             }
 
             Section("键盘行为") {
@@ -388,193 +785,95 @@ struct KeysSettingsView: View {
                 }
                 .settingAnchor("oneHandedMode", highlightedId: highlightedId)
             }
-
-            Section("触感与音效") {
-                SettingToggleRow(
-                    title: "按键触感反馈",
-                    note: SettingDescriptions.hapticOnKeyPress,
-                    isOn: $store.hapticOnKeyPress
-                )
-                .settingAnchor("hapticOnKeyPress", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("按键触感强度")
-                        Spacer()
-                        Text("\(Int((store.hapticIntensity * 100.0).rounded()))%")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    Slider(value: $store.hapticIntensity, in: 0.2...1.0, step: 0.05)
-                    Text(SettingDescriptions.hapticIntensity)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .disabled(!store.hapticOnKeyPress)
-                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
-                .settingAnchor("hapticIntensity", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "松手时二次轻振",
-                    note: SettingDescriptions.hapticOnKeyUp,
-                    isOn: $store.hapticOnKeyUp
-                )
-                .disabled(!store.hapticOnKeyPress)
-                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
-                .settingAnchor("hapticOnKeyUp", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "连续操作步进振动",
-                    note: SettingDescriptions.hapticOnRepeat,
-                    isOn: $store.hapticOnRepeat
-                )
-                .settingAnchor("hapticOnRepeat", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "按键音",
-                    note: SettingDescriptions.soundOnKeyPress,
-                    isOn: $store.soundOnKeyPress
-                )
-                .settingAnchor("soundOnKeyPress", highlightedId: highlightedId)
-            }
         }
         .warmFormStyle()
     }
 }
 
-// MARK: - 3. 候选
+// MARK: - 4b. 平板（仅 iPad 出现，iPhone 上完全不显示）
 
-struct CandidatesSettingsView: View {
+struct TabletSettingsView: View {
     @ObservedObject var store: SettingsStore
     let highlightedId: String?
 
-    @State private var showTouchModelAlert = false
-
     var body: some View {
         Form {
-            Section("候选与编码") {
+            Section("双指手势与分体") {
                 SettingToggleRow(
-                    title: "双拼显示按下的字母",
-                    note: SettingDescriptions.flypyShowRawCode,
-                    isOn: $store.flypyShowRawCode
+                    title: "双指移动光标",
+                    note: SettingDescriptions.ipadTwoFingerCursor,
+                    isOn: $store.ipadTwoFingerCursorEnabled
                 )
-                .settingAnchor("flypyShowRawCode", highlightedId: highlightedId)
+                .settingAnchor("ipadTwoFingerCursor", highlightedId: highlightedId)
 
                 SettingToggleRow(
-                    title: "辅码查词单字优先",
-                    note: SettingDescriptions.searchSingleChar,
-                    isOn: $store.rimeSearchSingleChar
+                    title: "左右分体键盘",
+                    note: SettingDescriptions.ipadSplitKeyboard,
+                    isOn: $store.ipadSplitKeyboardEnabled
                 )
-                .settingAnchor("rimeSearchSingleChar", highlightedId: highlightedId)
+                .settingAnchor("ipadSplitKeyboard", highlightedId: highlightedId)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker("展开候选网格列数（竖屏）", selection: $store.expandedCandidateGridSpanPortrait) {
-                        ForEach(4...10, id: \.self) { n in
-                            Text(n == 6 ? "6 列（默认）" : "\(n) 列").tag(n)
-                        }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("分体宽度")
+                        Spacer()
+                        Text("\(Int(store.ipadSplitGapPercent.rounded()))%")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
                     }
-                    Picker("展开候选网格列数（横屏）", selection: $store.expandedCandidateGridSpanLandscape) {
-                        ForEach(4...12, id: \.self) { n in
-                            Text(n == 8 ? "8 列（默认）" : "\(n) 列").tag(n)
-                        }
-                    }
-                    Text(SettingDescriptions.expandedCandidateGridSpan)
+                    Slider(value: $store.ipadSplitGapPercent, in: 16...38, step: 2)
+                    Text(SettingDescriptions.ipadSplitGap)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .settingAnchor("expandedCandidateGridSpan", highlightedId: highlightedId)
+                .disabled(!store.ipadSplitKeyboardEnabled)
+                .opacity(store.ipadSplitKeyboardEnabled ? 1.0 : 0.45)
+                .settingAnchor("ipadSplitGap", highlightedId: highlightedId)
 
-                Button {
-                    showTouchModelAlert = true
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("触摸习惯（邻键纠错）")
-                                .foregroundStyle(.primary)
-                            Text(store.touchModelSummaryText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("双指手势灵敏度", selection: $store.ipadGestureSensitivity) {
+                        Text("低（更防误触）").tag(TabletTwoFingerGestureEngine.Sensitivity.low)
+                        Text("标准（默认）").tag(TabletTwoFingerGestureEngine.Sensitivity.standard)
+                        Text("高（更灵敏）").tag(TabletTwoFingerGestureEngine.Sensitivity.high)
                     }
+                    Text(SettingDescriptions.ipadGestureSensitivity)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .settingAnchor("touchModel", highlightedId: highlightedId)
+                .settingAnchor("ipadGestureSensitivity", highlightedId: highlightedId)
             }
 
             Section {
                 SettingToggleRow(
-                    title: "z = zh · c = ch · s = sh",
-                    note: SettingDescriptions.fuzzyZhChSh,
-                    isOn: $store.fuzzyZhChSh
+                    title: "滑行输入",
+                    note: SettingDescriptions.ipadGlideNote,
+                    isOn: $store.glideTyping
                 )
-                .settingAnchor("fuzzyZhChSh", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "en = eng",
-                    note: SettingDescriptions.fuzzyEnEng,
-                    isOn: $store.fuzzyEnEng
-                )
-                .settingAnchor("fuzzyEnEng", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "in = ing",
-                    note: SettingDescriptions.fuzzyInIng,
-                    isOn: $store.fuzzyInIng
-                )
-                .settingAnchor("fuzzyInIng", highlightedId: highlightedId)
+                .settingAnchor("ipadGlideTyping", highlightedId: highlightedId)
             } header: {
-                Text("模糊音")
+                Text("平板滑行输入")
             } footer: {
-                Text("选中后两边互通，全拼与全部双拼方案均生效。")
+                Text("此开关与「按键与手势 → 滑行输入」同步。分体状态下会自动暂停滑行输入，合并键盘后恢复。")
             }
 
-            Section("表情与符号") {
-                SettingToggleRow(
-                    title: "候选词显示 Emoji",
-                    note: SettingDescriptions.emoji,
-                    isOn: $store.rimeEmoji
-                )
-                .settingAnchor("rimeEmoji", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("表情默认肤色", selection: $store.defaultEmojiSkinTone) {
-                        ForEach(EmojiSkinTone.allCases) { tone in
-                            Text(tone.displayName).tag(tone)
-                        }
-                    }
-                    Text(SettingDescriptions.defaultEmojiSkinTone)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            Section("手势说明") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("• 双指同向滑动，或双指按住约 0.3 秒后滑动：上下左右移动光标。")
+                    Text("• 双指反向拉开：把键盘分成左右两半（T G B 在左，Y H N 在右，空格两侧都有）。")
+                    Text("• 双指捏合：合回完整键盘。光标与分体手势先判方向再触发，互不干扰。")
+                    Text("• 当系统将键盘切换为窄宽浮动小键盘时，自动按手机连续布局显示。")
                 }
-                .settingAnchor("defaultEmojiSkinTone", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "隐藏系统不支持的表情",
-                    note: SettingDescriptions.hideUnsupportedEmojis,
-                    isOn: $store.hideUnsupportedEmojis
-                )
-                .settingAnchor("hideUnsupportedEmojis", highlightedId: highlightedId)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 2)
+                .warmCardRow()
             }
         }
         .warmFormStyle()
-        .alert("触摸习惯（邻键纠错）", isPresented: $showTouchModelAlert) {
-            if store.touchModelSnapshot.samples > 0 {
-                Button("重置", role: .destructive) {
-                    store.resetTouchModel()
-                }
-            }
-            Button("关闭", role: .cancel) {}
-        } message: {
-            Text(store.touchModelDetailText)
-        }
     }
 }
 
-// MARK: - 4. 外观
+// MARK: - 5. 外观
 
 struct AppearanceSettingsView: View {
     @ObservedObject var store: SettingsStore
@@ -605,7 +904,7 @@ struct AppearanceSettingsView: View {
                 .settingAnchor("themeStyle", highlightedId: highlightedId)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("预设种子色")
+                    Text("预设颜色")
                         .font(.subheadline)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
                         ForEach(ThemeColorPreset.presets) { preset in
@@ -648,7 +947,7 @@ struct AppearanceSettingsView: View {
 
                 HStack {
                     ColorPicker(
-                        "自定义种子色",
+                        "自定义颜色",
                         selection: store.customSeedColorBinding,
                         supportsOpacity: false
                     )
@@ -757,14 +1056,73 @@ struct AppearanceSettingsView: View {
     }
 }
 
-// MARK: - 5. 同步
+// MARK: - 6. 声音与振动
 
-struct SyncSettingsView: View {
+struct SoundHapticSettingsView: View {
     @ObservedObject var store: SettingsStore
-    @ObservedObject var clipSyncVM: ClipSyncSettingsViewModel
-    @ObservedObject var dictSyncVM: DictSyncViewModel
-    @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
-    @ObservedObject private var transferManager = FileTransferManager.shared
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
+            Section("触感振动") {
+                SettingToggleRow(
+                    title: "按键振动反馈",
+                    note: SettingDescriptions.hapticOnKeyPress,
+                    isOn: $store.hapticOnKeyPress
+                )
+                .settingAnchor("hapticOnKeyPress", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("按键振动强度")
+                        Spacer()
+                        Text("\(Int((store.hapticIntensity * 100.0).rounded()))%")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $store.hapticIntensity, in: 0.2...1.0, step: 0.05)
+                    Text(SettingDescriptions.hapticIntensity)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!store.hapticOnKeyPress)
+                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
+                .settingAnchor("hapticIntensity", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "松手时二次轻振",
+                    note: SettingDescriptions.hapticOnKeyUp,
+                    isOn: $store.hapticOnKeyUp
+                )
+                .disabled(!store.hapticOnKeyPress)
+                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
+                .settingAnchor("hapticOnKeyUp", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "连续操作步进振动",
+                    note: SettingDescriptions.hapticOnRepeat,
+                    isOn: $store.hapticOnRepeat
+                )
+                .settingAnchor("hapticOnRepeat", highlightedId: highlightedId)
+            }
+
+            Section("按键声音") {
+                SettingToggleRow(
+                    title: "按键音",
+                    note: SettingDescriptions.soundOnKeyPress,
+                    isOn: $store.soundOnKeyPress
+                )
+                .settingAnchor("soundOnKeyPress", highlightedId: highlightedId)
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 7. 剪贴板
+
+struct ClipboardSettingsView: View {
+    @ObservedObject var store: SettingsStore
     let highlightedId: String?
 
     @State private var showClearClipboardConfirm = false
@@ -772,181 +1130,75 @@ struct SyncSettingsView: View {
 
     var body: some View {
         Form {
-            Section("跨设备同步与文件") {
-                NavigationLink {
-                    ClipSyncSettingsView(vm: clipSyncVM)
-                } label: {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "doc.on.clipboard", size: 32)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("剪贴板同步与配对")
-                            Text(clipSyncVM.syncEnabled ? clipSyncVM.statusText : "配对码、局域网、Cloudflare、WebDAV 与 OneDrive")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Text(clipSyncVM.shortState)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .settingAnchor("clipSyncEntry", highlightedId: highlightedId)
-
-                NavigationLink {
-                    TransferView()
-                } label: {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "paperplane.fill", size: 32)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("传输文件")
-                            Text(transferManager.isLanConnected
-                                 ? "已连 \(transferManager.connectedHubName ?? "电脑") · 前台接收中"
-                                 : "与电脑、安卓设备端到端加密互传文件")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        if !transferManager.stagedFiles.isEmpty {
-                            Text("待发 \(transferManager.stagedFiles.count)")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.brandInk)
-                        } else if !transferManager.receivedFiles.isEmpty {
-                            Text("已收 \(transferManager.receivedFiles.count)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .settingAnchor("transferFiles", highlightedId: highlightedId)
-
-                HStack {
-                    Text("本地网络权限")
-                    Spacer()
-                    Text(localNetPerm.state.title)
-                        .font(.caption)
-                        .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
-                }
-                .settingAnchor("localNetworkPerm", highlightedId: highlightedId)
-
-                if localNetPerm.state.isDenied, let guide = localNetPerm.state.guidanceText {
-                    Text(guide)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .warmCardRow()
-                    Button("打开系统设置授权本地网络") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .warmCardRow()
-                }
-            }
-
             Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("词库与设置同步")
-                        Text("通道：\(dictSyncVM.syncChannelHint) · 上次：\(dictSyncVM.lastSyncTimeText)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button(dictSyncVM.isSyncing ? "同步中…" : "立即同步") {
-                        dictSyncVM.syncNow()
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .buttonStyle(.bordered)
-                    .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
-                }
-                .warmCardRow()
-                if !dictSyncVM.syncConfigured {
-                    Text("还没有配置同步：先在上方「剪贴板同步与配对」里完成配对并开启云中转或 WebDAV。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .warmCardRow()
-                } else if !dictSyncVM.lastSyncSummary.isEmpty {
-                    Text(dictSyncVM.lastSyncSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .warmCardRow()
-                }
-            } header: {
-                Text("词库与配置")
-            } footer: {
-                Text("完整的 Rime 设备号、同步结果与自定义短语状态可在首页「词库」分类中查看。")
-            }
-
-            Section("本地剪贴板") {
                 SettingToggleRow(
-                    title: "记录剪贴板历史",
+                    title: "启用剪贴板",
                     note: SettingDescriptions.clipboardListening,
                     isOn: $store.clipboardListening
                 )
                 .settingAnchor("clipboardListening", highlightedId: highlightedId)
+            } header: {
+                Text("剪贴板总开关")
+            } footer: {
+                Text("关闭后，键盘工具栏剪贴板按钮、键盘菜单入口、逗号长按剪贴板项、快捷粘贴条与剪贴板同步入口都会消失；重新打开即可恢复。")
+            }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("剪贴板历史保留条数", selection: $store.clipboardHistoryLimit) {
-                        Text("10 条").tag(10)
-                        Text("20 条（默认）").tag(20)
-                        Text("30 条").tag(30)
-                        Text("50 条").tag(50)
-                        Text("100 条").tag(100)
+            if store.clipboardListening {
+                Section("历史与快捷粘贴") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("剪贴板历史保留条数", selection: $store.clipboardHistoryLimit) {
+                            Text("10 条").tag(10)
+                            Text("20 条（默认）").tag(20)
+                            Text("30 条").tag(30)
+                            Text("50 条").tag(50)
+                            Text("100 条").tag(100)
+                        }
+                        Text(SettingDescriptions.clipboardHistoryLimit)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    Text(SettingDescriptions.clipboardHistoryLimit)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .disabled(!store.clipboardListening)
-                .opacity(store.clipboardListening ? 1.0 : 0.45)
-                .settingAnchor("clipboardHistoryLimit", highlightedId: highlightedId)
+                    .settingAnchor("clipboardHistoryLimit", highlightedId: highlightedId)
 
-                SettingToggleRow(
-                    title: "工具栏显示剪贴板快捷粘贴",
-                    note: SettingDescriptions.clipboardSuggestion,
-                    isOn: $store.clipboardSuggestionEnabled
-                )
-                .settingAnchor("clipboardSuggestionEnabled", highlightedId: highlightedId)
+                    SettingToggleRow(
+                        title: "工具栏显示快捷粘贴",
+                        note: SettingDescriptions.clipboardSuggestion,
+                        isOn: $store.clipboardSuggestionEnabled
+                    )
+                    .settingAnchor("clipboardSuggestionEnabled", highlightedId: highlightedId)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("快捷粘贴提示保留时间", selection: $store.clipboardItemTimeoutSec) {
-                        Text("15 秒").tag(15)
-                        Text("30 秒").tag(30)
-                        Text("60 秒（默认）").tag(60)
-                        Text("120 秒").tag(120)
-                        Text("300 秒").tag(300)
-                        Text("永不自动隐藏").tag(-1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("快捷粘贴提示保留时间", selection: $store.clipboardItemTimeoutSec) {
+                            Text("15 秒").tag(15)
+                            Text("30 秒").tag(30)
+                            Text("60 秒（默认）").tag(60)
+                            Text("120 秒").tag(120)
+                            Text("300 秒").tag(300)
+                            Text("永不自动隐藏").tag(-1)
+                        }
+                        Text(SettingDescriptions.clipboardItemTimeout)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    Text(SettingDescriptions.clipboardItemTimeout)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .settingAnchor("clipboardItemTimeoutSec", highlightedId: highlightedId)
+                    .settingAnchor("clipboardItemTimeoutSec", highlightedId: highlightedId)
 
-                SettingToggleRow(
-                    title: "剪贴板粘贴后自动返回键盘",
-                    note: SettingDescriptions.clipboardReturnAfterPaste,
-                    isOn: $store.clipboardReturnAfterPaste
-                )
-                .settingAnchor("clipboardReturnAfterPaste", highlightedId: highlightedId)
+                    SettingToggleRow(
+                        title: "粘贴后自动返回键盘",
+                        note: SettingDescriptions.clipboardReturnAfterPaste,
+                        isOn: $store.clipboardReturnAfterPaste
+                    )
+                    .settingAnchor("clipboardReturnAfterPaste", highlightedId: highlightedId)
 
-                Button(role: .destructive) {
-                    showClearClipboardConfirm = true
-                } label: {
-                    Text(clipboardClearedNotice ? "已清空未固定剪贴板记录" : "清空未固定剪贴板记录")
+                    Button(role: .destructive) {
+                        showClearClipboardConfirm = true
+                    } label: {
+                        Text(clipboardClearedNotice ? "已清空未固定剪贴板记录" : "清空未固定剪贴板记录")
+                    }
+                    .settingAnchor("clearClipboard", highlightedId: highlightedId)
                 }
-                .settingAnchor("clearClipboard", highlightedId: highlightedId)
             }
         }
         .warmFormStyle()
         .onAppear {
-            // 从「剪贴板同步与配对」返回时刷新：配对 / 同步通道 / 剪贴板历史开关可能在那边改过
-            clipSyncVM.reload()
-            dictSyncVM.reload()
             if store.clipboardListening != SharedSettings.shared.clipboardListening {
                 store.clipboardListening = SharedSettings.shared.clipboardListening
             }
@@ -966,133 +1218,412 @@ struct SyncSettingsView: View {
     }
 }
 
-// MARK: - 6. 词库
+// MARK: - 8. 同步与传输
 
-struct DictionarySettingsView: View {
-    @ObservedObject var dictSyncVM: DictSyncViewModel
+struct SyncTransferSettingsView: View {
+    @ObservedObject var store: SettingsStore
     @ObservedObject var clipSyncVM: ClipSyncSettingsViewModel
+    @ObservedObject var dictSyncVM: DictSyncViewModel
+    @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
+    @ObservedObject private var transferManager = FileTransferManager.shared
+    let onOpenSyncWizard: () -> Void
     let highlightedId: String?
+
+    @State private var showSwitchMethodSheet = false
+    @State private var backupFoldExpanded = false
+    @State private var showAddTimePicker = false
+    @State private var newTimeDate = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var showBackupConflictDialog = false
+
+    private var parsedTimes: [AutoSyncScheduleConfig.TimeOfDay] {
+        AutoSyncScheduleConfig.parseTimes(store.autoSyncTimesRaw)
+    }
 
     var body: some View {
         Form {
             Section {
-                HStack {
-                    Text("同步通道")
-                    Spacer()
-                    Text(dictSyncVM.syncChannelHint)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .warmCardRow()
-
-                HStack {
-                    Text("上次同步时间")
-                    Spacer()
-                    Text(dictSyncVM.lastSyncTimeText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .warmCardRow()
-
-                HStack {
-                    Text("本机 Rime 设备号")
-                    Spacer()
-                    Text(dictSyncVM.installationId)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                .settingAnchor("dictDeviceId", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("同步结果")
-                        .font(.subheadline)
-                    Text(dictSyncVM.lastSyncSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .warmCardRow()
-
-                Button {
-                    dictSyncVM.syncNow()
-                } label: {
-                    HStack {
-                        Label(dictSyncVM.isSyncing ? "正在同步词库…" : "立即同步词库与设置", systemImage: "arrow.triangle.2.circlepath")
-                            .fontWeight(.medium)
-                        if dictSyncVM.isSyncing {
-                            Spacer()
-                            ProgressView()
-                        }
-                    }
-                }
-                .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
-                .settingAnchor("dictSyncNow", highlightedId: highlightedId)
-
-                if !dictSyncVM.syncConfigured {
-                    NavigationLink {
-                        ClipSyncSettingsView(vm: clipSyncVM)
-                    } label: {
-                        Label("前往配置云中转或 WebDAV", systemImage: "link")
-                    }
-                    .warmCardRow()
-                }
+                SettingToggleRow(
+                    title: "启用同步",
+                    note: SettingDescriptions.featureSyncEnabled,
+                    isOn: $store.featureSyncEnabled
+                )
+                .settingAnchor("featureSyncEnabled", highlightedId: highlightedId)
             } header: {
-                Text("词库与短语同步")
-            } footer: {
-                if dictSyncVM.usesCloudStore {
-                    Text("将经云中转端到端加密同步用户词频（*.userdb.txt）、iOS 个人设置（_settings/ios/）与跨端共享自定义短语（_settings/shared/）。当前模式：\(RimeDictSyncManager.shared.currentMode.displayName)。")
-                } else if dictSyncVM.syncConfigured {
-                    Text("将经 WebDAV 同步用户词频（*.userdb.txt）、iOS 个人设置（_settings/ios/）与跨端共享自定义短语（_settings/shared/）。当前模式：\(RimeDictSyncManager.shared.currentMode.displayName)。")
-                } else {
-                    Text("请先在「同步 → 剪贴板同步与配对」中填写云中转地址并完成配对，或配置 WebDAV 账号与密码，即可与安卓、电脑小狼毫双向合并词库与自定义短语。")
-                }
+                Text("同步总开关")
             }
 
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("全拼自定义短语")
-                        Text("custom_phrase.txt")
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(dictSyncVM.fullPhraseLineCount > 0 ? "\(dictSyncVM.fullPhraseLineCount) 条" : "未同步 / 空")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .settingAnchor("localCustomPhrases", highlightedId: highlightedId)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("双拼自定义短语")
-                        Text("custom_phrase_double.txt")
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(dictSyncVM.doublePhraseLineCount > 0 ? "\(dictSyncVM.doublePhraseLineCount) 条" : "未同步 / 空")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .warmCardRow()
-            } header: {
-                Text("自定义短语")
-            } footer: {
-                Text("在电脑或安卓端编辑自定义短语并同步后，点上方「立即同步词库与设置」即可自动合入本机 Rime 词库。")
+            // 规格 B1：关掉「同步」总开关后，同步页只剩上面这个开关，配置保留、重开即恢复
+            if store.featureSyncEnabled {
+                primarySyncSection
+                autoSyncSection
+                fileTransferSection
+                dictSyncSection
             }
         }
         .warmFormStyle()
         .onAppear {
+            clipSyncVM.reload()
             dictSyncVM.reload()
+        }
+        .sheet(isPresented: $showSwitchMethodSheet) {
+            SyncWizardView(
+                isOnboarding: false,
+                isKeyboardEnabled: KeyboardEnableStatus.isEnabled(),
+                startAtMethodPicker: true
+            ) {
+                store.reload()
+                clipSyncVM.reload()
+                dictSyncVM.reload()
+            }
+        }
+        .confirmationDialog(
+            "导入备份后的首次同步",
+            isPresented: $showBackupConflictDialog,
+            titleVisibility: .visible
+        ) {
+            Button("以云端为准（推荐）") {
+                dictSyncVM.syncNow(conflictResolution: .preferCloud)
+            }
+            Button("以备份为准（用本机备份覆盖云端）", role: .destructive) {
+                dictSyncVM.syncNow(conflictResolution: .preferBackup)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("为了防止较旧的备份盖掉云端里更新的词条和设置，请选择本次同步的合并策略。")
+        }
+    }
+
+    @ViewBuilder
+    private var primarySyncSection: some View {
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("当前主同步")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(store.syncMethod.displayName)
+                        .font(.body.weight(.semibold))
+                    Text(store.syncMethod.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusPillBadge(
+                    text: store.syncMethod.shortName,
+                    tint: AppTheme.sage,
+                    background: AppTheme.sageSoft
+                )
+            }
+            .padding(.vertical, 2)
+            .settingAnchor("syncMethod", highlightedId: highlightedId)
+
+            NavigationLink {
+                ClipSyncSettingsView(vm: clipSyncVM, onOpenSyncWizard: {
+                    showSwitchMethodSheet = true
+                })
+            } label: {
+                HStack(spacing: 12) {
+                    CategoryIconBadge(systemName: "slider.horizontal.3", size: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("当前方式设置与配对信息")
+                        Text(dictSyncVM.syncChannelHint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if store.clipboardListening {
+                        Text(clipSyncVM.shortState)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .settingAnchor("clipSyncEntry", highlightedId: highlightedId)
+
+            // 规格 A8：只显示当前主同步，其余方式不铺开，只给一行「更换同步方式」
+            Button {
+                showSwitchMethodSheet = true
+            } label: {
+                HStack {
+                    Label("更换同步方式", systemImage: "arrow.left.arrow.right")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("四选一")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .settingAnchor("syncWizard", highlightedId: highlightedId)
+
+            // 规格 A7 & A8：备用同步折叠成一行，点开才展开
+            DisclosureGroup(isExpanded: $backupFoldExpanded) {
+                Picker("备用同步方式", selection: $store.syncBackup) {
+                    ForEach(SyncBackupMethod.availableOptions(for: store.syncMethod)) { opt in
+                        Text(opt.displayName).tag(opt)
+                    }
+                }
+                Text("主同步连不上时自动改走备用同步；正常时每 7 天顺带备份一次。具体账号可在上方「当前方式设置与配对信息」的备用同步栏填写。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } label: {
+                HStack {
+                    Text("备用同步")
+                    Spacer()
+                    Text(store.syncBackup.displayName)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .settingAnchor("syncBackup", highlightedId: highlightedId)
+
+            HStack {
+                Text("本地网络权限")
+                Spacer()
+                Text(localNetPerm.state.title)
+                    .font(.caption)
+                    .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
+            }
+            .settingAnchor("localNetworkPerm", highlightedId: highlightedId)
+
+            if localNetPerm.state.isDenied, let guide = localNetPerm.state.guidanceText {
+                Text(guide)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .warmCardRow()
+                Button("打开系统设置授权本地网络") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .warmCardRow()
+            }
+        } header: {
+            Text("主同步与备用同步")
+        }
+    }
+
+    // 规格 C：自动同步时间
+    @ViewBuilder
+    private var autoSyncSection: some View {
+        Section {
+            SettingToggleRow(
+                title: "自动同步",
+                note: "按下方计划自动同步词库与设置；手动「立即同步」不受限制",
+                isOn: $store.autoSyncEnabled
+            )
+            .settingAnchor("autoSyncSchedule", highlightedId: highlightedId)
+
+            if store.autoSyncEnabled {
+                Picker("自动同步方式", selection: $store.autoSyncMode) {
+                    ForEach(AutoSyncMode.allCases) { m in
+                        Text(m.displayName).tag(m)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .warmCardRow()
+
+                if store.autoSyncMode == .interval {
+                    Picker("同步间隔", selection: $store.autoSyncIntervalMin) {
+                        ForEach(AutoSyncScheduleConfig.allowedIntervalsMin, id: \.self) { mins in
+                            Text(AutoSyncScheduleConfig.intervalLabel(mins)).tag(mins)
+                        }
+                    }
+                    .warmCardRow()
+                } else {
+                    ForEach(parsedTimes, id: \.self) { tod in
+                        HStack {
+                            Text(tod.formatted)
+                                .font(.system(.body, design: .monospaced))
+                            Spacer()
+                            if parsedTimes.count > 1 {
+                                Button(role: .destructive) {
+                                    removeFixedTime(tod)
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                        .foregroundStyle(.red)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .warmCardRow()
+                    }
+
+                    if parsedTimes.count < AutoSyncScheduleConfig.maxFixedTimesCount {
+                        if showAddTimePicker {
+                            DatePicker("选择时间", selection: $newTimeDate, displayedComponents: .hourAndMinute)
+                                .warmCardRow()
+                            HStack {
+                                Button("添加该时间") {
+                                    addFixedTime(from: newTimeDate)
+                                    showAddTimePicker = false
+                                }
+                                .buttonStyle(.borderedProminent)
+                                Button("取消") {
+                                    showAddTimePicker = false
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            .warmCardRow()
+                        } else {
+                            Button {
+                                showAddTimePicker = true
+                            } label: {
+                                Label("添加固定时间（最多 \(AutoSyncScheduleConfig.maxFixedTimesCount) 个）", systemImage: "plus.circle")
+                            }
+                            .warmCardRow()
+                        }
+                    }
+                }
+
+                SettingToggleRow(
+                    title: "只在 Wi-Fi 下自动同步",
+                    note: "开启后使用移动数据时跳过自动同步（手动「立即同步」仍可用）",
+                    isOn: $store.autoSyncWifiOnly
+                )
+                .warmCardRow()
+            }
+        } header: {
+            Text("自动同步时间")
+        } footer: {
+            Text(SettingDescriptions.autoSyncIosNote)
+        }
+    }
+
+    @ViewBuilder
+    private var fileTransferSection: some View {
+        Section {
+            SettingToggleRow(
+                title: "文件传输",
+                note: SettingDescriptions.featureTransferEnabled,
+                isOn: $store.featureTransferEnabled
+            )
+            .settingAnchor("featureTransferEnabled", highlightedId: highlightedId)
+
+            if store.featureTransferEnabled && clipSyncVM.fingerprint != nil {
+                NavigationLink {
+                    TransferView()
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIconBadge(systemName: "paperplane.fill", size: 32)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("传输文件")
+                            Text(transferManager.isLanConnected
+                                 ? "已连 \(transferManager.connectedHubName ?? "电脑") · 前台接收中"
+                                 : "与电脑、安卓设备端到端加密互传文件与照片")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if !transferManager.stagedFiles.isEmpty {
+                            Text("待发 \(transferManager.stagedFiles.count)")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.brandInk)
+                        } else if !transferManager.receivedFiles.isEmpty {
+                            Text("已收 \(transferManager.receivedFiles.count)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .settingAnchor("transferFiles", highlightedId: highlightedId)
+            } else if store.featureTransferEnabled {
+                Text("完成设备配对后即可在这里互相发送文件与照片。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .settingAnchor("transferFiles", highlightedId: highlightedId)
+            }
+        } header: {
+            Text("文件传输")
+        }
+    }
+
+    @ViewBuilder
+    private var dictSyncSection: some View {
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("词库与设置同步")
+                    Text("通道：\(dictSyncVM.syncChannelHint)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text("上次：\(dictSyncVM.lastSyncTimeText)（经 \(dictSyncVM.lastViaLabel)）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button(dictSyncVM.isSyncing ? "同步中…" : "立即同步") {
+                    triggerManualDictSync()
+                }
+                .font(.subheadline.weight(.medium))
+                .buttonStyle(.bordered)
+                .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
+            }
+            .warmCardRow()
+
+            if SharedSettings.shared.backupPendingSyncConflict {
+                Label("已导入备份：点击「立即同步」时会先询问以云端为准还是以备份为准。", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.amber)
+                    .warmCardRow()
+            }
+
+            if !dictSyncVM.syncConfigured {
+                Text("当前同步方式无需或尚未配置云端通道：点上方「更换同步方式」即可切换或配置。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .warmCardRow()
+            } else if !dictSyncVM.lastSyncSummary.isEmpty {
+                Text(dictSyncVM.lastSyncSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .warmCardRow()
+            }
+        } header: {
+            Text("词库与配置同步")
+        }
+    }
+
+    private func triggerManualDictSync() {
+        if SharedSettings.shared.backupPendingSyncConflict {
+            showBackupConflictDialog = true
+        } else {
+            dictSyncVM.syncNow()
+        }
+    }
+
+    private func addFixedTime(from date: Date) {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let tod = AutoSyncScheduleConfig.TimeOfDay(hour: comps.hour ?? 9, minute: comps.minute ?? 0)
+        var list = parsedTimes
+        if !list.contains(tod) && list.count < AutoSyncScheduleConfig.maxFixedTimesCount {
+            list.append(tod)
+            store.autoSyncTimesRaw = AutoSyncScheduleConfig.formatTimes(list)
+        }
+    }
+
+    private func removeFixedTime(_ tod: AutoSyncScheduleConfig.TimeOfDay) {
+        var list = parsedTimes
+        list.removeAll { $0 == tod }
+        if !list.isEmpty {
+            store.autoSyncTimesRaw = AutoSyncScheduleConfig.formatTimes(list)
         }
     }
 }
 
-// MARK: - 7. 高级
+// MARK: - 9. 备份与高级
 
 struct AdvancedSettingsView: View {
     @ObservedObject var store: SettingsStore
+    @ObservedObject var dictSyncVM: DictSyncViewModel
     let highlightedId: String?
     let onRefreshAll: () -> Void
 
@@ -1104,14 +1635,46 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Section("运行状态与签名") {
+            Section("备份与更新") {
+                NavigationLink {
+                    BackupRestoreView(store: store, onRestored: onRefreshAll)
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIconBadge(systemName: "clock.arrow.circlepath", size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("备份与恢复")
+                            Text("本地导出/导入 .zip，以及云端备份（每台设备留 3 份）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .settingAnchor("backupRestore", highlightedId: highlightedId)
+
+                NavigationLink {
+                    OneClickCheckView(dictSyncVM: dictSyncVM, onRefreshAll: onRefreshAll)
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIconBadge(systemName: "arrow.triangle.2.circlepath.circle", size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("检查更新与同步")
+                            Text("一键检查软件更新、已下载的语言词典并执行同步")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .settingAnchor("oneClickCheck", highlightedId: highlightedId)
+            }
+
+            Section("运行状态与共享空间") {
                 HStack {
                     Image(systemName: store.appGroupAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(store.appGroupAvailable ? AppTheme.sage : AppTheme.amber)
-                    Text("App Group：\(store.appGroupAvailable ? "可用" : "不可用")")
+                    Text("共享空间（App Group）：\(store.appGroupAvailable ? "可用" : "不可用")")
                         .fontWeight(.medium)
                     Spacer()
-                    Text(store.appGroupAvailable ? "跨进程已互通" : "独立容器")
+                    Text(store.appGroupAvailable ? "已互通" : "独立容器")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1130,7 +1693,7 @@ struct AdvancedSettingsView: View {
                 .warmCardRow()
 
                 if !store.appGroupAvailable {
-                    Text("自签描述文件里没有 App Group，已改用钥匙串在主 App 与键盘之间同步设置：在这里改完后切回任意输入框、重新弹出键盘即可生效。词库等大文件仍由键盘自己同步。")
+                    Text("当前自签安装没有共享空间，已自动改用系统钥匙串在主 App 和键盘之间传递设置：改完设置切回输入框重弹键盘即可生效。词库等大文件仍由键盘自动同步。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .warmCardRow()
@@ -1162,7 +1725,7 @@ struct AdvancedSettingsView: View {
                 .warmCardRow()
 
                 if !store.appGroupAvailable {
-                    Text("自签安装（没有 App Group）时，键盘的按键耗时记录在键盘自己的容器里，这里看不到。")
+                    Text("没有共享空间时，键盘的按键耗时保存在键盘自己的容器里，这里看不到。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .warmCardRow()
@@ -1220,6 +1783,7 @@ struct AdvancedSettingsView: View {
                             }
                             Button(perfCopiedNotice ? "已复制" : "复制") {
                                 UIPasteboard.general.string = perfLogPreview
+                                ClipSyncManager.shared.noteSelfPasteboardWrite()
                                 perfCopiedNotice = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                     perfCopiedNotice = false
@@ -1234,7 +1798,7 @@ struct AdvancedSettingsView: View {
     }
 }
 
-// MARK: - 8. 关于
+// MARK: - 10. 关于与帮助
 
 struct AboutSettingsView: View {
     let highlightedId: String?
@@ -1258,7 +1822,7 @@ struct AboutSettingsView: View {
                         Text("版本 \(shortVersion)（Build \(buildVersion)）")
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
-                        Text("内置 Rime 引擎、雾凇拼音、小鹤双拼与跨设备端到端加密同步。")
+                        Text("支持全拼、多种双拼、滑行输入与跨设备加密同步。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1281,10 +1845,23 @@ struct AboutSettingsView: View {
                 }
             }
 
+            Section("常用手势速查") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("• 长按空格键：进入触控板，上下左右移动光标（iPad 也支持双指直接滑动）。")
+                    Text("• 空格左右滑：快速左右微调光标。")
+                    Text("• 退格键左滑 / 上滑：连续选删 / 一键清空输入框。")
+                    Text("• 字母键下滑：快速输入数字与常用符号，也可以在「按键与手势」里改成复制粘贴等动作。")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+                .warmCardRow()
+            }
+
             Section("开源许可") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("输入引擎：Rime / librime（BSD-3-Clause）")
-                    Text("词库与方案：雾凇拼音 rime-ice（全拼、小鹤双拼、英文混输）")
+                    Text("词库与方案：雾凇拼音 rime-ice（全拼、多种双拼与英文混输）")
                     Text("动态配色：Material Color Utilities HCT 色板算法")
                 }
                 .font(.caption)

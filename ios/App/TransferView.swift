@@ -105,13 +105,28 @@ struct TransferView: View {
 
     var body: some View {
         Form {
-            statusSection
-            devicesSection
-            sendSection
-            if !manager.tasks.isEmpty {
-                tasksSection
+            if !FeatureAvailability.transferEnabled {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("文件传输已关闭", systemImage: "slash.circle")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                        Text("你已在「同步与传输」中关闭了文件传输开关。关闭期间不会发送也不会接收任何文件，重新开启后即可继续使用。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 6)
+                }
+            } else {
+                statusSection
+                devicesSection
+                sendSection
+                if !manager.tasks.isEmpty {
+                    tasksSection
+                }
+                receivedFilesSection
             }
-            receivedFilesSection
         }
         .warmFormStyle()
         .navigationTitle("传输文件")

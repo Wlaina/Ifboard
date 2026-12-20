@@ -132,16 +132,24 @@ enum MaterialIcons {
             ]
         ),
         .backspace: VectorSpec(
-            viewport: 960,
-            translateY: 960,
+            viewport: 108,
+            translateY: 0,
             layers: [
                 PathLayer(
-                    data: "M360-200q-20 0-37.5-9T294-234L153-434q-15-21-15-46t15-46l141-200q11-16 28.5-25t37.5-9h400q33 0 56.5 23.5T840-680v400q0 33-23.5 56.5T760-200H360Zm400-80v-400 400Zm-400 0h400v-400H360L218-480l142 200Zm200-144 76 76q11 11 28 11t28-11q11-11 11-28t-11-28l-76-76 76-76q11-11 11-28t-11-28q-11-11-28-11t-28 11l-76 76-76-76q-11-11-28-11t-28 11q-11 11-11 28t11 28l76 76-76 76q-11 11-11 28t11 28q11 11 28 11t28-11l76-76Z",
-                    filled: true,
-                    stroked: false,
-                    strokeWidth: 0,
+                    data: "M15.35,54 L36.25,26.25 L85,26.25 L85,81.75 L36.25,81.75 Z",
+                    filled: false,
+                    stroked: true,
+                    strokeWidth: 6.5,
                     lineCap: .butt,
-                    lineJoin: .miter
+                    lineJoin: .round
+                ),
+                PathLayer(
+                    data: "M45.95,43.3 L67.75,64.7 M67.75,43.3 L45.95,64.7",
+                    filled: false,
+                    stroked: true,
+                    strokeWidth: 6.2,
+                    lineCap: .round,
+                    lineJoin: .round
                 ),
             ]
         ),
@@ -374,7 +382,7 @@ enum MaterialIcons {
             translateY: 960,
             layers: [
                 PathLayer(
-                    data: "M320-200q-17 0-28.5-11.5T280-240q0-17 11.5-28.5T320-280h244q63 0 109.5-40T720-420q0-60-46.5-100T564-560H312l76 76q11 11 11 28t-11 28q-11 11-28 11t-28-11L188-572q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l144-144q11-11 28-11t28 11q11 11 11 28t-11 28l-76 76h252q97 0 166.5 63T800-420q0 94-69.5 157T564-200H320Z",
+                    data: "M280-200v-80h284q63 0 109.5-40T720-420q0-60-46.5-100T564-560H312l104 104-56 56-200-200 200-200 56 56-104 104h252q97 0 166.5 63T800-420q0 94-69.5 157T564-200H280Z",
                     filled: true,
                     stroked: false,
                     strokeWidth: 0,
@@ -456,10 +464,9 @@ enum MaterialIcons {
         .redo: VectorSpec(
             viewport: 960,
             translateY: 960,
-            flipX: true,
             layers: [
                 PathLayer(
-                    data: "M320-200q-17 0-28.5-11.5T280-240q0-17 11.5-28.5T320-280h244q63 0 109.5-40T720-420q0-60-46.5-100T564-560H312l76 76q11 11 11 28t-11 28q-11 11-28 11t-28-11L188-572q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l144-144q11-11 28-11t28 11q11 11 11 28t-11 28l-76 76h252q97 0 166.5 63T800-420q0 94-69.5 157T564-200H320Z",
+                    data: "M680-200v-80H396q-63 0-109.5-40T240-420q0-60 46.5-100T396-560h252L544-456l56 56 200-200-200-200-56 56 104 104H396q-97 0-166.5 63T160-420q0 94 69.5 157T396-200h284Z",
                     filled: true,
                     stroked: false,
                     strokeWidth: 0,
