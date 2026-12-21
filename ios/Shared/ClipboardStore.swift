@@ -92,6 +92,7 @@ public final class ClipboardStore {
         defer { lock.unlock() }
         guard unpinnedMaxAgeMs != keep.ms else { return }
         unpinnedMaxAgeMs = keep.ms
+        try? Data(String(keep.ms).utf8).write(to: keepFileURL, options: .atomic)
         reloadIfChangedLocked(nowMs: nowMs)
         if pruneLocked(nowMs: nowMs) {
             saveLocked()
@@ -124,8 +125,17 @@ public final class ClipboardStore {
         self.imagesDir = storageDirectory.appendingPathComponent("clip_images", isDirectory: true)
         try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        // 保留时长要在读记录之前定好：读的时候就会按它清理（连截图文件一起删），
+        // 用默认的 1 天会把选了「一直保留」的旧记录误删
+        if let raw = try? String(contentsOf: keepFileURL, encoding: .utf8),
+           let v = Int64(raw.trimmingCharacters(in: .whitespacesAndNewlines)), v >= 0 {
+            unpinnedMaxAgeMs = v
+        }
         reloadFromDiskLocked(nowMs: Self.nowMs())
     }
+
+    /// 「剪贴板记录保留多久」另存一份在记录旁边（毫秒，0 = 一直保留），进程一启动就能用上
+    private var keepFileURL: URL { storageDir.appendingPathComponent("clipboard_keep.txt") }
 
     public static func defaultStorageDirectory() -> URL {
         let fm = FileManager.default

@@ -62,6 +62,25 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(pinned.map { $0.text }, ["old-pinned"])
     }
 
+    func testKeepForeverSurvivesNewProcess() {
+        let nowMs = ClipboardStore.nowMs()
+        let oldTs = nowMs - 3 * ClipboardStore.maxUnpinnedAgeMs
+        let first = ClipboardStore(storageDirectory: tempDir)
+        first.setKeep(.forever, nowMs: nowMs)
+        first.addText("old-but-kept", timestampMs: oldTs, nowMs: nowMs)
+        XCTAssertEqual(first.recentItems(nowMs: nowMs).map { $0.text }, ["old-but-kept"])
+
+        // 模拟下一次进程启动：新实例读盘时不能按默认的 1 天把它清掉
+        let second = ClipboardStore(storageDirectory: tempDir)
+        XCTAssertEqual(second.recentItems(nowMs: nowMs).map { $0.text }, ["old-but-kept"])
+
+        // 改回 1 天：立即清掉
+        second.setKeep(.day1, nowMs: nowMs)
+        XCTAssertTrue(second.recentItems(nowMs: nowMs).isEmpty)
+        let third = ClipboardStore(storageDirectory: tempDir)
+        XCTAssertTrue(third.recentItems(nowMs: nowMs).isEmpty)
+    }
+
     func testDeduplicateAndClearUnpinned() {
         let store = ClipboardStore(storageDirectory: tempDir)
         let baseTs: Int64 = 1_700_000_000_000

@@ -101,6 +101,9 @@ final class ClipSyncManager {
     private var foregroundRelayAttempts = 0
 
     private init() {
+        // 先按设置定好剪贴板保留时长：本进程第一次往剪贴板记录里加东西前就要生效，
+        // 否则会按默认 1 天清理，选了「一直保留」的旧记录会被误删
+        ClipboardStore.shared.setKeep(SharedSettings.shared.clipboardKeep)
         refreshInitialStatus()
         SharedSettings.shared.registerClipProcessDeviceId(isExtension: Self.isExtension)
         relay.onDisconnected = { [weak self] in
