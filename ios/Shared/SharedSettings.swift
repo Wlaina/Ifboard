@@ -624,9 +624,9 @@ final class SharedSettings {
         }
     }
 
-    /// 候选词后面显示拼音（与安卓「候选词后面显示拼音」对应，默认开）；关掉只藏纯拼音的注释，其他提示照常显示
+    /// 候选词后面显示拼音（与安卓「候选词后面显示拼音」对应，默认关）；关着时只藏纯拼音的注释，其他提示照常显示
     var candidateShowPinyin: Bool {
-        get { defaults.object(forKey: PolishSettingsKey.candidateShowPinyin) as? Bool ?? true }
+        get { defaults.object(forKey: PolishSettingsKey.candidateShowPinyin) as? Bool ?? false }
         set { defaults.set(newValue, forKey: PolishSettingsKey.candidateShowPinyin) }
     }
 
@@ -1531,7 +1531,7 @@ extension SettingDescriptions {
     static let punctuationPosition = "控制字母第 1 行键帽右上角的数字提示（1~0）是否显示；隐藏后下滑仍可正常输入数字"
     static let keyCornerRadius = "调节普通按键圆角大小；选「自动」时按屏幕宽度自动匹配（6~7pt）"
     static let keyboardHeightScale = "按比例微调键盘整体高度（85% ~ 115%），竖屏与横屏均生效"
-    static let candidateShowPinyin = "有的词后面会写上拼音（比如「一样 yi yang」）。关掉后只藏拼音，错音提示等其他说明照常显示"
+    static let candidateShowPinyin = "默认关闭。打开后，有的词后面会写上拼音（比如「一样 yi yang」）。错音提示等其他说明不受影响，一直显示"
     static let hideUnsupportedEmojis = "自动过滤当前 iOS 系统字体无法单字形渲染的新版 Emoji，避免出现豆腐块或分裂符号"
     static let expandedCandidateGridSpan = "展开多行候选词网格时每行基础列数（对齐安卓默认竖屏 6 列、横屏 8 列；长词自动跨列）"
     static let keyBorder = "按键显示成独立的圆角块（Gboard 样式）。关闭后字母与符号按键隐藏独立底色"

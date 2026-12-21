@@ -377,7 +377,7 @@ enum SettingsSearchCatalog {
             category: .candidates,
             sectionTitle: "候选与编码",
             title: "候选词后面显示拼音",
-            subtitle: "关掉后候选词后面不再跟着拼音，其他提示照常显示",
+            subtitle: "默认关闭；打开后候选词后面会写上拼音",
             keywords: "拼音 注释 提示 候选 隐藏 comment pinyin hxpy pyzs"
         ),
         SearchableSettingItem(

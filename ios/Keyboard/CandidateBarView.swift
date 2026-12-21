@@ -39,7 +39,7 @@ struct CandidateDisplayItem: Equatable {
     }
 
     /// 设置「候选词后面显示拼音」，键盘套用设置时更新
-    static var showPinyinComment = true
+    static var showPinyinComment = false
 
     private static let pinyinChars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ")
 
