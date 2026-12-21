@@ -258,7 +258,7 @@ enum SettingDescriptions {
     static let longPressDelay = "按住多久算长按（弹出更多字符）。越小越快，太小容易误触"
     static let spaceSwipeMoveCursor = "在空格键上左右划动来移动光标"
     static let spaceLongPressBehavior = "长按空格键要做什么，默认长按后进入触控板上下左右移动光标"
-    static let showLangSwitchKey = "在空格左边显示地球键，用来切换中文 / 英文"
+    static let showLangSwitchKey = "在空格左边显示中/英键，点一下切换中文 / 英文；iPad 上它在系统地球键旁边"
     static let expandKeypressArea = "把每行两端的空白也算进最边上的按键，边缘更好按"
 
     static let hapticOnKeyPress = "按下按键时手机轻微振动。「跟随系统」会使用系统设置里的触感强度"
