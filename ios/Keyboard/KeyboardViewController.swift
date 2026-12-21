@@ -200,6 +200,7 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidLoad() {
         coldStartBeginTime = CACurrentMediaTime()
+        KeyboardLaunchTrace.mark("load")
         let loadSp = KeyboardPerfMonitor.shared.beginInterval("ViewDidLoad")
         super.viewDidLoad()
         // 引擎在后台启动，与下面搭界面同时进行；首帧不等它
@@ -228,6 +229,8 @@ final class KeyboardViewController: UIInputViewController,
         backdropHost.addSubview(oneHandedSideRail)
 
         keyboard.delegate = self
+        // 地球键（needsInputModeSwitchKey 为真时才有）：点按切下一个键盘，长按弹出系统键盘列表
+        keyboard.globeControl.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         keyboard.isAsciiMode = isAsciiMode
         keyboard.activeSchema = activeSchema
         keyboard.frostSourceView = backdropHost
@@ -333,9 +336,11 @@ final class KeyboardViewController: UIInputViewController,
         // 第一帧之前就把最终高度定好（横竖屏、用户缩放都算进去）：键盘弹出后改高度会让系统在该 App 里重排键盘容器，
         // 重排后系统常常不再画顶部那条玻璃「顶冠」，直到 App 重进（用户看到的「菜单栏顶部缺一截」）。
         sessionHeightScalePercent = SharedSettings.shared.keyboardHeightScalePercent
+        let initialForm = metricsForm()
         let initialMetrics = KeyboardLayoutMetrics.metrics(
-            isLandscape: Self.screenLooksLandscape(),
-            heightScalePercent: sessionHeightScalePercent
+            isLandscape: initialForm.landscape,
+            heightScalePercent: sessionHeightScalePercent,
+            isPad: initialForm.pad
         )
         lastAppliedMetrics = initialMetrics
         keyboard.layoutMetrics = initialMetrics
@@ -348,6 +353,7 @@ final class KeyboardViewController: UIInputViewController,
         bindClipSyncCallbacks()
         WordLearner.shared.prepare(rimeDir: SharedSettings.shared.rimeUserDataDirectory())
         KeyboardPerfMonitor.shared.endInterval("ViewDidLoad", loadSp)
+        KeyboardLaunchTrace.mark("ui")
         let loadMs = (CACurrentMediaTime() - coldStartBeginTime) * 1000.0
         KeyboardPerfMonitor.shared.record(
             event: "viewDidLoad",
@@ -377,6 +383,7 @@ final class KeyboardViewController: UIInputViewController,
         let wasReady = engineReady
         let sp = KeyboardPerfMonitor.shared.beginInterval("FirstAppear")
         super.viewWillAppear(animated)
+        KeyboardLaunchTrace.mark("appear")
         KeyboardPresence.show(self)
 
         // 弹出速度：钥匙串同步（跨进程读写，10~50ms）不再挡在首帧前面。首帧用本地缓存的设置
@@ -453,6 +460,7 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        KeyboardLaunchTrace.mark("shown")
         KeyboardLayoutDiagnostics.record(controller: self, reason: "appear")
         // 系统有时在出现动画结束后才按最终尺寸摆一次：稍后再记录一遍
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -520,6 +528,7 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        KeyboardLaunchTrace.mark("hidden")
         KeyboardPresence.hide(self)
         SettingsBridge.shared.syncInBackground()
         stopPasteboardPoll()
@@ -626,6 +635,14 @@ final class KeyboardViewController: UIInputViewController,
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        KeyboardPerfMonitor.shared.record(
+            event: "memoryWarning",
+            durationMs: 0,
+            detail: String(format: "%.1f MB, left %.1f MB", KeyboardLaunchTrace.footprintMB(), KeyboardLaunchTrace.availableMB()),
+            enabled: SharedSettings.shared.perfLoggingEnabled
+        )
+        TypoCorrector.shared.clear()
+        TypoCorrector.shared.releaseCaches()
         candidateBar.clearMeasurementCache()
         englishSuggestionProvider.clearLexiconCache()
         hasRequestedSupplementaryLexicon = false
@@ -716,6 +733,7 @@ final class KeyboardViewController: UIInputViewController,
         }
         candidateBar.disableAnimation = s.disableAnimation
         ClipboardStore.shared.setMaxUnpinnedLimit(s.clipboardHistoryLimit)
+        ClipboardStore.shared.setKeep(s.clipboardKeep)
         translatePanel.refreshSettings()
         updateKeyboardMetricsIfNeeded()
         applyOneHandedLayout(s.oneHandedMode, animated: false)
@@ -732,6 +750,21 @@ final class KeyboardViewController: UIInputViewController,
         return w > 520
     }
 
+    /// 选哪套尺寸：iPad 上键盘够宽时用 iPad 尺寸（横竖屏看整块屏幕的方向），
+    /// 侧拉 / 窄分屏下的窄键盘按 iPhone 竖屏；iPhone 维持原来的判断。
+    private func metricsForm(explicitWidth: CGFloat? = nil) -> (pad: Bool, landscape: Bool) {
+        if traitCollection.userInterfaceIdiom == .pad || (!isViewLoaded && UIDevice.current.userInterfaceIdiom == .pad) {
+            let screen = UIScreen.main.bounds
+            var w = explicitWidth ?? (isViewLoaded ? view.bounds.width : 0)
+            if w <= 0 { w = screen.width }
+            if w >= KeyboardLayoutMetrics.padMinimumWidth {
+                return (true, screen.width > screen.height)
+            }
+            return (false, false)
+        }
+        return (false, isLandscapeLayout(explicitWidth: explicitWidth))
+    }
+
     private func updateKeyboardMetricsIfNeeded(explicitWidth: CGFloat? = nil) {
         let landscape = isLandscapeLayout(explicitWidth: explicitWidth)
         let s = SharedSettings.shared
@@ -741,10 +774,12 @@ final class KeyboardViewController: UIInputViewController,
             : s.expandedCandidateGridSpanPortrait
         // 翻译栏展开时从键盘内部让出空间：总高不变，只压矮按键
         if translatePanel.isCompact != landscape { translatePanel.isCompact = landscape }
+        let form = metricsForm(explicitWidth: explicitWidth)
         let metrics = KeyboardLayoutMetrics.metrics(
-            isLandscape: landscape,
+            isLandscape: form.landscape,
             heightScalePercent: scalePct,
-            reservedTop: isTranslatePanelOpen ? TranslatePanelView.height(compact: landscape) : 0
+            reservedTop: isTranslatePanelOpen ? TranslatePanelView.height(compact: landscape) : 0,
+            isPad: form.pad
         )
         if lastAppliedMetrics != metrics {
             lastAppliedMetrics = metrics
@@ -1415,7 +1450,15 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     /// 立即融合 Rime 原生候选 + 中文滑行备选词（零耗时，保证每次按键 0ms 首帧上屏）
-    private func buildImmediateDisplayedCandidates(from rimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
+    /// 藏起「已忘记」的中文词（与安卓共用的屏蔽表）；全被藏掉时原样返回，不让候选栏空着
+    private func visibleRimeItems(_ items: [RimeCandidateItem]) -> [RimeCandidateItem] {
+        guard !items.isEmpty else { return items }
+        let kept = items.filter { !WordLearner.shared.isForgottenChinese($0.text) }
+        return kept.isEmpty ? items : kept
+    }
+
+    private func buildImmediateDisplayedCandidates(from allRimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
+        let rimeItems = visibleRimeItems(allRimeItems)
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
 
@@ -1444,8 +1487,9 @@ final class KeyboardViewController: UIInputViewController,
     /// 合并后台邻键纠错结果到当前 Rime 候选（对齐安卓 HorizontalCandidateComponent.onCandidateUpdate）
     private func mergeTypoSuggestions(
         _ sugs: [TypoCorrector.Suggestion],
-        into rimeItems: [RimeCandidateItem]
+        into allRimeItems: [RimeCandidateItem]
     ) -> [CandidateDisplayItem] {
+        let rimeItems = visibleRimeItems(allRimeItems)
         guard !sugs.isEmpty else {
             primaryCorrectionWord = nil
             primaryCorrectionCode = nil
@@ -2100,6 +2144,14 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     /// 切换到指定中文 Rime 方案（全拼或任意双拼）
+    /// 轮到下一个「长按时可选的方案」（用户关掉的方案不会被切到）；只勾了一个时就是它自己
+    private func nextPickerSchema() -> RimeSchema {
+        let list = SharedSettings.shared.pickerSchemas
+        guard !list.isEmpty else { return activeSchema }
+        guard let idx = list.firstIndex(of: activeSchema) else { return list[0] }
+        return list[(idx + 1) % list.count]
+    }
+
     private func applySchema(_ targetSchema: RimeSchema) {
         clearEnglishSuggestions()
         clearEnglishGlideAlternatesIfNeeded()
@@ -2132,10 +2184,8 @@ final class KeyboardViewController: UIInputViewController,
     /// 切换到指定输入模式/方案（空格或语言键长按气泡）
     private func applyInputModeChoice(_ choice: InputModeChoice) {
         switch choice {
-        case .rimeIce:
-            applySchema(.rimeIce)
-        case .doublePinyin:
-            applySchema(SharedSettings.shared.lastDoublePinyinSchema)
+        case .schema(let schema):
+            applySchema(schema)
         case .english:
             clearEnglishSuggestions()
             clearEnglishGlideAlternatesIfNeeded()
@@ -2220,7 +2270,7 @@ final class KeyboardViewController: UIInputViewController,
 
     var currentInputModeChoice: InputModeChoice {
         if isAsciiMode { return .english }
-        return activeSchema.isDoublePinyin ? .doublePinyin : .rimeIce
+        return .schema(activeSchema)
     }
 
     var lastDoublePinyinSchema: RimeSchema {
@@ -2652,6 +2702,11 @@ final class KeyboardViewController: UIInputViewController,
                     TypoCorrector.shared.onLiteralCommitted()
                 }
             }
+            // 首选被「已忘记」藏起来时，空格上屏的是显示出来的第一个词，而不是 Rime 里排第一的那个
+            if let firstShown = displayedCandidates.first, case .rime(let idx) = firstShown.source, idx != 0 {
+                selectDisplayCandidate(firstShown)
+                return
+            }
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
             let snapshot = rime.processKey(0x0020, mask: 0, candidateLimit: UInt(batch))
             if snapshot.handled {
@@ -2744,7 +2799,7 @@ final class KeyboardViewController: UIInputViewController,
         case .toggleAscii:
             toggleAsciiMode()
         case .toggleSchema:
-            let next = activeSchema.toggled(lastDoublePinyin: SharedSettings.shared.lastDoublePinyinSchema)
+            let next = nextPickerSchema()
             applySchema(next)
         case .nextInputMethod:
             advanceToNextInputMode()
@@ -3030,7 +3085,7 @@ final class KeyboardViewController: UIInputViewController,
 
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView) {
         triggerKeyPressFeedback()
-        let next = activeSchema.toggled(lastDoublePinyin: SharedSettings.shared.lastDoublePinyinSchema)
+        let next = nextPickerSchema()
         applySchema(next)
     }
 
@@ -3842,7 +3897,7 @@ final class KeyboardViewController: UIInputViewController,
         candidateForgetTitleLabel.numberOfLines = 2
         candidateForgetTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        candidateForgetDeleteButton.setTitle("删除用户词", for: .normal)
+        candidateForgetDeleteButton.setTitle("忘记", for: .normal)
         candidateForgetDeleteButton.titleLabel?.font = GboardFont.font(ofSize: 14, weight: .semibold)
         candidateForgetDeleteButton.layer.cornerRadius = 12
         candidateForgetDeleteButton.translatesAutoresizingMaskIntoConstraints = false
@@ -3897,7 +3952,7 @@ final class KeyboardViewController: UIInputViewController,
         let theme = KeyStyle.theme(keyboard.isDark)
         candidateForgetCard.backgroundColor = theme.popupGlassBackground
         candidateForgetCard.layer.borderColor = theme.popupGlassStroke.cgColor
-        candidateForgetTitleLabel.text = "删除用户词「\(item.text)」？"
+        candidateForgetTitleLabel.text = "忘记「\(item.text)」？"
         candidateForgetTitleLabel.textColor = theme.keyText
         candidateForgetDeleteButton.backgroundColor = theme.genericActiveBackground
         candidateForgetDeleteButton.setTitleColor(theme.genericActiveForeground, for: .normal)
@@ -3930,11 +3985,33 @@ final class KeyboardViewController: UIInputViewController,
         guard engineReady && isComposingCached else { return }
         let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
         let snapshot = rime.deleteCandidate(at: target.rimeIndex, candidateLimit: UInt(batch))
-        applyRimeSnapshot(snapshot)
         if snapshot.handled {
+            applyRimeSnapshot(snapshot)
             candidateBar.showToast("已删除用户词「\(target.text)」")
-        } else {
-            candidateBar.showToast("「\(target.text)」为内置词典词条，无法删除")
+            return
+        }
+        // 内置词典里的词删不掉：和安卓一样记进共用的「已忘记」表，候选里不再出现，可在「学到的词 → 已忘记」恢复。
+        // 单个汉字不让忘（故意的，免得以后这个字打不出来）
+        let isSingle = target.text.count <= 1
+        guard !isSingle else {
+            applyRimeSnapshot(snapshot)
+            candidateBar.showToast(isSingle ? "单个字不能忘记，免得以后打不出来" : "「\(target.text)」为内置词典词条，无法删除")
+            return
+        }
+        let rimeDir = SharedSettings.shared.rimeUserDataDirectory()
+        let word = target.text
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let ok = (try? WordLearner.shared.blockAndDelete(words: [word], in: rimeDir)) ?? 0 > 0
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if ok {
+                    self.candidateBar.showToast("已忘记「\(word)」，可在「学到的词 → 已忘记」恢复")
+                    if self.engineReady && self.isComposingCached { self.syncRimeState() }
+                } else {
+                    self.applyRimeSnapshot(snapshot)
+                    self.candidateBar.showToast("「\(word)」暂时没能忘记，请稍后再试")
+                }
+            }
         }
     }
 

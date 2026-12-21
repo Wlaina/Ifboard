@@ -137,6 +137,9 @@ public final class TypoCorrector {
     }()
 
     private let lock = NSLock()
+    /// 反查表、音节前缀这两份只读缓存单独一把锁：后台第一次建反查表（几十毫秒）时，主线程按键用的 `lock` 不受牵连。
+    /// 加锁顺序固定为 lock → cacheLock，反过来不允许
+    private let cacheLock = NSLock()
     private let ioQueue = DispatchQueue(label: "io.github.wlaina.ifboard.touchmodel.io", qos: .utility)
 
     public let glide: GlideTyping
@@ -356,6 +359,14 @@ public final class TypoCorrector {
         lock.unlock()
     }
 
+    /// 内存紧张时丢掉反查表（五万多条，几 MB），下次选词时再建
+    public func releaseCaches() {
+        cacheLock.lock()
+        reverseDictId = nil
+        reverseDictMap = [:]
+        cacheLock.unlock()
+    }
+
     // MARK: - 确认上屏学习（在线 EMA + 限幅防漂移）
 
     /// 异步版选词学习：在主线程仅做 O(1) 触点快照与截断（保证紧邻的下一键立即对齐），
@@ -385,6 +396,10 @@ public final class TypoCorrector {
         ioQueue.async { [weak self] in
             guard let self else { return }
             var payloadToPersist: (SyncPayload, URL?)? = nil
+            // 第一次反查要把五万多条建成反查表（几十毫秒）：先在锁外建好，下面持锁时只是查表
+            if let dict = self.glide.dict(for: snapshotMode == .pinyin ? .pinyin : .flypy) {
+                _ = self.reverseMapLocked(dict)
+            }
             self.lock.lock()
             let codeToLearn: String?
             if snapshotMode == .pinyin {
@@ -514,13 +529,24 @@ public final class TypoCorrector {
 
     /// 基于当前按键序列与落点计算邻键纠错建议；`rimeCandidateTexts` 为当前 Rime 候选文本列表
     public func suggest(rimeCandidateTexts: [String], geometry g: GlideTyping.Geometry? = nil) -> [Suggestion] {
+        // 锁里只拷一份按键快照（微秒级），束搜索本身不持锁：以前整段搜索持锁 15~40 ms，主线程按键 recordTap 会被卡住
         lock.lock()
-        defer { lock.unlock() }
-        if _mode == .pinyin {
-            return suggestPinyinLocked(rimeCandidateTexts: rimeCandidateTexts, geometry: g)
+        let st = SearchState(taps: taps, geom: g ?? lastGeometry, offX: offX, offY: offY)
+        let m = _mode
+        lock.unlock()
+        if m == .pinyin {
+            return suggestPinyin(st, rimeCandidateTexts: rimeCandidateTexts)
         } else {
-            return suggestFlypyLocked(rimeCandidateTexts: rimeCandidateTexts, geometry: g)
+            return suggestFlypy(st, rimeCandidateTexts: rimeCandidateTexts)
         }
+    }
+
+    private struct SearchState {
+        let taps: [Tap]
+        let geom: GlideTyping.Geometry?
+        let offX: [Float]
+        let offY: [Float]
+        var typed: String { String(taps.map { $0.ch }) }
     }
 
     /// 全拼串切分音节数；切不开返回 -1；`allowPartialLast` 时末段为合法音节真前缀返回 0
@@ -740,6 +766,8 @@ public final class TypoCorrector {
     }
 
     private func reverseMapLocked(_ dict: GlideTyping.Dict) -> [String: [String]] {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         let id = ObjectIdentifier(dict)
         if reverseDictId == id { return reverseDictMap }
         var map: [String: [String]] = Dictionary(minimumCapacity: dict.outputs.count)
@@ -829,6 +857,8 @@ public final class TypoCorrector {
     }
 
     private func pinyinSyllablePrefixesLocked(_ syl: Set<String>) -> Set<String> {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         if prefixSyllablesCount == syl.count && !syllablePrefixes.isEmpty {
             return syllablePrefixes
         }
@@ -896,10 +926,10 @@ public final class TypoCorrector {
     }
 
     /// ln P(tap | key)（省略常数项），结合个人每键学习偏移 (offX[k], offY[k]) 实现命中中心修正
-    private func tapLogLikLocked(_ t: Tap, key k: Int, geometry g: GlideTyping.Geometry?) -> Float {
-        let (cx, cy) = Self.center(k, geometry: g)
-        let dx = (t.gx - cx - offX[k]) / Self.sigmaX
-        let dy = (t.gy - cy - offY[k]) / Self.sigmaY
+    private static func tapLogLik(_ t: Tap, key k: Int, _ st: SearchState) -> Float {
+        let (cx, cy) = center(k, geometry: st.geom)
+        let dx = (t.gx - cx - st.offX[k]) / sigmaX
+        let dy = (t.gy - cy - st.offY[k]) / sigmaY
         return -0.5 * (dx * dx + dy * dy)
     }
 
@@ -913,17 +943,18 @@ public final class TypoCorrector {
         let ll: Float
     }
 
-    private func keyCandidatesLocked(_ t: Tap, geometry g: GlideTyping.Geometry?) -> [KeyCand] {
+    private static func keyCandidates(_ t: Tap, _ st: SearchState) -> [KeyCand] {
+        let g = st.geom
         var all: [KeyCand] = []
         all.reserveCapacity(26)
         var best = -Float.greatestFiniteMagnitude
         for k in 0..<26 {
             if let g, !g.present[k] { continue }
-            let ll = tapLogLikLocked(t, key: k, geometry: g)
+            let ll = tapLogLik(t, key: k, st)
             if ll > best { best = ll }
             all.append(KeyCand(k: k, ll: ll))
         }
-        let cutoff = best - Self.maxTapDrop
+        let cutoff = best - maxTapDrop
         return all.filter { $0.ll >= cutoff }.sorted { $0.ll > $1.ll }
     }
 
@@ -935,17 +966,17 @@ public final class TypoCorrector {
         return cnt
     }
 
-    private func suggestFlypyLocked(rimeCandidateTexts: [String], geometry g: GlideTyping.Geometry?) -> [Suggestion] {
+    private func suggestFlypy(_ st: SearchState, rimeCandidateTexts: [String]) -> [Suggestion] {
+        let taps = st.taps
         guard let dict = glide.dict(for: .flypy),
               let codeToIdx = dict.codeToIdx,
               let validSyl = dict.validSyllables else {
             return []
         }
-        let geom = g ?? lastGeometry
         let n = taps.count
         guard n == 2 || n == 4 || n == 6 || n == 8 else { return [] }
 
-        let typed = typedNowLocked()
+        let typed = st.typed
         let typedBytes = Array(typed.utf8)
         var hasInvalidSyllable = false
         for k in 0..<(n / 2) {
@@ -965,11 +996,11 @@ public final class TypoCorrector {
 
         var literalLl: Float = 0
         for i in 0..<n {
-            literalLl += tapLogLikLocked(taps[i], key: Int(typedBytes[i] - 97), geometry: geom)
+            literalLl += Self.tapLogLik(taps[i], key: Int(typedBytes[i] - 97), st)
         }
         let literalFreq = codeToIdx[typed].map { dict.freq[$0] }
 
-        let cands = (0..<n).map { keyCandidatesLocked(taps[$0], geometry: geom) }
+        let cands = (0..<n).map { Self.keyCandidates(taps[$0], st) }
         var beam = [Partial(code: "", ll: 0)]
         for s in 0..<expectedChars {
             var pairs: [Partial] = []
@@ -1008,16 +1039,16 @@ public final class TypoCorrector {
         ) { $0.count == expectedChars }
     }
 
-    private func suggestPinyinLocked(rimeCandidateTexts: [String], geometry g: GlideTyping.Geometry?) -> [Suggestion] {
+    private func suggestPinyin(_ st: SearchState, rimeCandidateTexts: [String]) -> [Suggestion] {
+        let taps = st.taps
         guard let dict = glide.dict(for: .pinyin),
               let codeToIdx = dict.codeToIdx,
               dict.codesAreSorted else {
             return []
         }
-        let geom = g ?? lastGeometry
         let n = taps.count
         guard n >= 2 && n <= 14 else { return [] }
-        let typed = typedNowLocked()
+        let typed = st.typed
         let typedBytes = Array(typed.utf8)
 
         let complete = pinyinSyllableCountLocked(typed)
@@ -1033,11 +1064,11 @@ public final class TypoCorrector {
 
         var literalLl: Float = 0
         for i in 0..<n {
-            literalLl += tapLogLikLocked(taps[i], key: Int(typedBytes[i] - 97), geometry: geom)
+            literalLl += Self.tapLogLik(taps[i], key: Int(typedBytes[i] - 97), st)
         }
         let literalFreq = codeToIdx[typed].map { dict.freq[$0] }
 
-        let cands = (0..<n).map { keyCandidatesLocked(taps[$0], geometry: geom) }
+        let cands = (0..<n).map { Self.keyCandidates(taps[$0], st) }
         var beam = [Partial(code: "", ll: 0)]
         let sorted = dict.codes
         for i in 0..<n {

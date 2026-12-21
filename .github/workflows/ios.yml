@@ -93,6 +93,35 @@ jobs:
           for sym in script_translator lua_translator lua_filter; do
             strings "$APPEX/IfboardKeyboard" | grep -qx "$sym" || { echo "Missing linked Rime symbol: $sym" >&2; exit 1; }
           done
+          echo "=== TrollStore build (App Group via ldid entitlements) ==="
+          # TrollStore 安装时按二进制里签进去的 entitlements 授权：给主 App、键盘、分享扩展都签上同一个 App Group
+          # 和同一个钥匙串组，三者就能共用设置与配对信息。Sideloadly 用的 unsigned ipa 不受影响。
+          brew install ldid
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")
+          rm -rf ts && mkdir -p ts && cp -R Payload ts/
+          for t in app keyboard share; do
+            case $t in
+              app) BID=io.github.wlaina.ifboard; BIN="ts/Payload/Ifboard.app/Ifboard" ;;
+              keyboard) BID=io.github.wlaina.ifboard.keyboard; BIN="ts/Payload/Ifboard.app/PlugIns/IfboardKeyboard.appex/IfboardKeyboard" ;;
+              share) BID=io.github.wlaina.ifboard.share; BIN="ts/Payload/Ifboard.app/PlugIns/IfboardShare.appex/IfboardShare" ;;
+            esac
+            cat > "ts/$t.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>application-identifier</key><string>IFBTROLL00.$BID</string>
+            <key>com.apple.developer.team-identifier</key><string>IFBTROLL00</string>
+            <key>com.apple.security.application-groups</key><array><string>group.io.github.wlaina.ifboard</string></array>
+            <key>keychain-access-groups</key><array><string>IFBTROLL00.io.github.wlaina.ifboard</string></array>
+          </dict></plist>
+          PLIST
+            plutil -lint "ts/$t.plist"
+            ldid -S"ts/$t.plist" "$BIN"
+            ldid -e "$BIN" | grep -q 'group.io.github.wlaina.ifboard' || { echo "entitlements missing: $BIN" >&2; exit 1; }
+          done
+          TIPA="Ifboard-iOS-$VER-build$BUILD-trollstore.tipa"
+          (cd ts && zip -qry "../$TIPA" Payload)
+          ls -lh "$TIPA"
           echo "=== Size Report ==="
           ls -lh "$IPA"
           echo "IPA size (bytes): $(stat -f%z "$IPA")"
@@ -113,7 +142,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Ifboard-iOS-unsigned
-          path: ios/*.ipa
+          path: |
+            ios/*.ipa
+            ios/*.tipa
 
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -381,7 +381,7 @@ final class SharedSettings {
     }
 
     private struct HotCache {
-        var autoSpaceAfterPeriod: Bool = true
+        var autoSpaceAfterPeriod: Bool = false
         var englishAutoCorrect: Bool = true
         var englishAutoCapitalize: Bool = false
         var englishDoubleSpacePeriod: Bool = false
@@ -526,7 +526,7 @@ final class SharedSettings {
     func reloadHotCache() {
         let d = defaults
         var next = HotCache()
-        next.autoSpaceAfterPeriod = readBool(d, key: Key.autoSpaceAfterPeriod, default: true)
+        next.autoSpaceAfterPeriod = readBool(d, key: Key.autoSpaceAfterPeriod, default: false)
         next.englishAutoCorrect = readBool(d, key: Key.englishAutoCorrect, default: true)
         next.englishAutoCapitalize = readBool(d, key: Key.englishAutoCapitalize, default: false)
         next.englishDoubleSpacePeriod = readBool(d, key: Key.englishDoubleSpacePeriod, default: false)
@@ -604,6 +604,23 @@ final class SharedSettings {
         set {
             guard newValue.isDoublePinyin else { return }
             defaults.set(newValue.rawValue, forKey: PolishSettingsKey.lastDoublePinyinSchema)
+        }
+    }
+
+    /// 长按中/英键（iPad 上的地球键位旁）、空格键时可选的中文方案（与安卓「启用的方案」对应）。
+    /// 没设置过时是「全拼 + 上次用的双拼」，与以前的固定菜单相同；钥匙串桥按 `ifboard.rime.` 前缀同步。
+    var pickerSchemas: [RimeSchema] {
+        get {
+            if let raw = defaults.string(forKey: PolishSettingsKey.pickerSchemas) {
+                let list = raw.split(separator: ",").compactMap { RimeSchema(rawValue: String($0)) }
+                if !list.isEmpty { return RimeSchema.allCases.filter { list.contains($0) } }
+            }
+            return [.rimeIce, lastDoublePinyinSchema]
+        }
+        set {
+            let list = RimeSchema.allCases.filter { newValue.contains($0) }
+            guard !list.isEmpty else { return }
+            defaults.set(list.map(\.rawValue).joined(separator: ","), forKey: PolishSettingsKey.pickerSchemas)
         }
     }
 
@@ -1514,7 +1531,8 @@ extension SettingDescriptions {
     static let keyBorderStroke = "开启按键边框时，在每个按键边缘加一圈细描边"
     static let keyRippleEffect = "按下按键时显示水波纹动效"
     static let clipboardListening = "记录你复制过的文字，并结合跨设备同步显示在键盘剪贴板里"
-    static let clipboardHistoryLimit = "未固定剪贴板条目最多保留多少条（超过 24 小时仍会自动清理，已固定条目不受限制）"
+    static let clipboardHistoryLimit = "未固定剪贴板条目最多保留多少条（超过「保留多久」的时间也会自动清理，已固定条目不受限制）"
+    static let clipboardKeep = "没固定的文字记录和截图超过这个时间就自动清理，已固定的不动"
     static let featureTransferEnabled = "在手机和电脑之间互相发送文件与照片。关闭后不发也不收，相关入口会隐藏"
     static let featureSyncEnabled = "关闭后停止所有剪贴板同步、词库设置同步和文件传输，相关入口和快捷开关都会隐藏；已有配置会保留，重新打开即恢复"
     static let ipadTwoFingerCursor = "在键盘上用两根手指同向滑动，或双指按住约 0.3 秒后滑动，直接上下左右移动光标"
@@ -1551,8 +1569,10 @@ private enum PolishSettingsKey {
     static let keyRippleEffect = "ifboard.theme.key_ripple_effect"
     static let lastPickerModeRaw = "ifboard.picker.last_mode"
     static let clipboardHistoryLimit = "ifboard.clip.history_limit"
+    static let clipboardKeep = "ifboard.clip.keep"
     static let touchModelLastSyncedRemoteAt = "ifboard.dict.touch_model_remote_ts"
     static let lastDoublePinyinSchema = "ifboard.rime.last_double_pinyin_schema"
+    static let pickerSchemas = "ifboard.rime.picker_schemas"
     static let keySwipeEnabled = "ifboard.kb.key_swipe_enabled"
     static let keySwipeActions = "ifboard.kb.key_swipe_actions"
     static let englishLayout = "ifboard.kb.english_layout"
@@ -2164,6 +2184,12 @@ extension SharedSettings {
             box.lock.unlock()
             defaults.set(clamped, forKey: PolishSettingsKey.clipboardHistoryLimit)
         }
+    }
+
+    /// 剪贴板记录保留多久（没固定的文字和截图，默认 1 天，与安卓一致）
+    var clipboardKeep: ClipboardKeep {
+        get { defaults.string(forKey: PolishSettingsKey.clipboardKeep).flatMap(ClipboardKeep.init(rawValue:)) ?? .day1 }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.clipboardKeep) }
     }
 
     /// 触摸习惯模型上次同步时的远端 `updatedAt` 时间戳（毫秒，用于判断三方合并）

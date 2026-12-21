@@ -104,6 +104,7 @@ struct InputSchemaSettingsView: View {
     @State private var sample = ""
     @State private var samplePassword = ""
     @State private var doublePinyinExpanded = SharedSettings.shared.selectedSchema.isDoublePinyin
+    @State private var pickerSchemasExpanded = false
     @State private var yinxingExpanded = false
 
     private var enabledLayoutsSummary: String {
@@ -217,6 +218,41 @@ struct InputSchemaSettingsView: View {
                     }
                 }
                 .warmCardRow()
+
+                // 长按中/英键（iPad 是地球键旁的中/英键）或空格键时弹出的方案（对应安卓「启用的方案」）
+                DisclosureGroup(isExpanded: $pickerSchemasExpanded) {
+                    ForEach(RimeSchema.allCases) { item in
+                        Toggle(isOn: Binding(
+                            get: { store.pickerSchemas.contains(item) },
+                            set: { on in
+                                var list = store.pickerSchemas
+                                if on {
+                                    if !list.contains(item) { list.append(item) }
+                                } else {
+                                    list.removeAll { $0 == item }
+                                }
+                                // 至少留一个
+                                if !list.isEmpty { store.pickerSchemas = list }
+                            }
+                        )) {
+                            Text(item == .rimeIce ? "全拼" : item.displayName)
+                        }
+                        .disabled(store.pickerSchemas == [item])
+                    }
+                    Text("长按中/英键或空格键时，只列出这里打开的方案（正在用的方案总会列出），另有「英文」。中/英键设成「切换方案」时也只在这些方案之间切换。")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } label: {
+                    HStack {
+                        Text("长按时可选的方案")
+                        Spacer()
+                        Text("\(store.pickerSchemas.count) 个")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+                .settingAnchor("pickerSchemas", highlightedId: highlightedId)
 
                 // 3. 音形折叠分组（如实说明 iOS 端受包体与键盘扩展内存限制暂未随包内置）
                 DisclosureGroup(isExpanded: $yinxingExpanded) {
@@ -1158,6 +1194,18 @@ struct ClipboardSettingsView: View {
                             .foregroundStyle(Color.secondary)
                     }
                     .settingAnchor("clipboardHistoryLimit", highlightedId: highlightedId)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("剪贴板记录保留多久", selection: $store.clipboardKeep) {
+                            ForEach(ClipboardKeep.allCases) { item in
+                                Text(item.displayName).tag(item)
+                            }
+                        }
+                        Text(SettingDescriptions.clipboardKeep)
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .settingAnchor("clipboardKeep", highlightedId: highlightedId)
 
                     SettingToggleRow(
                         title: "工具栏显示快捷粘贴",

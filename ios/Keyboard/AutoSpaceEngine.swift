@@ -87,6 +87,11 @@ final class AutoSpaceEngine {
             }
         }
 
+        // 快路径：前面没有自动空格、这次也不是句点逗号时什么都不用做，免得每打一个字母都跨进程读一次前文
+        if prevFingerprint == nil, let last = text.last, last != ".", last != "," {
+            return text
+        }
+
         var before = proxy.documentContextBeforeInput ?? ""
 
         // 2. 紧跟自动空格：吞掉重复空格，或遇到贴紧标点先收回空格

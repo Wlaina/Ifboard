@@ -35,6 +35,41 @@ public struct ClipboardItem: Codable, Equatable, Identifiable {
 
 /// 剪贴板历史存储（纯 Foundation，支持 App Group 跨进程共享与单元测试）。
 /// 保留规则严格对齐安卓：未固定条目最多保留 20 条且最长保留 1 天（24 小时）；已固定条目不受限制。
+/// 剪贴板记录（没固定的文字和截图）保留多久，超过就自动清理；与安卓 `ClipboardKeep.kt` 一致，默认 1 天
+public enum ClipboardKeep: String, CaseIterable, Identifiable {
+    case hour1 = "hour1"
+    case day1 = "day1"
+    case day3 = "day3"
+    case day7 = "day7"
+    case day30 = "day30"
+    case forever = "forever"
+
+    public var id: String { rawValue }
+
+    /// 0 表示一直保留
+    public var ms: Int64 {
+        switch self {
+        case .hour1: return 60 * 60 * 1000
+        case .day1: return 24 * 60 * 60 * 1000
+        case .day3: return 3 * 24 * 60 * 60 * 1000
+        case .day7: return 7 * 24 * 60 * 60 * 1000
+        case .day30: return 30 * 24 * 60 * 60 * 1000
+        case .forever: return 0
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .hour1: return "1 小时"
+        case .day1: return "1 天（默认）"
+        case .day3: return "3 天"
+        case .day7: return "7 天"
+        case .day30: return "30 天"
+        case .forever: return "一直保留"
+        }
+    }
+}
+
 public final class ClipboardStore {
     public static let maxUnpinnedCount = 20
     public static let maxUnpinnedAgeMs: Int64 = 24 * 60 * 60 * 1000
@@ -48,6 +83,20 @@ public final class ClipboardStore {
     private var items: [ClipboardItem] = []
     private var lastLoadedModDate: Date?
     private var unpinnedLimit: Int = ClipboardStore.maxUnpinnedCount
+    /// 未固定记录保留多久（毫秒，0 = 一直保留）
+    private var unpinnedMaxAgeMs: Int64 = ClipboardStore.maxUnpinnedAgeMs
+
+    /// 改「剪贴板记录保留多久」：立即按新时间清一次
+    public func setKeep(_ keep: ClipboardKeep, nowMs: Int64 = ClipboardStore.nowMs()) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard unpinnedMaxAgeMs != keep.ms else { return }
+        unpinnedMaxAgeMs = keep.ms
+        reloadIfChangedLocked(nowMs: nowMs)
+        if pruneLocked(nowMs: nowMs) {
+            saveLocked()
+        }
+    }
 
     /// 当前生效的未固定条目数量上限（默认 20，范围 10...100，对齐安卓 `clipboard_limit`）
     public var maxUnpinnedLimit: Int {
@@ -280,7 +329,7 @@ public final class ClipboardStore {
     // MARK: 内部工具（调用方持有 lock）
 
     private func pruneLocked(nowMs: Int64) -> Bool {
-        let cutoff = nowMs - Self.maxUnpinnedAgeMs
+        let cutoff = unpinnedMaxAgeMs > 0 ? nowMs - unpinnedMaxAgeMs : Int64.min
         let pinned = items.filter { $0.pinned }
         let unpinned = items
             .filter { !$0.pinned }

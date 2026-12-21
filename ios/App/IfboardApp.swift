@@ -13,7 +13,10 @@ struct IfboardApp: App {
 
     var body: some Scene {
         WindowGroup {
+            // 界面统一显示简体中文，不跟系统语言变（与安卓、Windows 1.6.0 一致）；
+            // 系统控件的文字由 Info.plist 的 CFBundleLocalizations = zh-Hans 决定
             ContentView()
+                .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
         }
     }
 }

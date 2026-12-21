@@ -20,19 +20,22 @@ enum CommaMenuAction: Equatable {
 }
 
 /// 空格键 / 语言键长按弹出的输入模式与方案选项
-enum InputModeChoice: Int, CaseIterable, Equatable {
-    case rimeIce = 0
-    case doublePinyin = 1
-    case english = 2
+enum InputModeChoice: Equatable {
+    case schema(RimeSchema)
+    case english
 
-    func title(lastDoublePinyin: RimeSchema = .doublePinyinFlypy) -> String {
+    var title: String {
         switch self {
-        case .rimeIce: return "全拼"
-        case .doublePinyin:
-            let dp = lastDoublePinyin.isDoublePinyin ? lastDoublePinyin : .doublePinyinFlypy
-            return dp.shortName
+        case .schema(let schema): return schema == .rimeIce ? "全拼" : schema.shortName
         case .english: return "英文"
         }
+    }
+
+    /// 菜单里的选项：用户勾选的方案（当前正在用的方案总会出现）+ 英文
+    static func pickerChoices(enabled: [RimeSchema], active: RimeSchema) -> [InputModeChoice] {
+        var list = RimeSchema.allCases.filter { enabled.contains($0) || $0 == active }
+        if list.isEmpty { list = [active] }
+        return list.map { .schema($0) } + [.english]
     }
 }
 
@@ -296,12 +299,19 @@ enum KeyboardLayout {
 
             // 左列：Shift、语言/地球（隐藏时留空）、空格、?123；右列：退格、空格、回车
             sideKey(.shift, row: 0, left: true)
-            if showGlobe {
+            // 有系统地球键位时：地球键（切键盘）和中/英键（切中英文）各占一格，空格让出一格
+            if showGlobe && showLangSwitchKey {
                 sideKey(.globe, row: 1, left: true)
-            } else if showLangSwitchKey {
-                sideKey(.langSwitch, row: 1, left: true)
+                sideKey(.langSwitch, row: 2, left: true)
+                sideKey(.space, row: 3, left: true)
+            } else {
+                if showGlobe {
+                    sideKey(.globe, row: 1, left: true)
+                } else if showLangSwitchKey {
+                    sideKey(.langSwitch, row: 1, left: true)
+                }
+                sideKey(.space, row: 2, span: 2, left: true)
             }
-            sideKey(.space, row: 2, span: 2, left: true)
             sideKey(.layer(.symbols1, label: "?123"), row: 4, left: true, isPill: true, textSize: 17)
             sideKey(.backspace, row: 0, span: 2, left: false)
             sideKey(.space, row: 2, span: 2, left: false)
@@ -388,7 +398,12 @@ enum KeyboardLayout {
                 Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
                 Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .alternative, textSize: 26),
             ]
-            if showGlobe {
+            if showGlobe && showLangSwitchKey {
+                // iPad / 带 Home 键的 iPhone：地球键只管切键盘，中英文另有自己的键
+                bottomRow.append(Spec(kind: .globe, weight: 0.10, variant: .altForeground))
+                bottomRow.append(Spec(kind: .langSwitch, weight: 0.10, variant: .altForeground))
+                bottomRow.append(Spec(kind: .space, weight: 0.30, variant: .normal, textSize: 13))
+            } else if showGlobe {
                 bottomRow.append(Spec(kind: .globe, weight: 0.10, variant: .altForeground))
                 bottomRow.append(Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13))
             } else if showLangSwitchKey {
@@ -648,7 +663,11 @@ enum KeyboardLayout {
             var row3LeftSpecs: [Spec] = [
                 Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.28, variant: .alternative, isPill: true, textSize: 17.5),
             ]
-            if showGlobe {
+            if showGlobe && showLangSwitchKey {
+                row3LeftSpecs.append(Spec(kind: .globe, weight: 0.18, variant: .altForeground))
+                row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.18, variant: .altForeground))
+                row3LeftSpecs.append(Spec(kind: .space, weight: 0.36, variant: .normal, textSize: 12))
+            } else if showGlobe {
                 row3LeftSpecs.append(Spec(kind: .globe, weight: 0.20, variant: .altForeground))
                 row3LeftSpecs.append(Spec(kind: .space, weight: 0.52, variant: .normal, textSize: 12))
             } else if showLangSwitchKey {

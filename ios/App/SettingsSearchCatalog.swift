@@ -185,6 +185,14 @@ enum SettingsSearchCatalog {
             keywords: "全拼 双拼 小鹤 自然码 微软 搜狗 智能abc 紫光 拼音加加 雾凇 拼音方案 schema qp sp xhsp zrm wr sg abc zg pyjj ws"
         ),
         SearchableSettingItem(
+            id: "pickerSchemas",
+            category: .inputSchema,
+            sectionTitle: "中文输入方案",
+            title: "长按时可选的方案",
+            subtitle: "长按中/英键或空格键时列出哪些方案，可以关掉全拼或不用的双拼",
+            keywords: "长按 方案 切换 启用的方案 全拼 双拼 中英 空格 菜单 cazs qyfa"
+        ),
+        SearchableSettingItem(
             id: "rimeAsciiPunct",
             category: .inputSchema,
             sectionTitle: "中文输入方案",
@@ -419,8 +427,8 @@ enum SettingsSearchCatalog {
             category: .keys,
             sectionTitle: "按键与手势",
             title: "按键下滑动作与防误触",
-            subtitle: "自定义字母键下滑动作、下滑触发距离（短/标准/长）与滑行启动灵敏度",
-            keywords: "下滑动作 自定义下滑 下滑触发距离 滑行灵敏度 防误触 快捷命令 快捷键 复制 粘贴 剪切 撤销 重做 行首 行尾 xhdz kjj fwc lmd"
+            subtitle: "自定义字母键下滑动作、下滑要滑多远（短/标准/长）与滑行启动灵敏度",
+            keywords: "下滑动作 自定义下滑 下滑触发距离 下滑要滑多远 xhyhdy 滑行灵敏度 防误触 快捷命令 快捷键 复制 粘贴 剪切 撤销 重做 行首 行尾 xhdz kjj fwc lmd"
         ),
         SearchableSettingItem(
             id: "longPressDelayMs",
@@ -685,6 +693,14 @@ enum SettingsSearchCatalog {
             title: "剪贴板历史保留条数",
             subtitle: "设置未固定剪贴板历史条数上限（10~100 条）",
             keywords: "剪贴板 条数 上限 数量 历史 jtb"
+        ),
+        SearchableSettingItem(
+            id: "clipboardKeep",
+            category: .clipboard,
+            sectionTitle: "本地剪贴板",
+            title: "剪贴板记录保留多久",
+            subtitle: "1 小时 / 1 天 / 3 天 / 7 天 / 30 天 / 一直保留，已固定的不动",
+            keywords: "剪贴板 保留 多久 时间 自动清理 过期 截图 历史 bljj zdql"
         ),
         SearchableSettingItem(
             id: "clipboardSuggestionEnabled",

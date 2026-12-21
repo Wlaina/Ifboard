@@ -479,6 +479,8 @@ final class KeyboardView: UIView {
     private var isCursorPadActive: Bool = false
     private let tabletGestureEngine = TabletTwoFingerGestureEngine()
     private var padTrackedTouches: [UITouch] = []
+    /// 双指观察期间第一根手指的字母暂不提交（见 touchesBegan）；手指全部松开后复位
+    private var twoFingerDeferredCommit = false
     private var padFirstDownTimestamp: TimeInterval = 0
     private var twoFingerHoldTimer: Timer?
     private var splitGapRect: CGRect = .zero
@@ -542,6 +544,32 @@ final class KeyboardView: UIView {
         overlayView.addSubview(previewContainer)
         overlayView.addSubview(popupView)
         addSubview(overlayView)
+
+        // 地球键的触摸交给系统：键盘控制器把它接到 handleInputModeList(from:with:)，
+        // 点按切到下一个键盘，长按弹出系统的键盘列表（iPad、带 Home 键的 iPhone 上用）
+        globeControl.backgroundColor = .clear
+        globeControl.isHidden = true
+        globeControl.isAccessibilityElement = true
+        globeControl.accessibilityLabel = "切换键盘"
+        globeControl.addTarget(self, action: #selector(globeControlTouchDown), for: .touchDown)
+        addSubview(globeControl)
+    }
+
+    /// 盖在地球键上的透明控件（见 init）；没有地球键时隐藏
+    let globeControl = UIControl()
+
+    @objc private func globeControlTouchDown() {
+        delegate?.keyboardViewDidPressDown(self, kind: .globe)
+    }
+
+    private func updateGlobeControl() {
+        if let globe = keys.first(where: { $0.kind == .globe }), !isCursorPadActive {
+            globeControl.frame = globe.frame
+            globeControl.isHidden = false
+            bringSubviewToFront(globeControl)
+        } else {
+            globeControl.isHidden = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -619,6 +647,7 @@ final class KeyboardView: UIView {
             numberStrip.isHidden = true
         }
         cachedGlideGeometry = nil
+        updateGlobeControl()
         invalidateStaticKeys()
     }
 
@@ -734,6 +763,7 @@ final class KeyboardView: UIView {
             }
         }
         activeTouches.removeAll()
+        twoFingerDeferredCommit = false
         symbolSlideTouch = nil
         twoFingerHoldTimer?.invalidate()
         twoFingerHoldTimer = nil
@@ -767,6 +797,7 @@ final class KeyboardView: UIView {
         guard isCursorPadActive != active else { return }
         isCursorPadActive = active
         staticKeysDirty = true
+        updateGlobeControl()
         let useAnim = animated && !SharedSettings.shared.disableAnimation
         if useAnim {
             UIView.transition(
@@ -804,6 +835,7 @@ final class KeyboardView: UIView {
             }
         }
         activeTouches.removeAll()
+        twoFingerDeferredCommit = false
         symbolSlideTouch = nil
         if glideState == .gliding {
             finishGlide(commit: false)
@@ -926,6 +958,25 @@ final class KeyboardView: UIView {
     private func cancelTwoFingerHoldTimer() {
         twoFingerHoldTimer?.invalidate()
         twoFingerHoldTimer = nil
+    }
+
+    /// 双指观察期间暂缓提交的字母：某根手指松开时，先把比它更早按下的键按顺序补上（两指快打不丢字、不颠倒）
+    private func commitDeferredTouches(before startTime: TimeInterval) {
+        let earlier = activeTouches
+            .filter { pair in
+                if case .normal = pair.value.mode, isFastTypable(pair.value.keyKind) {
+                    return pair.value.startTime < startTime
+                }
+                return false
+            }
+            .sorted { $0.value.startTime < $1.value.startTime }
+        for (otherTouch, otherState) in earlier {
+            commitNormal(otherState)
+            otherState.invalidateTimers()
+            releaseRipple(id: otherState.rippleId)
+            previewPool.dismiss(id: otherState.previewId, immediate: false)
+            activeTouches[otherTouch] = nil
+        }
     }
 
     private func applyTabletGestureResult(_ res: TabletTwoFingerGestureEngine.Result) -> Bool {
@@ -1190,16 +1241,18 @@ final class KeyboardView: UIView {
         }
 
         // 键区被临时压矮（翻译栏展开、宿主遮挡）时，键帽上的文字和图标按高度等比缩小，不会溢出键帽
-        let contentScale = min(1, layoutMetrics.keyContentScale)
+        // iPad 键帽大，文字和图标一起放大（labelScale，iPhone 为 1）
+        let contentScale = min(1, layoutMetrics.keyContentScale) * max(1, layoutMetrics.labelScale)
+        let scaled = abs(contentScale - 1) > 0.001
         let ctx = UIGraphicsGetCurrentContext()
-        if contentScale < 0.999, let ctx {
+        if scaled, let ctx {
             ctx.saveGState()
             ctx.translateBy(x: r.midX, y: r.midY)
             ctx.scaleBy(x: contentScale, y: contentScale)
             ctx.translateBy(x: -r.midX, y: -r.midY)
         }
         defer {
-            if contentScale < 0.999 { ctx?.restoreGState() }
+            if scaled { ctx?.restoreGState() }
         }
 
         switch key.kind {
@@ -1614,6 +1667,10 @@ final class KeyboardView: UIView {
                     continue
                 }
                 slideState.symbolSlideChorded = true
+            } else if isPadDevice && tabletGestureEngine.isWatching {
+                // iPad 双指手势观察中（第二根手指紧跟着落下）：先不提交第一根手指的字母，
+                // 等看出是移动光标 / 分体（两个键都作废）还是只是两指快打（松手时按落下顺序补上）
+                twoFingerDeferredCommit = true
             } else {
                 // 快速连打：新手指按下时，先提交其他尚处于普通态的字符键
                 for (otherTouch, otherState) in Array(activeTouches) {
@@ -1768,6 +1825,9 @@ final class KeyboardView: UIView {
         }
         for touch in touches {
             guard let state = activeTouches.removeValue(forKey: touch) else { continue }
+            if twoFingerDeferredCommit, case .normal = state.mode {
+                commitDeferredTouches(before: state.startTime)
+            }
             state.invalidateTimers()
             releaseRipple(id: state.rippleId)
             let p = touch.location(in: self)
@@ -1844,6 +1904,7 @@ final class KeyboardView: UIView {
         }
 
         if activeTouches.isEmpty {
+            twoFingerDeferredCommit = false
             scrimFrostView.hide()
             if !popupView.isHidden {
                 popupView.dismiss(animated: true)
@@ -1886,6 +1947,7 @@ final class KeyboardView: UIView {
             }
         }
         if activeTouches.isEmpty {
+            twoFingerDeferredCommit = false
             scrimFrostView.hide()
             popupView.dismiss(animated: false)
         }
@@ -2272,11 +2334,14 @@ final class KeyboardView: UIView {
     // MARK: 计时器与气泡激活
 
     private func presentInputModePickerPopup(for state: TouchState) {
-        let choices = InputModeChoice.allCases
-        let current = delegate?.currentInputModeChoice ?? .rimeIce
-        let lastDP = delegate?.lastDoublePinyinSchema ?? .doublePinyinFlypy
+        // 每次长按都现读设置（主 App 改过「长按时可选的方案」会经钥匙串同步过来）
+        let current = delegate?.currentInputModeChoice ?? .schema(.rimeIce)
+        let choices = InputModeChoice.pickerChoices(
+            enabled: SharedSettings.shared.pickerSchemas,
+            active: activeSchema
+        )
         let focusIdx = choices.firstIndex(of: current) ?? 0
-        let items = choices.map { PopupCandidatesView.ItemContent.text($0.title(lastDoublePinyin: lastDP)) }
+        let items = choices.map { PopupCandidatesView.ItemContent.text($0.title) }
         activatePopup(
             state: state,
             context: .inputModePicker(choices),

@@ -10,6 +10,7 @@ final class LearnedWordsViewModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
         case chinese = "中文"
         case english = "英文"
+        case forgotten = "已忘记"
         var id: String { rawValue }
     }
 
@@ -79,6 +80,17 @@ final class LearnedWordsViewModel: ObservableObject {
                 guard self.selectedTab == .english else { return }
                 self.items = loaded
                 self.isLoading = false
+
+            case .forgotten:
+                // 与安卓、电脑共用的屏蔽表（ifb_learn_block.txt，随词库同步）：长按候选忘掉的词都在这里
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    WordLearner.readBlocked(in: rimeDir).sorted().map { w in
+                        DisplayItem(id: w, word: w, meta: "不再出现在候选里")
+                    }
+                }.value
+                guard self.selectedTab == .forgotten else { return }
+                self.items = loaded
+                self.isLoading = false
             }
         }
     }
@@ -102,6 +114,17 @@ final class LearnedWordsViewModel: ObservableObject {
                     self.toastMessage = "已删除「\(item.word)」"
                 } else {
                     self.toastMessage = "删除失败，请稍后再试"
+                }
+
+            case .forgotten:
+                do {
+                    _ = try WordLearner.shared.unblock(word: item.word, in: rimeDir)
+                    self.items.removeAll { $0.id == item.id }
+                    self.toastMessage = SharedSettings.shared.isAppGroupAvailable
+                        ? "「\(item.word)」可以重新打出来了"
+                        : "「\(item.word)」已恢复，同步一次词库后键盘里也会生效"
+                } catch {
+                    self.toastMessage = "恢复失败：\(error.localizedDescription)"
                 }
 
             case .english:
@@ -182,6 +205,9 @@ struct LearnedWordsView: View {
     }
 
     private var tabNote: String {
+        if vm.selectedTab == .forgotten {
+            return "这些词不会再出现在候选里。打字时长按候选词就能忘记它（单个字不能忘）；点「恢复」可以重新打出来。"
+        }
         if vm.selectedTab == .chinese {
             return "打过的中文词会越用越靠前。删掉以后不再优先出现，同步后其他设备也会跟着删；以后再打会重新学。"
         }
@@ -281,23 +307,37 @@ struct LearnedWordsView: View {
                     .foregroundStyle(Color.secondary)
             }
             Spacer()
-            Button("删除", role: .destructive) {
-                vm.deleteItem(item)
+            if vm.selectedTab == .forgotten {
+                Button("恢复") {
+                    vm.deleteItem(item)
+                }
+                .font(.caption)
+                .buttonStyle(.bordered)
+            } else {
+                Button("删除", role: .destructive) {
+                    vm.deleteItem(item)
+                }
+                .font(.caption)
+                .buttonStyle(.bordered)
             }
-            .font(.caption)
-            .buttonStyle(.bordered)
         }
         .warmCardRow()
     }
 
     private var listHeader: String {
         let count = vm.filteredItems.count
+        if vm.selectedTab == .forgotten {
+            return count > 0 ? "共 \(count) 个词" : "词条列表"
+        }
         return count > 0 ? "共 \(count) 个词，常用的在前" : "词条列表"
     }
 
     private var emptyMessage: String {
         if !vm.items.isEmpty {
             return "没有找到匹配的词"
+        }
+        if vm.selectedTab == .forgotten {
+            return "没有忘记过的词"
         }
         if vm.selectedTab == .chinese {
             return vm.appGroupAvailable

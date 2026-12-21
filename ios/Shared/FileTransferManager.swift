@@ -1216,6 +1216,63 @@ final class FileTransferManager: ObservableObject {
         }
     }
 
+    private var lastCardReadDate: Date = .distantPast
+    private static let cardDir = "\(CloudStore.rootBaseDir)/_devices"
+    private static let cardStampKey = "ifboard.xfer.card_stamp"
+
+    /// 名片内容（字段与安卓 `ClipSync.syncCloudCards`、Windows `Relay.PublishDeviceCardAsync` 相同：id / name / plat / hub）
+    nonisolated static func deviceCardJSON(id: String, name: String) -> String {
+        func q(_ v: String) -> String {
+            guard let d = try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed]),
+                  let s = String(data: d, encoding: .utf8) else { return "\"\"" }
+            return s
+        }
+        return "{\"id\":\(q(id)),\"name\":\(q(name)),\"plat\":\"ios\",\"hub\":false}"
+    }
+
+    /// 在 Cloudflare 文件存储里放本机的「设备名片」（与其他文件一样加密），并读回其他设备的名片补进设备列表。
+    /// 内容没变时一周才重写；读回 30 分钟最多一次。名片目录以下划线开头，词库同步会跳过它。
+    private func syncCloudCards(access: CloudStoreAccess, force: Bool) async {
+        let now = Date()
+        if !force, now.timeIntervalSince(lastCardReadDate) < 30 * 60 { return }
+        lastCardReadDate = now
+        let store = CloudStore(access: access)
+        let me = access.dev
+        let card = Self.deviceCardJSON(id: me, name: ClipSyncManager.shared.deviceName)
+        let hash = CloudStore.sha256Hex(Data(card.utf8))
+        let nowMs = ClipboardStore.nowMs()
+        let stamp = UserDefaults.standard.string(forKey: Self.cardStampKey)?.split(separator: "|").map(String.init) ?? []
+        let fresh = stamp.count == 2 && stamp[0] == hash && nowMs - (Int64(stamp[1]) ?? 0) < 7 * 24 * 3600 * 1000
+        if !fresh {
+            do {
+                try await store.put("\(Self.cardDir)/\(me).json", data: Data(card.utf8), contentType: "application/json")
+                UserDefaults.standard.set("\(hash)|\(nowMs)", forKey: Self.cardStampKey)
+            } catch {
+                return
+            }
+        }
+        var ownIds = Set(SharedSettings.shared.clipOwnDeviceIds)
+        ownIds.insert(me)
+        let known = Set(peers.map(\.id))
+        guard let names = try? await store.list(Self.cardDir) else { return }
+        var learned = 0
+        for name in names where name.hasSuffix(".json") {
+            let id = String(name.dropLast(5))
+            guard !ownIds.contains(id), !known.contains(id), cloudDiscoveredPeers[id] == nil else { continue }
+            guard let blob = try? await store.getWithMeta("\(Self.cardDir)/\(name)"),
+                  let obj = (try? JSONSerialization.jsonObject(with: blob.data)) as? [String: Any],
+                  (obj["id"] as? String) == id else { continue }
+            let plat = (obj["plat"] as? String) ?? "android"
+            let devName = (obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "设备"
+            let hub = (obj["hub"] as? Bool) ?? (plat == "windows")
+            cloudDiscoveredPeers[id] = FileTransferProtocol.Peer(
+                id: id, name: devName, plat: plat, online: false, seen: blob.lastModifiedMs, hub: hub
+            )
+            learned += 1
+        }
+        if learned > 0 { reloadCachedPeers() }
+    }
+
     /// 查一次发给本机的云中转待收文件并逐个接收；`force = true` 表示收到 `xfer` 推送、刚连上中转或回到前台
     func pollCloudXfer(force: Bool) async {
         guard !ClipSyncManager.isExtension,
@@ -1234,6 +1291,11 @@ final class FileTransferManager: ObservableObject {
         }
         isCfPolling = true
         defer { isCfPolling = false }
+
+        // 设备名片：只走云中转、没在局域网连上过的设备也能出现在列表里（设备表空着时不等 30 分钟）
+        if let access = ClipSyncManager.shared.cloudAccess() {
+            await syncCloudCards(access: access, force: peers.isEmpty)
+        }
 
         while foregroundActive {
             cfPendingRepoll = false

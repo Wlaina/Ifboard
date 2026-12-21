@@ -40,7 +40,7 @@ struct KeySwipeSettingsView: View {
                 .warmCardRow()
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Picker("下滑触发距离", selection: $store.swipeTriggerDistance) {
+                    Picker("下滑要滑多远", selection: $store.swipeTriggerDistance) {
                         ForEach(SwipeTriggerDistance.allCases) { item in
                             Text(item.displayName).tag(item)
                         }

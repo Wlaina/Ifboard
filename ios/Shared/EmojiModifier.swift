@@ -113,6 +113,44 @@ enum EmojiModifier {
     /// 探测结果缓存：每个序列只排版一次（以前默认肤色不是「默认」时，每次打开表情面板都要重排几百次）
     private static var supportMemo: [String: Bool] = [:]
     private static let supportLock = NSLock()
+    private static var memoSeeded = false
+    private static let memoDefaultsKey = "ifboard.emoji.support_memo"
+
+    /// 系统版本没变时，字体支持哪些表情也不会变：把上次探测的结果存下来，下次键盘进程直接用，不再排版一千多次
+    private static var osStamp: String { ProcessInfo.processInfo.operatingSystemVersionString }
+
+    /// 读回上次存下的探测结果（同一系统版本才用）；可在任意线程调用，只读一次
+    static func seedPersistedSupportIfNeeded() {
+        supportLock.lock()
+        if memoSeeded {
+            supportLock.unlock()
+            return
+        }
+        memoSeeded = true
+        supportLock.unlock()
+        guard let d = UserDefaults.standard.dictionary(forKey: memoDefaultsKey),
+              (d["os"] as? String) == osStamp,
+              let memo = d["memo"] as? [String: Bool] else { return }
+        supportLock.lock()
+        for (k, v) in memo where supportMemo[k] == nil { supportMemo[k] = v }
+        supportLock.unlock()
+    }
+
+    /// 把探测结果存起来（后台调用）
+    static func persistSupportMemo() {
+        supportLock.lock()
+        let copy = supportMemo
+        supportLock.unlock()
+        guard !copy.isEmpty else { return }
+        UserDefaults.standard.set(["os": osStamp, "memo": copy], forKey: memoDefaultsKey)
+    }
+
+    /// 只查缓存，不排版：没探测过返回 nil
+    static func cachedSupport(_ emoji: String) -> Bool? {
+        supportLock.lock()
+        defer { supportLock.unlock() }
+        return supportMemo[emoji]
+    }
     #if canImport(UIKit)
     private static let probeFont = UIFont.systemFont(ofSize: 28)
     #endif

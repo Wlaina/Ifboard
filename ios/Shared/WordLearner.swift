@@ -513,6 +513,29 @@ public final class WordLearner {
         }
     }
 
+    /// 候选里要不要藏起这个词：中文词（两个字以上、含汉字）在屏蔽表里就不出现，与安卓 `ifb_learn.lua` 的 is_forgotten 一致。
+    /// 单个汉字不会被忘记（免得误点后这个字再也打不出来）。
+    public func isForgottenChinese(_ text: String) -> Bool {
+        guard text.unicodeScalars.count >= 2, text.count >= 2 else { return false }
+        guard text.unicodeScalars.contains(where: { $0.value >= 0x3400 && $0.value <= 0x9FFF || $0.value >= 0x20000 && $0.value <= 0x323AF }) else {
+            return false
+        }
+        lock.lock()
+        let hit = !blocked.isEmpty && blocked.contains(text.lowercased())
+        lock.unlock()
+        return hit
+    }
+
+    /// 「已忘记」里点恢复：从屏蔽表里拿掉，之后可以重新打出来、重新学习
+    @discardableResult
+    public func unblock(word: String, in rimeDir: URL) throws -> Bool {
+        let key = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var set = Self.readBlocked(in: rimeDir)
+        guard set.remove(key) != nil else { return false }
+        try writeBlocked(set, in: rimeDir)
+        return true
+    }
+
     @discardableResult
     public func blockAndDelete(words: [String], in rimeDir: URL) throws -> Int {
         let keys = Set(words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })

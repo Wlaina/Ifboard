@@ -20,6 +20,10 @@ public struct KeyboardMetrics: Equatable {
     public var reservedTop: CGFloat = 0
     /// 键区被压矮的比例（未压矮为 1）：键帽上的文字和图标按它等比缩小
     public var keyContentScale: CGFloat = 1
+    /// 键帽文字 / 图标的放大倍数（iPhone 为 1；iPad 按键大，字也跟着放大）
+    public var labelScale: CGFloat = 1
+    /// 是否使用 iPad 尺寸
+    public var isPad: Bool = false
 
     /// 4 行键区总高度
     public var keyAreaTotalHeight: CGFloat {
@@ -52,20 +56,38 @@ public enum KeyboardLayoutMetrics {
     public static let numberKeyGap: CGFloat = 4.8
     public static let numberSideInset: CGFloat = 4.8
 
+    /// iPad 尺寸（参照 iPadOS 15 原生全尺寸键盘：iPad Air 2 横屏字母键帽约 62pt 高、竖屏约 54pt，
+    /// 原生键区不含联想栏横屏约 352pt、竖屏约 264pt）。只在键盘宽度够宽（≥ `padMinimumWidth`）时使用，
+    /// 侧拉 / 分屏下的窄键盘仍按 iPhone 竖屏尺寸。
+    public struct PadSize: Equatable {
+        public let rowHeight: CGFloat
+        public let rowGap: CGFloat
+        public let keyGap: CGFloat
+        public let sideInset: CGFloat
+        public let topInset: CGFloat
+        public let bottomInset: CGFloat
+        public let labelScale: CGFloat
+    }
+    public static let padPortrait = PadSize(rowHeight: 56, rowGap: 10, keyGap: 9, sideInset: 8, topInset: 4, bottomInset: 4, labelScale: 1.12)
+    public static let padLandscape = PadSize(rowHeight: 66, rowGap: 12, keyGap: 11, sideInset: 10, topInset: 5, bottomInset: 5, labelScale: 1.22)
+    /// 低于这个宽度的 iPad 键盘（侧拉、窄分屏）按 iPhone 竖屏尺寸
+    public static let padMinimumWidth: CGFloat = 500
+
     /// 根据横竖屏与用户高度缩放百分比（85 ~ 115）计算键盘几何度量：
     /// - 竖屏 100% 时 45pt 行高 / 9pt 行距 / 249pt 总高；
     /// - 横屏时自动收敛为 36pt 行高 / 5pt 行距 / 201pt 总高，避免遮挡宿主输入框。
     /// - `reservedTop` > 0（翻译栏展开）时总高不变，四行键按比例压矮让出顶部空间。
-    public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100, reservedTop: CGFloat = 0) -> KeyboardMetrics {
+    public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100, reservedTop: CGFloat = 0, isPad: Bool = false) -> KeyboardMetrics {
         let clampedScale = min(115, max(85, heightScalePercent))
         let scale = CGFloat(clampedScale) / 100.0
-        let baseRowH = isLandscape ? landscapeRowHeight : portraitRowHeight
-        let baseRowGap = isLandscape ? landscapeRowGap : portraitRowGap
+        let pad: PadSize? = isPad ? (isLandscape ? padLandscape : padPortrait) : nil
+        let baseRowH = pad?.rowHeight ?? (isLandscape ? landscapeRowHeight : portraitRowHeight)
+        let baseRowGap = pad?.rowGap ?? (isLandscape ? landscapeRowGap : portraitRowGap)
         var rowH = (clampedScale == 100) ? baseRowH : round(baseRowH * scale * 2) / 2
         var rowG = (clampedScale == 100) ? baseRowGap : round(baseRowGap * scale * 2) / 2
         var reserved: CGFloat = 0
         var contentScale: CGFloat = 1
-        var numRowGap: CGFloat = isLandscape ? 4.0 : numberRowGap
+        var numRowGap: CGFloat = pad.map { $0.rowGap * 0.6 } ?? (isLandscape ? 4.0 : numberRowGap)
         if reservedTop > 0 {
             let full = 4 * rowH + 3 * rowG
             // 至少留 60% 键区，避免横屏等极端情况下按键过小；实际让出的高度 = 键区缩掉的部分（总高严格不变）
@@ -81,21 +103,23 @@ public enum KeyboardLayoutMetrics {
 
         var m = KeyboardMetrics(
             candidateBarHeight: candidateBarHeight,
-            topInset: topInset,
-            bottomInset: bottomInset,
+            topInset: pad?.topInset ?? topInset,
+            bottomInset: pad?.bottomInset ?? bottomInset,
             rowHeight: rowH,
             rowGap: rowG,
-            keyGap: keyGap,
-            sideInset: sideInset,
+            keyGap: pad?.keyGap ?? keyGap,
+            sideInset: pad?.sideInset ?? sideInset,
             numberRowGap: numRowGap,
-            numberKeyGap: numberKeyGap,
-            numberSideInset: numberSideInset,
+            numberKeyGap: pad.map { $0.keyGap * 0.8 } ?? numberKeyGap,
+            numberSideInset: pad?.sideInset ?? numberSideInset,
             numberRowHeight: numRowH,
             isLandscape: isLandscape,
             heightScalePercent: clampedScale
         )
         m.reservedTop = reserved
         m.keyContentScale = contentScale
+        m.labelScale = pad?.labelScale ?? 1
+        m.isPad = isPad
         return m
     }
 

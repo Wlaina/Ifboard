@@ -6,6 +6,8 @@ final class SettingsStore: ObservableObject {
     private let settings = SharedSettings.shared
 
     @Published var schema: RimeSchema { didSet { settings.selectedSchema = schema } }
+    /// 长按中/英键、空格键时可选的方案（至少一个）
+    @Published var pickerSchemas: [RimeSchema] { didSet { settings.pickerSchemas = pickerSchemas } }
     @Published var flypyShowRawCode: Bool { didSet { settings.flypyShowRawCode = flypyShowRawCode } }
     @Published var fuzzyZhChSh: Bool { didSet { settings.fuzzyZhChSh = fuzzyZhChSh } }
     @Published var fuzzyEnEng: Bool { didSet { settings.fuzzyEnEng = fuzzyEnEng } }
@@ -110,6 +112,12 @@ final class SettingsStore: ObservableObject {
             }
         }
     }
+    @Published var clipboardKeep: ClipboardKeep {
+        didSet {
+            settings.clipboardKeep = clipboardKeep
+            ClipboardStore.shared.setKeep(clipboardKeep)
+        }
+    }
     @Published var clipboardHistoryLimit: Int {
         didSet {
             settings.clipboardHistoryLimit = clipboardHistoryLimit
@@ -183,6 +191,7 @@ final class SettingsStore: ObservableObject {
     init() {
         settings.reloadPolishHotCache()
         schema = settings.selectedSchema
+        pickerSchemas = settings.pickerSchemas
         flypyShowRawCode = settings.flypyShowRawCode
         fuzzyZhChSh = settings.fuzzyZhChSh
         fuzzyEnEng = settings.fuzzyEnEng
@@ -246,6 +255,8 @@ final class SettingsStore: ObservableObject {
         featureTransferEnabled = settings.featureTransferEnabled
         clipboardHistoryLimit = settings.clipboardHistoryLimit
         ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
+        clipboardKeep = settings.clipboardKeep
+        ClipboardStore.shared.setKeep(settings.clipboardKeep)
         clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
         clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
@@ -270,6 +281,7 @@ final class SettingsStore: ObservableObject {
         settings.reloadHotCache()
         settings.reloadPolishHotCache()
         schema = settings.selectedSchema
+        pickerSchemas = settings.pickerSchemas
         flypyShowRawCode = settings.flypyShowRawCode
         fuzzyZhChSh = settings.fuzzyZhChSh
         fuzzyEnEng = settings.fuzzyEnEng
@@ -333,6 +345,8 @@ final class SettingsStore: ObservableObject {
         featureTransferEnabled = settings.featureTransferEnabled
         clipboardHistoryLimit = settings.clipboardHistoryLimit
         ClipboardStore.shared.setMaxUnpinnedLimit(settings.clipboardHistoryLimit)
+        clipboardKeep = settings.clipboardKeep
+        ClipboardStore.shared.setKeep(settings.clipboardKeep)
         clipboardItemTimeoutSec = settings.clipboardItemTimeoutSec
         clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone

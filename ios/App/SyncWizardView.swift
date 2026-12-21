@@ -113,7 +113,9 @@ final class SyncWizardViewModel: ObservableObject {
             return
         }
         joinInviteInput = raw
-        joinError = nil
+        joinError = SyncInvite.parse(raw) == nil
+            ? "剪贴板里的不是配对信息。请在另一台设备上点「复制配对信息」后，2 分钟内再来粘贴（两台设备要登录同一个 Apple ID 并打开「接力」才能互通剪贴板，否则请手动输入）"
+            : nil
     }
 
     func submitJoinInvite() {

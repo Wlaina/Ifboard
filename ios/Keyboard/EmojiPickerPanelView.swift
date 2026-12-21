@@ -43,7 +43,9 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
     }
 
     private var sections: [SectionModel] = []
-    private static var emojiSupportCache: [String: Bool] = [:]
+    /// 表情支持探测是否已做完（本进程内）：没做完时第一次打开表情面板放到后台做，不卡住键盘
+    private static var supportWarm = false
+    private static var supportWarming = false
     private var activeTabIndex: Int = 0
     private var isProgrammaticScroll: Bool = false
 
@@ -268,6 +270,42 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
         }
         let defaultTone = s.defaultEmojiSkinTone
         let filterUnsupported = (mode == .emoji) && s.hideUnsupportedEmojis
+        // 第一次打开表情：要对一千多个表情逐个排版探测（老机器上 150~400 ms），挪到后台做，
+        // 先只显示「最近使用」，做完再整页刷新；结果按系统版本存盘，以后的键盘进程直接读
+        if mode == .emoji, filterUnsupported || defaultTone != .default, !Self.supportWarm {
+            if !Self.supportWarming {
+                Self.supportWarming = true
+                let cats = baseCategories
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    EmojiModifier.seedPersistedSupportIfNeeded()
+                    var probed = 0
+                    for cat in cats {
+                        for e in cat.items {
+                            let shown = defaultTone != .default ? EmojiModifier.preferredTone(for: e, tone: defaultTone) : e
+                            if filterUnsupported, EmojiModifier.cachedSupport(shown) == nil {
+                                _ = EmojiModifier.isSupportedBySystem(shown)
+                                probed += 1
+                            }
+                        }
+                    }
+                    if probed > 0 { EmojiModifier.persistSupportMemo() }
+                    DispatchQueue.main.async {
+                        Self.supportWarm = true
+                        Self.supportWarming = false
+                        guard let self, self.mode == .emoji else { return }
+                        self.rebuildData(resetScroll: false)
+                    }
+                }
+            }
+            sections = built
+            collectionView.reloadData()
+            if resetScroll {
+                collectionView.setContentOffset(.zero, animated: false)
+                activeTabIndex = 0
+            }
+            delegate?.emojiPicker(self, didUpdateTabs: sections.map(\.tab), activeIndex: min(activeTabIndex, max(0, sections.count - 1)))
+            return
+        }
         for cat in baseCategories {
             let items: [String]
             if mode == .emoji {
@@ -275,14 +313,7 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
                     ? cat.items.map { EmojiModifier.preferredTone(for: $0, tone: defaultTone) }
                     : cat.items
                 if filterUnsupported {
-                    items = rawItems.filter { emoji in
-                        if let cached = Self.emojiSupportCache[emoji] {
-                            return cached
-                        }
-                        let supported = EmojiModifier.isSupportedBySystem(emoji)
-                        Self.emojiSupportCache[emoji] = supported
-                        return supported
-                    }
+                    items = rawItems.filter { EmojiModifier.isSupportedBySystem($0) }
                 } else {
                     items = rawItems
                 }

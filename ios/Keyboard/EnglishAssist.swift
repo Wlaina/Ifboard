@@ -249,8 +249,11 @@ final class EnglishAssist {
     // MARK: 英文单词联想公共辅助（纯函数）
 
     /// 按当前输入模式主语言解析 `UITextChecker` 可用的英文语言标识（优先匹配 `en-*`，默认回退 `"en_US"`）
+    /// 系统拼写词典的语言表在进程里不会变，只取一次（以前英文每打一个字母都要重新取）
+    private static let cachedAvailableLanguages: [String] = UITextChecker.availableLanguages
+
     static func resolveEnglishLanguage(from primaryLanguage: String?) -> String {
-        let available = UITextChecker.availableLanguages
+        let available = cachedAvailableLanguages
         if let raw = primaryLanguage, !raw.isEmpty {
             let normalized = raw.replacingOccurrences(of: "-", with: "_")
             if normalized.lowercased().hasPrefix("en") {

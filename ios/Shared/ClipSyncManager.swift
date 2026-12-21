@@ -53,7 +53,13 @@ final class ClipSyncManager {
 
     private(set) var lastTransport: Transport = .none
     private(set) var pcTooOld: Bool = false
-    private(set) var statusText: String = "未开启"
+    /// 状态文字：后台同步任务写、主线程界面读，统一在 stateLock 里读写（读的时候不要已经拿着 stateLock）
+    private var _statusText: String = "未开启"
+    var statusText: String {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _statusText
+    }
 
     /// 状态或剪贴板历史变更回调（始终在主线程派发）
     var onStatusChanged: ((String) -> UnitVoid)?
@@ -73,7 +79,20 @@ final class ClipSyncManager {
     /// 中转长连接：主 App 在前台、键盘开着时保持，实时收发
     private let relay = RelayClient()
     /// 中转实时收到内容时能否写系统剪贴板（主 App 前台、键盘有完全访问时为 true）
-    private var relayAllowWritePasteboard = false
+    /// 中转实时收到的内容能不能写进系统剪贴板：主线程设置、中转回调的后台任务读取，统一在 stateLock 里
+    private var _relayAllowWritePasteboard = false
+    private var relayAllowWritePasteboard: Bool {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _relayAllowWritePasteboard
+        }
+        set {
+            stateLock.lock()
+            _relayAllowWritePasteboard = newValue
+            stateLock.unlock()
+        }
+    }
     /// 刚连上 / sync 时中转补发的密文，补发结束后统一判断、应用
     private var relayReplayBuffer: [Data] = []
     /// 主 App 在前台 / 键盘开着：想要中转长连接（断了就退避重连）
@@ -252,7 +271,8 @@ final class ClipSyncManager {
         if n > 0 {
             updateStatus("已收到新内容（云中转）")
         } else {
-            updateStatus(statusText.isEmpty || statusText == "待机" ? "已连接云中转" : statusText)
+            let cur = statusText
+            updateStatus(cur.isEmpty || cur == "待机" ? "已连接云中转" : cur)
         }
     }
 
@@ -364,11 +384,12 @@ final class ClipSyncManager {
         return SyncInvite.format(code: code, relay: relayBase)
     }
 
-    /// 复制配对信息等敏感内容到系统剪贴板：仅本机有效（不走 Handoff/通用剪贴板）且自动过期，同时不进入 Ifboard 历史与同步
+    /// 复制配对信息等敏感内容到系统剪贴板：自动过期，不进入 Ifboard 历史与同步。
+    /// 不设 localOnly：配对信息本来就是拿到另一台设备上粘贴的，同一 Apple ID 的 iPad / Mac 要能经「通用剪贴板」收到
+    /// （以前设了 localOnly，iPad 上粘贴拿到的是通用剪贴板里早先的别的内容）。
     static func copySensitiveToPasteboard(_ text: String, expireAfter seconds: TimeInterval = 120) {
         #if canImport(UIKit)
         let options: [UIPasteboard.OptionsKey: Any] = [
-            .localOnly: true,
             .expirationDate: Date().addingTimeInterval(seconds),
         ]
         UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: options)
@@ -946,7 +967,7 @@ final class ClipSyncManager {
             stateLock.lock()
             lastTransport = .relay
             stateLock.unlock()
-            updateStatus(relayResult.pushed ? "已通过 Cloudflare 中转同步" : "已连接 Cloudflare 中转")
+            updateStatus(relayResult.pushed ? "已经云中转同步" : "不在电脑的局域网，经云中转同步")
             return
         }
 
@@ -1558,7 +1579,7 @@ final class ClipSyncManager {
 
     private func updateStatus(_ text: String) {
         stateLock.lock()
-        statusText = text
+        _statusText = text
         stateLock.unlock()
         DispatchQueue.main.async { [weak self] in
             self?.onStatusChanged?(text)
