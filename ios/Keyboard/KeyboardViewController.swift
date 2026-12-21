@@ -734,6 +734,7 @@ final class KeyboardViewController: UIInputViewController,
         candidateBar.disableAnimation = s.disableAnimation
         ClipboardStore.shared.setMaxUnpinnedLimit(s.clipboardHistoryLimit)
         ClipboardStore.shared.setKeep(s.clipboardKeep)
+        CandidateDisplayItem.showPinyinComment = s.candidateShowPinyin
         translatePanel.refreshSettings()
         updateKeyboardMetricsIfNeeded()
         applyOneHandedLayout(s.oneHandedMode, animated: false)

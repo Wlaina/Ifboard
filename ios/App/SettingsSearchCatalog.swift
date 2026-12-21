@@ -373,6 +373,14 @@ enum SettingsSearchCatalog {
             keywords: "肤色 表情 emoji fs bq"
         ),
         SearchableSettingItem(
+            id: "candidateShowPinyin",
+            category: .candidates,
+            sectionTitle: "候选与编码",
+            title: "候选词后面显示拼音",
+            subtitle: "关掉后候选词后面不再跟着拼音，其他提示照常显示",
+            keywords: "拼音 注释 提示 候选 隐藏 comment pinyin hxpy pyzs"
+        ),
+        SearchableSettingItem(
             id: "hideUnsupportedEmojis",
             category: .candidates,
             sectionTitle: "表情与符号",

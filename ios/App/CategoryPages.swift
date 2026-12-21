@@ -603,6 +603,13 @@ struct CandidatesSettingsView: View {
                 )
                 .settingAnchor("rimeSearchSingleChar", highlightedId: highlightedId)
 
+                SettingToggleRow(
+                    title: "候选词后面显示拼音",
+                    note: SettingDescriptions.candidateShowPinyin,
+                    isOn: $store.candidateShowPinyin
+                )
+                .settingAnchor("candidateShowPinyin", highlightedId: highlightedId)
+
                 VStack(alignment: .leading, spacing: 6) {
                     Picker("展开候选网格列数（竖屏）", selection: $store.expandedCandidateGridSpanPortrait) {
                         ForEach(4...10, id: \.self) { n in

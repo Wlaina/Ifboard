@@ -128,6 +128,7 @@ final class SettingsStore: ObservableObject {
     @Published var clipboardReturnAfterPaste: Bool { didSet { settings.clipboardReturnAfterPaste = clipboardReturnAfterPaste } }
     @Published var defaultEmojiSkinTone: EmojiSkinTone { didSet { settings.defaultEmojiSkinTone = defaultEmojiSkinTone } }
     @Published var hideUnsupportedEmojis: Bool { didSet { settings.hideUnsupportedEmojis = hideUnsupportedEmojis } }
+    @Published var candidateShowPinyin: Bool { didSet { settings.candidateShowPinyin = candidateShowPinyin } }
     @Published var hapticOnKeyUp: Bool { didSet { settings.hapticOnKeyUp = hapticOnKeyUp } }
     @Published var hapticIntensity: Double { didSet { settings.hapticIntensity = hapticIntensity } }
     @Published var langSwitchKeyBehavior: LangSwitchKeyBehavior { didSet { settings.langSwitchKeyBehavior = langSwitchKeyBehavior } }
@@ -261,6 +262,7 @@ final class SettingsStore: ObservableObject {
         clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
         hideUnsupportedEmojis = settings.hideUnsupportedEmojis
+        candidateShowPinyin = settings.candidateShowPinyin
         hapticOnKeyUp = settings.hapticOnKeyUp
         hapticIntensity = settings.hapticIntensity
         langSwitchKeyBehavior = settings.langSwitchKeyBehavior
@@ -351,6 +353,7 @@ final class SettingsStore: ObservableObject {
         clipboardReturnAfterPaste = settings.clipboardReturnAfterPaste
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
         hideUnsupportedEmojis = settings.hideUnsupportedEmojis
+        candidateShowPinyin = settings.candidateShowPinyin
         hapticOnKeyUp = settings.hapticOnKeyUp
         hapticIntensity = settings.hapticIntensity
         langSwitchKeyBehavior = settings.langSwitchKeyBehavior

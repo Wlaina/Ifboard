@@ -30,8 +30,24 @@ struct CandidateDisplayItem: Equatable {
 
     init(rimeItem: RimeCandidateItem) {
         self.text = rimeItem.text
-        self.comment = rimeItem.comment
+        if let c = rimeItem.comment, !Self.showPinyinComment, Self.looksLikePinyin(c) {
+            self.comment = nil
+        } else {
+            self.comment = rimeItem.comment
+        }
         self.source = .rime(rimeItem.index)
+    }
+
+    /// 设置「候选词后面显示拼音」，键盘套用设置时更新
+    static var showPinyinComment = true
+
+    private static let pinyinChars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ")
+
+    /// 纯拼音的注释（yi yang、~ang、nǐ hǎo）；错音提示等别的注释不算
+    static func looksLikePinyin(_ comment: String) -> Bool {
+        var s = Substring(comment.trimmingCharacters(in: .whitespaces))
+        if s.hasPrefix("~") { s = s.dropFirst() }
+        return !s.isEmpty && s.allSatisfy { pinyinChars.contains($0) }
     }
 }
 
