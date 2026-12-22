@@ -1,0 +1,40 @@
+name: Ifboard engine install test
+
+# 只改测试脚本时不必重新编译：用最近一次编好的引擎跑安装、打字、卸载
+on:
+  push:
+    branches: [windows-engine]
+    paths: ['test/TestIfboardEngine.ps1', '.github/workflows/engine-test.yml']
+
+concurrency:
+  group: engine-test
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install, type and uninstall
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=ifboard-engine&per_page=1" --jq '.artifacts[0].workflow_run.id'
+          Write-Output "engine from run $id"
+          gh run download $id -n ifboard-engine -D engine
+          gh run download $id -n ifboard-engine-debug -D debug
+          gh release download 0.17.4 -R rime/weasel -p '*installer.exe' -D old-weasel
+          .\test\TestIfboardEngine.ps1 -Engine .\engine -TestBin .\debug\testbin -OldWeasel (Get-Item .\old-weasel\*.exe).FullName
+      - name: Upload engine logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: engine-logs
+          path: ~\AppData\Local\Temp\ifboard-engine
+          if-no-files-found: ignore

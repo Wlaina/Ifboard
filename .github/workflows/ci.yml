@@ -3,7 +3,7 @@ name: Ifboard Windows engine
 on:
   push:
     branches: [windows-engine]
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'test/TestIfboardEngine.ps1', '.github/workflows/engine-test.yml']
   workflow_dispatch:
 
 permissions:

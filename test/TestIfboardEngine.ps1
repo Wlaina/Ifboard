@@ -36,7 +36,12 @@ $OutputEncoding = [Text.Encoding]::ASCII
 $list = New-WinUserLanguageList 'zh-Hans-CN'
 Set-WinUserLanguageList $list -Force
 Run $OldWeasel '/S' 180
+Write-Output ('after installing the old Weasel: ' + ((Get-Tips) -join ' , '))
+Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\CTF\TIP' | ForEach-Object { '  TIP ' + $_.PSChildName }
+Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}\LanguageProfile' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { '  ' + $_.Name }
+Get-Process WeaselServer -ErrorAction SilentlyContinue | ForEach-Object { '  running ' + $_.Path }
 $list = Get-WinUserLanguageList
+$list | ForEach-Object { '  ' + $_.LanguageTag }
 $list[0].InputMethodTips.Clear()
 foreach ($t in $tipWeasel, $tipPinyin) { [void]$list[0].InputMethodTips.Add($t) }
 Set-WinUserLanguageList $list -Force
