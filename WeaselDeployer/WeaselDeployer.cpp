@@ -126,14 +126,19 @@ static int Run(int argc, wchar_t* argv[]) {
     return ShowHelp();
   }
 
+  const bool installing = args.size() == 1 && IsOption(args.front(), L"/install");
+  const bool known = installing ||
+                     (args.size() == 1 && (IsOption(args.front(), L"/deploy") ||
+                                           IsOption(args.front(), L"/sync"))) ||
+                     (args.size() > 1 && IsOption(args.front(), L"/dict"));
+  if (!known) {
+    return open_control_center();
+  }
+
   Configurator configurator;
   configurator.Initialize();
 
-  if (args.empty()) {
-    return configurator.Run(false);
-  }
-
-  if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
+  if (installing || IsOption(args.front(), L"/deploy")) {
     return configurator.UpdateWorkspace();
   }
 
@@ -142,10 +147,5 @@ static int Run(int argc, wchar_t* argv[]) {
         std::vector<std::wstring>(args.begin() + 1, args.end()));
   }
 
-  if (IsOption(args.front(), L"/sync") && args.size() == 1) {
-    return configurator.SyncUserData();
-  }
-
-  bool installing = IsOption(args.front(), L"/install") && args.size() == 1;
-  return configurator.Run(installing);
+  return configurator.SyncUserData();
 }

@@ -683,27 +683,11 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
   bool show_icon = false;
   if (m_message_type == "deploy") {
     if (m_message_value == "start")
-      if (GetThreadUILanguage() == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
-        tips = L"Deploying RIME";
-      else
-        tips = L"正在部署 RIME";
+      tips = L"正在部署";
     else if (m_message_value == "success")
-      if (GetThreadUILanguage() == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
-        tips = L"Deployed";
-      else
-        tips = L"部署完成";
-    else if (m_message_value == "failure") {
-      if (GetThreadUILanguage() ==
-          MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
-        tips = L"有錯誤，請查看日誌 %TEMP%\\ifboard-engine\\ifboard.*.INFO";
-      else if (GetThreadUILanguage() ==
-               MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
-        tips = L"有错误，请查看日志 %TEMP%\\ifboard-engine\\ifboard.*.INFO";
-      else
-        tips =
-            L"There is an error, please check the logs "
-            L"%TEMP%\\ifboard-engine\\ifboard.*.INFO";
-    }
+      tips = L"部署完成";
+    else if (m_message_value == "failure")
+      tips = L"部署没有成功，请打开 Ifboard 控制中心重新部署";
   } else if (m_message_type == "schema") {
     tips = /*L"【" + */ status.schema_name /* + L"】"*/;
   } else if (m_message_type == "option") {

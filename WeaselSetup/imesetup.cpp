@@ -171,7 +171,7 @@ static user_language_profile_result update_user_language_profile(
 
   const std::wstring powershell = std::wstring(system_directory) +
                                   L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-  const std::wstring script = directory + L"\\WeaselLanguageProfile.ps1";
+  const std::wstring script = directory + L"\\IfboardLanguageProfile.ps1";
 
   std::wstring command =
       L"\"" + powershell +
@@ -463,7 +463,7 @@ int install(const std::wstring& profile, bool silent) {
                 _countof(dir), NULL, 0, NULL, 0);
   std::wstring rootDir = std::wstring(drive) + dir;
   rootDir.pop_back();
-  auto ret = SetRegKeyValue(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY, L"WeaselRoot",
+  auto ret = SetRegKeyValue(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY, L"EngineDir",
                             rootDir.c_str(), REG_SZ);
   if (FAILED(HRESULT_FROM_WIN32(ret))) {
     MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRWRITEWEASELROOT,

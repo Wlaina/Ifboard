@@ -401,7 +401,7 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode) {
   wc.lpfnWndProc = WeaselPanel::WindowProc;
   wc.hInstance = hInstance;
   wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-  wc.lpszClassName = L"WeaselPanel";
+  wc.lpszClassName = L"IfboardCandidateWindow";
   ATOM atom = RegisterClass(&wc);
   if (!atom && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
     return FALSE;
@@ -411,7 +411,7 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode) {
                          (m_preview_mode ? 0 : WS_EX_TOPMOST) |
                          WS_EX_NOREDIRECTIONBITMAP;
   m_hWnd = CreateWindowEx(
-      ex_style, L"WeaselPanel", L"WeaselPanel", WS_POPUP | WS_CLIPSIBLINGS,
+      ex_style, L"IfboardCandidateWindow", L"IfboardCandidateWindow", WS_POPUP | WS_CLIPSIBLINGS,
       CW_USEDEFAULT, CW_USEDEFAULT, 10, 10, parent, nullptr, hInstance, this);
   if (m_hWnd) {
     if (!m_pD2D) {

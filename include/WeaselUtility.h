@@ -4,6 +4,7 @@
 #include <string>
 #include <sstream>
 #include <wrl/client.h>
+#include <shellapi.h>
 #include "WeaselConstants.h"
 using namespace Microsoft::WRL;
 
@@ -187,6 +188,19 @@ inline std::basic_string<CharT> unescape_string(
 
 // resource
 std::string GetCustomResource(const char* name, const char* type);
+
+// 引擎的几个 exe 装在 Ifboard\engine 里，控制中心在上一层。
+// 直接双击它们时不再弹出老的设置窗口，而是打开控制中心
+inline int open_control_center() {
+  WCHAR path[MAX_PATH] = {0};
+  GetModuleFileNameW(NULL, path, _countof(path));
+  const fs::path exe =
+      fs::path(path).parent_path().parent_path() / IFBOARD_CONTROL_CENTER_EXE;
+  return (INT_PTR)ShellExecuteW(NULL, NULL, exe.c_str(), L"--show", NULL,
+                                SW_SHOWNORMAL) > 32
+             ? 0
+             : 1;
+}
 
 inline std::wstring get_weasel_ime_name() {
   return L"Ifboard";

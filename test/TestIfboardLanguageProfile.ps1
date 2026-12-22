@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
 
-$scriptPath = Join-Path $PSScriptRoot '..\WeaselSetup\WeaselLanguageProfile.ps1'
+$scriptPath = Join-Path $PSScriptRoot '..\WeaselSetup\IfboardLanguageProfile.ps1'
 $tipHans = '0804:{60352C7F-29FB-5003-8B8D-8FDC8636120F}{0617581A-6457-5B0D-B170-78A2FB448C7F}'
 $tipHant = '0404:{60352C7F-29FB-5003-8B8D-8FDC8636120F}{0617581A-6457-5B0D-B170-78A2FB448C7F}'
 

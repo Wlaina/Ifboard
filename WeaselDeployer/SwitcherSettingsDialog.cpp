@@ -126,7 +126,7 @@ LRESULT SwitcherSettingsDialog::OnGetSchemata(WORD, WORD, HWND hWndCtl, BOOL&) {
     DWORD type = 0;
     DWORD data = 0;
     ret =
-        RegQueryValueExW(hKey, L"WeaselRoot", NULL, &type, (LPBYTE)value, &len);
+        RegQueryValueExW(hKey, L"EngineDir", NULL, &type, (LPBYTE)value, &len);
     if (ret == ERROR_SUCCESS && type == REG_SZ) {
       WCHAR parameters[MAX_PATH + 37];
       wcscpy_s<_countof(parameters)>(

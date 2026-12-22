@@ -92,7 +92,7 @@ jobs:
               'ifboardtsf.dll', 'ifboardtsfx64.dll', 'ifboardtsfARM.dll', 'ifboardtsfARM64.dll', 'ifboardtsfARM64X.dll') {
             Copy-Item "output\$f" engine\
           }
-          Copy-Item WeaselSetup\WeaselLanguageProfile.ps1 engine\
+          Copy-Item WeaselSetup\IfboardLanguageProfile.ps1 engine\
           Copy-Item LICENSE.txt engine\
           Copy-Item README.md engine\README.txt
           Copy-Item output\data\*.yaml, output\data\*.txt engine\data\
@@ -118,7 +118,7 @@ jobs:
 
       - name: Test language profile helper
         shell: powershell
-        run: .\test\TestWeaselLanguageProfile.ps1
+        run: .\test\TestIfboardLanguageProfile.ps1
 
       - name: Install, type and uninstall
         shell: powershell

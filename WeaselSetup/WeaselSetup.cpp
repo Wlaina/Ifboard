@@ -6,6 +6,8 @@
 #include "resource.h"
 #include <WeaselConstants.h>
 #include "WeaselUtility.h"
+#include <algorithm>
+#include <iterator>
 #include <thread>
 
 #include "InstallOptionsDlg.h"
@@ -54,108 +56,6 @@ static std::wstring install_dir() {
   size_t pos = dir.find_last_of(L"\\");
   dir.resize(pos);
   return dir;
-}
-
-static int CustomInstall(bool installing) {
-  std::wstring profile = L"hans";
-  bool silent = false;
-  std::wstring user_dir;
-
-  const WCHAR KEY[] = WEASEL_REG_KEY;
-  HKEY hKey;
-  LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
-  if (ret == ERROR_SUCCESS) {
-    WCHAR value[MAX_PATH];
-    DWORD len = sizeof(value);
-    DWORD type = 0;
-    DWORD data = 0;
-    ret =
-        RegQueryValueEx(hKey, L"RimeUserDir", NULL, &type, (LPBYTE)value, &len);
-    if (ret == ERROR_SUCCESS && type == REG_SZ) {
-      user_dir = value;
-    }
-    len = sizeof(value);
-    ret = RegQueryValueEx(hKey, L"Profile", NULL, &type, (LPBYTE)value, &len);
-    if (ret == ERROR_SUCCESS && type == REG_SZ && value[0] != L'\0') {
-      profile = value;
-      if (installing)
-        silent = true;
-    } else {
-      len = sizeof(data);
-      ret = RegQueryValueEx(hKey, L"Hant", NULL, &type, (LPBYTE)&data, &len);
-      if (ret == ERROR_SUCCESS && type == REG_DWORD) {
-        profile = (data != 0) ? L"hant" : L"hans";
-        if (installing)
-          silent = true;
-      }
-    }
-    RegCloseKey(hKey);
-  }
-  bool _has_installed = !installing && has_installed();
-  if (!silent) {
-    InstallOptionsDialog dlg;
-    dlg.installed = _has_installed;
-    dlg.profile = profile;
-    dlg.user_dir = user_dir;
-    if (IDOK != dlg.DoModal()) {
-      if (!installing)
-        return 1;  // aborted by user
-    } else {
-      profile = dlg.profile;
-      user_dir = dlg.user_dir;
-      _has_installed = dlg.installed;
-    }
-  }
-  if (!_has_installed)
-    if (0 != install(profile, silent))
-      return 1;
-
-  if (user_dir.empty()) {
-    // default user dir %APPDATA%\Rime
-    WCHAR _path[MAX_PATH] = {0};
-    ExpandEnvironmentStringsW(L"%APPDATA%\\Rime", _path, _countof(_path));
-    user_dir = std::wstring(_path);
-  }
-  ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"RimeUserDir", user_dir.c_str(),
-                       REG_SZ, false);
-  if (FAILED(HRESULT_FROM_WIN32(ret))) {
-    MSG_BY_IDS(IDS_STR_ERR_WRITE_USER_DIR, IDS_STR_INSTALL_FAILED,
-               MB_ICONERROR | MB_OK);
-    return 1;
-  }
-  ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"Profile", profile.c_str(),
-                       REG_SZ, false);
-  if (FAILED(HRESULT_FROM_WIN32(ret))) {
-    MSG_BY_IDS(IDS_STR_ERR_WRITE_PROFILE, IDS_STR_INSTALL_FAILED,
-               MB_ICONERROR | MB_OK);
-    return 1;
-  }
-
-  ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"Hant",
-                       (profile == L"hant" ? 1 : 0), REG_DWORD, false);
-  if (FAILED(HRESULT_FROM_WIN32(ret))) {
-    MSG_BY_IDS(IDS_STR_ERR_WRITE_HANT, IDS_STR_INSTALL_FAILED,
-               MB_ICONERROR | MB_OK);
-    return 1;
-  }
-  if (_has_installed) {
-    std::wstring dir(install_dir());
-    std::thread th([dir]() {
-      ShellExecuteW(NULL, NULL, (dir + L"\\" IFBOARD_SERVER_EXE).c_str(), L"/q",
-                    NULL, SW_SHOWNORMAL);
-      Sleep(500);
-      ShellExecuteW(NULL, NULL, (dir + L"\\" IFBOARD_SERVER_EXE).c_str(), L"",
-                    NULL, SW_SHOWNORMAL);
-      Sleep(500);
-      ShellExecuteW(NULL, NULL, (dir + L"\\" IFBOARD_DEPLOYER_EXE).c_str(),
-                    L"/deploy", NULL, SW_HIDE);
-    });
-    th.detach();
-    MSG_BY_IDS(IDS_STR_MODIFY_SUCCESS_INFO, IDS_STR_MODIFY_SUCCESS_CAP,
-               MB_ICONINFORMATION | MB_OK);
-  }
-
-  return 0;
 }
 
 LPCTSTR GetParamByPrefix(LPCTSTR lpCmdLine, LPCTSTR prefix) {
@@ -248,6 +148,12 @@ static int Run(LPTSTR lpCmdLine) {
                           L"UpdateChannel", L"release", REG_SZ);
   }
 
+  static const LPCWSTR kActions[] = {L"/i", L"/s", L"/t", L"/hk", L"/mc", L"/sg"};
+  if (std::none_of(std::begin(kActions), std::end(kActions),
+                   [&](LPCWSTR a) { return !wcscmp(a, lpCmdLine); })) {
+    return open_control_center();
+  }
+
   if (!IsProcAdmin()) {
     return RestartAsAdmin(lpCmdLine);
   }
@@ -267,8 +173,7 @@ static int Run(LPTSTR lpCmdLine) {
   bool singapore = !wcscmp(L"/sg", lpCmdLine);
   if (singapore)
     return install(L"singapore", silent);
-  bool installing = !wcscmp(L"/i", lpCmdLine);
-  return CustomInstall(installing);
+  return install(L"hans", silent);  // /i
 }
 
 // https://learn.microsoft.com/zh-cn/windows/win32/api/securitybaseapi/nf-securitybaseapi-checktokenmembership
