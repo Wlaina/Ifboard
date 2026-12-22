@@ -75,6 +75,16 @@ public static class Elevation
         return sb.ToString();
     }
 
+    /// <summary>对方是管理员权限而自己不是：Windows 不让往它的窗口里发按键，替不了用户粘贴</summary>
+    public static bool BlocksInput(uint pid)
+    {
+        if (pid == 0 || TokenType(GetCurrentProcess()) == TokenElevationTypeFull) return false;
+        var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == default) return false;
+        try { return TokenType(h) == TokenElevationTypeFull; }
+        finally { CloseHandle(h); }
+    }
+
     private static int TokenType(IntPtr process)
     {
         if (!OpenProcessToken(process, TOKEN_QUERY, out var t)) return 0;

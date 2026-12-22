@@ -1,3 +1,4 @@
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -16,6 +17,8 @@ public sealed class ClipEntry
     public required string FromName { get; init; }
     public long Ts { get; set; }
     public bool Pinned { get; set; }
+    /// <summary>固定的时间：固定专区按它排，用过、再次复制都不会让条目换位置</summary>
+    public long PinTs { get; set; }
     internal string Hash { get; init; } = "";
 
     private string? _textCache;
@@ -48,6 +51,17 @@ public static class ClipHistory
         lock (Lock) return Items.OrderByDescending(i => i.Pinned).ThenByDescending(i => i.Ts).ToList();
     }
 
+    /// <summary>面板的两栏：最近（新的在前，不含固定的）和固定（后固定的在前）；query 不空时只留匹配的</summary>
+    public static (List<ClipEntry> Recent, List<ClipEntry> Pinned) Split(IEnumerable<ClipEntry> items, string query)
+    {
+        var q = query.Trim();
+        var hit = items.Where(e => q.Length == 0
+            || (e.IsText ? e.Text : e.IsFile ? Path.GetFileName(e.FilePath!) : "图片").Contains(q, StringComparison.OrdinalIgnoreCase)
+            || e.FromName.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        return (hit.Where(e => !e.Pinned).OrderByDescending(e => e.Ts).ToList(),
+                hit.Where(e => e.Pinned).OrderByDescending(e => e.PinTs).ToList());
+    }
+
     public static void Add(string id, string mime, byte[] data, string? filePath, string fromId, string fromName, long ts)
     {
         if (filePath == null && data.Length == 0) return;
@@ -65,7 +79,7 @@ public static class ClipHistory
                 Items.Add(new ClipEntry
                 {
                     Id = old.Id, Mime = old.Mime, Data = old.Data, FilePath = old.FilePath,
-                    FromId = fromId, FromName = fromName, Ts = ts, Pinned = old.Pinned, Hash = hash
+                    FromId = fromId, FromName = fromName, Ts = ts, Pinned = old.Pinned, PinTs = old.PinTs, Hash = hash
                 });
             }
             else
@@ -115,6 +129,7 @@ public static class ClipHistory
         {
             var cur = Items.FirstOrDefault(i => i.Hash == e.Hash) ?? e;
             pinned = cur.Pinned = !cur.Pinned;
+            cur.PinTs = pinned ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
         }
         Raise();
         if (e.IsText) PinSync.Record(e.Text, pinned);
@@ -134,7 +149,11 @@ public static class ClipHistory
                 var key = PinDoc.Key(e.Text);
                 if (!doc.Items.TryGetValue(key, out var r)) continue;
                 have.Add(key);
-                if (r.Pinned) e.Pinned = true;
+                if (r.Pinned)
+                {
+                    e.Pinned = true;
+                    e.PinTs = r.Ts;
+                }
                 else if (e.Pinned)
                 {
                     if (r.Deleted) Items.Remove(e);
@@ -147,8 +166,8 @@ public static class ClipHistory
                 var data = Encoding.UTF8.GetBytes(r.Text!);
                 Items.Add(new ClipEntry
                 {
-                    Id = "pin" + key[..12], Mime = "text/plain", Data = data, FromId = "", FromName = "已置顶",
-                    Ts = r.Ts, Pinned = true, Hash = HashOf("text/plain", data)
+                    Id = "pin" + key[..12], Mime = "text/plain", Data = data, FromId = "", FromName = "已固定",
+                    Ts = r.Ts, Pinned = true, PinTs = r.Ts, Hash = HashOf("text/plain", data)
                 });
             }
         }

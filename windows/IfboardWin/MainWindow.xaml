@@ -545,7 +545,7 @@
                             <TextBlock Text="剪贴板面板" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="打开剪贴板面板（Alt+V）" Hint="按 Alt+V 可在光标旁弹出最近复制的文字、图片与小文件，按 Enter 直接粘贴。" Keywords="剪贴板 面板 历史 Alt+V">
+                                    <theme:SettingRow Title="打开剪贴板面板（Alt+V）" Hint="按 Alt+V 在鼠标旁弹出，左边是最近复制的，右边一直显示固定的条目。按 Enter 粘贴，直接打字就能搜索。" Keywords="剪贴板 面板 历史 Alt+V">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开面板" Click="OpenClipPanel_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>

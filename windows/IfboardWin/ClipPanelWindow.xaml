@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Ifboard 剪贴板"
-        Width="380" Height="500"
+        Width="800" Height="640"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
         WindowStartupLocation="Manual" ShowActivated="False"
         Background="Transparent" ShowInTaskbar="False" Topmost="True"
@@ -10,6 +10,86 @@
         TextOptions.TextFormattingMode="Display"
         FontFamily="{StaticResource WpUiFont}"
         Foreground="{DynamicResource WpTextBrush}">
+
+    <!-- 面板不抢键盘焦点，所以里面除了搜索框都不可聚焦；选中项由代码控制 -->
+    <Window.Resources>
+        <Style x:Key="ClipRowButton" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource WpTextSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="11" Padding="9,3" Background="Transparent">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpBrandSoftBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ClipItem" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Margin" Value="0,0,4,8" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" CornerRadius="12" Padding="12,9,8,6" Background="{DynamicResource WpCardBgBrush}"
+                                BorderThickness="1.5" BorderBrush="{DynamicResource WpGlassBorderBrush}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Preview}" FontSize="14" TextWrapping="Wrap" MaxHeight="76" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource WpTextBrush}" Visibility="{Binding TextVisibility}" />
+                                <Image Source="{Binding Thumb}" MaxHeight="140" HorizontalAlignment="Left" Stretch="Uniform"
+                                       Visibility="{Binding ImageVisibility}" />
+                                <Grid Margin="0,3,0,0" Height="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Meta}" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel x:Name="Acts" Grid.Column="1" Orientation="Horizontal" Visibility="Hidden">
+                                        <Button Content="{Binding PinLabel}" Style="{StaticResource ClipRowButton}" Click="RowPin_Click" />
+                                        <Button Content="删除" Style="{StaticResource ClipRowButton}" Click="RowDelete_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBorderStrongBrush}" />
+                                <Setter TargetName="Acts" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBrandBrush}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpBrandSoftBrush}" />
+                                <Setter TargetName="Acts" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ClipList" TargetType="ListBox">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="ItemContainerStyle" Value="{StaticResource ClipItem}" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+        </Style>
+    </Window.Resources>
 
     <Grid x:Name="Root" Margin="10" Opacity="0">
         <Grid.RenderTransform>
@@ -25,74 +105,57 @@
 
         <Border CornerRadius="16" Background="{DynamicResource WpCanvasBrush}"
                 BorderBrush="{DynamicResource WpBorderStrongBrush}" BorderThickness="1">
-            <DockPanel Margin="12,10,12,10">
-                <!-- 标题栏：同步状态 + 立即同步 -->
-                <Grid DockPanel.Dock="Top" Margin="2,0,0,8">
+            <DockPanel Margin="16,14,16,12">
+                <!-- 标题、搜索、立即同步 -->
+                <Grid DockPanel.Dock="Top" Margin="2,0,0,12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="260" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Text="剪贴板 · 全部设备" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource WpTextBrush}" />
-                        <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource WpMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="剪贴板" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource WpTextBrush}" />
+                        <TextBlock x:Name="StatusText" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                     </StackPanel>
-                    <Button Grid.Column="1" x:Name="SyncButton" Content="立即同步" Style="{StaticResource GhostButtonStyle}"
+                    <TextBox Grid.Column="1" x:Name="SearchBox" Tag="直接打字就能搜索" VerticalAlignment="Center"
+                             Style="{StaticResource WarmTextBoxStyle}" TextChanged="SearchBox_TextChanged" PreviewMouseDown="SearchBox_PreviewMouseDown" />
+                    <Button Grid.Column="2" x:Name="SyncButton" Content="立即同步" Style="{StaticResource GhostButtonStyle}" Margin="10,0,0,0"
                             VerticalAlignment="Center" Click="SyncButton_Click" Focusable="False" />
                 </Grid>
 
-                <TextBox DockPanel.Dock="Top" x:Name="SearchBox" Margin="0,0,0,8" Padding="8,5"
-                         Style="{StaticResource WarmTextBoxStyle}" TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown" />
-
-                <TextBlock DockPanel.Dock="Bottom" FontSize="11" Foreground="{DynamicResource WpMutedBrush}" Margin="2,8,0,0" TextWrapping="Wrap"
-                           Text="Enter 粘贴 · Tab / ↑↓ 切换 · Delete 删除 · 右键置顶 · Alt+V / Esc 关闭" />
+                <TextBlock DockPanel.Dock="Bottom" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" Margin="2,10,0,0" TextTrimming="CharacterEllipsis"
+                           Text="Enter 粘贴 · ↑↓ 选择 · ←→ 在最近和固定之间切换 · Delete 删除 · 右键固定 · Esc 关闭" />
 
                 <Grid>
-                    <TextBlock x:Name="EmptyHint" Text="还没有记录。复制的内容（本机和手机）会出现在这里。" FontSize="12.5"
-                               Foreground="{DynamicResource WpMutedBrush}" TextWrapping="Wrap" Margin="4,8" />
-                    <ListBox x:Name="List" Background="Transparent" BorderThickness="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.CanContentScroll="True"
-                             VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling"
-                             VirtualizingPanel.ScrollUnit="Pixel"
-                             MouseLeftButtonUp="List_MouseLeftButtonUp" PreviewKeyDown="List_PreviewKeyDown">
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Margin" Value="0,0,0,6" />
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="Bd" CornerRadius="10" Padding="10,8" Background="{DynamicResource WpCardBgBrush}"
-                                                    BorderThickness="1" BorderBrush="{DynamicResource WpGlassBorderBrush}">
-                                                <ContentPresenter />
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpCardSubtleBrush}" />
-                                                </Trigger>
-                                                <Trigger Property="IsSelected" Value="True">
-                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBrandBrush}" />
-                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpBrandSoftBrush}" />
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </ListBox.ItemContainerStyle>
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Preview}" FontSize="13" TextWrapping="Wrap" MaxHeight="58" TextTrimming="CharacterEllipsis"
-                                               Foreground="{DynamicResource WpTextBrush}" Visibility="{Binding TextVisibility}" />
-                                    <Image Source="{Binding Thumb}" MaxHeight="120" HorizontalAlignment="Left" Stretch="Uniform"
-                                           Visibility="{Binding ImageVisibility}" />
-                                    <TextBlock Text="{Binding Meta}" FontSize="11" Foreground="{DynamicResource WpMutedBrush}" Margin="0,4,0,0" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="292" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top" Margin="2,0,2,6" Height="24">
+                            <TextBlock Text="最近" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource WpBrandBrush}" VerticalAlignment="Center" />
+                            <Button x:Name="ClearButton" Content="清空" HorizontalAlignment="Right" Style="{StaticResource ClipRowButton}" Click="ClearButton_Click" />
+                        </Grid>
+                        <Grid>
+                            <TextBlock x:Name="EmptyHint" Text="还没有记录。电脑和手机上复制的内容会出现在这里。" FontSize="13"
+                                       Foreground="{DynamicResource WpMutedBrush}" TextWrapping="Wrap" Margin="4,8" />
+                            <ListBox x:Name="List" Style="{StaticResource ClipList}" MouseLeftButtonUp="List_MouseLeftButtonUp" MouseRightButtonUp="List_MouseRightButtonUp" />
+                        </Grid>
+                    </DockPanel>
+
+                    <!-- 固定专区：一直在这里，不随最近复制的内容滚走 -->
+                    <Border Grid.Column="2" CornerRadius="14" Padding="10,8,6,6" Background="{DynamicResource WpCardSubtleBrush}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="固定" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource WpBrandBrush}" Margin="2,2,0,8" />
+                            <Grid>
+                                <TextBlock x:Name="PinEmptyHint" Text="常用的内容可以固定在这里：把鼠标移到左边的条目上点「固定」，或者直接右键它。" FontSize="13"
+                                           Foreground="{DynamicResource WpMutedBrush}" TextWrapping="Wrap" Margin="2,4" />
+                                <ListBox x:Name="PinList" Style="{StaticResource ClipList}" MouseLeftButtonUp="List_MouseLeftButtonUp" MouseRightButtonUp="List_MouseRightButtonUp" />
+                            </Grid>
+                        </DockPanel>
+                    </Border>
                 </Grid>
             </DockPanel>
         </Border>

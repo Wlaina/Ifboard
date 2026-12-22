@@ -17,7 +17,9 @@ namespace IfboardWin;
 
 /// <summary>
 /// Alt+V 呼出的全设备剪贴板面板（类似 Win+V）：本机与各手机复制的内容按时间列出，
-/// 点一下（或 Enter）就放进剪贴板并粘贴到原来的窗口；顶部「立即同步」以防自动同步漏掉。
+/// 点一下（或 Enter）就放进剪贴板并粘贴到原来的窗口；右边一栏一直显示固定的条目。
+/// 面板不抢焦点（和 Win+V 一样），光标一直留在原来的窗口里：便笺、悬浮窗这类会把焦点抢回去的程序也不会把它关掉。
+/// 方向键、Enter、Esc 等在面板打开期间登记成系统热键；只有搜索时才临时拿焦点。
 /// 启动后预创建并复用同一实例，数据增量刷新，图片缩略图后台异步解码并缓存。
 /// </summary>
 public partial class ClipPanelWindow : Window
@@ -34,7 +36,11 @@ public partial class ClipPanelWindow : Window
         public required ClipEntry Entry
         {
             get => _entry;
-            set => _entry = value;
+            set
+            {
+                _entry = value;
+                OnPropertyChanged(nameof(PinLabel));
+            }
         }
 
         public string Preview
@@ -72,6 +78,8 @@ public partial class ClipPanelWindow : Window
             }
         }
 
+        public string PinLabel => _entry.Pinned ? "取消固定" : "固定";
+
         public Visibility TextVisibility => _thumb == null ? Visibility.Visible : Visibility.Collapsed;
         public Visibility ImageVisibility => _thumb != null ? Visibility.Visible : Visibility.Collapsed;
 
@@ -96,6 +104,21 @@ public partial class ClipPanelWindow : Window
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
+    [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] devices, uint n, uint size);
+    [DllImport("user32.dll")] private static extern uint GetRawInputData(IntPtr h, uint command, byte[] data, ref uint size, uint headerSize);
+    private delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RAWINPUTDEVICE { public ushort UsagePage, Usage; public uint Flags; public IntPtr Target; }
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)]
@@ -108,24 +131,39 @@ public partial class ClipPanelWindow : Window
     private static readonly IntPtr HwndTopMost = new(-1);
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoActivate = 0x0010;
+    private const uint SwpNoMove = 0x0002;
     private const int AsfwAny = -1;
-    /// <summary>刚呼出后的短暂保护期，避免 Alt 键释放或焦点切换瞬态抖动误触发失焦收起</summary>
-    private const long ActivationGraceMs = 150;
+    private const double PanelWidth = 800, PanelHeight = 640;
+    private const int VkTab = 0x09, VkReturn = 0x0D, VkMenu = 0x12, VkEscape = 0x1B, VkPageUp = 0x21, VkPageDown = 0x22,
+        VkLeft = 0x25, VkUp = 0x26, VkRight = 0x27, VkDown = 0x28, VkDelete = 0x2E;
+    private const uint ModShift = 0x4;
+    /// <summary>热键编号 = 基数 + 虚拟键码；带 Shift 的另用一段</summary>
+    private const int HotkeyBase = 0x1000, HotkeyShiftBase = 0x2000;
 
     private readonly ObservableCollection<Row> _rows = new();
+    private readonly ObservableCollection<Row> _pins = new();
     private readonly ConcurrentDictionary<string, BitmapImage?> _thumbCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _thumbDecoding = new(StringComparer.Ordinal);
 
+    private IntPtr _hwnd;
     private IntPtr _target;
+    private uint _targetPid;
     private bool _prewarmed;
     private bool _isShown;
     private bool _closing;
-    private bool _suppressDeactivate;
+    private bool _searching;
+    private bool _onPins;
+    /// <summary>打开后还没动过选中项：这时来了新内容，选中跟到最新的那条</summary>
+    private bool _moved;
     private bool _suppressSearchRefresh;
-    private bool _historyDirty = true;
+    private bool _pasting;
     private int _historyRefreshQueued;
     private int _animGen;
-    private long _shownTick;
+    private readonly List<int> _hotkeys = new();
+    private IntPtr _fgHook;
+    private WinEventProc? _fgProc;
+    private readonly DispatcherTimer _fgTimer;
+    private readonly DispatcherTimer _clearTimer;
 
     /// <summary>仅在程序退出时由 App 置位，平时拦截关闭以复用同一窗口实例</summary>
     public bool AllowClose { get; set; }
@@ -137,6 +175,13 @@ public partial class ClipPanelWindow : Window
     {
         InitializeComponent();
         List.ItemsSource = _rows;
+        PinList.ItemsSource = _pins;
+        // 前台切换常有一闪而过的中间状态，稳定下来再判断
+        _fgTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _fgTimer.Tick += (_, _) => { _fgTimer.Stop(); CheckForeground(); };
+        _clearTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _clearTimer.Tick += (_, _) => ResetClearButton();
+        Deactivated += OnWindowDeactivated;
         ClipHistory.Changed += OnHistoryChanged;
         ClipboardSyncService.StatusChanged += OnStatus;
         Closed += (_, _) =>
@@ -144,26 +189,189 @@ public partial class ClipPanelWindow : Window
             ClipHistory.Changed -= OnHistoryChanged;
             ClipboardSyncService.StatusChanged -= OnStatus;
         };
-        Deactivated += OnWindowDeactivated;
         Closing += (_, e) =>
         {
             if (AllowClose) return;
             e.Cancel = true;
             HideImmediate();
         };
+        // 只有搜索时面板才有焦点；输入法正在组字时按键是 ImeProcessed，不会进到这里
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape)
+            var vk = KeyInterop.VirtualKeyFromKey(e.Key);
+            if (vk is VkEscape or VkReturn or VkUp or VkDown or VkPageUp or VkPageDown or VkTab)
             {
-                HidePanel();
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Tab)
-            {
-                MoveSelection(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1);
+                OnKey(vk, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
                 e.Handled = true;
             }
         };
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _hwnd = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+        SetNoActivate(true);
+    }
+
+    private void SetNoActivate(bool on)
+    {
+        const int GWL_EXSTYLE = -20;
+        const long WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80;
+        var style = GetWindowLongPtr(_hwnd, GWL_EXSTYLE).ToInt64() | WS_EX_TOOLWINDOW;
+        SetWindowLongPtr(_hwnd, GWL_EXSTYLE, new IntPtr(on ? style | WS_EX_NOACTIVATE : style & ~WS_EX_NOACTIVATE));
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_MOUSEACTIVATE = 0x21, WM_INPUT = 0xFF, WM_HOTKEY = 0x312, MA_NOACTIVATE = 3;
+        switch (msg)
+        {
+            case WM_MOUSEACTIVATE when !_searching:
+                handled = true;
+                return new IntPtr(MA_NOACTIVATE);
+            case WM_HOTKEY:
+                handled = true;
+                var id = wParam.ToInt32();
+                // 正在粘贴时热键还占着一会儿，只为了吞掉没松开的 Enter
+                if (_isShown && !_pasting)
+                    OnKey(id >= HotkeyShiftBase ? id - HotkeyShiftBase : id - HotkeyBase, id >= HotkeyShiftBase);
+                break;
+            case WM_INPUT:
+                if (_isShown && IsMouseDown(lParam) && !IsCursorOnPanel()) HidePanel();
+                break;
+        }
+        return IntPtr.Zero;
+    }
+
+    // ---------------------------------------------------------------- 键盘
+
+    private void OnKey(int vk, bool shift)
+    {
+        switch (vk)
+        {
+            case VkEscape: HidePanel(); break;
+            case VkReturn: Use(SelectedRow()); break;
+            case VkUp: MoveSelection(-1); break;
+            case VkDown: MoveSelection(1); break;
+            case VkPageUp: MoveSelection(-5); break;
+            case VkPageDown: MoveSelection(5); break;
+            case VkTab: SwitchColumn(!_onPins); break;
+            case VkLeft: SwitchColumn(false); break;
+            case VkRight: SwitchColumn(true); break;
+            case VkDelete: DeleteRow(SelectedRow()); break;
+            default: BeginSearch(vk); break;
+        }
+    }
+
+    private void RegisterKeys()
+    {
+        if (_hotkeys.Count > 0) return;
+        void Reg(int vk, bool shift = false)
+        {
+            var id = (shift ? HotkeyShiftBase : HotkeyBase) + vk;
+            if (RegisterHotKey(_hwnd, id, shift ? ModShift : 0, (uint)vk)) _hotkeys.Add(id);
+        }
+        foreach (var vk in new[] { VkEscape, VkReturn, VkUp, VkDown, VkPageUp, VkPageDown, VkTab, VkLeft, VkRight, VkDelete }) Reg(vk);
+        Reg(VkTab, shift: true);
+        for (var vk = (int)'A'; vk <= 'Z'; vk++) Reg(vk);
+        for (var vk = (int)'0'; vk <= '9'; vk++) Reg(vk);
+    }
+
+    private void UnregisterKeys()
+    {
+        foreach (var id in _hotkeys) UnregisterHotKey(_hwnd, id);
+        _hotkeys.Clear();
+    }
+
+    /// <summary>开始搜索：临时把焦点拿到搜索框，再把刚才按的那个键补进去（这样中文也能打）</summary>
+    private void BeginSearch(int vk = 0)
+    {
+        if (_searching || !_isShown) return;
+        _searching = true;
+        UnregisterKeys();
+        SetNoActivate(false);
+        FocusWindowReliably(_hwnd);
+        if (GetForegroundWindow() != _hwnd)
+        {
+            EndSearch();
+            return;
+        }
+        SearchBox.Focus();
+        SearchBox.CaretIndex = SearchBox.Text.Length;
+        if (vk != 0) SendKeys((ushort)vk);
+        // 文本框拿到焦点后，系统的输入组件会改掉本进程的鼠标监听（每个进程只有一份），等它忙完再登记一次
+        Dispatcher.BeginInvoke(() => { if (_isShown) WatchMouse(); }, DispatcherPriority.Background);
+    }
+
+    /// <summary>搜索时点了别处：失去焦点的那一刻鼠标还按着，且不在面板上</summary>
+    private void OnWindowDeactivated(object? sender, EventArgs e)
+    {
+        if (_isShown && _searching && (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0) && !IsCursorOnPanel()) HidePanel();
+    }
+
+    /// <summary>不再占着焦点，回到用热键操作</summary>
+    private void EndSearch()
+    {
+        _searching = false;
+        SetNoActivate(true);
+        if (!_isShown) return;
+        RegisterKeys();
+        WatchMouse();
+    }
+
+    private void SearchBox_PreviewMouseDown(object sender, MouseButtonEventArgs e) => BeginSearch();
+
+    // ---------------------------------------------------------------- 什么时候该收起
+
+    private void StartWatching()
+    {
+        const uint EVENT_SYSTEM_FOREGROUND = 3;
+        WatchMouse();
+        if (_fgHook != IntPtr.Zero) return;
+        _fgProc ??= (_, _, _, _, _, _, _) => { _fgTimer.Stop(); _fgTimer.Start(); };
+        _fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _fgProc, 0, 0, 0);
+    }
+
+    private void WatchMouse()
+    {
+        const uint RIDEV_INPUTSINK = 0x100;
+        RegisterRawInputDevices([new RAWINPUTDEVICE { UsagePage = 1, Usage = 2, Flags = RIDEV_INPUTSINK, Target = _hwnd }], 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+    }
+
+    private void StopWatching()
+    {
+        const uint RIDEV_REMOVE = 0x1;
+        RegisterRawInputDevices([new RAWINPUTDEVICE { UsagePage = 1, Usage = 2, Flags = RIDEV_REMOVE }], 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+        _fgTimer.Stop();
+        if (_fgHook == IntPtr.Zero) return;
+        UnhookWinEvent(_fgHook);
+        _fgHook = IntPtr.Zero;
+    }
+
+    private static bool IsMouseDown(IntPtr rawInput)
+    {
+        const uint RID_INPUT = 0x10000003;
+        const int LeftRightMiddleDown = 0x1 | 0x4 | 0x10;
+        var header = (uint)(8 + IntPtr.Size * 2);
+        var data = new byte[64];
+        var size = (uint)data.Length;
+        var read = GetRawInputData(rawInput, RID_INPUT, data, ref size, header);
+        return read != uint.MaxValue && read >= header + 6 && (BitConverter.ToUInt16(data, (int)header + 4) & LeftRightMiddleDown) != 0;
+    }
+
+    private bool IsCursorOnPanel() => GetCursorPos(out var pt) && GetAncestor(WindowFromPoint(pt), 2) == _hwnd;
+
+    /// <summary>切到别的程序就收起；原来那个程序自己把焦点拿回去不算</summary>
+    private void CheckForeground()
+    {
+        if (!_isShown) return;
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == _hwnd) return;
+        GetWindowThreadProcessId(fg, out var pid);
+        if (pid != _targetPid) HidePanel();
+        else if (_searching) EndSearch();
     }
 
     /// <summary>
@@ -174,7 +382,6 @@ public partial class ClipPanelWindow : Window
     {
         if (_prewarmed || _isShown) return;
         _prewarmed = true;
-        _suppressDeactivate = true;
         try
         {
             var prevOpacity = Opacity;
@@ -192,89 +399,82 @@ public partial class ClipPanelWindow : Window
         {
             // 预热失败不影响后续按需显示
         }
-        finally
-        {
-            _suppressDeactivate = false;
-        }
     }
 
     /// <summary>在鼠标附近弹出；记住当前前台窗口，选中后粘贴回去</summary>
     public void ShowAtCursor()
     {
         if (!Features.ClipboardEnabled()) return;
-        var selfHwnd = new WindowInteropHelper(this).EnsureHandle();
+        new WindowInteropHelper(this).EnsureHandle();
         var fg = GetForegroundWindow();
-        if (fg != IntPtr.Zero && fg != selfHwnd)
+        if (fg != IntPtr.Zero && fg != _hwnd)
+        {
             _target = fg;
+            GetWindowThreadProcessId(fg, out _targetPid);
+        }
+        // Alt+V 的 V 被热键吃掉了，原窗口只看到 Alt 按下又松开，会去激活菜单栏（Office 会冒出一堆字母）。补一个没有含义的键打断它
+        if (GetAsyncKeyState(VkMenu) < 0) SendKeys(0xE8);
 
         _animGen++;
         _closing = false;
         _isShown = true;
-        _suppressDeactivate = true;
-        _shownTick = Environment.TickCount64;
+        _searching = false;
+        _pasting = false;
+        _moved = false;
+        _onPins = false;
 
-        try
+        // 1. 每次都从头开始：清空搜索，回到最新的那一条
+        _suppressSearchRefresh = true;
+        SearchBox.Text = "";
+        _suppressSearchRefresh = false;
+        ResetClearButton();
+        RefreshIncremental(updateRelativeTime: true);
+        ApplyStatusText(ClipboardSyncService.Status);
+
+        // 2. 在不可见状态下计算目标屏幕坐标与布局，防止在旧位置闪现一帧
+        StopAnimations();
+        Root.Opacity = 0;
+        RootShift.Y = -6;
+        PositionNearCursor(_hwnd);
+        UpdateLayout();
+
+        // 3. 显示但不激活，键盘焦点留在原窗口
+        if (!IsVisible)
         {
-            // 1. 先静默清空搜索框并增量刷新数据（避免 SearchBox.TextChanged 触发二次刷新）
-            var hadQuery = !string.IsNullOrEmpty(SearchBox.Text);
-            if (hadQuery)
-            {
-                _suppressSearchRefresh = true;
-                SearchBox.Text = "";
-                _suppressSearchRefresh = false;
-            }
-            if (_historyDirty || hadQuery)
-            {
-                RefreshIncremental(updateRelativeTime: true);
-                _historyDirty = false;
-            }
-            else
-            {
-                // 历史无变化且未过滤：只原地更新相对时间文本，零结构重建
-                foreach (var r in _rows)
-                    r.Meta = BuildMeta(r.Entry);
-            }
-            ApplyStatusText(ClipboardSyncService.Status);
-
-            // 2. 清除旧动画并在不可见状态下计算目标屏幕坐标与布局，防止在旧位置闪现一帧
-            StopAnimations();
-            Root.Opacity = 0;
-            RootShift.Y = -6;
-
-            PositionNearCursor(selfHwnd);
-            UpdateLayout();
-
-            // 3. 一次性呈现并抢占前台焦点
-            if (!IsVisible)
-            {
-                ShowActivated = true;
-                Show();
-            }
-
-            FocusWindowReliably(selfHwnd);
-            Animate(show: true);
-
-            // 4. 将键盘焦点落到列表首项（支持方向键 / Tab / Enter）
-            FocusSelectedItem();
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (!_isShown) return;
-                if (GetForegroundWindow() != selfHwnd)
-                    FocusWindowReliably(selfHwnd);
-                FocusSelectedItem();
-            }, DispatcherPriority.Input);
+            ShowActivated = false;
+            Show();
         }
-        finally
-        {
-            _suppressDeactivate = false;
-        }
+        SetNoActivate(true);
+        SetWindowPos(_hwnd, HwndTopMost, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
+        StartWatching();
+        // 原窗口是管理员权限时，系统不把方向键、Enter 这类热键送给普通程序，只好自己拿焦点（反正也替不了它粘贴）
+        if (Elevation.BlocksInput(_targetPid)) BeginSearch();
+        else RegisterKeys();
+        ScrollToTop(List);
+        ScrollToTop(PinList);
+        Animate(show: true);
+    }
+
+    private static void ScrollToTop(ListBox list)
+    {
+        list.ApplyTemplate();
+        list.UpdateLayout();
+        FindScrollViewer(list)?.ScrollToTop();
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject o)
+    {
+        if (o is ScrollViewer v) return v;
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(o); i++)
+            if (FindScrollViewer(System.Windows.Media.VisualTreeHelper.GetChild(o, i)) is { } found) return found;
+        return null;
     }
 
     /// <summary>收起（带轻量淡出动画）；再按一次 Alt+V 也走这里</summary>
     public void HidePanel()
     {
         if (!_isShown && (!IsVisible || _closing)) return;
-        _isShown = false;
+        StopInput();
         if (!IsVisible) return;
         if (_closing) return;
 
@@ -292,44 +492,26 @@ public partial class ClipPanelWindow : Window
         });
     }
 
+    /// <summary>放掉键盘热键和鼠标、前台监听；搜索时拿走的焦点还给原窗口</summary>
+    private void StopInput()
+    {
+        _isShown = false;
+        UnregisterKeys();
+        StopWatching();
+        if (_searching && GetForegroundWindow() == _hwnd && _target != IntPtr.Zero) SetForegroundWindow(_target);
+        _searching = false;
+    }
+
     /// <summary>立即收起（无淡出延迟），用于粘贴或关闭拦截</summary>
     private void HideImmediate()
     {
         _animGen++;
-        _isShown = false;
+        StopInput();
         _closing = false;
         StopAnimations();
         Root.Opacity = 0;
         RootShift.Y = 0;
         if (IsVisible) Hide();
-    }
-
-    private void OnWindowDeactivated(object? sender, EventArgs e)
-    {
-        if (_suppressDeactivate || !_isShown) return;
-
-        // 刚呼出后的短暂保护期：避免 Alt 键抬起或原窗口消息抖动把面板刚打开就关掉
-        var elapsed = Environment.TickCount64 - _shownTick;
-        if (elapsed < ActivationGraceMs)
-        {
-            var selfHwnd = new WindowInteropHelper(this).Handle;
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (!_isShown || _suppressDeactivate) return;
-                if (selfHwnd != IntPtr.Zero && GetForegroundWindow() != selfHwnd)
-                {
-                    // 再尝试夺回一次焦点；若仍失败且已过保护期则允许自然收起
-                    if (Environment.TickCount64 - _shownTick < ActivationGraceMs)
-                    {
-                        FocusWindowReliably(selfHwnd);
-                        FocusSelectedItem();
-                    }
-                }
-            }, DispatcherPriority.Input);
-            return;
-        }
-
-        HidePanel();
     }
 
     private void PositionNearCursor(IntPtr hwnd)
@@ -341,6 +523,9 @@ public partial class ClipPanelWindow : Window
         if (!GetMonitorInfo(hMon, ref mi)) return;
 
         var (scaleX, scaleY) = GetMonitorDpiScale(hMon);
+        // 屏幕小或缩放大时跟着缩，不超出可用区域
+        Width = Math.Min(PanelWidth, (mi.Work.R - mi.Work.L) / scaleX - 16);
+        Height = Math.Min(PanelHeight, (mi.Work.B - mi.Work.T) / scaleY - 16);
         var wPx = Width * scaleX;
         var hPx = Height * scaleY;
 
@@ -417,22 +602,6 @@ public partial class ClipPanelWindow : Window
         Activate();
     }
 
-    private void FocusSelectedItem()
-    {
-        if (_rows.Count == 0)
-        {
-            SearchBox.Focus();
-            return;
-        }
-        if (List.SelectedIndex < 0 || List.SelectedIndex >= _rows.Count)
-            List.SelectedIndex = 0;
-
-        List.ScrollIntoView(_rows[List.SelectedIndex]);
-        List.Focus();
-        if (List.ItemContainerGenerator.ContainerFromIndex(List.SelectedIndex) is ListBoxItem item)
-            item.Focus();
-    }
-
     private void StopAnimations()
     {
         Root.BeginAnimation(OpacityProperty, null);
@@ -461,26 +630,32 @@ public partial class ClipPanelWindow : Window
         RootShift.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, shift);
     }
 
-    /// <summary>Tab / Shift+Tab：在条目间循环切换</summary>
+    private (ListBox Box, ObservableCollection<Row> Rows) Current => _onPins ? (PinList, _pins) : (List, _rows);
+
+    private Row? SelectedRow() => Current.Box.SelectedItem as Row;
+
+    private void Select(int index)
+    {
+        var (box, rows) = Current;
+        (_onPins ? List : PinList).SelectedIndex = -1;
+        if (rows.Count == 0) return;
+        box.SelectedIndex = Math.Clamp(index, 0, rows.Count - 1);
+        box.ScrollIntoView(rows[box.SelectedIndex]);
+    }
+
     private void MoveSelection(int delta)
     {
-        var n = _rows.Count;
-        if (n == 0) return;
-        var i = List.SelectedIndex < 0 ? (delta > 0 ? 0 : n - 1) : ((List.SelectedIndex + delta) % n + n) % n;
-        List.SelectedIndex = i;
-        List.ScrollIntoView(_rows[i]);
-        if (List.ItemContainerGenerator.ContainerFromIndex(i) is ListBoxItem item)
-        {
-            item.Focus();
-        }
-        else
-        {
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (_isShown && List.ItemContainerGenerator.ContainerFromIndex(i) is ListBoxItem deferred)
-                    deferred.Focus();
-            }, DispatcherPriority.Loaded);
-        }
+        _moved = true;
+        Select(Current.Box.SelectedIndex + delta);
+    }
+
+    /// <summary>在「最近」和「固定」两栏之间切换；另一栏是空的就留在原地</summary>
+    private void SwitchColumn(bool pins)
+    {
+        if (pins == _onPins || (pins ? _pins : _rows).Count == 0) return;
+        _moved = true;
+        _onPins = pins;
+        Select(0);
     }
 
     private void OnStatus(string s) => Dispatcher.BeginInvoke(() => ApplyStatusText(s));
@@ -503,7 +678,6 @@ public partial class ClipPanelWindow : Window
 
     private void OnHistoryChanged()
     {
-        _historyDirty = true;
         if (!_isShown) return;
 
         // 合并同一批次的连续历史变更（如云同步连续入队多条），只刷新一次 UI
@@ -513,7 +687,6 @@ public partial class ClipPanelWindow : Window
             Interlocked.Exchange(ref _historyRefreshQueued, 0);
             if (!_isShown) return;
             RefreshIncremental(updateRelativeTime: true);
-            _historyDirty = false;
         }, DispatcherPriority.Background);
     }
 
@@ -522,27 +695,9 @@ public partial class ClipPanelWindow : Window
     /// </summary>
     private void RefreshIncremental(bool updateRelativeTime = false)
     {
-        var q = SearchBox.Text.Trim();
         var snapshot = ClipHistory.Snapshot();
-        var filtered = new List<ClipEntry>(snapshot.Count);
-        var aliveHashes = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var e in snapshot)
-        {
-            if (!string.IsNullOrEmpty(e.Hash))
-                aliveHashes.Add(e.Hash);
-
-            if (q.Length > 0)
-            {
-                var hay = e.IsText ? e.Text : e.IsFile ? Path.GetFileName(e.FilePath!) : "图片";
-                if (!hay.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                    !e.FromName.Contains(q, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-            }
-            filtered.Add(e);
-        }
+        var (recent, pinned) = ClipHistory.Split(snapshot, SearchBox.Text);
+        var aliveHashes = snapshot.Where(e => !string.IsNullOrEmpty(e.Hash)).Select(e => e.Hash).ToHashSet(StringComparer.Ordinal);
 
         // 清理已从历史中淘汰的缩略图缓存，避免内存持续增长
         if (_thumbCache.Count > aliveHashes.Count + 8)
@@ -554,9 +709,28 @@ public partial class ClipPanelWindow : Window
             }
         }
 
-        var selectedKey = (List.SelectedItem as Row)?.Key;
-        var existingByKey = new Dictionary<string, Row>(_rows.Count, StringComparer.Ordinal);
-        foreach (var row in _rows)
+        var selectedKey = SelectedRow()?.Key;
+        var selectedIndex = Current.Box.SelectedIndex;
+        SyncRows(_rows, recent, updateRelativeTime);
+        SyncRows(_pins, pinned, updateRelativeTime);
+
+        var searching = SearchBox.Text.Trim().Length > 0;
+        EmptyHint.Text = searching ? "没有找到。" : "还没有记录。电脑和手机上复制的内容会出现在这里。";
+        EmptyHint.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PinEmptyHint.Visibility = _pins.Count == 0 && !searching ? Visibility.Visible : Visibility.Collapsed;
+        ClearButton.Visibility = _rows.Count > 0 && !searching ? Visibility.Visible : Visibility.Collapsed;
+
+        // 还没动过选中项就一直停在最新的那条；动过则尽量保持原来的条目
+        if (!_moved) _onPins = false;
+        if (Current.Rows.Count == 0) _onPins = _rows.Count == 0 && _pins.Count > 0;
+        var keep = _moved ? Current.Rows.ToList().FindIndex(x => x.Key == selectedKey) : 0;
+        Select(keep >= 0 ? keep : selectedIndex);
+    }
+
+    private void SyncRows(ObservableCollection<Row> rows, List<ClipEntry> filtered, bool updateRelativeTime)
+    {
+        var existingByKey = new Dictionary<string, Row>(rows.Count, StringComparer.Ordinal);
+        foreach (var row in rows)
             existingByKey[row.Key] = row;
 
         var targetKeys = new HashSet<string>(filtered.Count, StringComparer.Ordinal);
@@ -564,10 +738,10 @@ public partial class ClipPanelWindow : Window
             targetKeys.Add(RowKeyOf(e));
 
         // 1. 移除不再匹配/已删除的项
-        for (var i = _rows.Count - 1; i >= 0; i--)
+        for (var i = rows.Count - 1; i >= 0; i--)
         {
-            if (!targetKeys.Contains(_rows[i].Key))
-                _rows.RemoveAt(i);
+            if (!targetKeys.Contains(rows[i].Key))
+                rows.RemoveAt(i);
         }
 
         // 2. 按目标顺序增量插入、移动或就地更新属性
@@ -580,9 +754,9 @@ public partial class ClipPanelWindow : Window
 
             if (existingByKey.TryGetValue(key, out var row))
             {
-                var curIdx = _rows.IndexOf(row);
+                var curIdx = rows.IndexOf(row);
                 if (curIdx >= 0 && curIdx != targetIdx)
-                    _rows.Move(curIdx, targetIdx);
+                    rows.Move(curIdx, targetIdx);
 
                 row.Entry = e;
                 row.Preview = preview;
@@ -603,30 +777,10 @@ public partial class ClipPanelWindow : Window
                 };
                 if (e.IsImage)
                     BindOrDecodeThumb(newRow, e);
-                _rows.Insert(targetIdx, newRow);
+                rows.Insert(targetIdx, newRow);
             }
         }
 
-        EmptyHint.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        // 3. 尽量保持原选中条目；若不存在则选中第一条
-        if (_rows.Count == 0)
-        {
-            List.SelectedIndex = -1;
-        }
-        else if (selectedKey != null)
-        {
-            var idx = -1;
-            for (var i = 0; i < _rows.Count; i++)
-            {
-                if (_rows[i].Key == selectedKey) { idx = i; break; }
-            }
-            List.SelectedIndex = idx >= 0 ? idx : 0;
-        }
-        else if (List.SelectedIndex < 0 || List.SelectedIndex >= _rows.Count)
-        {
-            List.SelectedIndex = 0;
-        }
     }
 
     private void BindOrDecodeThumb(Row row, ClipEntry e)
@@ -652,7 +806,7 @@ public partial class ClipPanelWindow : Window
 
             Dispatcher.BeginInvoke(() =>
             {
-                foreach (var r in _rows)
+                foreach (var r in _rows.Concat(_pins))
                 {
                     var rk = string.IsNullOrEmpty(r.Entry.Hash) ? r.Entry.Id : r.Entry.Hash;
                     if (rk != cacheKey) continue;
@@ -669,7 +823,7 @@ public partial class ClipPanelWindow : Window
         e.IsText ? Shorten(e.Text) : e.IsFile ? "📄 " + Path.GetFileName(e.FilePath!) : "";
 
     private static string BuildMeta(ClipEntry e) =>
-        (e.Pinned ? "📌 " : "") + e.FromName + " · " + Ago(e.Ts);
+        e.Pinned ? Ago(e.PinTs) + "固定" : e.FromName + " · " + Ago(e.Ts); // 固定专区窄，来源设备就不写了
 
     private static string Shorten(string t)
     {
@@ -703,117 +857,111 @@ public partial class ClipPanelWindow : Window
         if (d.TotalMinutes < 1) return "刚刚";
         if (d.TotalHours < 1) return $"{(int)d.TotalMinutes} 分钟前";
         if (d.TotalDays < 1) return $"{(int)d.TotalHours} 小时前";
-        return DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime.ToString("M月d日 HH:mm");
+        return DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime.ToString("M月d日");
     }
 
     // ---------------------------------------------------------------- actions
 
     private async void Use(Row? r)
     {
-        if (r == null) return;
+        if (r == null || _pasting) return;
         if (!ClipboardSyncService.PutOnClipboard(r.Entry))
         {
             StatusText.Text = r.Entry.IsFile ? "文件已不存在" : "写入剪贴板失败，请重试";
             return;
         }
         ClipHistory.Touch(r.Entry);
-        _suppressDeactivate = true;
-        // 粘贴时立即收起（不等动画），尽快把焦点还给原窗口
+        var (target, targetPid) = (_target, _targetPid);
+        // 先藏起来；热键多占一小会儿，等 Enter 松开，免得按得久一点就往原窗口里打进回车
+        _pasting = true;
+        StopAnimations();
+        Root.Opacity = 0;
+        var gen = _animGen;
+        for (var i = 0; i < 30 && GetAsyncKeyState(VkReturn) < 0; i++) await Task.Delay(10);
+        if (gen != _animGen || !_isShown) { _pasting = false; return; }
         HideImmediate();
-        _suppressDeactivate = false;
-        if (_target == IntPtr.Zero) return;
-        SetForegroundWindow(_target);
-        await Task.Delay(90);
+        _pasting = false;
+        if (target == IntPtr.Zero) return;
+        if (Elevation.BlocksInput(targetPid))
+        {
+            (System.Windows.Application.Current as App)?.ShowTrayNotification("已复制，请自己按 Ctrl+V", "这个窗口是用管理员身份打开的，Windows 不允许 Ifboard 替你粘贴。");
+            return;
+        }
+        if (GetForegroundWindow() != target)
+        {
+            // 搜索时焦点在面板上，要等原窗口真的回到前面
+            SetForegroundWindow(target);
+            for (var i = 0; i < 40 && GetForegroundWindow() != target; i++) await Task.Delay(10);
+            await Task.Delay(60);
+        }
         SendCtrlV();
     }
 
     private static void SendCtrlV()
     {
-        const ushort VK_CONTROL = 0x11, VK_V = 0x56, VK_MENU = 0x12;
-        const uint KEYUP = 0x0002;
-        var inputs = new[]
-        {
-            // 先松开 Alt（用 Alt+V 呼出后可能还按着），再 Ctrl+V
-            Key(VK_MENU, KEYUP), Key(VK_CONTROL, 0), Key(VK_V, 0), Key(VK_V, KEYUP), Key(VK_CONTROL, KEYUP)
-        };
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-
-        static INPUT Key(ushort vk, uint flags) => new() { type = 1, ki = new KEYBDINPUT { wVk = vk, dwFlags = flags } };
+        const ushort VK_CONTROL = 0x11, VK_V = 0x56;
+        // 先松开 Alt（用 Alt+V 呼出后可能还按着），再 Ctrl+V
+        Send(Key(VkMenu, true), Key(VK_CONTROL, false), Key(VK_V, false), Key(VK_V, true), Key(VK_CONTROL, true));
     }
 
-    private void List_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private static void SendKeys(ushort vk) => Send(Key(vk, false), Key(vk, true));
+
+    private static INPUT Key(int vk, bool up) => new() { type = 1, ki = new KEYBDINPUT { wVk = (ushort)vk, dwFlags = up ? 2u : 0u } };
+
+    private static void Send(params INPUT[] inputs) => SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+
+    private static Row? RowOf(object source) => (source as FrameworkElement)?.DataContext as Row;
+
+    private void List_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => Use(RowOf(e.OriginalSource));
+
+    private void List_MouseRightButtonUp(object sender, MouseButtonEventArgs e) => TogglePin(RowOf(e.OriginalSource));
+
+    private void RowPin_Click(object sender, RoutedEventArgs e) => TogglePin(RowOf(sender));
+
+    private void RowDelete_Click(object sender, RoutedEventArgs e) => DeleteRow(RowOf(sender));
+
+    private void TogglePin(Row? r)
     {
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is Row r) Use(r);
+        if (r == null) return;
+        _moved = true;
+        ClipHistory.TogglePin(r.Entry);
+        RefreshIncremental();
     }
 
-    private void List_PreviewKeyDown(object sender, KeyEventArgs e)
+    private void DeleteRow(Row? r)
     {
-        var r = List.SelectedItem as Row;
-        switch (e.Key)
+        if (r == null) return;
+        _moved = true;
+        ClipHistory.Remove(r.Entry);
+        RefreshIncremental();
+    }
+
+    /// <summary>清空不能撤销，点两下才算</summary>
+    private void ClearButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_clearTimer.IsEnabled)
         {
-            case Key.Enter:
-                Use(r);
-                e.Handled = true;
-                break;
-            case Key.Delete when r != null:
-                var prevIdx = List.SelectedIndex;
-                ClipHistory.Remove(r.Entry);
-                RefreshIncremental();
-                if (_rows.Count > 0)
-                {
-                    List.SelectedIndex = Math.Min(prevIdx, _rows.Count - 1);
-                    FocusSelectedItem();
-                }
-                e.Handled = true;
-                break;
-            default:
-                // 直接打字：跳到搜索框
-                if (e.Key is >= Key.A and <= Key.Z or >= Key.D0 and <= Key.D9 && Keyboard.Modifiers == ModifierKeys.None)
-                    SearchBox.Focus();
-                break;
+            ClearButton.Content = "再点一次清空（固定的会留下）";
+            _clearTimer.Start();
+            return;
         }
+        ResetClearButton();
+        _moved = false;
+        ClipHistory.ClearUnpinned();
+        RefreshIncremental();
     }
 
-    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    private void ResetClearButton()
     {
-        base.OnMouseRightButtonUp(e);
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is not Row r) return;
-        var menu = new ContextMenu();
-        var pin = new MenuItem { Header = r.Entry.Pinned ? "取消置顶" : "置顶" };
-        pin.Click += (_, _) => { ClipHistory.TogglePin(r.Entry); RefreshIncremental(); };
-        var del = new MenuItem { Header = "删除" };
-        del.Click += (_, _) => { ClipHistory.Remove(r.Entry); RefreshIncremental(); };
-        var clear = new MenuItem { Header = "清空（保留置顶）" };
-        clear.Click += (_, _) => { ClipHistory.ClearUnpinned(); RefreshIncremental(); };
-        menu.Items.Add(pin);
-        menu.Items.Add(del);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(clear);
-        _suppressDeactivate = true; // 打开右键菜单时面板会失去焦点，不要因此隐藏
-        menu.Closed += (_, _) => { _suppressDeactivate = false; if (_isShown) Activate(); };
-        menu.IsOpen = true;
-        e.Handled = true;
+        _clearTimer.Stop();
+        ClearButton.Content = "清空";
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressSearchRefresh) return;
+        _moved = false;
         RefreshIncremental();
-    }
-
-    private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Down && _rows.Count > 0)
-        {
-            List.SelectedIndex = 0;
-            FocusSelectedItem();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Enter)
-        {
-            Use(List.SelectedItem as Row ?? (_rows.Count > 0 ? _rows[0] : null));
-            e.Handled = true;
-        }
     }
 
     private async void SyncButton_Click(object sender, RoutedEventArgs e)
