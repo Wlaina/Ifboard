@@ -154,7 +154,7 @@ public partial class TransferWindow : Window
     private void OnStatusChanged(string s) => Dispatcher.BeginInvoke(() =>
     {
         var running = ClipboardSyncService.Current != null;
-        SyncStatusText.Text = running ? "状态：" + s : "还没有连上：" + (s is "" or "未开启" ? "请在控制中心的「同步」页检查配对和文件传输开关" : s);
+        SyncStatusText.Text = running ? "状态：" + s : "还没有连上：" + (s is "" or "未开启" ? "请在控制中心的「同步与传输」页检查配对和文件传输开关" : s);
         // 冷启动时窗口比同步服务先打开：服务就绪（或停止）后刷新设备列表
         if (running != _hadService)
         {

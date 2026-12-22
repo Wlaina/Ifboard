@@ -10,9 +10,16 @@ public static class RimeProcessService
     private const string MsPinyinTip =
         "0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}";
 
+    public static bool IsEngineRunning()
+    {
+        var found = Process.GetProcessesByName(Paths.EngineProcess);
+        foreach (var p in found) p.Dispose();
+        return found.Length > 0;
+    }
+
     public static async Task EnsureEngineRunningAsync()
     {
-        if (Process.GetProcessesByName(Paths.EngineProcess).Length > 0)
+        if (IsEngineRunning())
             return;
 
         var server = Paths.FindEngine();

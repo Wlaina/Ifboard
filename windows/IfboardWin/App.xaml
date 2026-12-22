@@ -21,7 +21,14 @@
             <SolidColorBrush x:Key="WpBorderStrongBrush" Color="#E3DACC" />
             <SolidColorBrush x:Key="WpInputBgBrush" Color="#FAF9F5" />
             <SolidColorBrush x:Key="WpBrandBrush" Color="#D97757" />
-            <SolidColorBrush x:Key="WpBrandInkBrush" Color="#C6613F" />
+            <SolidColorBrush x:Key="WpBrandInkBrush" Color="#A9583E" />
+            <SolidColorBrush x:Key="WpOnBrandBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="WpBrandHoverBrush" Color="#B66D55" />
+            <SolidColorBrush x:Key="WpSidebarBrush" Color="#F6F3EC" />
+            <SolidColorBrush x:Key="WpHueKeysBrush" Color="#4F7CAC" />
+            <SolidColorBrush x:Key="WpHueLookBrush" Color="#8468B0" />
+            <SolidColorBrush x:Key="WpHueSyncBrush" Color="#B98324" />
+            <SolidColorBrush x:Key="WpHueHelpBrush" Color="#6B6E73" />
             <SolidColorBrush x:Key="WpBrandSoftBrush" Color="#21D97757" />
             <SolidColorBrush x:Key="WpSageBrush" Color="#7D8B6A" />
             <SolidColorBrush x:Key="WpSageSoftBrush" Color="#227D8B6A" />
@@ -48,11 +55,12 @@
 
             <!-- 字体：界面无衬线 / 标题衬线 / 编码与数字等宽 -->
             <FontFamily x:Key="WpUiFont">Microsoft YaHei UI, Segoe UI Variable Text, Segoe UI</FontFamily>
-            <FontFamily x:Key="WpSerifFont">Georgia, Noto Serif SC, Source Han Serif SC, SimSun</FontFamily>
+            <FontFamily x:Key="WpSerifFont">pack://application:,,,/Assets/#Noto Serif SC, Georgia, Source Han Serif SC, SimSun</FontFamily>
             <FontFamily x:Key="WpMonoFont">Cascadia Mono, Consolas, Microsoft YaHei UI</FontFamily>
 
             <!-- 缓动：柔和 / 回弹 -->
             <CubicEase x:Key="WpEaseSoft" EasingMode="EaseOut" />
+            <theme:SpringEase x:Key="WpEaseSpring" />
 
             <!-- 键盘焦点：半透明主题色内描边，去掉默认黑色虚线框 -->
             <Style x:Key="WpFocusVisual">
@@ -86,7 +94,8 @@
             <Style x:Key="PageTitleStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource WpSerifFont}" />
                 <Setter Property="FontWeight" Value="Medium" />
-                <Setter Property="FontSize" Value="26" />
+                <Setter Property="FontSize" Value="34" />
+                <Setter Property="Margin" Value="4,0,0,18" />
                 <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
             </Style>
             <Style x:Key="PageSubtitleStyle" TargetType="TextBlock">
@@ -94,6 +103,12 @@
                 <Setter Property="Foreground" Value="{DynamicResource WpMutedBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
                 <Setter Property="Margin" Value="0,4,0,18" />
+            </Style>
+            <!-- 卡片上方的分组小标题：主色文字 -->
+            <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="Foreground" Value="{DynamicResource WpBrandInkBrush}" />
+                <Setter Property="Margin" Value="4,2,0,8" />
             </Style>
             <Style x:Key="CardTitleStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource WpSerifFont}" />
@@ -103,22 +118,20 @@
                 <Setter Property="Margin" Value="4,0,0,8" />
             </Style>
 
-            <!-- 设置卡片：半透明实色（不做实时毛玻璃，保证滚动流畅），20 圆角 -->
+            <!-- 设置卡片：奶油色块放在更浅的画布上，16 圆角，不描边 -->
             <Style x:Key="CardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{DynamicResource WpCardBgBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource WpGlassBorderBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="20" />
+                <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="Padding" Value="18,2" />
                 <Setter Property="Margin" Value="0,0,0,20" />
             </Style>
 
             <!-- 卡片内的说明文字 / 小号辅助文字 -->
             <Style x:Key="HintTextStyle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontSize" Value="13" />
                 <Setter Property="Foreground" Value="{DynamicResource WpMutedBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
-                <Setter Property="LineHeight" Value="18" />
+                <Setter Property="LineHeight" Value="19" />
             </Style>
             <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="12.5" />
@@ -136,7 +149,7 @@
                             <Border x:Name="RowRoot" Background="Transparent" CornerRadius="10" Margin="-8,0">
                                 <Border x:Name="Sep" BorderThickness="0,0,0,1" Margin="8,0"
                                         BorderBrush="{DynamicResource WpDividerBrush}">
-                                    <Grid MinHeight="36" Margin="0,8">
+                                    <Grid MinHeight="36" Margin="0,11">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
@@ -146,7 +159,7 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
-                                            <TextBlock Text="{TemplateBinding Title}" FontSize="14" TextWrapping="Wrap"
+                                            <TextBlock Text="{TemplateBinding Title}" FontSize="15" TextWrapping="Wrap"
                                                        Foreground="{DynamicResource WpTextBrush}" />
                                             <TextBlock x:Name="HintText" Text="{TemplateBinding Hint}"
                                                        Style="{StaticResource HintTextStyle}" Margin="0,2,0,0" />
@@ -267,7 +280,7 @@
                 </Setter>
             </Style>
 
-            <!-- 胶囊按钮公共模板：按下缩到 .97，禁用 .5 -->
+            <!-- 胶囊按钮公共模板：按下轻轻缩一点，松手弹回来；禁用 .5 -->
             <ControlTemplate x:Key="PillButtonTemplate" TargetType="Button">
                 <Border x:Name="Bd"
                         Background="{TemplateBinding Background}"
@@ -276,15 +289,27 @@
                         CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource Self}, Converter={StaticResource PillRadius}}"
                         Padding="{TemplateBinding Padding}"
                         RenderTransformOrigin="0.5,0.5">
+                    <Border.RenderTransform><ScaleTransform x:Name="Press" /></Border.RenderTransform>
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
                 </Border>
                 <ControlTemplate.Triggers>
                     <Trigger Property="IsPressed" Value="True">
-                        <Setter TargetName="Bd" Property="RenderTransform">
-                            <Setter.Value>
-                                <ScaleTransform ScaleX="0.97" ScaleY="0.97" />
-                            </Setter.Value>
-                        </Setter>
+                        <Trigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.09" />
+                                    <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.09" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.EnterActions>
+                        <Trigger.ExitActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                    <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.ExitActions>
                     </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                         <Setter TargetName="Bd" Property="Opacity" Value="0.5" />
@@ -295,7 +320,7 @@
             <!-- 主按钮：主题色底、白字 -->
             <Style x:Key="BrandButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="{DynamicResource WpBrandBrush}" />
-                <Setter Property="Foreground" Value="#FFFFFF" />
+                <Setter Property="Foreground" Value="{DynamicResource WpOnBrandBrush}" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="FontSize" Value="13" />
@@ -307,7 +332,7 @@
                 <Setter Property="Template" Value="{StaticResource PillButtonTemplate}" />
                 <Style.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{DynamicResource WpBrandInkBrush}" />
+                        <Setter Property="Background" Value="{DynamicResource WpBrandHoverBrush}" />
                     </Trigger>
                 </Style.Triggers>
             </Style>
@@ -360,26 +385,61 @@
                 <Setter Property="FontSize" Value="15" />
             </Style>
 
-            <!-- 左侧导航项：图标（Tag 传入几何路径）+ 文字；选中底块由窗口里的滑块绘制 -->
+            <!-- 图标徽章：组的颜色作底，白色线条图标 -->
+            <ControlTemplate x:Key="IfLogo" TargetType="ContentControl">
+                <Viewbox>
+                    <Border Width="36" Height="36" CornerRadius="10">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#E38667" Offset="0" />
+                                <GradientStop Color="#BC5736" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Border Background="#FAF9F5" CornerRadius="6.5" Margin="5.5">
+                            <Grid>
+                                <TextBlock Text="If" FontFamily="Georgia" FontSize="15" FontWeight="Bold" Foreground="#C6613F"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-1,-2,0,0" />
+                                <Ellipse Width="4.5" Height="4.5" Fill="#7D8B6A" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0" />
+                            </Grid>
+                        </Border>
+                    </Border>
+                </Viewbox>
+            </ControlTemplate>
+
+            <!-- 左边一列的分组标题 -->
+            <Style x:Key="NavGroupStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="Foreground" Value="{DynamicResource WpBrandInkBrush}" />
+                <Setter Property="Margin" Value="10,8,0,3" />
+            </Style>
+
+            <!-- 左边一列的分类：Tag 是图标，Background / BorderBrush 是徽章的底色和线条色；选中底块由窗口里的滑块绘制 -->
             <Style x:Key="NavItemStyle" TargetType="RadioButton">
-                <Setter Property="Foreground" Value="{DynamicResource WpTextSecondaryBrush}" />
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="Height" Value="42" />
-                <Setter Property="Margin" Value="0,0,0,4" />
+                <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
+                <Setter Property="Background" Value="{DynamicResource WpBrandBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource WpOnBrandBrush}" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="Height" Value="35" />
+                <Setter Property="Margin" Value="0,0,0,1" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="GroupName" Value="MainNav" />
                 <Setter Property="FocusVisualStyle" Value="{StaticResource WpFocusVisual}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RadioButton">
-                            <Border x:Name="Bd" Background="Transparent" CornerRadius="12" Padding="12,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Path Data="{TemplateBinding Tag}" Width="18" Height="18" Stretch="Uniform"
-                                          Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                          VerticalAlignment="Center" />
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="12" Padding="10,0" RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform><ScaleTransform x:Name="Press" /></Border.RenderTransform>
+                                <DockPanel VerticalAlignment="Center">
+                                    <Border Width="26" Height="26" CornerRadius="8" Background="{TemplateBinding Background}">
+                                        <Viewbox Width="15.5" Height="15.5">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{TemplateBinding Tag}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="2"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Border>
                                     <ContentPresenter Margin="12,0,0,0" VerticalAlignment="Center" />
-                                </StackPanel>
+                                </DockPanel>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <MultiTrigger>
@@ -388,11 +448,162 @@
                                         <Condition Property="IsChecked" Value="False" />
                                     </MultiTrigger.Conditions>
                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpNavPillBgBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
                                 </MultiTrigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter Property="Foreground" Value="{DynamicResource WpBrandInkBrush}" />
                                     <Setter Property="FontWeight" Value="SemiBold" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Trigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.09" />
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.09" />
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.EnterActions>
+                                    <Trigger.ExitActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.ExitActions>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 最上面那一行：Ifboard 标志加当前状态 -->
+            <Style x:Key="NavStatusStyle" TargetType="RadioButton">
+                <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="Height" Value="48" />
+                <Setter Property="Margin" Value="0,0,0,2" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="GroupName" Value="MainNav" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource WpFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="12" Padding="10,0" RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform><ScaleTransform x:Name="Press" /></Border.RenderTransform>
+                                <DockPanel VerticalAlignment="Center">
+                                    <ContentControl Template="{StaticResource IfLogo}" Width="28" Height="28" Focusable="False" />
+                                    <ContentPresenter Margin="12,0,0,0" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True" />
+                                        <Condition Property="IsChecked" Value="False" />
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpNavPillBgBrush}" />
+                                </MultiTrigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Trigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.09" />
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.09" />
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.EnterActions>
+                                    <Trigger.ExitActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                                <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.ExitActions>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 折叠组：箭头跟主题走，展开时转过去 -->
+            <Style TargetType="Expander">
+                <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Expander">
+                            <DockPanel>
+                                <ToggleButton DockPanel.Dock="Top" Cursor="Hand" FocusVisualStyle="{StaticResource WpFocusVisual}"
+                                              Content="{TemplateBinding Header}" Foreground="{TemplateBinding Foreground}"
+                                              AutomationProperties.Name="展开或收起"
+                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border Background="Transparent" Padding="2,5">
+                                                <DockPanel>
+                                                    <Path x:Name="Arrow" Data="M 1,1 L 5.5,5.5 L 1,10" Width="7" Height="11" Margin="4,0,10,0" VerticalAlignment="Center"
+                                                          Stroke="{DynamicResource WpMutedBrush}" StrokeThickness="1.8"
+                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" RenderTransformOrigin="0.5,0.5">
+                                                        <Path.RenderTransform><RotateTransform x:Name="Turn" /></Path.RenderTransform>
+                                                    </Path>
+                                                    <ContentPresenter VerticalAlignment="Center" />
+                                                </DockPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Arrow" Property="Stroke" Value="{DynamicResource WpBrandInkBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Trigger.EnterActions>
+                                                        <BeginStoryboard><Storyboard>
+                                                            <DoubleAnimation Storyboard.TargetName="Turn" Storyboard.TargetProperty="Angle" To="90" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                                        </Storyboard></BeginStoryboard>
+                                                    </Trigger.EnterActions>
+                                                    <Trigger.ExitActions>
+                                                        <BeginStoryboard><Storyboard>
+                                                            <DoubleAnimation Storyboard.TargetName="Turn" Storyboard.TargetProperty="Angle" To="0" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
+                                                        </Storyboard></BeginStoryboard>
+                                                    </Trigger.ExitActions>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <ContentPresenter x:Name="Body" Visibility="Collapsed" />
+                            </DockPanel>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsExpanded" Value="True">
+                                    <Setter TargetName="Body" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 搜索结果里的一行 -->
+            <Style x:Key="ResultRowStyle" TargetType="Button">
+                <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Margin" Value="0,0,0,2" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource WpFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="12" Padding="10,7">
+                                <ContentPresenter />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpNavPillBgBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpBrandSoftBrush}" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -522,7 +733,42 @@
                 </Setter>
             </Style>
 
-            <!-- 开关：46×28 胶囊，打开时填主题色，白色圆钮带小阴影，0.2s 滑动 -->
+            <!-- 主色色块：Background 是颜色，Foreground 是上面的字；选中时外面一圈加对勾 -->
+            <Style x:Key="AccentSwatchStyle" TargetType="RadioButton">
+                <Setter Property="Width" Value="40" />
+                <Setter Property="Height" Value="40" />
+                <Setter Property="Margin" Value="0,0,8,6" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource WpPillFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Grid>
+                                <Ellipse x:Name="Ring" Stroke="{TemplateBinding Background}" StrokeThickness="2" Opacity="0" />
+                                <Ellipse x:Name="Dot" Fill="{TemplateBinding Background}" Margin="5" />
+                                <ContentPresenter x:Name="Mark" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  TextElement.Foreground="{TemplateBinding Foreground}" />
+                                <Path x:Name="Tick" Data="M 0,4.6 L 3.8,8.4 L 11,1.0" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Ring" Property="Opacity" Value="0.45" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                                    <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="Mark" Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 开关：46×28 胶囊，打开时填主题色，白色圆钮带小阴影，滑过去带一点回弹 -->
             <Style x:Key="PillSwitchStyle" TargetType="CheckBox">
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -549,7 +795,7 @@
                                         <BeginStoryboard>
                                             <Storyboard>
                                                 <DoubleAnimation Storyboard.TargetName="ThumbShift" Storyboard.TargetProperty="X"
-                                                                 To="18" Duration="0:0:0.2" EasingFunction="{StaticResource WpEaseSoft}" />
+                                                                 To="18" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
                                                 <DoubleAnimation Storyboard.TargetName="Fill" Storyboard.TargetProperty="Opacity"
                                                                  To="1" Duration="0:0:0.2" />
                                             </Storyboard>
@@ -559,7 +805,7 @@
                                         <BeginStoryboard>
                                             <Storyboard>
                                                 <DoubleAnimation Storyboard.TargetName="ThumbShift" Storyboard.TargetProperty="X"
-                                                                 To="0" Duration="0:0:0.2" EasingFunction="{StaticResource WpEaseSoft}" />
+                                                                 To="0" Duration="0:0:0.33" EasingFunction="{StaticResource WpEaseSpring}" />
                                                 <DoubleAnimation Storyboard.TargetName="Fill" Storyboard.TargetProperty="Opacity"
                                                                  To="0" Duration="0:0:0.2" />
                                             </Storyboard>
@@ -583,6 +829,7 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="FontSize" Value="13.5" />
                 <Setter Property="Padding" Value="11,8" />
+                <Setter Property="MinHeight" Value="38" />
                 <Setter Property="CaretBrush" Value="{DynamicResource WpBrandBrush}" />
                 <Setter Property="SelectionBrush" Value="{DynamicResource WpBrandBrush}" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -592,11 +839,19 @@
                             <Border x:Name="Halo" CornerRadius="15" BorderThickness="3" BorderBrush="Transparent" Margin="-3">
                                 <Border x:Name="Bd" Background="{TemplateBinding Background}"
                                         BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                        CornerRadius="12" Padding="{TemplateBinding Padding}">
-                                    <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
+                                        CornerRadius="12">
+                                    <Grid>
+                                        <!-- Tag 写提示文字，空着的时候显示 -->
+                                        <TextBlock x:Name="Placeholder" Text="{TemplateBinding Tag}" Margin="14,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                   Foreground="{DynamicResource WpMutedBrush}" Visibility="Collapsed" />
+                                        <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
+                                    </Grid>
                                 </Border>
                             </Border>
                             <ControlTemplate.Triggers>
+                                <Trigger Property="Text" Value="">
+                                    <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                                </Trigger>
                                 <Trigger Property="IsKeyboardFocused" Value="True">
                                     <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBrandBrush}" />
                                     <Setter TargetName="Halo" Property="BorderBrush" Value="{DynamicResource WpBrandSoftBrush}" />
@@ -614,6 +869,7 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="FontSize" Value="13.5" />
                 <Setter Property="Padding" Value="11,8" />
+                <Setter Property="MinHeight" Value="38" />
                 <Setter Property="CaretBrush" Value="{DynamicResource WpBrandBrush}" />
                 <Setter Property="SelectionBrush" Value="{DynamicResource WpBrandBrush}" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -623,7 +879,7 @@
                             <Border x:Name="Halo" CornerRadius="15" BorderThickness="3" BorderBrush="Transparent" Margin="-3">
                                 <Border x:Name="Bd" Background="{TemplateBinding Background}"
                                         BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                        CornerRadius="12" Padding="{TemplateBinding Padding}">
+                                        CornerRadius="12">
                                     <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
                                 </Border>
                             </Border>
@@ -729,9 +985,9 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TextBox">
-                            <Border x:Name="Bd" CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource Self}, Converter={StaticResource PillRadius}}" Height="40" Padding="14,0"
-                                    Background="{DynamicResource WpGlassBgBrush}"
-                                    BorderBrush="{DynamicResource WpGlassBorderBrush}" BorderThickness="1">
+                            <Border x:Name="Bd" CornerRadius="12" Height="38" Padding="12,0"
+                                    Background="{DynamicResource WpCardBgBrush}"
+                                    BorderBrush="Transparent" BorderThickness="1.5">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -776,7 +1032,7 @@
                                 <Border x:Name="Badge" Width="20" Height="20" CornerRadius="10" Margin="0,-6,-6,0"
                                         HorizontalAlignment="Right" VerticalAlignment="Top"
                                         Background="{DynamicResource WpBrandBrush}" Visibility="Collapsed">
-                                    <Path Data="M 0,4.2 L 3.3,7.5 L 9.2,1.0" Width="10" Height="9" Stroke="White" StrokeThickness="1.8"
+                                    <Path Data="M 0,4.2 L 3.3,7.5 L 9.2,1.0" Width="10" Height="9" Stroke="{DynamicResource WpOnBrandBrush}" StrokeThickness="1.8"
                                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>

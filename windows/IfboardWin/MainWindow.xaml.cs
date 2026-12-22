@@ -45,10 +45,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private Storyboard? _glowStoryboard;
     private Storyboard? _statusPulse;
-    private readonly HashSet<StackPanel> _visitedPages = [];
-    private readonly HashSet<SettingRow> _hiddenRows = [];
     private StackPanel? _currentPage;
-    private int _currentNavIndex;
     private bool _wizardPromptChecked;
 
     public bool IsOperationBusy => _isOperationBusy || _rimePending || _skinPending;
@@ -68,8 +65,8 @@ public partial class MainWindow : Window
         {
             LoadAllStateIntoUi();
             UpdateRowSeparators();
-            PlayCardEntrance(PageCommon);
-            _visitedPages.Add(PageCommon);
+            ShowPage(0, animate: false);
+            Motion.EnterPage(PageCommon);
             // 次要信息（微软拼音检测、系统取色）放到首帧之后，窗口先出来
             Dispatcher.BeginInvoke(async () =>
             {
@@ -86,7 +83,7 @@ public partial class MainWindow : Window
                 }
             }, DispatcherPriority.Background);
         };
-        Activated += (_, _) => _glowStoryboard?.Resume(this);
+        Activated += (_, _) => { _glowStoryboard?.Resume(this); if (IsLoaded) RefreshHomeRow(); };
         Deactivated += (_, _) => _glowStoryboard?.Pause(this);
     }
 
@@ -125,6 +122,8 @@ public partial class MainWindow : Window
     public void RefreshSystemThemePreview()
     {
         ApplyNativeTitleBarTheme();
+        BuildSkinCards();
+        BuildAccentPicker();
         UpdateSkinPreview();
     }
 
@@ -137,13 +136,13 @@ public partial class MainWindow : Window
             _rimePrefs = RimeConfigService.LoadPreferences();
             _webDav = WebDavService.LoadConfig();
 
-            WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, _settings.UiMode);
+            WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, _settings);
             ApplyNativeTitleBarTheme();
 
             var devId = Paths.ReadInstallationId();
             DeviceBadgeText.Text = string.IsNullOrWhiteSpace(devId) ? $"v{Paths.AppVersion}" : $"v{Paths.AppVersion} · {devId}";
             DeviceBadgeText.ToolTip = DeviceBadgeText.Text;
-            AboutVersionText.Text = $"公开版 v{Paths.AppVersion}";
+            AboutVersionText.Text = $"v{Paths.AppVersion}";
 
             // 同步与剪贴板总开关
             SyncFeatureCheck.IsChecked = _settings.SyncFeatureEnabled;
@@ -195,7 +194,6 @@ public partial class MainWindow : Window
             var hasSavedPass = !string.IsNullOrWhiteSpace(_webDav.User) && !string.IsNullOrWhiteSpace(_webDav.Password);
             var showLegacy = !hasSavedPass && WebDavService.TryReadLegacyConfig() != null;
             LegacyImportBanner.Visibility = showLegacy ? Visibility.Visible : Visibility.Collapsed;
-            LegacyImportBanner.Tag = showLegacy;
 
             // 输入方案（五类折叠分组）
             _selectedPrimarySchema = _rimePrefs.PrimarySchema;
@@ -261,7 +259,9 @@ public partial class MainWindow : Window
 
             RefreshLocalGrammarCard();
             BuildSkinCards();
+            BuildAccentPicker();
             UpdateSkinPreview();
+            RefreshHomeRow();
         }
         finally
         {
@@ -288,95 +288,79 @@ public partial class MainWindow : Window
 
     #region 导航、搜索、动效
 
-    private StackPanel[] Pages => [PageCommon, PageKeys, PageCandidates, PageLook, PageClipboard, PageSync, PageDict, PageAdvanced, PageAbout];
-    private RadioButton[] NavItems => [NavCommon, NavKeys, NavCandidates, NavLook, NavClipboard, NavSync, NavDict, NavAdvanced, NavAbout];
+    // 两个数组一一对应，顺序就是左边一列从上到下
+    private StackPanel[] Pages => [PageCommon, PageSchema, PageDict, PageKeys, PageShortcuts, PageLook, PageCandidates, PageClipboard, PageSync, PageBackup, PageAdvanced, PageAbout];
+    private RadioButton[] NavItems => [NavCommon, NavSchema, NavDict, NavKeys, NavShortcuts, NavLook, NavCandidates, NavClipboard, NavSync, NavBackup, NavAdvanced, NavAbout];
 
     private void NavTab_Checked(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
         var index = Array.IndexOf(NavItems, sender);
-        if (index < 0) return;
-        ShowPage(index, animate: true);
+        if (index >= 0) ShowPage(index, animate: true);
     }
 
     private void ShowPage(int index, bool animate)
     {
-        if (!string.IsNullOrEmpty(SearchBox.Text))
-        {
-            SearchBox.Text = ""; // 退出搜索模式（会恢复页面可见性）
-        }
+        SearchBox.Text = ""; // 从搜索结果点进来的，左边换回分类
 
         var pages = Pages;
         var target = pages[index];
-        var direction = index >= _currentNavIndex ? 1 : -1;
-        _currentNavIndex = index;
+        var changed = !ReferenceEquals(_currentPage, target);
         for (var i = 0; i < pages.Length; i++)
             pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
         _currentPage = target;
+        TopTitle.Text = PageTitle(target)?.Text ?? "";
         ContentScroll.ScrollToTop();
         MoveNavIndicator(index, animate);
+        if (animate && changed) Motion.EnterPage(target);
+    }
 
-        if (!animate) return;
-        if (_visitedPages.Add(target))
-        {
-            PlayCardEntrance(target);
-        }
-        else
-        {
-            // 切换分类：新内容按导航方向轻推 30px 并淡入
-            var shift = new TranslateTransform(30 * direction, 0);
-            target.RenderTransform = shift;
-            target.Opacity = 0;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(300)) { EasingFunction = ease });
-            target.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(300)));
-        }
+    private static TextBlock? PageTitle(StackPanel page) => page.Children.OfType<TextBlock>().FirstOrDefault();
+
+    /// <summary>大标题滚走以后，顶上的小标题和细线慢慢出来</summary>
+    private void ContentScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        const double fade = 20;
+        var y = ContentScroll.VerticalOffset;
+        TopLine.Opacity = Math.Clamp(y / fade, 0, 1);
+        var title = _currentPage == null ? null : PageTitle(_currentPage);
+        TopTitle.Opacity = title == null ? 0 : Math.Clamp((y - title.ActualHeight * 0.55) / fade, 0, 1);
     }
 
     private void MoveNavIndicator(int index, bool animate)
     {
         var item = NavItems[index];
+        NavList.UpdateLayout();
         var y = item.TranslatePoint(new Point(0, 0), NavHost).Y;
-        if (!animate)
+        if (!animate || !Motion.Enabled)
         {
+            NavIndicator.BeginAnimation(HeightProperty, null);
             NavIndicatorShift.BeginAnimation(TranslateTransform.YProperty, null);
+            NavIndicator.Height = item.Height;
             NavIndicatorShift.Y = y;
-            return;
         }
-        // 滑块带一点回弹
-        var anim = new DoubleAnimation(y, TimeSpan.FromMilliseconds(360))
+        else
         {
-            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 }
-        };
-        NavIndicatorShift.BeginAnimation(TranslateTransform.YProperty, anim);
+            var spring = new SpringEase();
+            NavIndicator.BeginAnimation(HeightProperty, new DoubleAnimation(item.Height, SpringEase.Duration) { EasingFunction = spring });
+            NavIndicatorShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(y, SpringEase.Duration) { EasingFunction = spring });
+        }
+        item.BringIntoView();
     }
 
-    /// <summary>卡片入场：上移 14px、从 .98 放大并淡入，依次错开；每个分类只在第一次进入时播放</summary>
-    private void PlayCardEntrance(StackPanel page)
-    {
-        if (!SystemParameters.ClientAreaAnimation) return;
-        var delay = 0;
-        foreach (var child in page.Children.OfType<FrameworkElement>())
-        {
-            if (child is not Border && child is not Grid) continue;
-            var group = new TransformGroup();
-            var scale = new ScaleTransform(0.98, 0.98);
-            var move = new TranslateTransform(0, 14);
-            group.Children.Add(scale);
-            group.Children.Add(move);
-            child.RenderTransformOrigin = new Point(0.5, 0);
-            child.RenderTransform = group;
-            child.Opacity = 0;
+    /// <summary>去掉「（钥匙 …）」这种排查用的后缀，给人看的地方短一点</summary>
+    private static string ShortClipStatus(string status) =>
+        status.IndexOf('（') is var i and > 0 ? status[..i] : status;
 
-            var begin = TimeSpan.FromMilliseconds(delay);
-            var dur = TimeSpan.FromMilliseconds(400);
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, dur) { BeginTime = begin, EasingFunction = ease });
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, dur) { BeginTime = begin, EasingFunction = ease });
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, dur) { BeginTime = begin, EasingFunction = ease });
-            child.BeginAnimation(OpacityProperty, new DoubleAnimation(1, dur) { BeginTime = begin });
-            delay += 40;
-        }
+    /// <summary>左边最上面那一行：引擎在不在跑，剪贴板同步到哪一步</summary>
+    private void RefreshHomeRow()
+    {
+        var problem = Paths.FindEngine() == null ? "输入引擎没有装好"
+            : RimeProcessService.IsEngineRunning() ? null : "输入法没有运行";
+        HomeTitleText.Text = problem ?? "输入法已就绪";
+        HomeNoteText.Text = problem != null ? "去「兼容与排查」重启一下"
+            : Features.ClipSyncActive(_settings) ? $"剪贴板同步：{ShortClipStatus(ClipboardSyncService.Status)}" : "启动、任务栏和试打";
+        HomeNoteText.ToolTip = HomeNoteText.Text;
     }
 
     /// <summary>背景三团色晕缓慢漂移（约 30 秒一周期，低帧率）；失焦时暂停，系统关了动画时不播放</summary>
@@ -468,118 +452,83 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SetRowAvailable(SettingRow row, bool available)
+    private static void SetRowAvailable(SettingRow row, bool available) =>
+        row.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>这一行在页面里现在看得见吗：自己或外层任何一块被收起来（功能没开），就不该被搜出来</summary>
+    private static bool IsRowShown(SettingRow row, StackPanel page)
     {
-        if (available) _hiddenRows.Remove(row);
-        else _hiddenRows.Add(row);
-        if (string.IsNullOrEmpty(SearchBox.Text))
-            row.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        for (DependencyObject? cur = row; cur != null && !ReferenceEquals(cur, page); cur = LogicalTreeHelper.GetParent(cur))
+            if (cur is UIElement { Visibility: not Visibility.Visible }) return false;
+        return true;
     }
 
-    private bool IsRowInInactiveFeatureContainer(SettingRow row)
-    {
-        DependencyObject? cur = row;
-        while (cur != null)
-        {
-            if (ReferenceEquals(cur, SyncBodyPanel) && !_settings.SyncFeatureEnabled) return true;
-            if (ReferenceEquals(cur, ClipboardBodyPanel) && !_settings.ClipboardFeatureEnabled) return true;
-            if (ReferenceEquals(cur, ClipboardSyncSectionOnClipPage) && !_settings.SyncFeatureEnabled) return true;
-            var primary = SyncPolicy.ResolvePrimaryMethod(_settings, _webDav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
-            if (ReferenceEquals(cur, SyncCardCloudflare) && primary != SyncPolicy.MethodCloudflare) return true;
-            if (ReferenceEquals(cur, SyncCardWebDav) && primary != SyncPolicy.MethodWebDav) return true;
-            if (ReferenceEquals(cur, SyncCardOneDrive) && primary != SyncPolicy.MethodOneDrive) return true;
-            if (ReferenceEquals(cur, SyncCardLan) && primary != SyncPolicy.MethodLan) return true;
-            cur = LogicalTreeHelper.GetParent(cur);
-        }
-        return false;
-    }
-
+    /// <summary>边输入边搜：结果列在左边，点一条就打开那一页并让那一行亮一下</summary>
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (!IsLoaded) return;
         var q = SearchBox.Text.Trim().ToLowerInvariant();
+        SearchResults.Children.Clear();
+        var searching = q.Length > 0;
+        SearchResults.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
+        NavHost.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+        if (!searching) return;
+
+        NavScroll.ScrollToTop();
         var pages = Pages;
-
-        if (q.Length == 0)
+        // 标题就对得上的排前面，其余按页面顺序
+        var hits = pages.SelectMany((page, i) => AllRows(page).Where(r => IsRowShown(r, page) && r.SearchText.Contains(q, StringComparison.Ordinal))
+                .Select(r => (Row: r, Index: i)))
+            .OrderBy(h => h.Row.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ToList();
+        foreach (var (row, index) in hits)
         {
-            foreach (var page in pages)
-            {
-                foreach (var child in page.Children.OfType<UIElement>()) child.Visibility = Visibility.Visible;
-                foreach (var row in AllRows(page))
-                    row.Visibility = _hiddenRows.Contains(row) ? Visibility.Collapsed : Visibility.Visible;
-                page.Visibility = ReferenceEquals(page, _currentPage) ? Visibility.Visible : Visibility.Collapsed;
-            }
-            LegacyImportBanner.Visibility = LegacyImportBanner.Tag is true ? Visibility.Visible : Visibility.Collapsed;
-            GrammarOptionalBanner.Visibility = GrammarOptionalBanner.Tag is true ? Visibility.Visible : Visibility.Collapsed;
-            RefreshSyncFeatureUi();
-            RefreshClipboardFeatureUi();
-            SearchEmptyText.Visibility = Visibility.Collapsed;
-            NavIndicator.Opacity = 1;
-            UpdateRowSeparators();
-            return;
+            var name = new TextBlock { Text = row.Title, FontSize = 14, TextWrapping = TextWrapping.Wrap };
+            var where = new TextBlock { Text = PageTitle(pages[index])?.Text, FontSize = 12, Margin = new Thickness(0, 1, 0, 0) };
+            where.SetResourceReference(TextBlock.ForegroundProperty, "WpMutedBrush");
+            var text = new StackPanel();
+            text.Children.Add(name);
+            text.Children.Add(where);
+            var item = new Button { Style = (Style)FindResource("ResultRowStyle"), Content = text };
+            AutomationProperties_SetName(item, $"{row.Title}，{where.Text}");
+            item.Click += (_, _) => OpenRow(row, index);
+            SearchResults.Children.Add(item);
         }
-
-        NavIndicator.Opacity = 0.35;
-        var any = false;
-        foreach (var page in pages)
-        {
-            var pageHit = false;
-            var children = page.Children.OfType<FrameworkElement>().ToList();
-            for (var i = 0; i < children.Count; i++)
-            {
-                var child = children[i];
-                if (child is TextBlock) { child.Visibility = Visibility.Collapsed; continue; }
-                var rows = Descend(child).ToList();
-                if (rows.Count == 0) { child.Visibility = Visibility.Collapsed; continue; }
-                var hit = false;
-                foreach (var row in rows)
-                {
-                    var match = !_hiddenRows.Contains(row) &&
-                                !IsRowInInactiveFeatureContainer(row) &&
-                                row.SearchText.Contains(q, StringComparison.Ordinal);
-                    row.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
-                    hit |= match;
-                }
-                child.Visibility = hit ? Visibility.Visible : Visibility.Collapsed;
-                if (hit && i > 0)
-                {
-                    if (children[i - 1] is TextBlock title && title.Style == (Style)FindResource("CardTitleStyle"))
-                        title.Visibility = Visibility.Visible;
-                    else if (children[i - 1] is Grid headerGrid && Descend(headerGrid).FirstOrDefault() == null)
-                        headerGrid.Visibility = Visibility.Visible;
-                }
-                pageHit |= hit;
-            }
-            page.Visibility = pageHit ? Visibility.Visible : Visibility.Collapsed;
-            any |= pageHit;
-        }
-        SearchEmptyText.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-        UpdateRowSeparators();
-        ContentScroll.ScrollToTop();
+        if (hits.Count > 0) return;
+        var empty = new TextBlock { Text = "没有找到，换个说法试试", FontSize = 13, Margin = new Thickness(10, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
+        empty.SetResourceReference(TextBlock.ForegroundProperty, "WpMutedBrush");
+        SearchResults.Children.Add(empty);
     }
 
-    /// <summary>搜索框里按回车：跳到第一个结果所在的分类并让那一行闪一下主题色底</summary>
+    /// <summary>搜索框里：回车打开第一条，向下键走到结果里，Esc 清空</summary>
     private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        var first = SearchResults.Children.OfType<Button>().FirstOrDefault();
+        switch (e.Key)
         {
-            SearchBox.Text = "";
-            e.Handled = true;
-            return;
+            case Key.Escape:
+                SearchBox.Text = "";
+                break;
+            case Key.Enter when first != null:
+                first.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                break;
+            case Key.Down when first != null:
+                first.Focus();
+                break;
+            default:
+                return;
         }
-        if (e.Key != Key.Enter || string.IsNullOrWhiteSpace(SearchBox.Text)) return;
         e.Handled = true;
-        var pages = Pages;
-        for (var i = 0; i < pages.Length; i++)
-        {
-            var row = AllRows(pages[i]).FirstOrDefault(r => r.Visibility == Visibility.Visible && pages[i].Visibility == Visibility.Visible);
-            if (row == null) continue;
-            SearchBox.Text = "";
-            NavItems[i].IsChecked = true;
-            ShowPage(i, animate: false);
-            Dispatcher.BeginInvoke(() => FlashRow(row), DispatcherPriority.Loaded);
-            return;
-        }
+    }
+
+    private void OpenRow(SettingRow row, int pageIndex)
+    {
+        SearchBox.Text = "";
+        if (NavItems[pageIndex].IsChecked == true) ShowPage(pageIndex, animate: false);
+        else NavItems[pageIndex].IsChecked = true;
+        for (var cur = LogicalTreeHelper.GetParent(row); cur != null; cur = LogicalTreeHelper.GetParent(cur))
+            if (cur is Expander fold) fold.IsExpanded = true;
+        Dispatcher.BeginInvoke(() => FlashRow(row), DispatcherPriority.Loaded);
     }
 
     private void FlashRow(SettingRow row)
@@ -591,7 +540,7 @@ public partial class MainWindow : Window
         t.Start();
     }
 
-    private void GoDictPage_Click(object sender, RoutedEventArgs e) => NavDict.IsChecked = true;
+    private void GoSyncPage_Click(object sender, RoutedEventArgs e) => NavSync.IsChecked = true;
 
     #endregion
 
@@ -644,7 +593,7 @@ public partial class MainWindow : Window
     {
         ToastText.Text = text;
         ToastDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, isError ? "WpErrorBrush" : (sticky ? "WpAmberBrush" : "WpSageBrush"));
-        var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.4 };
+        var spring = new SpringEase();
         ToastShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(320)) { EasingFunction = spring });
         ToastHost.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(200)));
         _toastTimer.Stop();
@@ -705,7 +654,6 @@ public partial class MainWindow : Window
         BackupCloudBtn.IsEnabled = enabled;
         RestoreCloudBtn.IsEnabled = enabled;
         CheckAllUpdatesBtn.IsEnabled = enabled;
-        AboutCheckAllBtn.IsEnabled = enabled;
         CheckDictUpdateBtn.IsEnabled = enabled;
         CheckGrammarBtn.IsEnabled = enabled;
         DictRimeIceRadio.IsEnabled = enabled;
@@ -781,28 +729,26 @@ public partial class MainWindow : Window
             var countSummary = downloadableCount > 0
                 ? $"（已装 {installedCount} · 可下载 {downloadableCount}）"
                 : $"（{installedCount}）";
-            headerPanel.Children.Add(new TextBlock
+            var countText = new TextBlock
             {
                 Text = countSummary,
                 FontSize = 12,
-                Foreground = (Brush)FindResource("WpMutedBrush"),
                 Margin = new Thickness(6, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            countText.SetResourceReference(TextBlock.ForegroundProperty, "WpMutedBrush");
+            headerPanel.Children.Add(countText);
             if (containsActive)
             {
                 var activeName = items.First(x => x.Id == primary).Name;
+                var activeText = new TextBlock { Text = $"当前：{activeName}", FontSize = 11.5 };
+                activeText.SetResourceReference(TextBlock.ForegroundProperty, "WpBrandInkBrush");
                 headerPanel.Children.Add(new Border
                 {
                     Style = (Style)FindResource("BadgeStyle"),
                     Margin = new Thickness(8, 0, 0, 0),
                     Padding = new Thickness(8, 2, 8, 2),
-                    Child = new TextBlock
-                    {
-                        Text = $"当前：{activeName}",
-                        FontSize = 11.5,
-                        Foreground = (Brush)FindResource("WpBrandInkBrush")
-                    }
+                    Child = activeText
                 });
             }
 
@@ -885,7 +831,6 @@ public partial class MainWindow : Window
                 Header = headerPanel,
                 Content = contentStack,
                 IsExpanded = containsActive,
-                Foreground = (Brush)FindResource("WpTextBrush"),
                 Margin = new Thickness(0, 2, 0, 6)
             };
             SchemaCategoriesPanel.Children.Add(expander);
@@ -985,7 +930,7 @@ public partial class MainWindow : Window
             _isBindingUi = true;
             try { GrammarEnabledCheck.IsChecked = false; }
             finally { _isBindingUi = false; }
-            SetStatus("尚未安装语法模型，请先在「词库」页下载（下载后会自动启用）");
+            SetStatus("尚未安装语法模型，请先在「词库与联想」页下载（下载后会自动启用）");
             ShowToast("请先下载语法模型", isError: false);
             return;
         }
@@ -1111,10 +1056,11 @@ public partial class MainWindow : Window
     {
         if (_isBindingUi || !IsLoaded) return;
         _settings.UiMode = SelectedUiModeFromRadios();
-        WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, _settings.UiMode);
+        WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, _settings);
         ApplyNativeTitleBarTheme();
         AppSettingsService.Save(_settings);
         BuildSkinCards();
+        BuildAccentPicker();
         ShowToast("已保存");
     }
 
@@ -1360,8 +1306,7 @@ public partial class MainWindow : Window
         ClipboardFeatureCheck.IsChecked = s.ClipboardFeatureEnabled;
         ClipboardBodyPanel.Visibility = s.ClipboardFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
         ClipboardSyncSectionOnClipPage.Visibility = s.SyncFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardPageSyncCheck.IsChecked = s.ClipboardSyncEnabled;
-        ClipboardPageStatusText.Text = Features.ClipSyncActive(s) ? ClipboardSyncService.Status : "未开启";
+        ClipboardPageStatusText.Text = Features.ClipSyncActive(s) ? ShortClipStatus(ClipboardSyncService.Status) : "未开启";
         UpdateRowSeparators();
     }
 
@@ -1609,7 +1554,6 @@ public partial class MainWindow : Window
             WebDavService.SaveConfig(legacy);
             _webDav = legacy;
             LegacyImportBanner.Visibility = Visibility.Collapsed;
-            LegacyImportBanner.Tag = false;
             RefreshSyncFeatureUi();
             (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
             ShowToast("已填入并加密保存");
@@ -2059,7 +2003,6 @@ public partial class MainWindow : Window
         var s = AppSettingsService.Load();
         var on = s.ClipboardSyncEnabled;
         ClipboardSyncCheck.IsChecked = on;
-        ClipboardPageSyncCheck.IsChecked = on;
         FileTransferEnabledCheck.IsChecked = s.FileTransferEnabled;
         UpdateClipStatus(Features.ClipSyncActive(s) ? ClipboardSyncService.Status : "未开启", Features.ClipSyncActive(s));
         RefreshOneDriveUi();
@@ -2080,7 +2023,7 @@ public partial class MainWindow : Window
         var latest = AppSettingsService.Load();
         var active = Features.ClipSyncActive(latest);
         UpdateClipStatus(active ? status : "未开启", active);
-        ClipboardPageStatusText.Text = active ? status : "未开启";
+        ClipboardPageStatusText.Text = active ? ShortClipStatus(status) : "未开启";
         RefreshRelayUi();
         RefreshSyncFeatureUi();
     });
@@ -2155,8 +2098,8 @@ public partial class MainWindow : Window
         SetRowAvailable(SyncPageClipRow, Features.ClipboardEnabled(s));
         SetRowAvailable(TransferEntryRow, Features.TransferAvailable(s));
         SetRowAvailable(ClipSyncStatusRow, Features.ClipSyncActive(s) || isPaired);
-        SetRowAvailable(CloudBackupRow, canCloudBackup);
-        SetRowAvailable(CloudRestoreRow, canCloudBackup);
+        CloudBackupSection.Visibility = s.SyncFeatureEnabled && canCloudBackup ? Visibility.Visible : Visibility.Collapsed;
+        RefreshHomeRow();
         RefreshAutoSyncSubRows();
         UpdateRowSeparators();
     }
@@ -2181,7 +2124,7 @@ public partial class MainWindow : Window
 
         var answer = MessageBox.Show(
             this,
-            "要现在配置多设备同步吗？\n\n配置后可以在电脑和手机之间加密同步词库、个人设置、剪贴板和文件。以后随时也可以在「同步」页打开向导。",
+            "要现在配置多设备同步吗？\n\n配置后可以在电脑和手机之间加密同步词库、个人设置、剪贴板和文件。以后随时也可以在「同步与传输」页打开向导。",
             "欢迎使用 Ifboard",
             MessageBoxButton.YesNo,
             MessageBoxImage.Information);
@@ -2374,9 +2317,6 @@ public partial class MainWindow : Window
         GrammarBadge.SetResourceReference(Border.BackgroundProperty, bgKey);
         GrammarBadgeText.SetResourceReference(TextBlock.ForegroundProperty, fgKey);
         GrammarBadgeText.Text = text;
-        CommonGrammarBadge.SetResourceReference(Border.BackgroundProperty, bgKey);
-        CommonGrammarBadgeText.SetResourceReference(TextBlock.ForegroundProperty, fgKey);
-        CommonGrammarBadgeText.Text = text;
     }
 
     private void RefreshLocalGrammarCard()
@@ -2387,9 +2327,7 @@ public partial class MainWindow : Window
         var meta = GrammarModelService.ReadLocalMeta();
 
         var showBanner = !valid && !_grammarBannerDismissed;
-        GrammarOptionalBanner.Tag = showBanner;
-        if (string.IsNullOrEmpty(SearchBox.Text))
-            GrammarOptionalBanner.Visibility = showBanner ? Visibility.Visible : Visibility.Collapsed;
+        GrammarOptionalBanner.Visibility = showBanner ? Visibility.Visible : Visibility.Collapsed;
 
         if (valid)
         {
@@ -2418,7 +2356,7 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>跳转到「词库」页并开始可选语法模型下载（供安装后勾选项与首页横幅复用）</summary>
+    /// <summary>跳转到「词库与联想」页并开始可选语法模型下载（供安装后勾选项与首页横幅复用）</summary>
     public void NavigateToDictAndDownloadGrammar()
     {
         if (!IsLoaded)
@@ -2437,7 +2375,6 @@ public partial class MainWindow : Window
     private void DismissGrammarBanner_Click(object sender, RoutedEventArgs e)
     {
         _grammarBannerDismissed = true;
-        GrammarOptionalBanner.Tag = false;
         GrammarOptionalBanner.Visibility = Visibility.Collapsed;
     }
 

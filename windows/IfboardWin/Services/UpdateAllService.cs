@@ -126,7 +126,7 @@ public static class UpdateAllService
         Notify(iceItem);
         if (wanxiangActive)
         {
-            // 正在用万象：雾凇不在这里提示，随软件内置版更新；想更新仍可在「词库」页单独点
+            // 正在用万象：雾凇不在这里提示，随软件内置版更新；想更新仍可在「词库与联想」页单独点
             iceItem.State = ItemState.Skipped;
             iceItem.Detail = "正在用万象词库，雾凇不检查（随软件内置版更新）";
         }
@@ -158,12 +158,12 @@ public static class UpdateAllService
         if (!hooks.IsWanxiangInstalled())
         {
             wxItem.State = ItemState.NotInstalled;
-            wxItem.Detail = "未下载（可在「词库」页按需切换）";
+            wxItem.Detail = "未下载（可在「词库与联想」页按需切换）";
             Notify(wxItem);
         }
         else if (!wanxiangActive)
         {
-            // 下载过但正在用雾凇：万象不在这里提示；想更新仍可在「词库」页单独点
+            // 下载过但正在用雾凇：万象不在这里提示；想更新仍可在「词库与联想」页单独点
             wxItem.State = ItemState.Skipped;
             wxItem.Detail = "正在用雾凇词库，万象不检查";
             Notify(wxItem);
@@ -286,7 +286,7 @@ public static class UpdateAllService
         else if (hooks.NeedsRestoreChoice())
         {
             syncItem.State = ItemState.Skipped;
-            syncItem.Detail = "刚导入过备份，请先在「同步」页点「立即同步」选择以云端还是以备份为准";
+            syncItem.Detail = "刚导入过备份，请先在「同步与传输」页点「立即同步」选择以云端还是以备份为准";
             Notify(syncItem);
         }
         else

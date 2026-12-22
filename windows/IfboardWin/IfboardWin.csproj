@@ -18,7 +18,7 @@
     <FileVersion>1.7.0.0</FileVersion>
     <Company>Ifboard</Company>
     <Product>Ifboard</Product>
-    <Description>Ifboard 控制中心（暖纸液态玻璃风格、WebDAV 同步、语法模型与动态系统皮肤）</Description>
+    <Description>Ifboard 控制中心（设置、词库、皮肤和多设备同步）</Description>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
@@ -36,6 +36,8 @@
     <Using Remove="System.Windows.Forms" />
     <Resource Include="Assets\ifboard.ico" />
     <Resource Include="Assets\ifboard_preview.png" />
+    <!-- 标题衬线字体：Noto Serif SC 的子集（SIL OFL 1.1），和安卓版同一份 -->
+    <Resource Include="Assets\ifb_title.ttf" />
     <!-- 自学习新词 / 个人补全词条：和安卓共用的 Lua -->
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn.lua" LogicalName="IfboardWin.Lua.ifb_learn.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn_processor.lua" LogicalName="IfboardWin.Lua.ifb_learn_processor.lua" />

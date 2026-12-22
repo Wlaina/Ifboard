@@ -93,6 +93,10 @@ public sealed class AppSettings
     /// <summary>任务栏右下角的 Ifboard 图标，默认不显示：右键「中 / 英」就能打开控制中心，不需要两个图标</summary>
     public bool ShowTrayIcon { get; set; }
 
+    /// <summary>界面主色（Theme/Accent.cs 里的 Id）；AccentColor 是「自己调」的颜色</summary>
+    public string Accent { get; set; } = "coral";
+    public string AccentColor { get; set; } = "#CC785C";
+
     /// <summary>同步总开关（ifb_feature_sync），默认开启；关掉后断开连接、停轮询并隐藏全部同步入口</summary>
     public bool SyncFeatureEnabled { get; set; } = true;
     /// <summary>剪贴板总开关（clipboard_enable），默认开启；关掉后面板、快捷键、托盘与同步入口都消失</summary>

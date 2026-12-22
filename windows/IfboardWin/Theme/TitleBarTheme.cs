@@ -33,7 +33,7 @@ public static class TitleBarTheme
             var dark = WarmPaperPalette.IsDarkActive(mode);
             var useDark = dark ? 1 : 0;
             _ = DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
-            var caption = dark ? 0x00131414 : 0x00EDF4F5; // COLORREF 0x00BBGGRR
+            var caption = dark ? 0x0015 << 16 | 0x1718 : 0x00F5F9FA; // 和画布同色，COLORREF 0x00BBGGRR
             _ = DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));
         }
         catch

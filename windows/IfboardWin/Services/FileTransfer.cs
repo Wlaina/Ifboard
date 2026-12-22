@@ -80,7 +80,7 @@ public sealed partial class ClipboardSyncService
     {
         if (!Features.TransferEnabled())
         {
-            RaiseNotify("文件传输已关闭", "如需发送文件，请先在「同步」页开启文件传输。");
+            RaiseNotify("文件传输已关闭", "如需发送文件，请先在「同步与传输」页开启文件传输。");
             return;
         }
         var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
@@ -95,8 +95,8 @@ public sealed partial class ClipboardSyncService
         if (cur == null)
         {
             RaiseNotify("还没有连上手机", IsPaired
-                ? $"文件传输没有启动，当前状态：{Status}。请稍后再试，或在控制中心的「同步」页检查。"
-                : "请先在控制中心的「同步」页完成配对。");
+                ? $"文件传输没有启动，当前状态：{Status}。请稍后再试，或在控制中心的「同步与传输」页检查。"
+                : "请先在控制中心的「同步与传输」页完成配对。");
             return;
         }
         var targetName = target == null ? "手机" : DeviceRegistry.NameOf(target) ?? "手机";

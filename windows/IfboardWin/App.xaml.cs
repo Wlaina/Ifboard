@@ -149,7 +149,7 @@ public partial class App : System.Windows.Application
         StartIpcPipeServer(_ipcCts.Token);
 
         var settings = AppSettingsService.Load();
-        WarmPaperPalette.ApplyToResources(Resources, settings.UiMode);
+        WarmPaperPalette.ApplyToResources(Resources, settings);
         AppSettingsService.RefreshAutoStartPath();
         // 默认不改动系统任务栏；仅当用户主动关闭任务栏图标时，启动时重新应用（防止 Windows 更新后复原）
         if (!settings.ShowTaskbarImeIcon)
@@ -383,12 +383,12 @@ public partial class App : System.Windows.Application
         var settings = AppSettingsService.Load();
         if (!Features.TransferEnabled(settings))
         {
-            ShowTrayNotification("文件传输已关闭", "如需收发文件，请在「Ifboard 控制中心 → 同步」中开启文件传输。");
+            ShowTrayNotification("文件传输已关闭", "如需收发文件，请在「Ifboard 控制中心 → 同步与传输」中开启文件传输。");
             return;
         }
         if (!ClipboardSyncService.IsPaired)
         {
-            ShowTrayNotification("尚未配对设备", "请先在「Ifboard 控制中心 → 同步」中完成配对。");
+            ShowTrayNotification("尚未配对设备", "请先在「Ifboard 控制中心 → 同步与传输」中完成配对。");
             ShowMainWindow();
             return;
         }
@@ -933,7 +933,7 @@ public partial class App : System.Windows.Application
         if (!GetCursorPos(out var pt)) return;
 
         var settings = AppSettingsService.Load();
-        WarmPaperPalette.ApplyToResources(Resources, settings.UiMode);
+        WarmPaperPalette.ApplyToResources(Resources, settings);
         var busy = OperationGate.CurrentCount == 0;
 
         _trayMenuHost?.Close();
@@ -1585,7 +1585,7 @@ public partial class App : System.Windows.Application
                     var settings = AppSettingsService.Load();
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        WarmPaperPalette.ApplyToResources(Resources, settings.UiMode);
+                        WarmPaperPalette.ApplyToResources(Resources, settings);
                         _mainWindow?.RefreshSystemThemePreview();
                         TitleBarTheme.ApplyAll(settings.UiMode);
                     });

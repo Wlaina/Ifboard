@@ -229,14 +229,11 @@ end;
 
 // 官方小狼毫的卸载程序会漏掉两处登记（它自己的路径拼错了），程序文件已经没了才清
 procedure CleanUpOldWeaselRegistration();
-const
-  TipKey = 'Software\Microsoft\CTF\TIP\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}';
-  ClsidKey = 'Software\Classes\CLSID\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}';
 begin
   if (GetOldWeaselUninstaller('') <> '') or FileExists(ExpandConstant('{sys}\weasel.dll')) then exit;
-  RegDeleteKeyIncludingSubkeys(HKLM64, TipKey);
-  RegDeleteKeyIncludingSubkeys(HKLM64, ClsidKey);
-  RegDeleteKeyIncludingSubkeys(HKLM32, ClsidKey);
+  RegDeleteKeyIncludingSubkeys(HKLM64, 'Software\Microsoft\CTF\TIP\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}');
+  RegDeleteKeyIncludingSubkeys(HKLM64, 'Software\Classes\CLSID\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}');
+  RegDeleteKeyIncludingSubkeys(HKLM32, 'Software\Classes\CLSID\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}');
 end;
 
 function InitializeSetup(): Boolean;

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:theme="clr-namespace:IfboardWin.Theme"
         Title="Ifboard 控制中心"
-        Width="1040" Height="780"
+        Width="1060" Height="820"
         MinWidth="880" MinHeight="600"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
@@ -14,14 +14,16 @@
         Icon="pack://application:,,,/Assets/ifboard.ico">
 
     <Window.Resources>
-        <!-- 自绘线性图标：24×24，描边 1.7，圆头圆角，不填充 -->
-        <Geometry x:Key="IconCommon">M4,7 H13 M17,7 H20 M4,17 H8 M12,17 H20 M15,4.5 V9.5 M10,14.5 V19.5</Geometry>
-        <Geometry x:Key="IconKeys">M5,6 H19 A2,2 0 0 1 21,8 V16 A2,2 0 0 1 19,18 H5 A2,2 0 0 1 3,16 V8 A2,2 0 0 1 5,6 Z M7,10 H7.01 M11,10 H11.01 M15,10 H15.01 M8,14 H16</Geometry>
-        <Geometry x:Key="IconCandidates">M4,6 H20 M4,12 H15 M4,18 H11</Geometry>
-        <Geometry x:Key="IconLook">M12,3 A9,9 0 1 0 12,21 C13.4,21 14,20.2 14,19.2 C14,17.6 15.1,17 16.6,17 H18 A3,3 0 0 0 21,14 C21,8 17,3 12,3 Z M7.5,11.5 H7.51 M10,7.5 H10.01 M14.5,7.5 H14.51</Geometry>
-        <Geometry x:Key="IconClipboard">M9,4 H15 A1.5,1.5 0 0 1 16.5,5.5 V7 H7.5 V5.5 A1.5,1.5 0 0 1 9,4 Z M7.5,5.5 H6 A2,2 0 0 0 4,7.5 V19 A2,2 0 0 0 6,21 H18 A2,2 0 0 0 20,19 V7.5 A2,2 0 0 0 18,5.5 H16.5 M8.5,12 H15.5 M8.5,16 H13.5</Geometry>
-        <Geometry x:Key="IconSync">M7,18.5 H17 A4,4 0 0 0 17.6,10.5 A6,6 0 0 0 6.1,9.6 A4.5,4.5 0 0 0 7,18.5 Z</Geometry>
+        <!-- 分类图标，和安卓版是同一套：24×24 线性图标，描边 1.8，圆头圆角 -->
+        <Geometry x:Key="IconSchema">M12,3 A9,9 0 1 1 11.99,3 Z M3.2,12 H20.8 M12,3 C7.3,8 7.3,16 12,21 C16.7,16 16.7,8 12,3</Geometry>
         <Geometry x:Key="IconDict">M5,4.5 H17 A2,2 0 0 1 19,6.5 V19.5 H7 A2,2 0 0 1 5,17.5 Z M5,17.5 A2,2 0 0 1 7,15.5 H19 M9,8.5 H15</Geometry>
+        <Geometry x:Key="IconKeys">M5,6 H19 A2,2 0 0 1 21,8 V16 A2,2 0 0 1 19,18 H5 A2,2 0 0 1 3,16 V8 A2,2 0 0 1 5,6 Z M7,10 H7.01 M11,10 H11.01 M15,10 H15.01 M17,10 H17.01 M8,14 H16</Geometry>
+        <Geometry x:Key="IconShortcuts">M4,9 H20 A1.5,1.5 0 0 1 21.5,10.5 V17.5 A1.5,1.5 0 0 1 20,19 H4 A1.5,1.5 0 0 1 2.5,17.5 V10.5 A1.5,1.5 0 0 1 4,9 Z M6.5,12.5 H6.51 M10,12.5 H10.01 M13.5,12.5 H13.51 M17,12.5 H17.01 M8,15.8 H16 M12,9 V7 A2,2 0 0 1 14,5 H17</Geometry>
+        <Geometry x:Key="IconLook">M12,3 A9,9 0 1 0 12,21 C13.4,21 14,20.2 14,19.2 C14,17.6 15.1,17 16.6,17 H18 A3,3 0 0 0 21,14 C21,8 17,3 12,3 Z M7.5,11.5 H7.51 M10,7.5 H10.01 M14.5,7.5 H14.51</Geometry>
+        <Geometry x:Key="IconCandidates">M4,6 H20 M4,12 H15 M4,18 H11</Geometry>
+        <Geometry x:Key="IconClipboard">M9,4 H15 A1.5,1.5 0 0 1 16.5,5.5 V7 H7.5 V5.5 A1.5,1.5 0 0 1 9,4 Z M7.5,5.5 H6 A2,2 0 0 0 4,7.5 V19 A2,2 0 0 0 6,21 H18 A2,2 0 0 0 20,19 V7.5 A2,2 0 0 0 18,5.5 H16.5</Geometry>
+        <Geometry x:Key="IconSync">M7,18.5 H17 A4,4 0 0 0 17.6,10.5 A6,6 0 0 0 6.1,9.6 A4.5,4.5 0 0 0 7,18.5 Z</Geometry>
+        <Geometry x:Key="IconBackup">M4,12 A8,8 0 1 0 6.6,6.1 M4,4.5 V8.5 H8 M12,8 V12.3 L15,14</Geometry>
         <Geometry x:Key="IconAdvanced">M12,9 A3,3 0 1 1 11.99,9 Z M12,2.5 V5 M12,19 V21.5 M2.5,12 H5 M19,12 H21.5 M5.3,5.3 L7.1,7.1 M16.9,16.9 L18.7,18.7 M5.3,18.7 L7.1,16.9 M16.9,7.1 L18.7,5.3</Geometry>
         <Geometry x:Key="IconAbout">M12,3 A9,9 0 1 1 11.99,3 Z M12,11 V16.5 M12,7.8 H12.01</Geometry>
 
@@ -50,120 +52,107 @@
     </Window.Resources>
 
     <Grid x:Name="RootGrid" ClipToBounds="True">
-        <!-- 三团极淡的流动色晕（主题色 / 鼠尾草绿 / 暖金），约 30 秒一周期，失焦时暂停 -->
+        <!-- 三团极淡的流动色晕（主色 / 鼠尾草绿 / 暖金），约 30 秒一周期，失焦时暂停 -->
         <Canvas x:Name="GlowLayer" IsHitTestVisible="False">
-            <Ellipse x:Name="Glow1" Width="560" Height="560" Canvas.Left="-160" Canvas.Top="-200" Fill="{DynamicResource WpGlow1Brush}">
+            <Ellipse x:Name="Glow1" Width="560" Height="560" Canvas.Left="120" Canvas.Top="-220" Fill="{DynamicResource WpGlow1Brush}">
                 <Ellipse.RenderTransform><TranslateTransform /></Ellipse.RenderTransform>
             </Ellipse>
-            <Ellipse x:Name="Glow2" Width="520" Height="520" Canvas.Left="620" Canvas.Top="-140" Fill="{DynamicResource WpGlow2Brush}">
+            <Ellipse x:Name="Glow2" Width="520" Height="520" Canvas.Left="700" Canvas.Top="-140" Fill="{DynamicResource WpGlow2Brush}">
                 <Ellipse.RenderTransform><TranslateTransform /></Ellipse.RenderTransform>
             </Ellipse>
-            <Ellipse x:Name="Glow3" Width="500" Height="500" Canvas.Left="260" Canvas.Top="420" Fill="{DynamicResource WpGlow3Brush}">
+            <Ellipse x:Name="Glow3" Width="500" Height="500" Canvas.Left="420" Canvas.Top="460" Fill="{DynamicResource WpGlow3Brush}">
                 <Ellipse.RenderTransform><TranslateTransform /></Ellipse.RenderTransform>
             </Ellipse>
         </Canvas>
 
-        <Grid Margin="16,14,16,16">
+        <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="216" />
-                <ColumnDefinition Width="18" />
+                <ColumnDefinition Width="264" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- ══════════ 左侧液态玻璃导航 ══════════ -->
-            <Border Grid.Column="0" Background="{DynamicResource WpGlassBgBrush}"
-                    BorderBrush="{DynamicResource WpGlassBorderBrush}" BorderThickness="1"
-                    CornerRadius="20" Padding="12,16">
+            <!-- ══════════ 左边一列：标题、搜索、分组的分类 ══════════ -->
+            <Border Grid.Column="0" Background="{DynamicResource WpSidebarBrush}">
                 <DockPanel LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,22">
-                        <Border Width="36" Height="36" CornerRadius="10">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#E38667" Offset="0" />
-                                    <GradientStop Color="#BC5736" Offset="1" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                            <Border Background="#FAF9F5" CornerRadius="6.5" Margin="5.5">
-                                <Grid>
-                                    <TextBlock Text="If" FontFamily="{StaticResource WpSerifFont}" FontSize="15" FontWeight="Bold"
-                                               Foreground="#C6613F" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-1,-2,0,0" />
-                                    <Ellipse Width="4.5" Height="4.5" Fill="#7D8B6A" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0" />
-                                </Grid>
-                            </Border>
-                        </Border>
-                        <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="Ifboard" FontFamily="{StaticResource WpSerifFont}" FontWeight="Medium" FontSize="19" />
-                            <TextBlock Text="电脑控制中心" FontSize="11.5" Foreground="{DynamicResource WpMutedBrush}" />
-                        </StackPanel>
-                    </StackPanel>
-
-                    <StackPanel DockPanel.Dock="Bottom" Margin="2,12,2,0">
-                        <Button x:Name="QuickDeployBtn" Style="{StaticResource GhostButtonStyle}" Content="重新部署"
+                    <TextBlock DockPanel.Dock="Top" Text="Ifboard" FontFamily="{StaticResource WpSerifFont}" FontSize="30" Margin="22,14,16,10" />
+                    <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="12,0,12,10" Style="{StaticResource SearchBoxStyle}" Tag="搜索设置"
+                             TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown" />
+                    <DockPanel DockPanel.Dock="Bottom" Margin="22,8,12,14">
+                        <Button x:Name="QuickDeployBtn" DockPanel.Dock="Right" Style="{StaticResource GhostButtonStyle}" Content="重新部署" MinHeight="32" Padding="14,0"
                                 ToolTip="设置改动会自动部署；改了自定义短语等文件后可手动点这里" Click="QuickDeploy_Click" />
-                        <TextBlock x:Name="DeviceBadgeText" Text="v1.6.0" Margin="4,10,0,0" FontSize="11.5"
-                                   FontFamily="{StaticResource WpMonoFont}" Foreground="{DynamicResource WpMutedBrush}"
-                                   TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
+                        <TextBlock x:Name="DeviceBadgeText" Text="v1.7.0" Margin="0,0,8,0" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource WpMutedBrush}" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
 
-                    <!-- 导航：当前项背后是一个会滑动的 brand-soft 圆角块 -->
-                    <Grid x:Name="NavHost" VerticalAlignment="Top">
-                        <Border x:Name="NavIndicator" Height="42" CornerRadius="12" VerticalAlignment="Top"
-                                Background="{DynamicResource WpBrandSoftBrush}" IsHitTestVisible="False">
-                            <Border.RenderTransform><TranslateTransform x:Name="NavIndicatorShift" /></Border.RenderTransform>
-                        </Border>
-                        <StackPanel x:Name="NavList">
-                            <RadioButton x:Name="NavCommon" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconCommon}" Content="常用" IsChecked="True" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavKeys" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconKeys}" Content="按键" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavCandidates" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconCandidates}" Content="候选" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavLook" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconLook}" Content="外观" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavClipboard" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconClipboard}" Content="剪贴板" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavSync" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconSync}" Content="同步" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavDict" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconDict}" Content="词库" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavAdvanced" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconAdvanced}" Content="高级" Checked="NavTab_Checked" />
-                            <RadioButton x:Name="NavAbout" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconAbout}" Content="关于" Checked="NavTab_Checked" />
-                        </StackPanel>
-                    </Grid>
+                    <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,0,5,0" Focusable="False">
+                        <Grid>
+                            <!-- 当前项背后是一个会滑动的浅色圆角块 -->
+                            <Grid x:Name="NavHost" VerticalAlignment="Top" Margin="0,0,7,0">
+                                <Border x:Name="NavIndicator" Height="48" CornerRadius="12" VerticalAlignment="Top"
+                                        Background="{DynamicResource WpBrandSoftBrush}" IsHitTestVisible="False">
+                                    <Border.RenderTransform><TranslateTransform x:Name="NavIndicatorShift" /></Border.RenderTransform>
+                                </Border>
+                                <StackPanel x:Name="NavList">
+                                    <RadioButton x:Name="NavCommon" Style="{StaticResource NavStatusStyle}" IsChecked="True" Checked="NavTab_Checked">
+                                        <StackPanel>
+                                            <TextBlock x:Name="HomeTitleText" Text="输入法已就绪" />
+                                            <TextBlock x:Name="HomeNoteText" Text="启动、任务栏和试打" FontSize="12" FontWeight="Normal" Margin="0,1,0,0"
+                                                       Foreground="{DynamicResource WpMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <TextBlock Text="输入" Style="{StaticResource NavGroupStyle}" />
+                                    <RadioButton x:Name="NavSchema" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconSchema}" Content="输入方案" Checked="NavTab_Checked" />
+                                    <RadioButton x:Name="NavDict" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconDict}" Content="词库与联想" Checked="NavTab_Checked" />
+                                    <TextBlock Text="按键" Style="{StaticResource NavGroupStyle}" />
+                                    <RadioButton x:Name="NavKeys" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconKeys}" Background="{DynamicResource WpHueKeysBrush}" BorderBrush="#FFFFFF" Content="按键与纠错" Checked="NavTab_Checked" />
+                                    <RadioButton x:Name="NavShortcuts" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconShortcuts}" Background="{DynamicResource WpHueKeysBrush}" BorderBrush="#FFFFFF" Content="快捷键" Checked="NavTab_Checked" />
+                                    <TextBlock Text="外观" Style="{StaticResource NavGroupStyle}" />
+                                    <RadioButton x:Name="NavLook" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconLook}" Background="{DynamicResource WpHueLookBrush}" BorderBrush="#FFFFFF" Content="主题与颜色" Checked="NavTab_Checked" />
+                                    <RadioButton x:Name="NavCandidates" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconCandidates}" Background="{DynamicResource WpHueLookBrush}" BorderBrush="#FFFFFF" Content="候选窗" Checked="NavTab_Checked" />
+                                    <TextBlock Text="剪贴板与同步" Style="{StaticResource NavGroupStyle}" />
+                                    <RadioButton x:Name="NavClipboard" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconClipboard}" Background="{DynamicResource WpHueSyncBrush}" BorderBrush="#FFFFFF" Content="剪贴板" Checked="NavTab_Checked" />
+                                    <RadioButton x:Name="NavSync" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconSync}" Background="{DynamicResource WpHueSyncBrush}" BorderBrush="#FFFFFF" Content="同步与传输" Checked="NavTab_Checked" />
+                                    <TextBlock Text="数据与帮助" Style="{StaticResource NavGroupStyle}" />
+                                    <RadioButton x:Name="NavBackup" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconBackup}" Background="{DynamicResource WpHueHelpBrush}" BorderBrush="#FFFFFF" Content="备份与恢复" Checked="NavTab_Checked" />
+                                    <RadioButton x:Name="NavAdvanced" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconAdvanced}" Background="{DynamicResource WpHueHelpBrush}" BorderBrush="#FFFFFF" Content="兼容与排查" Checked="NavTab_Checked" />
+                                    <RadioButton x:Name="NavAbout" Style="{StaticResource NavItemStyle}" Tag="{StaticResource IconAbout}" Background="{DynamicResource WpHueHelpBrush}" BorderBrush="#FFFFFF" Content="关于与帮助" Checked="NavTab_Checked" />
+                                </StackPanel>
+                            </Grid>
+                            <!-- 搜索时换成结果列表，点一条就跳到那一项 -->
+                            <StackPanel x:Name="SearchResults" Visibility="Collapsed" Margin="0,0,7,0" />
+                        </Grid>
+                    </ScrollViewer>
                 </DockPanel>
             </Border>
 
-            <!-- ══════════ 右侧：搜索栏 + 内容 ══════════ -->
-            <DockPanel Grid.Column="2" LastChildFill="True">
-                <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBox x:Name="SearchBox" Style="{StaticResource SearchBoxStyle}" Tag="搜索设置，例如 模糊音 / mhy / 皮肤"
-                             TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown" />
-                    <!-- 状态胶囊：灰 = 空闲，鼠尾草绿 = 正常，琥珀 = 进行中（呼吸闪烁），红 = 出错 -->
-                    <Border x:Name="StatusPill" Grid.Column="1" Margin="10,0,0,0" Height="40" MaxWidth="320"
-                            CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource Self}, Converter={StaticResource PillRadius}}" Padding="14,0" Background="{DynamicResource WpGlassBgBrush}"
-                            BorderBrush="{DynamicResource WpGlassBorderBrush}" BorderThickness="1">
+            <!-- ══════════ 右边：打开的那一页 ══════════ -->
+            <DockPanel Grid.Column="1" LastChildFill="True">
+                <Grid x:Name="TopBar" DockPanel.Dock="Top" Height="52">
+                    <!-- 大标题滚走以后，小标题和细线才慢慢出来 -->
+                    <TextBlock x:Name="TopTitle" FontFamily="{StaticResource WpSerifFont}" FontSize="19" Margin="32,0,0,0"
+                               VerticalAlignment="Center" HorizontalAlignment="Left" Opacity="0" />
+                    <!-- 状态胶囊：绿 = 正常，琥珀 = 进行中（呼吸闪烁），红 = 出错 -->
+                    <Border x:Name="StatusPill" Margin="0,0,24,0" Height="32" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            CornerRadius="16" Padding="13,0" Background="{DynamicResource WpCardBgBrush}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource WpSageBrush}" Margin="0,0,9,0" />
-                            <TextBlock x:Name="StatusBannerText" Text="就绪" FontSize="12.5" MaxWidth="270"
+                            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource WpSageBrush}" Margin="0,0,8,0" />
+                            <TextBlock x:Name="StatusBannerText" Text="就绪" FontSize="12.5" MaxWidth="290"
                                        Foreground="{DynamicResource WpTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Border>
-                </Grid>
-                <Grid DockPanel.Dock="Top" Height="10">
-                    <ProgressBar x:Name="GlobalProgressBar" Style="{StaticResource ThinProgressStyle}" Margin="14,0"
-                                 VerticalAlignment="Center" Minimum="0" Maximum="100" Visibility="Collapsed" />
+                    <Border x:Name="TopLine" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource WpDividerBrush}" Opacity="0" />
+                    <ProgressBar x:Name="GlobalProgressBar" Style="{StaticResource ThinProgressStyle}" Margin="32,0,24,0"
+                                 VerticalAlignment="Bottom" Minimum="0" Maximum="100" Visibility="Collapsed" />
                     <TextBlock x:Name="StatusDetailText" Visibility="Collapsed" />
                 </Grid>
 
                 <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,8,8,0" Focusable="False">
-                    <Grid x:Name="PagesHost">
-                        <TextBlock x:Name="SearchEmptyText" Visibility="Collapsed" Margin="4,40,0,0"
-                                   Style="{StaticResource PageTitleStyle}" FontSize="20" Foreground="{DynamicResource WpMutedBrush}"
-                                   Text="没有找到相关设置" />
+                              Padding="28,0,20,0" Focusable="False" ScrollChanged="ContentScroll_ScrollChanged">
+                    <Grid x:Name="PagesHost" MaxWidth="800" Margin="0,0,0,16">
 
-                        <!-- ══════════ 常用 ══════════ -->
+                        <!-- ══════════ 启动与系统 ══════════ -->
                         <StackPanel x:Name="PageCommon">
-                            <TextBlock x:Name="CommonHeader" Text="常用" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="输入方案与默认状态。改动会自动保存，约 1 秒后部署生效。" Style="{StaticResource PageSubtitleStyle}" />
-
+                            <TextBlock Text="启动与系统" Style="{StaticResource PageTitleStyle}" />
                             <Border x:Name="GrammarOptionalBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
                                 <StackPanel>
                                     <TextBlock Text="还没装语法模型（不装也能正常打字）" FontWeight="SemiBold" FontSize="13" />
@@ -178,8 +167,38 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
+                            <TextBlock Text="试打" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}" Padding="18,16">
+                                <TextBox x:Name="TryBox" Style="{StaticResource WarmTextBoxStyle}" Tag="在这里打字试试" ToolTip="改完设置后，等状态显示「已生效」再试" />
+                            </Border>
+                            <TextBlock Text="启动与任务栏" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="开机自动启动" Hint="登录后在后台运行，不弹窗口。关掉后要先打开一次控制中心，才有剪贴板面板、自动同步和自动换肤。" Keywords="开机 启动 自启 托盘 后台">
+                                        <CheckBox x:Name="AutoStartCheck" Style="{StaticResource PillSwitchStyle}" Click="AutoStartCheck_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="任务栏显示「中 / 英」图标" Hint="控制任务栏右下角的输入指示器。" Keywords="任务栏 托盘 图标 指示器">
+                                        <CheckBox x:Name="ShowTaskbarImeIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ImeIconSetting_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="任务栏显示 Ifboard 图标" Hint="平时不用开：右键任务栏的「中 / 英」选「打开 Ifboard」就能回到这里。关着也照常在后台同步。" Keywords="任务栏 托盘 图标 隐藏 控制中心">
+                                        <CheckBox x:Name="ShowTrayIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ShowTrayIconCheck_Click" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="其他输入法" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow x:Name="MsPinyinRow" Title="微软拼音" Hint="正在检测…" Keywords="微软拼音 移除 冲突">
+                                        <Button x:Name="RemoveMsPinyinBtn" Style="{StaticResource GhostButtonStyle}" Content="移除微软拼音" Click="RemoveMsPinyin_Click" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
-                            <TextBlock Text="输入方案" Style="{StaticResource CardTitleStyle}" />
+                        <!-- ══════════ 输入方案 ══════════ -->
+                        <StackPanel x:Name="PageSchema" Visibility="Collapsed">
+                            <TextBlock Text="输入方案" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="拼音与双拼" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <theme:SettingRow Title="默认中文方案" Hint="按类别折叠整理：全拼、双拼（含小鹤）、形码、注音与方言、自己导入的。几套双拼和全拼共用词库，换方案不会丢学过的词。" Keywords="全拼 双拼 小鹤 雾凇 自然码 微软 搜狗 智能ABC 紫光 拼音加加 墨奇 音形 形码 注音 方言 导入 schema" Stacked="True">
@@ -191,36 +210,115 @@
                                     <theme:SettingRow Title="方案菜单里再留一套" Hint="打开后，按 F4 或 Ctrl+` 可以临时切换：默认是全拼就留小鹤双拼，默认是其他方案就留全拼。" Keywords="切换方案 F4">
                                         <CheckBox x:Name="KeepBothSchemasCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="标点与空格" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
                                     <theme:SettingRow Title="中文输入默认用英文标点" Hint="关闭时打出 ，。？；打开后默认打出 , . ?。随时可按 Ctrl+. 临时切换。" Keywords="标点 半角 全角 符号">
                                         <CheckBox x:Name="AsciiPunctDefaultCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow Title="英文模式下「.」「,」后自动加空格" Hint="接着打下一个单词时自动补空格；3.14、1,000、e.g.、网址和句末回车不受影响。" Keywords="空格 英文 句点 逗号 autospace">
+                                        <CheckBox x:Name="AsciiAutoSpaceCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <TextBlock Text="整句输入" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="模糊音" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="用万象语法模型排序整句" Hint="打开后，长句和双拼的首选更准。需要先在「词库」页下载模型。" Keywords="语法模型 万象 gram 长句 预测">
-                                        <CheckBox x:Name="GrammarEnabledCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    <theme:SettingRow Title="声母模糊音" Hint="选中后两边互通，与手机端使用同一份配置规则（例如选了 z = zh，打 zi 也能出 zhi）。" Keywords="模糊音 平翘舌 声母 z zh c ch s sh n l f h r l" Stacked="True">
+                                        <WrapPanel>
+                                            <CheckBox x:Name="FuzzyZZhCheck" Style="{StaticResource ChipCheckStyle}" Content="z = zh" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyCChCheck" Style="{StaticResource ChipCheckStyle}" Content="c = ch" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzySShCheck" Style="{StaticResource ChipCheckStyle}" Content="s = sh" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyNLCheck" Style="{StaticResource ChipCheckStyle}" Content="n = l" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyFHCheck" Style="{StaticResource ChipCheckStyle}" Content="f = h" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyRLCheck" Style="{StaticResource ChipCheckStyle}" Content="r = l" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                        </WrapPanel>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="语法模型" Hint="" Keywords="模型状态">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Border x:Name="CommonGrammarBadge" Style="{StaticResource BadgeStyle}">
-                                                <TextBlock x:Name="CommonGrammarBadgeText" Text="检测中" FontSize="12" />
-                                            </Border>
-                                            <Button Style="{StaticResource TextButtonStyle}" Content="管理 ›" Margin="6,0,0,0" Click="GoDictPage_Click" />
-                                        </StackPanel>
+                                    <theme:SettingRow Title="韵母模糊音" Hint="前后鼻音互通，每一组都可以单独开关。" Keywords="模糊音 前后鼻音 韵母 an ang en eng in ing ian iang uan uang" Stacked="True">
+                                        <WrapPanel>
+                                            <CheckBox x:Name="FuzzyAnAngCheck" Style="{StaticResource ChipCheckStyle}" Content="an = ang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyEnEngCheck" Style="{StaticResource ChipCheckStyle}" Content="en = eng" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyInIngCheck" Style="{StaticResource ChipCheckStyle}" Content="in = ing" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyIanIangCheck" Style="{StaticResource ChipCheckStyle}" Content="ian = iang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                            <CheckBox x:Name="FuzzyUanUangCheck" Style="{StaticResource ChipCheckStyle}" Content="uan = uang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                        </WrapPanel>
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
 
-                        <!-- ══════════ 按键 ══════════ -->
-                        <StackPanel x:Name="PageKeys" Visibility="Collapsed">
-                            <TextBlock Text="按键" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="中英切换、翻页和编辑用的按键。" Style="{StaticResource PageSubtitleStyle}" />
+                        <!-- ══════════ 词库与联想 ══════════ -->
+                        <StackPanel x:Name="PageDict" Visibility="Collapsed">
+                            <TextBlock Text="词库与联想" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="拼音词库" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow x:Name="PinyinDictRow" Title="使用的词库" Hint="不确定就用雾凇。万象的人名、地名更全，建议配语法模型一起用，单独用时长句会差一点；要下载约 26 MB，由 amzxyz 制作（CC BY 4.0，已去掉声调）。学过的词换了也保留。" Keywords="词库 雾凇 万象 词典 wanxiang">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="DictRimeIceRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PinyinDict" Content="雾凇" Checked="PinyinDict_Changed" />
+                                                <RadioButton x:Name="DictWanxiangRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PinyinDict" Content="万象" Checked="PinyinDict_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="CheckDictUpdateRow" Title="更新当前拼音词库" Hint="检查雾凇或万象词库的新版本，下载后校验摘要，失败自动回滚。" Keywords="更新词库 雾凇更新 万象更新">
+                                        <Button x:Name="CheckDictUpdateBtn" Style="{StaticResource GhostButtonStyle}" Content="检查词库更新" Click="CheckDictUpdate_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="DeleteWanxiangRow" Title="删除万象词库文件" Hint="现在用的是雾凇词库，删掉下载好的万象词库可以释放约 60 MB，需要时再下载。" Visibility="Collapsed">
+                                        <Button x:Name="DeleteWanxiangBtn" Style="{StaticResource GhostButtonStyle}" Content="删除" Click="DeleteWanxiang_Click" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <Grid>
+                                <TextBlock Text="万象语法模型" Style="{StaticResource SectionTitleStyle}" />
+                                <Border x:Name="GrammarBadge" Style="{StaticResource BadgeStyle}" HorizontalAlignment="Right" Margin="0,0,0,8">
+                                    <TextBlock x:Name="GrammarBadgeText" Text="检测中" FontSize="12" FontFamily="{StaticResource WpMonoFont}" />
+                                </Border>
 
-                            <TextBlock Text="中英切换" Style="{StaticResource CardTitleStyle}" />
+                            </Grid>
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="用万象语法模型排序整句" Hint="打开后，长句和双拼的首选更准。要先在下面下载模型。" Keywords="语法模型 万象 gram 长句 预测">
+                                        <CheckBox x:Name="GrammarEnabledCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    </theme:SettingRow>
+                                    <StackPanel Margin="0,14,0,10">
+                                        <TextBlock Text="打整句时更会选词。我们测过，日常句子一次打对的比例从约六成升到约七成；只打单个词的话不用装。雾凇和万象词库都能配它。约 400 MB，断了能接着下，GitHub 连不上会自动换国内镜像。" Style="{StaticResource HintTextStyle}"
+                                                   Foreground="{DynamicResource WpTextSecondaryBrush}" FontSize="13" />
+                                        <TextBlock x:Name="GrammarDetailText" Text="正在读取本地模型…" Style="{StaticResource HintTextStyle}" Margin="0,6,0,14" />
+                                        <WrapPanel>
+                                            <Button x:Name="DownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}" Content="下载语法模型（约 400 MB，推荐）" Margin="0,0,8,6" Click="DownloadGrammar_Click" />
+                                            <Button x:Name="CheckGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="检查更新" Margin="0,0,8,6" Click="CheckGrammar_Click" />
+                                            <Button x:Name="CancelGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="暂停（保留进度）" Margin="0,0,8,6" Visibility="Collapsed" Click="CancelGrammar_Click" />
+                                            <Button x:Name="DeleteGrammarBtn" Style="{StaticResource DangerButtonStyle}" Content="卸载模型" Margin="0,0,0,6" Click="DeleteGrammar_Click" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="短语与学词" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="全拼短语" Hint="自己加的常用短语（全拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 custom_phrase">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditFullPhrase_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="双拼短语" Hint="自己加的常用短语（双拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 双拼 custom_phrase_double">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditDoublePhrase_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="个人补全词条" Hint="邮箱、常用地址等，打到前 4 个字母就会出现在候选里；也可以写「缩写 = 内容」。和手机共用，保存即生效并马上同步。" Keywords="补全 邮箱 自学习 个人词条 completions ifb_completions">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditCompletions_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="学到的词" Hint="查看或删除自动学到的中文和英文词，也可以恢复忘记过的词；改动会同步到其他设备。" Keywords="学到的词 自学习 新词 屏蔽 删除 清除 learned block 中文 英文">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="管理" Click="ManageLearnedWords_Click" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- ══════════ 按键与纠错 ══════════ -->
+                        <StackPanel x:Name="PageKeys" Visibility="Collapsed">
+                            <TextBlock Text="按键与纠错" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="中英切换" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <theme:SettingRow Title="只用 Ctrl+Space 切换中英文" Hint="打开后，单按 Shift 不再切到英文，写代码、全选时不会误触。" Keywords="shift 误触 中英文 切换键">
@@ -231,8 +329,7 @@
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <TextBlock Text="选词与翻页" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="选词与翻页" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <theme:SettingRow Title="方向键" Hint="左右选词：← → 换候选，↑ ↓ 翻页，停在第一个词再按 ← 才移动光标。上下选词：↑ ↓ 换候选，← → 移动光标。" Keywords="方向键 左右 上下 箭头 选词 光标 分割 候选栏">
@@ -254,10 +351,7 @@
                                     <theme:SettingRow Title="用 ; 和 ' 选第 2、3 个词" Hint="不用伸手去按数字键。" Keywords="分号 引号 二三候选 选重">
                                         <CheckBox x:Name="SemicolonSelectCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="退格改词时停在原来的词" Hint="确认一个词后按退格可以重新选它。关闭时高亮回到第一个候选，打开后停在刚才选的那个词。" Keywords="退格 高亮 高光 改选 回退">
-                                        <CheckBox x:Name="KeepHighlightCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="忘记候选词" Hint="选中不想要的词按快捷键：打过的词先清掉学习记录，再按一次就不再出现。误删了可以到「词库 → 学到的词 → 已忘记」恢复。Ctrl+Delete 始终可用。" Keywords="忘记 删除 候选 词汇 屏蔽 不再出现 快捷键 delete">
+                                    <theme:SettingRow Title="忘记候选词" Hint="选中不想要的词按快捷键：打过的词先清掉学习记录，再按一次就不再出现。误删了可以到「词库与联想 → 学到的词 → 已忘记」恢复。Ctrl+Delete 始终可用。" Keywords="忘记 删除 候选 词汇 屏蔽 不再出现 快捷键 delete">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="ForgetKeyDeleteRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ForgetKey" Content="Ctrl+Delete" Checked="RimeControl_Changed" />
@@ -268,17 +362,23 @@
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <TextBlock Text="编辑" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="纠错" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="英文模式下「.」「,」后自动加空格" Hint="接着打下一个单词时自动补空格；3.14、1,000、e.g.、网址和句末回车不受影响。" Keywords="空格 英文 句点 逗号 autospace">
-                                        <CheckBox x:Name="AsciiAutoSpaceCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    <theme:SettingRow Title="拼写纠错" Hint="打开后，按错邻键时也会猜出想打的词，但可能把不想要的词排到前面。" Keywords="纠错 容错 enable_correction 智能纠错">
+                                        <CheckBox x:Name="EnableCorrectionCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="退格改词时停在原来的词" Hint="确认一个词后按退格可以重新选它。关闭时高亮回到第一个候选，打开后停在刚才选的那个词。" Keywords="退格 高亮 高光 改选 回退">
+                                        <CheckBox x:Name="KeepHighlightCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
+                        </StackPanel>
 
-                            <TextBlock Text="快捷键一览" Style="{StaticResource CardTitleStyle}" />
+                        <!-- ══════════ 快捷键 ══════════ -->
+                        <StackPanel x:Name="PageShortcuts" Visibility="Collapsed">
+                            <TextBlock Text="快捷键" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="随时能用" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <theme:SettingRow Title="切换中英文" Keywords="快捷键 ctrl space">
@@ -301,6 +401,11 @@
                                             <Border Style="{StaticResource KeyCapStyle}"><TextBlock Text="`" Style="{StaticResource KeyCapTextStyle}" /></Border>
                                         </StackPanel>
                                     </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="打字时用" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
                                     <theme:SettingRow Title="光标移到前 / 后一个音节" Hint="长句中间打错时，移过去改。" Keywords="快捷键 光标 音节 分割 shift 方向键">
                                         <StackPanel Orientation="Horizontal">
                                             <Border Style="{StaticResource KeyCapStyle}"><TextBlock Text="Shift" Style="{StaticResource KeyCapTextStyle}" /></Border>
@@ -325,73 +430,12 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- ══════════ 候选 ══════════ -->
-                        <StackPanel x:Name="PageCandidates" Visibility="Collapsed">
-                            <TextBlock Text="候选" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="候选个数、模糊音与纠错。上方预览会跟着变化。" Style="{StaticResource PageSubtitleStyle}" />
-
-                            <Border x:Name="CandPreviewHost" Style="{StaticResource CardStyle}" Padding="18,16" />
-
-                            <TextBlock Text="候选" Style="{StaticResource CardTitleStyle}" />
-                            <Border Style="{StaticResource CardStyle}">
-                                <StackPanel>
-                                    <theme:SettingRow Title="每页候选个数" Hint="5 个更紧凑；重码多时可以调到 7 或 9。" Keywords="候选数 页 个数 page_size">
-                                        <Border Style="{StaticResource SegmentHostStyle}">
-                                            <StackPanel Orientation="Horizontal">
-                                                <RadioButton x:Name="PageSize5Radio" Style="{StaticResource SegmentRadioStyle}" GroupName="PageSize" Content="5" FontFamily="{StaticResource WpMonoFont}" Checked="RimeControl_Changed" />
-                                                <RadioButton x:Name="PageSize7Radio" Style="{StaticResource SegmentRadioStyle}" GroupName="PageSize" Content="7" FontFamily="{StaticResource WpMonoFont}" Checked="RimeControl_Changed" />
-                                                <RadioButton x:Name="PageSize9Radio" Style="{StaticResource SegmentRadioStyle}" GroupName="PageSize" Content="9" FontFamily="{StaticResource WpMonoFont}" Checked="RimeControl_Changed" />
-                                            </StackPanel>
-                                        </Border>
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="拼写纠错" Hint="打开后，按错邻键时也会猜出想打的词，但可能把不想要的词排到前面。" Keywords="纠错 容错 enable_correction 智能纠错">
-                                        <CheckBox x:Name="EnableCorrectionCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="双拼显示按下的字母" Hint="打开后，输入栏显示 ui、dk 这样的双拼字母，不展开成全拼。" Keywords="双拼 编码 预编辑 preedit">
-                                        <CheckBox x:Name="KeepRawFlypyCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                    </theme:SettingRow>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="模糊音" Style="{StaticResource CardTitleStyle}" />
-                            <Border Style="{StaticResource CardStyle}">
-                                <StackPanel>
-                                    <theme:SettingRow Title="声母模糊音" Hint="选中后两边互通，与手机端使用同一份配置规则（例如选了 z = zh，打 zi 也能出 zhi）。" Keywords="模糊音 平翘舌 声母 z zh c ch s sh n l f h r l" Stacked="True">
-                                        <WrapPanel>
-                                            <CheckBox x:Name="FuzzyZZhCheck" Style="{StaticResource ChipCheckStyle}" Content="z = zh" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyCChCheck" Style="{StaticResource ChipCheckStyle}" Content="c = ch" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzySShCheck" Style="{StaticResource ChipCheckStyle}" Content="s = sh" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyNLCheck" Style="{StaticResource ChipCheckStyle}" Content="n = l" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyFHCheck" Style="{StaticResource ChipCheckStyle}" Content="f = h" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyRLCheck" Style="{StaticResource ChipCheckStyle}" Content="r = l" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                        </WrapPanel>
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="韵母模糊音" Hint="前后鼻音互通，每一组都可以单独开关。" Keywords="模糊音 前后鼻音 韵母 an ang en eng in ing ian iang uan uang" Stacked="True">
-                                        <WrapPanel>
-                                            <CheckBox x:Name="FuzzyAnAngCheck" Style="{StaticResource ChipCheckStyle}" Content="an = ang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyEnEngCheck" Style="{StaticResource ChipCheckStyle}" Content="en = eng" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyInIngCheck" Style="{StaticResource ChipCheckStyle}" Content="in = ing" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyIanIangCheck" Style="{StaticResource ChipCheckStyle}" Content="ian = iang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                            <CheckBox x:Name="FuzzyUanUangCheck" Style="{StaticResource ChipCheckStyle}" Content="uan = uang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
-                                        </WrapPanel>
-                                    </theme:SettingRow>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="试打" Style="{StaticResource CardTitleStyle}" />
-                            <Border Style="{StaticResource CardStyle}" Padding="18,16">
-                                <TextBox x:Name="TryBox" Style="{StaticResource WarmTextBoxStyle}" ToolTip="改完设置后，等状态显示「已生效」再试" />
-                            </Border>
-                        </StackPanel>
-
-                        <!-- ══════════ 外观 ══════════ -->
+                        <!-- ══════════ 主题与颜色 ══════════ -->
                         <StackPanel x:Name="PageLook" Visibility="Collapsed">
-                            <TextBlock Text="外观" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="候选窗皮肤与排版，以及这个窗口的深浅色。" Style="{StaticResource PageSubtitleStyle}" />
-
+                            <TextBlock Text="主题与颜色" Style="{StaticResource PageTitleStyle}" />
                             <Border x:Name="LookPreviewHost" Style="{StaticResource CardStyle}" Padding="18,16" />
 
-                            <TextBlock Text="候选窗皮肤" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="候选窗皮肤" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}" Padding="18,16,18,6">
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal">
@@ -399,7 +443,7 @@
                                         <RadioButton x:Name="SkinSystemAccentRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinControl_Changed" />
                                         <RadioButton x:Name="SkinAmberRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinControl_Changed" />
                                     </StackPanel>
-                                    <theme:SettingRow Title="Windows 主体色" Hint="「跟随系统」皮肤使用的颜色。" Keywords="强调色 accent 取色 主题色" ShowSeparator="False" Margin="0,8,0,0">
+                                    <theme:SettingRow Title="Windows 主体色" Hint="「跟随 Windows 主体色」皮肤使用的颜色。" Keywords="强调色 accent 取色 主题色" Margin="0,8,0,0">
                                         <StackPanel Orientation="Horizontal">
                                             <Ellipse x:Name="AccentSwatchDot" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" />
                                             <TextBlock x:Name="AccentHexText" Text="#D97757" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5"
@@ -407,60 +451,17 @@
                                             <Button Style="{StaticResource GhostButtonStyle}" Content="重新取色" Margin="12,0,0,0" Click="RefreshSystemColor_Click" />
                                         </StackPanel>
                                     </theme:SettingRow>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="排版" Style="{StaticResource CardTitleStyle}" />
-                            <Border Style="{StaticResource CardStyle}">
-                                <StackPanel>
-                                    <theme:SettingRow Title="间距" Hint="紧凑适合高分屏；舒适留白更多。" Keywords="密度 紧凑 舒适 density">
-                                        <Border Style="{StaticResource SegmentHostStyle}">
-                                            <StackPanel Orientation="Horizontal">
-                                                <RadioButton x:Name="DensityCompactRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="Density" Content="紧凑" Checked="SkinControl_Changed" />
-                                                <RadioButton x:Name="DensityStandardRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="Density" Content="舒适" Checked="SkinControl_Changed" />
-                                            </StackPanel>
-                                        </Border>
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="候选字号" Hint="编号和注释会自动小 1 号。" Keywords="字号 字体大小 font">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="FontMinusBtn" Style="{StaticResource StepperButtonStyle}" Content="−" Click="FontStep_Click" />
-                                            <TextBlock x:Name="FontValueText" Text="12 pt" Width="58" TextAlignment="Center" VerticalAlignment="Center"
-                                                       FontFamily="{StaticResource WpMonoFont}" FontSize="13.5" />
-                                            <Button x:Name="FontPlusBtn" Style="{StaticResource StepperButtonStyle}" Content="+" Click="FontStep_Click" />
-                                        </StackPanel>
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="候选窗圆角" Hint="高亮候选的圆角会自动小 2 px，看起来是同心的。" Keywords="圆角 半径 radius">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Slider x:Name="CornerSlider" Width="160" Minimum="0" Maximum="14" IsSnapToTickEnabled="True" TickFrequency="1"
-                                                    ValueChanged="SkinSlider_ValueChanged" />
-                                            <TextBlock x:Name="CornerValueText" Text="7 px" Width="48" TextAlignment="Right" VerticalAlignment="Center"
-                                                       FontFamily="{StaticResource WpMonoFont}" FontSize="13" />
-                                        </StackPanel>
-                                    </theme:SettingRow>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="系统" Style="{StaticResource CardTitleStyle}" />
-                            <Border Style="{StaticResource CardStyle}">
-                                <StackPanel>
-                                    <theme:SettingRow Title="开机自动启动" Hint="登录后在后台运行，不弹窗口。关掉后要先打开一次控制中心，才有剪贴板面板、自动同步和自动换肤。" Keywords="开机 启动 自启 托盘 后台">
-                                        <CheckBox x:Name="AutoStartCheck" Style="{StaticResource PillSwitchStyle}" Click="AutoStartCheck_Click" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="皮肤跟着 Windows 主体色自动更新" Hint="选「跟随系统」皮肤时，换壁纸或深浅色后候选窗自动改色。" Keywords="自动 主体色 壁纸 跟随">
+                                    <theme:SettingRow Title="皮肤跟着 Windows 主体色自动更新" Hint="选「跟随 Windows 主体色」皮肤时，换壁纸或深浅色后候选窗自动改色。" Keywords="自动 主体色 壁纸 跟随">
                                         <CheckBox x:Name="AutoAccentTrayCheck" Style="{StaticResource PillSwitchStyle}" Checked="SkinControl_Changed" Unchecked="SkinControl_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="任务栏显示「中 / 英」图标" Hint="控制任务栏右下角的输入指示器。" Keywords="任务栏 托盘 图标 指示器">
-                                        <CheckBox x:Name="ShowTaskbarImeIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ImeIconSetting_Click" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="任务栏显示 Ifboard 图标" Hint="平时不用开：右键任务栏的「中 / 英」选「打开 Ifboard」就能回到这里。关着也照常在后台同步。" Keywords="任务栏 托盘 图标 隐藏 控制中心">
-                                        <CheckBox x:Name="ShowTrayIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ShowTrayIconCheck_Click" />
-                                    </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <TextBlock Text="这个窗口" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="这个窗口" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
+                                    <theme:SettingRow Title="主色" Hint="按钮、开关和图标的颜色。" Keywords="主色 强调色 主题色 颜色 自己调 调色 色盘 取色 accent color" Stacked="True">
+                                        <StackPanel x:Name="AccentBox" />
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="深浅色" Hint="默认跟随 Windows。" Keywords="深色 浅色 暗色 夜间 主题 dark">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
@@ -477,11 +478,62 @@
                             </Border>
                         </StackPanel>
 
+                        <!-- ══════════ 候选窗 ══════════ -->
+                        <StackPanel x:Name="PageCandidates" Visibility="Collapsed">
+                            <TextBlock Text="候选窗" Style="{StaticResource PageTitleStyle}" />
+                            <Border x:Name="CandPreviewHost" Style="{StaticResource CardStyle}" Padding="18,16" />
+
+                            <TextBlock Text="显示什么" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="每页候选个数" Hint="5 个更紧凑；重码多时可以调到 7 或 9。" Keywords="候选数 页 个数 page_size">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="PageSize5Radio" Style="{StaticResource SegmentRadioStyle}" GroupName="PageSize" Content="5" FontFamily="{StaticResource WpMonoFont}" Checked="RimeControl_Changed" />
+                                                <RadioButton x:Name="PageSize7Radio" Style="{StaticResource SegmentRadioStyle}" GroupName="PageSize" Content="7" FontFamily="{StaticResource WpMonoFont}" Checked="RimeControl_Changed" />
+                                                <RadioButton x:Name="PageSize9Radio" Style="{StaticResource SegmentRadioStyle}" GroupName="PageSize" Content="9" FontFamily="{StaticResource WpMonoFont}" Checked="RimeControl_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="双拼显示按下的字母" Hint="打开后，输入栏显示 ui、dk 这样的双拼字母，不展开成全拼。" Keywords="双拼 编码 预编辑 preedit">
+                                        <CheckBox x:Name="KeepRawFlypyCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="大小与形状" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="候选字号" Hint="编号和注释会自动小 1 号。" Keywords="字号 字体大小 font">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="FontMinusBtn" Style="{StaticResource StepperButtonStyle}" Content="−" Click="FontStep_Click" />
+                                            <TextBlock x:Name="FontValueText" Text="12 pt" Width="58" TextAlignment="Center" VerticalAlignment="Center"
+                                                       FontFamily="{StaticResource WpMonoFont}" FontSize="13.5" />
+                                            <Button x:Name="FontPlusBtn" Style="{StaticResource StepperButtonStyle}" Content="+" Click="FontStep_Click" />
+                                        </StackPanel>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="间距" Hint="紧凑适合高分屏；舒适留白更多。" Keywords="密度 紧凑 舒适 density">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="DensityCompactRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="Density" Content="紧凑" Checked="SkinControl_Changed" />
+                                                <RadioButton x:Name="DensityStandardRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="Density" Content="舒适" Checked="SkinControl_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="候选窗圆角" Hint="高亮候选的圆角会自动小 2 px，看起来是同心的。" Keywords="圆角 半径 radius">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Slider x:Name="CornerSlider" Width="160" Minimum="0" Maximum="14" IsSnapToTickEnabled="True" TickFrequency="1"
+                                                    ValueChanged="SkinSlider_ValueChanged" />
+                                            <TextBlock x:Name="CornerValueText" Text="7 px" Width="48" TextAlignment="Right" VerticalAlignment="Center"
+                                                       FontFamily="{StaticResource WpMonoFont}" FontSize="13" />
+                                        </StackPanel>
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
                         <!-- ══════════ 剪贴板 ══════════ -->
                         <StackPanel x:Name="PageClipboard" Visibility="Collapsed">
                             <TextBlock Text="剪贴板" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="剪贴板面板（Alt+V）与多设备剪贴板同步。" Style="{StaticResource PageSubtitleStyle}" />
-
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <theme:SettingRow Title="启用剪贴板功能" Hint="关掉后，剪贴板面板、Alt+V 快捷键和剪贴板同步入口都会消失；重新打开即可恢复。" Keywords="剪贴板 总开关 Alt+V 面板 开关 clipboard">
@@ -489,38 +541,34 @@
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
                             <StackPanel x:Name="ClipboardBodyPanel">
-                                <TextBlock Text="剪贴板面板" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="剪贴板面板" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="打开剪贴板面板（Alt+V）" Hint="按 Alt+V 可在光标旁弹出最近复制的文字、图片与小文件，按 Enter 直接粘贴。" Keywords="剪贴板 面板 历史 Alt+V">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="打开面板" Click="OpenClipPanel_Click" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <StackPanel x:Name="ClipboardSyncSectionOnClipPage">
+                                <TextBlock Text="手机和电脑互通" Style="{StaticResource SectionTitleStyle}" />
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow Title="打开剪贴板面板（Alt+V）" Hint="按 Alt+V 可在光标旁弹出最近复制的文字、图片与小文件，按 Enter 直接粘贴。" Keywords="剪贴板 面板 历史 Alt+V">
-                                            <Button Style="{StaticResource GhostButtonStyle}" Content="打开面板" Click="OpenClipPanel_Click" />
+                                        <theme:SettingRow Title="剪贴板同步状态" Hint="在「同步与传输」里开关和配对。" Keywords="剪贴板同步 状态 复制 粘贴 clipboard sync">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="ClipboardPageStatusText" Text="未开启" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource WpTextSecondaryBrush}" />
+                                                <Button Style="{StaticResource TextButtonStyle}" Content="去设置 ›" Margin="6,0,0,0" Click="GoSyncPage_Click" />
+                                            </StackPanel>
                                         </theme:SettingRow>
                                     </StackPanel>
                                 </Border>
-
-                                <StackPanel x:Name="ClipboardSyncSectionOnClipPage">
-                                    <TextBlock Text="跨设备同步" Style="{StaticResource CardTitleStyle}" />
-                                    <Border Style="{StaticResource CardStyle}">
-                                        <StackPanel>
-                                            <theme:SettingRow x:Name="ClipboardPageSyncRow" Title="剪贴板同步（手机 ⇄ 电脑）" Hint="复制的文字、图片和小文件加密互通：同一网络直连，跨网络经当前同步方式中转。" Keywords="剪贴板同步 复制 粘贴 clipboard sync">
-                                                <CheckBox x:Name="ClipboardPageSyncCheck" Style="{StaticResource PillSwitchStyle}" Click="ClipboardSyncCheck_Click" />
-                                            </theme:SettingRow>
-                                            <theme:SettingRow x:Name="ClipboardPageStatusRow" Title="剪贴板同步状态" Keywords="状态">
-                                                <TextBlock x:Name="ClipboardPageStatusText" Text="未开启" FontSize="12.5" Foreground="{DynamicResource WpTextSecondaryBrush}" />
-                                            </theme:SettingRow>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
+                            </StackPanel>
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- ══════════ 同步 ══════════ -->
+                        <!-- ══════════ 同步与传输 ══════════ -->
                         <StackPanel x:Name="PageSync" Visibility="Collapsed">
-                            <TextBlock Text="同步" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="在电脑和手机之间加密同步词库、设置、剪贴板和文件。" Style="{StaticResource PageSubtitleStyle}" />
-
+                            <TextBlock Text="同步与传输" Style="{StaticResource PageTitleStyle}" />
                             <!-- 同步总开关（关掉后下面全部隐藏，只剩这一项） -->
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
@@ -552,7 +600,7 @@
 
                                 <!-- 1. 当前主同步状态与切换 -->
                                 <Grid>
-                                    <TextBlock Text="当前同步方式" Style="{StaticResource CardTitleStyle}" />
+                                    <TextBlock Text="当前同步方式" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource BadgeStyle}" HorizontalAlignment="Right" Margin="0,0,0,8" Background="{DynamicResource WpGlassBgBrush}">
                                         <TextBlock x:Name="LastSyncText" Text="尚未同步" FontSize="12" FontFamily="{StaticResource WpMonoFont}" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                     </Border>
@@ -579,7 +627,7 @@
 
                                 <!-- 2A. Cloudflare 云中转卡片 -->
                                 <StackPanel x:Name="SyncCardCloudflare">
-                                    <TextBlock Text="Cloudflare 云中转" Style="{StaticResource CardTitleStyle}" />
+                                    <TextBlock Text="Cloudflare 云中转" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
                                         <StackPanel>
                                             <theme:SettingRow Title="配对信息" Hint="所有设备使用同一份配对信息才能互通，内容都在本机加密。包含配对码和中转地址，可一次填好。" Keywords="配对 配对码 配对信息 钥匙 安全 加密 pairing invite">
@@ -611,7 +659,7 @@
 
                                 <!-- 2B. WebDAV 主同步卡片 -->
                                 <StackPanel x:Name="SyncCardWebDav" Visibility="Collapsed">
-                                    <TextBlock Text="WebDAV" Style="{StaticResource CardTitleStyle}" />
+                                    <TextBlock Text="WebDAV" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}" Padding="18,6,18,16">
                                         <StackPanel>
                                             <theme:SettingRow Title="WebDAV 服务商" Hint="Koofr、坚果云、自己搭的 Nextcloud / 群晖等。" Keywords="webdav koofr 坚果云 nextcloud 群晖 自定义 服务器" ShowSeparator="False">
@@ -677,7 +725,7 @@
 
                                 <!-- 2C. OneDrive 主同步卡片 -->
                                 <StackPanel x:Name="SyncCardOneDrive" Visibility="Collapsed">
-                                    <TextBlock Text="OneDrive" Style="{StaticResource CardTitleStyle}" />
+                                    <TextBlock Text="OneDrive" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
                                         <StackPanel>
                                             <theme:SettingRow Title="微软账号" Hint="词库、设置与备份存到 OneDrive 应用目录的 Ifboard/ 文件夹下，不碰你的其他文件。" Keywords="onedrive 微软 账号 登录">
@@ -704,7 +752,7 @@
 
                                 <!-- 2D. 仅局域网卡片 -->
                                 <StackPanel x:Name="SyncCardLan" Visibility="Collapsed">
-                                    <TextBlock Text="仅局域网同步" Style="{StaticResource CardTitleStyle}" />
+                                    <TextBlock Text="仅局域网同步" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
                                         <StackPanel>
                                             <theme:SettingRow Title="配对码" Hint="不上传数据到任何云端，只在同一个 Wi-Fi / 局域网内端到端加密同步剪贴板与文件。" Keywords="局域网 lan 配对 配对码">
@@ -799,7 +847,7 @@
                                 </Border>
 
                                 <!-- 4. 同步内容开关 -->
-                                <TextBlock Text="同步内容" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock Text="同步内容" Style="{StaticResource SectionTitleStyle}" />
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
                                         <theme:SettingRow x:Name="SyncPageClipRow" Title="剪贴板同步（手机 ⇄ 电脑）" Hint="复制的文字、图片和小文件自动互通：同一网络下直连，跨网络经当前同步方式加密中转。" Keywords="剪贴板 复制 粘贴 clipboard">
@@ -815,7 +863,7 @@
                                 </Border>
 
                                 <!-- 5. 自动同步时间（规格 C） -->
-                                <TextBlock Text="自动同步时间" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock Text="自动同步时间" Style="{StaticResource SectionTitleStyle}" />
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
                                         <theme:SettingRow Title="自动同步词库与设置" Hint="开启后按下方规则在后台自动同步；个人补全词条和删掉的学词改完就会马上同步。" Keywords="自动同步 定时 间隔 频率">
@@ -843,171 +891,105 @@
                                         </theme:SettingRow>
                                     </StackPanel>
                                 </Border>
-
-                                <!-- 6. 备份与恢复（规格 D） -->
-                                <TextBlock Text="备份与恢复" Style="{StaticResource CardTitleStyle}" />
-                                <Border Style="{StaticResource CardStyle}">
-                                    <StackPanel>
-                                        <theme:SettingRow Title="导出本地备份" Hint="导出方案、模糊音、皮肤、短语和词频快照为 zip 文件（不包含设备号、密钥、密码、令牌与大模型）。" Keywords="本地备份 导出 zip">
-                                            <Button x:Name="ExportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="导出到本地…" Click="ExportLocalBackup_Click" />
-                                        </theme:SettingRow>
-                                        <theme:SettingRow Title="从本地文件导入" Hint="保留本机设备号与密钥，清空旧同步进度，导入后第一次同步前会先询问以哪边为准。" Keywords="本地恢复 导入 zip">
-                                            <Button x:Name="ImportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="从本地导入…" Click="ImportLocalBackup_Click" />
-                                        </theme:SettingRow>
-                                        <theme:SettingRow x:Name="CloudBackupRow" Title="备份到云端" Hint="把备份包存到当前主同步的 _backups/ 目录，每台设备最多保留 3 份；超过 20 MB 时请改用本地备份。" Keywords="云端备份 备份到云端 _backups">
-                                            <Button x:Name="BackupCloudBtn" Style="{StaticResource GhostButtonStyle}" Content="备份到云端" Click="BackupToCloud_Click" />
-                                        </theme:SettingRow>
-                                        <theme:SettingRow x:Name="CloudRestoreRow" Title="从云端恢复" Hint="列出云端 _backups/ 里的备份供选择恢复，覆盖前自动留一份本机安全备份。" Keywords="云端恢复 还原 备份">
-                                            <Button x:Name="RestoreCloudBtn" Style="{StaticResource GhostButtonStyle}" Content="从云端恢复…" Click="RestoreFromCloud_Click" />
-                                        </theme:SettingRow>
-                                    </StackPanel>
-                                </Border>
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- ══════════ 词库 ══════════ -->
-                        <StackPanel x:Name="PageDict" Visibility="Collapsed">
-                            <TextBlock Text="词库" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="拼音词库、语法模型与自定义短语。" Style="{StaticResource PageSubtitleStyle}" />
-
-                            <TextBlock Text="一键检查" Style="{StaticResource CardTitleStyle}" />
+                        <!-- ══════════ 备份与恢复 ══════════ -->
+                        <StackPanel x:Name="PageBackup" Visibility="Collapsed">
+                            <TextBlock Text="备份与恢复" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="这台电脑" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="检查更新与同步" Hint="依次检查软件、雾凇词库、万象词库、语法模型和已下载方案，并执行一次同步；有更新的可一键全部更新。" Keywords="一键检查 更新 同步 全部更新 词库更新">
-                                        <Button x:Name="CheckAllUpdatesBtn" Style="{StaticResource BrandButtonStyle}" Content="检查更新与同步" Click="CheckAllUpdates_Click" />
+                                    <theme:SettingRow Title="导出本地备份" Hint="导出方案、模糊音、皮肤、短语和词频快照为 zip 文件（不包含设备号、密钥、密码、令牌与大模型）。" Keywords="本地备份 导出 zip">
+                                        <Button x:Name="ExportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="导出到本地…" Click="ExportLocalBackup_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="从本地文件导入" Hint="保留本机设备号与密钥，清空旧同步进度，导入后第一次同步前会先询问以哪边为准。" Keywords="本地恢复 导入 zip">
+                                        <Button x:Name="ImportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="从本地导入…" Click="ImportLocalBackup_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <TextBlock Text="拼音词库" Style="{StaticResource CardTitleStyle}" />
+                            <StackPanel x:Name="CloudBackupSection">
+                            <TextBlock Text="云端" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="PinyinDictRow" Title="使用的词库" Hint="不确定就用雾凇。万象的人名、地名更全，建议配语法模型一起用，单独用时长句会差一点；要下载约 26 MB，由 amzxyz 制作（CC BY 4.0，已去掉声调）。学过的词换了也保留。" Keywords="词库 雾凇 万象 词典 wanxiang">
-                                        <Border Style="{StaticResource SegmentHostStyle}">
-                                            <StackPanel Orientation="Horizontal">
-                                                <RadioButton x:Name="DictRimeIceRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PinyinDict" Content="雾凇" Checked="PinyinDict_Changed" />
-                                                <RadioButton x:Name="DictWanxiangRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PinyinDict" Content="万象" Checked="PinyinDict_Changed" />
-                                            </StackPanel>
-                                        </Border>
+                                    <theme:SettingRow x:Name="CloudBackupRow" Title="备份到云端" Hint="把备份包存到当前主同步的 _backups/ 目录，每台设备最多保留 3 份；超过 20 MB 时请改用本地备份。" Keywords="云端备份 备份到云端 _backups">
+                                        <Button x:Name="BackupCloudBtn" Style="{StaticResource GhostButtonStyle}" Content="备份到云端" Click="BackupToCloud_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="CheckDictUpdateRow" Title="更新当前拼音词库" Hint="检查雾凇或万象词库的新版本，下载后校验摘要，失败自动回滚。" Keywords="更新词库 雾凇更新 万象更新">
-                                        <Button x:Name="CheckDictUpdateBtn" Style="{StaticResource GhostButtonStyle}" Content="检查词库更新" Click="CheckDictUpdate_Click" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow x:Name="DeleteWanxiangRow" Title="删除万象词库文件" Hint="现在用的是雾凇词库，删掉下载好的万象词库可以释放约 60 MB，需要时再下载。" Visibility="Collapsed">
-                                        <Button x:Name="DeleteWanxiangBtn" Style="{StaticResource GhostButtonStyle}" Content="删除" Click="DeleteWanxiang_Click" />
+                                    <theme:SettingRow x:Name="CloudRestoreRow" Title="从云端恢复" Hint="列出云端 _backups/ 里的备份供选择恢复，覆盖前自动留一份本机安全备份。" Keywords="云端恢复 还原 备份">
+                                        <Button x:Name="RestoreCloudBtn" Style="{StaticResource GhostButtonStyle}" Content="从云端恢复…" Click="RestoreFromCloud_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <Grid>
-                                <TextBlock Text="万象语法模型" Style="{StaticResource CardTitleStyle}" />
-                                <Border x:Name="GrammarBadge" Style="{StaticResource BadgeStyle}" HorizontalAlignment="Right" Margin="0,0,0,8">
-                                    <TextBlock x:Name="GrammarBadgeText" Text="检测中" FontSize="12" FontFamily="{StaticResource WpMonoFont}" />
-                                </Border>
-                            </Grid>
-                            <Border Style="{StaticResource CardStyle}" Padding="18,14,18,16">
-                                <StackPanel>
-                                    <TextBlock Text="打整句时更会选词。我们测过，日常句子一次打对的比例从约六成升到约七成；只打单个词的话不用装。雾凇和万象词库都能配它。约 400 MB，断了能接着下，GitHub 连不上会自动换国内镜像。" Style="{StaticResource HintTextStyle}"
-                                               Foreground="{DynamicResource WpTextSecondaryBrush}" FontSize="13" />
-                                    <TextBlock x:Name="GrammarDetailText" Text="正在读取本地模型…" Style="{StaticResource HintTextStyle}" Margin="0,6,0,14" />
-                                    <WrapPanel>
-                                        <Button x:Name="DownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}" Content="下载语法模型（约 400 MB，推荐）" Margin="0,0,8,6" Click="DownloadGrammar_Click" />
-                                        <Button x:Name="CheckGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="检查更新" Margin="0,0,8,6" Click="CheckGrammar_Click" />
-                                        <Button x:Name="CancelGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="暂停（保留进度）" Margin="0,0,8,6" Visibility="Collapsed" Click="CancelGrammar_Click" />
-                                        <Button x:Name="DeleteGrammarBtn" Style="{StaticResource DangerButtonStyle}" Content="卸载模型" Margin="0,0,0,6" Click="DeleteGrammar_Click" />
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="自定义短语与学词" Style="{StaticResource CardTitleStyle}" />
-                            <Border Style="{StaticResource CardStyle}">
-                                <StackPanel>
-                                    <theme:SettingRow Title="全拼短语" Hint="自己加的常用短语（全拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 custom_phrase">
-                                        <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditFullPhrase_Click" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="双拼短语" Hint="自己加的常用短语（双拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 双拼 custom_phrase_double">
-                                        <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditDoublePhrase_Click" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="个人补全词条" Hint="邮箱、常用地址等，打到前 4 个字母就会出现在候选里；也可以写「缩写 = 内容」。和手机共用，保存即生效并马上同步。" Keywords="补全 邮箱 自学习 个人词条 completions ifb_completions">
-                                        <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditCompletions_Click" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="学到的词" Hint="查看或删除自动学到的中文和英文词，也可以恢复忘记过的词；改动会同步到其他设备。" Keywords="学到的词 自学习 新词 屏蔽 删除 清除 learned block 中文 英文">
-                                        <Button Style="{StaticResource GhostButtonStyle}" Content="管理" Click="ManageLearnedWords_Click" />
-                                    </theme:SettingRow>
-                                    <theme:SettingRow Title="打开配置文件夹" Hint="词库、短语和输入法配置文件都在这里。" Keywords="目录 文件夹 rime 用户">
-                                        <Button Style="{StaticResource GhostButtonStyle}" Content="打开" Click="OpenRimeFolder_Click" />
-                                    </theme:SettingRow>
-                                </StackPanel>
-                            </Border>
+                            </StackPanel>
                         </StackPanel>
 
-                        <!-- ══════════ 高级 ══════════ -->
+                        <!-- ══════════ 兼容与排查 ══════════ -->
                         <StackPanel x:Name="PageAdvanced" Visibility="Collapsed">
-                            <TextBlock Text="高级" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="系统整合与故障排查。" Style="{StaticResource PageSubtitleStyle}" />
-
-                            <TextBlock Text="系统整合" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="兼容与排查" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="兼容" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <theme:SettingRow Title="不让特定应用强制切到英文" Hint="打开后，切到终端、代码编辑器时保持当前的中英状态。" Keywords="强制英文 终端 编辑器 app_options">
                                         <CheckBox x:Name="DisableForcedAsciiCheck" Style="{StaticResource PillSwitchStyle}" Checked="SkinControl_Changed" Unchecked="SkinControl_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="MsPinyinRow" Title="微软拼音" Hint="正在检测…" Keywords="微软拼音 移除 冲突">
-                                        <Button x:Name="RemoveMsPinyinBtn" Style="{StaticResource GhostButtonStyle}" Content="移除微软拼音" Click="RemoveMsPinyin_Click" />
-                                    </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <TextBlock Text="故障排查" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="故障排查" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <theme:SettingRow Title="重启输入法服务" Hint="候选窗不出现或打字没反应时试试。" Keywords="重启 引擎 服务 卡住">
                                         <Button x:Name="RestartWeaselBtn" Style="{StaticResource GhostButtonStyle}" Content="重启服务" Click="RestartWeasel_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="退出 Ifboard" Hint="停掉后台程序：剪贴板面板、剪贴板同步、文件传输和自动同步会停，打字不受影响。再打开一次就恢复。" Keywords="退出 关闭 后台 停止 托盘">
-                                        <Button Style="{StaticResource GhostButtonStyle}" Content="退出" Click="ExitApp_Click" />
-                                    </theme:SettingRow>
                                     <theme:SettingRow Title="从磁盘重新读取设置" Hint="手动改过配置文件后，让这个窗口显示最新的值。" Keywords="重新读取 刷新">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="重新读取" Click="ReloadState_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="打开配置文件夹" Hint="词库、短语和输入法配置文件都在这里。" Keywords="目录 文件夹 rime 用户">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="打开" Click="OpenRimeFolder_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="退出 Ifboard" Hint="停掉后台程序：剪贴板面板、剪贴板同步、文件传输和自动同步会停，打字不受影响。再打开一次就恢复。" Keywords="退出 关闭 后台 停止 托盘">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="退出" Click="ExitApp_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
 
-                        <!-- ══════════ 关于 ══════════ -->
+                        <!-- ══════════ 关于与帮助 ══════════ -->
                         <StackPanel x:Name="PageAbout" Visibility="Collapsed">
-                            <TextBlock Text="关于" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="版本、更新与开源许可。" Style="{StaticResource PageSubtitleStyle}" />
-
-                            <Border Style="{StaticResource CardStyle}" Padding="18,16">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="Ifboard" Style="{StaticResource CardTitleStyle}" Margin="0" FontSize="19" />
-                                        <TextBlock x:Name="AboutVersionText" Text="v1.6.0" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5"
-                                                   Foreground="{DynamicResource WpMutedBrush}" Margin="0,4,0,0" />
-                                        <TextBlock x:Name="AppUpdateInfoText" Text="自带输入引擎、全拼与多种双拼方案，可选下载万象词库与语法模型。" Style="{StaticResource HintTextStyle}" Margin="0,8,12,0" />
+                            <TextBlock Text="关于与帮助" Style="{StaticResource PageTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}" Padding="18,18">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Template="{StaticResource IfLogo}" Width="52" Height="52" VerticalAlignment="Top" />
+                                    <StackPanel Margin="16,0,0,0" MaxWidth="560">
+                                        <TextBlock Text="Ifboard" FontFamily="{StaticResource WpSerifFont}" FontSize="22" />
+                                        <TextBlock x:Name="AboutVersionText" Text="v1.7.0" FontSize="13" Foreground="{DynamicResource WpMutedBrush}" Margin="0,2,0,0" />
+                                        <TextBlock x:Name="AppUpdateInfoText" Text="自带输入引擎、全拼与多种双拼方案，可选下载万象词库与语法模型。" Style="{StaticResource HintTextStyle}" Margin="0,8,0,0" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                        <Button x:Name="AboutCheckAllBtn" Style="{StaticResource BrandButtonStyle}" Content="检查更新与同步" Margin="0,0,8,0" Click="CheckAllUpdates_Click" />
-                                        <Button x:Name="CheckAppUpdateBtn" Style="{StaticResource GhostButtonStyle}" Content="仅查软件" Margin="0,0,8,0" Click="CheckAppUpdate_Click" />
-                                        <Button Style="{StaticResource GhostButtonStyle}" Content="GitHub" Click="OpenGithub_Click" />
-                                    </StackPanel>
-                                </Grid>
+                                </StackPanel>
                             </Border>
 
+                            <TextBlock Text="更新" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
+                                    <theme:SettingRow Title="检查更新与同步" Hint="依次检查软件、雾凇词库、万象词库、语法模型和已下载方案，并执行一次同步；有更新的可一键全部更新。" Keywords="一键检查 更新 同步 全部更新 词库更新">
+                                        <Button x:Name="CheckAllUpdatesBtn" Style="{StaticResource BrandButtonStyle}" Content="检查更新与同步" Click="CheckAllUpdates_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="只检查软件更新" Hint="看看有没有新版 Ifboard。" Keywords="软件更新 新版本 升级 版本">
+                                        <Button x:Name="CheckAppUpdateBtn" Style="{StaticResource GhostButtonStyle}" Content="检查" Click="CheckAppUpdate_Click" />
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="启动时检查新版本" Hint="只提示电脑版安装包，不提示手机版更新。" Keywords="更新 新版本 升级">
                                         <CheckBox x:Name="AutoCheckUpdateCheck" Style="{StaticResource PillSwitchStyle}" Checked="AppOptionCheck_Changed" Unchecked="AppOptionCheck_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <TextBlock Text="开源许可" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="帮助" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="GitHub 主页" Hint="使用说明、更新记录和问题反馈。" Keywords="github 主页 反馈 源码 开源 帮助">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="打开" Click="OpenGithub_Click" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="开源许可" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}" Padding="18,14">
                                 <TextBlock Style="{StaticResource HintTextStyle}" Foreground="{DynamicResource WpTextSecondaryBrush}" LineHeight="22">
                                     <Run Text="输入引擎：Rime 1.18.0，基于小狼毫 Weasel 0.18.0 修改（GPL-3.0）" /><LineBreak />
@@ -1016,13 +998,14 @@
                                 </TextBlock>
                             </Border>
                         </StackPanel>
+
                     </Grid>
                 </ScrollViewer>
             </DockPanel>
         </Grid>
 
         <!-- 玻璃胶囊 Toast：底部浮出，1.5 秒后淡出 -->
-        <Border x:Name="ToastHost" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="234,0,0,28"
+        <Border x:Name="ToastHost" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="264,0,0,28"
                 CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource Self}, Converter={StaticResource PillRadius}}" Padding="18,9" Opacity="0" IsHitTestVisible="False"
                 Background="{DynamicResource WpSurfaceBrush}" BorderBrush="{DynamicResource WpBorderStrongBrush}" BorderThickness="1">
             <Border.RenderTransform><TranslateTransform x:Name="ToastShift" Y="12" /></Border.RenderTransform>
