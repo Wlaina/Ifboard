@@ -25,8 +25,9 @@ function Run([string]$path, [string]$arguments, [int]$seconds = 90) {
 }
 function Get-Tips { @((Get-WinUserLanguageList) | Where-Object LanguageTag -like 'zh*' | ForEach-Object { $_.InputMethodTips }) }
 function Type-Keys([string]$keys) {
-  $out = $keys | & "$TestBin\TestWeaselIPC.exe" /console 2>&1 | Out-String
-  return $out
+  # 引擎还在启动时会往 stderr 写「连不上」，那不算脚本出错
+  $ErrorActionPreference = 'Continue'
+  return $keys | & "$TestBin\TestWeaselIPC.exe" /console 2>&1 | Out-String
 }
 
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -45,7 +46,6 @@ $expected = @($old | ForEach-Object { if ($_ -ieq $tipWeasel) { $tip } else { $_
 New-Item -ItemType Directory $root -Force | Out-Null
 Copy-Item "$Engine\*" $root -Recurse -Force
 Run "$root\IfboardEngineSetup.exe" '/s'
-foreach ($i in 1..3) { Write-Output ("language list after $i s: " + ((Get-Tips) -join ' , ')); Start-Sleep -Seconds 1 }
 Write-Output ('language list: ' + ((Get-Tips) -join ' , '))
 Assert ((Get-Tips) -join ',' -ieq ($expected -join ',')) 'Ifboard took the place of Weasel in the language list'
 Assert (Test-Path "$env:WINDIR\System32\ifboardtsf.dll") '64-bit DLL installed'
@@ -66,6 +66,7 @@ for ($i = 0; $i -lt 60 -and $typed -notmatch '你好'; $i++) {
   $typed = Type-Keys 'nihao'
 }
 Write-Output $typed
+Get-Process Ifboard* | ForEach-Object { '  running ' + $_.Path }
 Assert ($typed -match '你好') 'typing nihao offers 你好'
 Assert (@(Get-Process IfboardEngine).Count -eq 1) 'exactly one engine is running'
 Run "$root\IfboardDeployer.exe" '/deploy' 180
