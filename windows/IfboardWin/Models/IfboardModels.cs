@@ -90,6 +90,8 @@ public sealed class AppSettings
     public bool AutoCheckUpdate { get; set; } = true;
     public bool ShowTaskbarImeIcon { get; set; } = true;
     public bool ShowAsciiSwitchTip { get; set; } = false;
+    /// <summary>任务栏右下角的 Ifboard 图标，默认不显示：右键「中 / 英」就能打开控制中心，不需要两个图标</summary>
+    public bool ShowTrayIcon { get; set; }
 
     /// <summary>同步总开关（ifb_feature_sync），默认开启；关掉后断开连接、停轮询并隐藏全部同步入口</summary>
     public bool SyncFeatureEnabled { get; set; } = true;

@@ -351,7 +351,7 @@ public static class UpdateAllService
                 }
                 catch (Exception ex)
                 {
-                    Mark("文件已更新，但重新部署没成功：" + ex.Message + "。请在托盘菜单里重新部署一次");
+                    Mark("文件已更新，但重新部署没成功：" + ex.Message + "。请在控制中心左下角点「重新部署」");
                 }
             }
         }

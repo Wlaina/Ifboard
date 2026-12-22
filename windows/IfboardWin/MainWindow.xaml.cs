@@ -105,6 +105,7 @@ public partial class MainWindow : Window
         {
             _settings.ShowTaskbarImeIcon = external.ShowTaskbarImeIcon;
             _settings.ShowAsciiSwitchTip = external.ShowAsciiSwitchTip;
+            _settings.ShowTrayIcon = external.ShowTrayIcon;
         }
 
         var prev = _isBindingUi;
@@ -113,6 +114,7 @@ public partial class MainWindow : Window
         {
             ShowTaskbarImeIconCheck.IsChecked = _settings.ShowTaskbarImeIcon;
             ShowAsciiSwitchTipCheck.IsChecked = _settings.ShowAsciiSwitchTip;
+            ShowTrayIconCheck.IsChecked = _settings.ShowTrayIcon;
         }
         finally
         {
@@ -1036,6 +1038,18 @@ public partial class MainWindow : Window
         AppSettingsService.Save(_settings);
         ShowToast("已保存");
     }
+
+    private void ShowTrayIconCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        _settings.ShowTrayIcon = ShowTrayIconCheck.IsChecked == true;
+        AppSettingsService.Save(_settings);
+        (System.Windows.Application.Current as App)?.ApplyTrayIconVisible(_settings.ShowTrayIcon);
+        ShowToast("已保存");
+    }
+
+    private void ExitApp_Click(object sender, RoutedEventArgs e) =>
+        (System.Windows.Application.Current as App)?.ExitApplication();
 
     private async void ImeIconSetting_Click(object sender, RoutedEventArgs e)
     {

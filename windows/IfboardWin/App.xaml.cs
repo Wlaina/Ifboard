@@ -120,7 +120,7 @@ public partial class App : System.Windows.Application
             // 已经有一份以管理员身份运行的在占着：普通权限连不上它，只能告诉用户怎么办
             if (!args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
                 System.Windows.MessageBox.Show(
-                    "Ifboard 已经在以管理员身份运行。\n\n请在任务栏右下角的托盘图标上右键选「退出托盘」，再重新打开。",
+                    "Ifboard 已经在以管理员身份运行。\n\n请在任务管理器里结束「Ifboard」，再重新打开。",
                     "Ifboard", MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
             return;
@@ -346,7 +346,7 @@ public partial class App : System.Windows.Application
                     Dispatcher.BeginInvoke(ShowClipPanel);
             });
             if (!HotkeyHost.RegisterHotKey(_hotkey.Handle, 1, MOD_ALT | MOD_NOREPEAT, VK_V))
-                ShowTrayNotification("Alt+V 被占用", "另一个程序已经占用了 Alt+V，剪贴板面板暂时只能从托盘菜单打开。");
+                ShowTrayNotification("Alt+V 被占用", "另一个程序已经占用了 Alt+V，剪贴板面板暂时只能在控制中心的「剪贴板」页打开。");
         }
         catch
         {
@@ -449,7 +449,7 @@ public partial class App : System.Windows.Application
                 args.Cancel = true;
                 win.Hide();
                 if (win.IsOperationBusy || OperationGate.CurrentCount == 0)
-                    ShowTrayNotification("Ifboard 后台运行中", "当前任务会在后台继续，完成后在托盘提醒你。");
+                    ShowTrayNotification("Ifboard 后台运行中", "当前任务会在后台继续，完成后会通知你。");
                 ScheduleHiddenWindowRelease(TimeSpan.FromMinutes(3));
             };
             win.Closed += (_, _) =>
@@ -912,7 +912,7 @@ public partial class App : System.Windows.Application
         {
             Icon = icon ?? SystemIcons.Application,
             Text = "Ifboard",
-            Visible = true
+            Visible = AppSettingsService.Load().ShowTrayIcon
         };
         _trayIcon.MouseUp += (_, e) =>
         {
@@ -1003,7 +1003,7 @@ public partial class App : System.Windows.Application
         menu.Items.Add(MakeSep());
         menu.Items.Add(MakeItem("重新部署", () => _ = SafeDeployFromTrayAsync(), isEnabled: !busy));
         menu.Items.Add(MakeSep());
-        menu.Items.Add(MakeItem("退出托盘", ExitApplication));
+        menu.Items.Add(MakeItem("退出 Ifboard", ExitApplication));
 
         menu.Closed += (_, _) =>
         {
@@ -1031,12 +1031,51 @@ public partial class App : System.Windows.Application
         menu.IsOpen = true;
     }
 
+    private DispatcherTimer? _balloonTimer;
+
+    /// <summary>设置里开关任务栏右下角的 Ifboard 图标，马上生效</summary>
+    public void ApplyTrayIconVisible(bool visible)
+    {
+        _balloonTimer?.Stop();
+        if (_trayIcon != null) _trayIcon.Visible = visible;
+    }
+
+    /// <summary>
+    /// 系统通知要挂在图标上才弹得出来：图标平时藏着时，先露出来弹通知，过一会儿再藏回去。
+    /// </summary>
+    private void ShowBalloon(int timeoutMs, string title, string text, WinForms.ToolTipIcon icon)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ShowBalloon(timeoutMs, title, text, icon));
+            return;
+        }
+        if (_trayIcon == null || _isExplicitExit) return;
+
+        if (!_trayIcon.Visible) _trayIcon.Visible = true;
+        _trayIcon.ShowBalloonTip(timeoutMs, title, text, icon);
+
+        if (_balloonTimer == null)
+        {
+            _balloonTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
+            _balloonTimer.Tick += (_, _) =>
+            {
+                // 用户正好点开了图标菜单：等下一轮再藏
+                if (_trayMenu is { IsOpen: true }) return;
+                _balloonTimer.Stop();
+                if (_trayIcon != null) _trayIcon.Visible = AppSettingsService.Load().ShowTrayIcon;
+            };
+        }
+        _balloonTimer.Stop();
+        _balloonTimer.Start();
+    }
+
     public void ShowTrayNotification(string title, string message, bool isError = false)
     {
         if (_isExplicitExit) return;
         Dispatcher.BeginInvoke(() =>
         {
-            _trayIcon?.ShowBalloonTip(
+            ShowBalloon(
                 isError ? 4000 : 3000,
                 title,
                 message,
@@ -1259,19 +1298,19 @@ public partial class App : System.Windows.Application
         var settings = AppSettingsService.Load();
         if (!Features.SyncEnabled(settings))
         {
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "同步总开关已关闭。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(2500, "Ifboard", "同步总开关已关闭。", WinForms.ToolTipIcon.Info);
             return;
         }
         if (settings.PendingRestoreSyncChoice)
         {
-            _trayIcon?.ShowBalloonTip(3000, "Ifboard", "刚导入过备份，请在控制中心选择以云端还是以备份为准。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(3000, "Ifboard", "刚导入过备份，请在控制中心选择以云端还是以备份为准。", WinForms.ToolTipIcon.Info);
             await Dispatcher.InvokeAsync(ShowMainWindow);
             return;
         }
 
         if (!await OperationGate.WaitAsync(0))
         {
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "当前已有任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(2500, "Ifboard", "当前已有任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
             return;
         }
 
@@ -1280,7 +1319,7 @@ public partial class App : System.Windows.Application
             var cfg = WebDavService.LoadConfig();
             if (!WebDavService.IsAnySyncConfigured(cfg, settings))
             {
-                _trayIcon?.ShowBalloonTip(3000, "Ifboard", "尚未配置云同步方式，请在控制中心完成设置。", WinForms.ToolTipIcon.Info);
+                ShowBalloon(3000, "Ifboard", "尚未配置云同步方式，请在控制中心完成设置。", WinForms.ToolTipIcon.Info);
                 await Dispatcher.InvokeAsync(ShowMainWindow);
                 return;
             }
@@ -1290,7 +1329,7 @@ public partial class App : System.Windows.Application
                 ? $"；设置上传 {res.SettingsUploaded} 项，拉取 {res.SettingsDownloaded} 项"
                 : "";
             if (res.CompletionsSynced) settingsPart += "（含个人补全词条）";
-            _trayIcon?.ShowBalloonTip(
+            ShowBalloon(
                 3000,
                 $"Ifboard 同步完成（{res.Via}）",
                 $"词库上传 {res.Uploaded} 份，合并下载 {res.Downloaded} 份{settingsPart}",
@@ -1300,7 +1339,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            _trayIcon?.ShowBalloonTip(4000, "Ifboard 同步失败", ex.Message, WinForms.ToolTipIcon.Error);
+            ShowBalloon(4000, "Ifboard 同步失败", ex.Message, WinForms.ToolTipIcon.Error);
         }
         finally
         {
@@ -1314,7 +1353,7 @@ public partial class App : System.Windows.Application
     {
         if (!await OperationGate.WaitAsync(0))
         {
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "当前已有部署或同步任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(2500, "Ifboard", "当前已有部署或同步任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
             return;
         }
 
@@ -1329,7 +1368,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            _trayIcon?.ShowBalloonTip(3500, "Ifboard 切换皮肤失败", ex.Message, WinForms.ToolTipIcon.Error);
+            ShowBalloon(3500, "Ifboard 切换皮肤失败", ex.Message, WinForms.ToolTipIcon.Error);
         }
         finally
         {
@@ -1410,7 +1449,7 @@ public partial class App : System.Windows.Application
     {
         if (!await OperationGate.WaitAsync(0))
         {
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "当前已有部署或同步任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(2500, "Ifboard", "当前已有部署或同步任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
             return;
         }
 
@@ -1424,7 +1463,7 @@ public partial class App : System.Windows.Application
             WeaselSkinService.WriteWeaselCustomYaml(settings);
             await RimeProcessService.DeployOrThrowAsync();
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshImeIconChecksFromSettings(settings));
-            _trayIcon?.ShowBalloonTip(
+            ShowBalloon(
                 2500,
                 "Ifboard 任务栏「中 / 英」图标设置已更新",
                 settings.ShowTaskbarImeIcon ? "已开启任务栏右下角「中 / 英」状态图标。" : "已关闭任务栏右下角「中 / 英」状态图标。",
@@ -1433,7 +1472,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            _trayIcon?.ShowBalloonTip(3500, "Ifboard 更新图标设置失败", ex.Message, WinForms.ToolTipIcon.Error);
+            ShowBalloon(3500, "Ifboard 更新图标设置失败", ex.Message, WinForms.ToolTipIcon.Error);
         }
         finally
         {
@@ -1459,7 +1498,7 @@ public partial class App : System.Windows.Application
         RefreshFeatureEntries();
         ScheduleTrayTrim(aggressive: true, delayMs: 15000);
         await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshClipboardSyncUi());
-        _trayIcon?.ShowBalloonTip(
+        ShowBalloon(
             2500,
             settings.ClipboardSyncEnabled ? "剪贴板同步已开启" : "剪贴板同步已关闭",
             settings.ClipboardSyncEnabled ? status : "手机与电脑之间不再同步复制内容。",
@@ -1470,7 +1509,7 @@ public partial class App : System.Windows.Application
     {
         if (!await OperationGate.WaitAsync(0))
         {
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "当前已有部署或同步任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(2500, "Ifboard", "当前已有部署或同步任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
             return;
         }
 
@@ -1482,7 +1521,7 @@ public partial class App : System.Windows.Application
             WeaselSkinService.WriteWeaselCustomYaml(settings);
             await RimeProcessService.DeployOrThrowAsync();
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshImeIconChecksFromSettings(settings));
-            _trayIcon?.ShowBalloonTip(
+            ShowBalloon(
                 2500,
                 "Ifboard 切换「中 / 英」浮动提示设置已更新",
                 settings.ShowAsciiSwitchTip ? "已开启切换中英文时的浮动「中 / 英」提示图标。" : "已关闭切换中英文时的浮动「中 / 英」提示图标。",
@@ -1491,7 +1530,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            _trayIcon?.ShowBalloonTip(3500, "Ifboard 更新浮动提示设置失败", ex.Message, WinForms.ToolTipIcon.Error);
+            ShowBalloon(3500, "Ifboard 更新浮动提示设置失败", ex.Message, WinForms.ToolTipIcon.Error);
         }
         finally
         {
@@ -1505,18 +1544,18 @@ public partial class App : System.Windows.Application
     {
         if (!await OperationGate.WaitAsync(0))
         {
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "当前已有任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(2500, "Ifboard", "当前已有任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
             return;
         }
 
         try
         {
             await RimeProcessService.DeployOrThrowAsync();
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "已重新部署生效。", WinForms.ToolTipIcon.Info);
+            ShowBalloon(2500, "Ifboard", "已重新部署生效。", WinForms.ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
-            _trayIcon?.ShowBalloonTip(3500, "Ifboard 部署失败", ex.Message, WinForms.ToolTipIcon.Error);
+            ShowBalloon(3500, "Ifboard 部署失败", ex.Message, WinForms.ToolTipIcon.Error);
         }
         finally
         {

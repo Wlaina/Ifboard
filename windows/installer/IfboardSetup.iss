@@ -100,7 +100,7 @@ DontCloseApplications=不要关闭(&D)
 WizardInstalling=正在安装
 InstallingLabel=正在安装 [name]，请稍等。
 FinishedHeadingLabel=[name] 安装完成
-FinishedLabel=按 Win + 空格 切换到 Ifboard 就能打字。皮肤、词库、语法模型和多设备同步都在控制中心里设置。%n%n已经打开的程序里如果切换不出来，把那个程序关掉重开一次就好。
+FinishedLabel=按 Win + 空格 切换到 Ifboard 就能打字。皮肤、词库、语法模型和多设备同步都在控制中心里设置：右键任务栏的「中 / 英」，选「打开 Ifboard」。%n%n已经打开的程序里如果切换不出来，把那个程序关掉重开一次就好。
 FinishedLabelNoIcons=[name] 已经装好了。
 ClickFinish=点「完成」退出安装。
 FinishedRestartLabel=要完成 [name] 的安装，需要重启电脑。现在重启吗？
@@ -123,7 +123,7 @@ StatusUninstalling=正在卸载 %1…
 
 [Tasks]
 Name: "desktopicon"; Description: "在桌面创建「Ifboard 控制中心」快捷方式"; GroupDescription: "附加选项:"
-Name: "autostart"; Description: "开机在后台驻留低功耗托盘，自动跟随 Windows 主体色切换皮肤"; GroupDescription: "附加选项:"
+Name: "autostart"; Description: "开机后在后台运行（剪贴板面板、手机同步、自动换肤都靠它，占用很低）"; GroupDescription: "附加选项:"
 Name: "removemspin"; Description: "移除 Windows 微软拼音（仅保留 Ifboard，避免 Ctrl+Space 抢占）"; GroupDescription: "附加选项:"; Flags: unchecked
 Name: "downloadgrammar"; Description: "推荐：安装后下载语法模型（约 400 MB，打整句更准；只打单个词不用装，以后也能下）"; GroupDescription: "附加选项:"; Flags: unchecked
 
@@ -227,6 +227,18 @@ begin
     RemoveDir(ExtractFileDir(OldWeaselDir));
 end;
 
+// 官方小狼毫的卸载程序会漏掉两处登记（它自己的路径拼错了），程序文件已经没了才清
+procedure CleanUpOldWeaselRegistration();
+const
+  TipKey = 'Software\Microsoft\CTF\TIP\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}';
+  ClsidKey = 'Software\Classes\CLSID\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}';
+begin
+  if (GetOldWeaselUninstaller('') <> '') or FileExists(ExpandConstant('{sys}\weasel.dll')) then exit;
+  RegDeleteKeyIncludingSubkeys(HKLM64, TipKey);
+  RegDeleteKeyIncludingSubkeys(HKLM64, ClsidKey);
+  RegDeleteKeyIncludingSubkeys(HKLM32, ClsidKey);
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := True;
@@ -250,6 +262,8 @@ begin
   begin
     KillRunningProcesses();
   end;
+  if (CurStep = ssPostInstall) and EngineInstalled() then
+    CleanUpOldWeaselRegistration();
   if (CurStep = ssPostInstall) and not EngineInstalled() then
     SuppressibleMsgBox('控制中心装好了，但输入法没有装成功。'#13#10#13#10'请重启电脑，再运行一次这个安装程序。原来的输入法没有动，还可以继续用。', mbError, MB_OK, IDOK);
 end;

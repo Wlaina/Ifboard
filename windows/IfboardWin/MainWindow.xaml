@@ -443,7 +443,7 @@
                             <TextBlock Text="系统" Style="{StaticResource CardTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="开机自动启动" Hint="登录后只待在托盘，不弹窗口。关掉后要先打开一次控制中心，才有剪贴板面板、自动同步和自动换肤。" Keywords="开机 启动 自启 托盘 后台">
+                                    <theme:SettingRow Title="开机自动启动" Hint="登录后在后台运行，不弹窗口。关掉后要先打开一次控制中心，才有剪贴板面板、自动同步和自动换肤。" Keywords="开机 启动 自启 托盘 后台">
                                         <CheckBox x:Name="AutoStartCheck" Style="{StaticResource PillSwitchStyle}" Click="AutoStartCheck_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="皮肤跟着 Windows 主体色自动更新" Hint="选「跟随系统」皮肤时，换壁纸或深浅色后候选窗自动改色。" Keywords="自动 主体色 壁纸 跟随">
@@ -451,6 +451,9 @@
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="任务栏显示「中 / 英」图标" Hint="控制任务栏右下角的输入指示器。" Keywords="任务栏 托盘 图标 指示器">
                                         <CheckBox x:Name="ShowTaskbarImeIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ImeIconSetting_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="任务栏显示 Ifboard 图标" Hint="平时不用开：右键任务栏的「中 / 英」选「打开 Ifboard」就能回到这里。关着也照常在后台同步。" Keywords="任务栏 托盘 图标 隐藏 控制中心">
+                                        <CheckBox x:Name="ShowTrayIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ShowTrayIconCheck_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
@@ -481,7 +484,7 @@
 
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="启用剪贴板功能" Hint="关掉后，剪贴板面板、Alt+V 快捷键、托盘菜单里的剪贴板项以及剪贴板同步入口都会消失；重新打开即可恢复。" Keywords="剪贴板 总开关 Alt+V 面板 开关 clipboard">
+                                    <theme:SettingRow Title="启用剪贴板功能" Hint="关掉后，剪贴板面板、Alt+V 快捷键和剪贴板同步入口都会消失；重新打开即可恢复。" Keywords="剪贴板 总开关 Alt+V 面板 开关 clipboard">
                                         <CheckBox x:Name="ClipboardFeatureCheck" Style="{StaticResource PillSwitchStyle}" Click="ClipboardFeatureCheck_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -521,7 +524,7 @@
                             <!-- 同步总开关（关掉后下面全部隐藏，只剩这一项） -->
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="启用同步功能" Hint="关掉后将断开同步连接并停止后台同步，托盘菜单、任务栏和剪贴板面板里的同步入口全部消失；已填好的配置都会保留，重新打开即恢复。" Keywords="同步 总开关 关闭 停止 sync">
+                                    <theme:SettingRow Title="启用同步功能" Hint="关掉后将断开同步连接并停止后台同步，任务栏和剪贴板面板里的同步入口全部消失；已填好的配置都会保留，重新打开即恢复。" Keywords="同步 总开关 关闭 停止 sync">
                                         <CheckBox x:Name="SyncFeatureCheck" Style="{StaticResource PillSwitchStyle}" Click="SyncFeatureCheck_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -802,7 +805,7 @@
                                         <theme:SettingRow x:Name="SyncPageClipRow" Title="剪贴板同步（手机 ⇄ 电脑）" Hint="复制的文字、图片和小文件自动互通：同一网络下直连，跨网络经当前同步方式加密中转。" Keywords="剪贴板 复制 粘贴 clipboard">
                                             <CheckBox x:Name="ClipboardSyncCheck" Style="{StaticResource PillSwitchStyle}" Click="ClipboardSyncCheck_Click" />
                                         </theme:SettingRow>
-                                        <theme:SettingRow Title="文件传输（手机 ⇄ 电脑）" Hint="从属于同步总开关。关闭后不再收发文件，主界面、托盘菜单和右键「发送到」里的入口都会隐藏。" Keywords="文件传输 发送 接收 互传 开关 transfer">
+                                        <theme:SettingRow Title="文件传输（手机 ⇄ 电脑）" Hint="从属于同步总开关。关闭后不再收发文件，主界面和右键「发送到」里的入口都会隐藏。" Keywords="文件传输 发送 接收 互传 开关 transfer">
                                             <CheckBox x:Name="FileTransferEnabledCheck" Style="{StaticResource PillSwitchStyle}" Click="FileTransferEnabled_Click" />
                                         </theme:SettingRow>
                                         <theme:SettingRow x:Name="TransferEntryRow" Title="传输文件" Hint="选择电脑或手机发送文件；对方离线时会自动排队，上线后送达。" Keywords="传输 发送 文件 互传">
@@ -960,6 +963,9 @@
                                 <StackPanel>
                                     <theme:SettingRow Title="重启输入法服务" Hint="候选窗不出现或打字没反应时试试。" Keywords="重启 引擎 服务 卡住">
                                         <Button x:Name="RestartWeaselBtn" Style="{StaticResource GhostButtonStyle}" Content="重启服务" Click="RestartWeasel_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="退出 Ifboard" Hint="停掉后台程序：剪贴板面板、剪贴板同步、文件传输和自动同步会停，打字不受影响。再打开一次就恢复。" Keywords="退出 关闭 后台 停止 托盘">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="退出" Click="ExitApp_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="从磁盘重新读取设置" Hint="手动改过配置文件后，让这个窗口显示最新的值。" Keywords="重新读取 刷新">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="重新读取" Click="ReloadState_Click" />

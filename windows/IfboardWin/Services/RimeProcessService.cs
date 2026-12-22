@@ -97,7 +97,7 @@ public static class RimeProcessService
     {
         var code = await DeployAsync();
         if (code != 0)
-            throw new InvalidOperationException($"部署没有成功（返回码 {code}），改动还没生效。请在托盘菜单里点「重新部署」再试一次。");
+            throw new InvalidOperationException($"部署没有成功（返回码 {code}），改动还没生效。请在控制中心左下角点「重新部署」再试一次。");
     }
 
     public static Task<int> SyncAsync() => RunDeployerAsync("/sync", 30000);
