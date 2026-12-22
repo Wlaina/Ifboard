@@ -238,6 +238,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _async_edit = false;
   BOOL _committed = false;
   BOOL _isToOpenClose = false;
+  // 系统的 Ctrl+Space 热键和 Rime 按键绑定会各切一次中英文，用时间认出同一次按键
+  ULONGLONG _ctrlSpaceKeyTick = 0;
+  ULONGLONG _openCloseTick = 0;
   std::shared_ptr<weasel::Context> _pendingUIContext;
   weasel::Status _pendingUIStatus;
   bool _hasPendingUI = false;

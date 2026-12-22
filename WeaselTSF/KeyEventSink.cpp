@@ -7,6 +7,7 @@
 static weasel::KeyEvent prevKeyEvent;
 static BOOL prevfEaten = FALSE;
 static int keyCountToSimulate = 0;
+static constexpr ULONGLONG kSameKeyPressMs = 300;
 
 void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
   // when _IsKeyboardDisabled don't eat the key,
@@ -23,6 +24,16 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
   }
   weasel::KeyEvent ke;
   GetKeyboardState(_lpbKeyState);
+  const bool ctrl_space =
+      wParam == VK_SPACE && !(lParam & 0x80000000) &&
+      (_lpbKeyState[VK_CONTROL] & 0x80) && !(_lpbKeyState[VK_SHIFT] & 0x80) &&
+      !(_lpbKeyState[VK_MENU] & 0x80);
+  if (ctrl_space && !_isToOpenClose &&
+      GetTickCount64() - _openCloseTick < kSameKeyPressMs) {
+    // 系统热键已经替这次按键切换过了
+    *pfEaten = TRUE;
+    return;
+  }
   if (!ConvertKeyEvent(static_cast<UINT>(wParam), lParam, _lpbKeyState, ke)) {
     /* Unknown key event */
     *pfEaten = FALSE;
@@ -36,6 +47,8 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     }
     if (!keyCountToSimulate)
       *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
+    if (ctrl_space && *pfEaten)
+      _ctrlSpaceKeyTick = GetTickCount64();
 
     if (ke.keycode == ibus::Caps_Lock) {
       if (prevKeyEvent.keycode == ibus::Caps_Lock && prevfEaten == TRUE &&

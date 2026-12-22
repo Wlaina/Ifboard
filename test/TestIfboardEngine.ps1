@@ -23,7 +23,7 @@ function Run([string]$path, [string]$arguments, [int]$seconds = 90) {
   if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); throw 'Timed out.' }
   if ($p.ExitCode) { throw ('Exit code ' + $p.ExitCode) }
 }
-function Get-Tips { @((Get-WinUserLanguageList | Where-Object LanguageTag -like 'zh*').InputMethodTips) }
+function Get-Tips { @((Get-WinUserLanguageList) | Where-Object LanguageTag -like 'zh*' | ForEach-Object { $_.InputMethodTips }) }
 function Type-Keys([string]$keys) {
   $out = $keys | & "$TestBin\TestWeaselIPC.exe" /console 2>&1 | Out-String
   return $out

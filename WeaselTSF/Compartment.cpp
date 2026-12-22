@@ -252,7 +252,12 @@ HRESULT WeaselTSF::_HandleCompartment(REFGUID guidCompartment) {
       }
       _EnableLanguageBar(isOpen);
       _UpdateLanguageBar(_status);
+    } else if (GetTickCount64() - _ctrlSpaceKeyTick < 300) {
+      // Rime 的按键绑定已经处理了这次 Ctrl+Space，再切一次就等于没切
+      _ctrlSpaceKeyTick = 0;
+      _SetKeyboardOpen(true);
     } else {
+      _openCloseTick = GetTickCount64();
       _status.ascii_mode = !_status.ascii_mode;
       _SetKeyboardOpen(true);
       if (_pLangBarButton && _pLangBarButton->IsLangBarDisabled())
