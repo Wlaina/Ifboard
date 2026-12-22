@@ -12,6 +12,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\ifboard.ico</ApplicationIcon>
     <AssemblyName>IfboardWin</AssemblyName>
+    <!-- 通知、任务管理器、防火墙里显示的名字 -->
+    <AssemblyTitle>Ifboard</AssemblyTitle>
     <RootNamespace>IfboardWin</RootNamespace>
     <Version>1.7.0</Version>
     <AssemblyVersion>1.7.0.0</AssemblyVersion>
