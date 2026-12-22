@@ -50,6 +50,9 @@ final class RelayClient {
     /// 收到中转文本帧 `"files"`：别的设备刚写入了 Cloudflare 文件存储（词库 / 设置）
     var onFilesChanged: (() -> Void)?
 
+    /// 收到中转文本帧 `"pins"`：别的设备改了剪贴板的固定条目
+    var onPinsChanged: (() -> Void)?
+
     /// 收到中转文本帧 `"xfer <xid>"`：有设备经云中转给本机发了文件
     var onXferNotice: ((String) -> Void)?
 
@@ -160,6 +163,9 @@ final class RelayClient {
                         self.lock.unlock()
                     } else if text == "files" {
                         self.onFilesChanged?()
+                        self.onPinsChanged?() // 旧版中转没有单独的 "pins" 通知
+                    } else if text == "pins" {
+                        self.onPinsChanged?()
                     } else if let xid = Self.parseXferNotice(text) {
                         self.onXferNotice?(xid)
                     }

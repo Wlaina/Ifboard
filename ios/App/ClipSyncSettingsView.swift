@@ -422,6 +422,11 @@ struct ClipSyncSettingsView: View {
                         }
                     }
                     .disabled(vm.isSyncing || !vm.syncEnabled)
+
+                    if vm.syncEnabled {
+                        Button("只上传这台设备的剪贴板") { ManualClipSync.shared.run(.upload) }
+                        Button("只下载其他设备最新的一条") { ManualClipSync.shared.run(.download) }
+                    }
                 } header: {
                     Text("同步状态")
                 } footer: {

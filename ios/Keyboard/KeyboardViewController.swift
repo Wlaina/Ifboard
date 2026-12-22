@@ -369,6 +369,11 @@ final class KeyboardViewController: UIInputViewController,
             self.refreshStatusPanelItems()
             self.clipboardPanelIfLoaded?.refreshSyncChip()
         }
+        PinSyncManager.shared.start()
+        PinSyncManager.shared.onChanged = { [weak self] in
+            guard let self, self.isClipboardPanelOpen else { return }
+            self.clipboardPanel.reloadData()
+        }
         ClipSyncManager.shared.onHistoryChanged = { [weak self] in
             guard let self else { return }
             if self.isClipboardPanelOpen {
@@ -1849,6 +1854,7 @@ final class KeyboardViewController: UIInputViewController,
             keyboard.cancelAllInteractions()
             clipboardPanel.hasFullAccess = hasFullAccess
             ClipSyncManager.shared.refreshLocalClipboard(hasFullAccess: hasFullAccess)
+            if hasFullAccess { PinSyncManager.shared.sync(minGapMs: 20_000) }
             clipboardPanel.reloadData()
             transitionPanels(from: outgoing, to: clipboardPanel, animated: useAnim)
         } else {

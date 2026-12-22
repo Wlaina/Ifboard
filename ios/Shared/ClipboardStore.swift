@@ -83,6 +83,8 @@ public final class ClipboardStore {
     private var items: [ClipboardItem] = []
     private var lastLoadedModDate: Date?
     private var unpinnedLimit: Int = ClipboardStore.maxUnpinnedCount
+    /// 用户在本机固定、取消固定或删除了固定条目（任意线程）
+    public var onPinsChanged: (() -> Void)?
     /// 未固定记录保留多久（毫秒，0 = 一直保留）
     private var unpinnedMaxAgeMs: Int64 = ClipboardStore.maxUnpinnedAgeMs
 
@@ -302,7 +304,13 @@ public final class ClipboardStore {
         defer { lock.unlock() }
         reloadIfChangedLocked(nowMs: nowMs)
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        let target = items[idx]
         items[idx].pinned = pinned
+        if !target.isImage, target.pinned != pinned {
+            updatePinsLocked { doc in
+                if pinned { doc.setPinned(target.text, nowMs: nowMs) } else { doc.setUnpinned(target.text, deleted: false, nowMs: nowMs) }
+            }
+        }
         if !pinned {
             _ = pruneLocked(nowMs: nowMs)
         }
@@ -316,8 +324,79 @@ public final class ClipboardStore {
         if let idx = items.firstIndex(where: { $0.id == id }) {
             let removed = items.remove(at: idx)
             deleteImageFileIfNeeded(removed)
+            if removed.pinned, !removed.isImage {
+                updatePinsLocked { $0.setUnpinned(removed.text, deleted: true, nowMs: Self.nowMs()) }
+            }
             saveLocked()
         }
+    }
+
+    // MARK: 固定条目同步
+
+    private var pinsFileURL: URL { storageDir.appendingPathComponent("clipboard_pins.json") }
+
+    private func loadPinsLocked() -> PinDoc {
+        PinDoc.decode(try? Data(contentsOf: pinsFileURL)) ?? PinDoc()
+    }
+
+    private func updatePinsLocked(_ change: (inout PinDoc) -> Void) {
+        let old = loadPinsLocked()
+        var doc = old
+        change(&doc)
+        guard doc != old else { return }
+        try? doc.encoded().write(to: pinsFileURL, options: .atomic)
+        if let notify = onPinsChanged { DispatchQueue.global(qos: .utility).async { notify() } }
+    }
+
+    /// 本机的固定条目文档；升级前就固定着的也算进来
+    public func pinDoc(nowMs: Int64 = ClipboardStore.nowMs()) -> PinDoc {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: nowMs)
+        return pinDocLocked()
+    }
+
+    private func pinDocLocked() -> PinDoc {
+        var doc = loadPinsLocked()
+        for item in items where item.pinned && !item.isImage { doc.adopt(item.text, ts: item.timestampMs) }
+        return doc
+    }
+
+    /// 和别的设备发来的合并，把变动应用到本机记录。返回合并后的文档，以及本机的列表有没有变
+    @discardableResult
+    public func mergePins(_ remote: PinDoc, nowMs: Int64 = ClipboardStore.nowMs()) -> (doc: PinDoc, changed: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: nowMs)
+        let mine = pinDocLocked()
+        let merged = PinDoc.merge(mine, remote, nowMs: nowMs)
+        var changed = false
+        for (k, rec) in merged.items where mine.items[k] != rec {
+            let idx = items.firstIndex { !$0.isImage && PinDoc.key(for: $0.text) == k }
+            if rec.p {
+                guard let text = rec.t else { continue }
+                if let idx {
+                    guard !items[idx].pinned else { continue }
+                    items[idx].pinned = true
+                } else {
+                    items.append(ClipboardItem(
+                        id: ClipSyncCrypto.hexLower(ClipSyncCrypto.randomBytes(8)), text: text, timestampMs: rec.ts, pinned: true
+                    ))
+                }
+                changed = true
+            } else if let idx, items[idx].pinned {
+                if rec.deleted { items.remove(at: idx) } else { items[idx].pinned = false }
+                changed = true
+            }
+        }
+        if merged != loadPinsLocked() {
+            try? merged.encoded().write(to: pinsFileURL, options: .atomic)
+        }
+        if changed {
+            _ = pruneLocked(nowMs: nowMs)
+            saveLocked()
+        }
+        return (merged, changed)
     }
 
     /// 一键清空未固定条目，返回删除数量

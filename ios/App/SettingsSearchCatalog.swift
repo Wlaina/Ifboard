@@ -793,6 +793,14 @@ enum SettingsSearchCatalog {
             keywords: "剪贴板 同步 配对 配对码 配对信息 局域网 webdav koofr 坚果云 cloudflare relay onedrive 云中转 jtb tb pd"
         ),
         SearchableSettingItem(
+            id: "clipControlCenter",
+            category: .syncTransfer,
+            sectionTitle: "主同步与备用同步",
+            title: "控制中心同步按钮",
+            subtitle: "在控制中心放「同步 / 上传 / 下载剪贴板」，自动同步没触发时点一下",
+            keywords: "控制中心 按钮 快捷指令 上传 下载 手动同步 剪贴板 轻点背面 kzzx an"
+        ),
+        SearchableSettingItem(
             id: "featureTransferEnabled",
             category: .syncTransfer,
             sectionTitle: "文件传输",

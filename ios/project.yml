@@ -9,8 +9,8 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "1.6.0"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "1.6.2"
+    CURRENT_PROJECT_VERSION: "21"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     DEVELOPMENT_TEAM: ""
@@ -22,12 +22,14 @@ targets:
     sources:
       - path: App
       - path: Shared
+      - path: ControlsShared
       - path: Keyboard/Glide
       - path: Keyboard/RimeBridge.h
       - path: Keyboard/RimeBridge.mm
     dependencies:
       - target: IfboardKeyboard
       - target: IfboardShare
+      - target: IfboardControls
       - framework: Vendor/librime-static.xcframework
         embed: false
     postBuildScripts:
@@ -49,6 +51,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_OBJC_BRIDGING_HEADER: App/Ifboard-Bridging-Header.h
+        # 快捷指令 / 控制中心动作要 iOS 16 才有的系统库：弱链接，iOS 15 上照样能启动
+        OTHER_LDFLAGS: "$(inherited) -weak_framework AppIntents"
         CLANG_CXX_LANGUAGE_STANDARD: c++17
         CLANG_CXX_LIBRARY: libc++
   IfboardKeyboard:
@@ -85,10 +89,25 @@ targets:
       - path: Shared
         excludes:
           - RimeDictSyncManager.swift
+          - PinSyncManager.swift
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.share
         INFOPLIST_FILE: ShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: ShareExtension/IfboardShare.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+  # 控制中心里的「同步 / 上传 / 下载剪贴板」。只有 iOS 18 起会加载，旧系统直接忽略它
+  IfboardControls:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Controls
+      - path: ControlsShared
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.controls
+        INFOPLIST_FILE: Controls/Info.plist
         APPLICATION_EXTENSION_API_ONLY: YES

@@ -56,6 +56,8 @@ struct LanSyncResult {
     let resolvedAddress: String?
     let receivedClips: [ClipMessage]
     let pushedAcked: Bool
+    /// 电脑那边的固定条目（和本机不一样时才会发来）
+    var pins: PinDoc? = nil
 }
 
 /// Bonjour 浏览详细结果（供权限检测与局域网诊断使用）
@@ -411,6 +413,7 @@ enum LanClipClient {
         deviceName: String,
         lastPcClipId: String,
         outgoing: LanOutgoingClip?,
+        pins: PinDoc? = nil,
         connectTimeout: TimeInterval = 2.0,
         stepTimeout: TimeInterval = 2.5
     ) async throws -> LanSyncResult {
@@ -442,9 +445,14 @@ enum LanClipClient {
         let cNonce = ClipSyncCrypto.randomBytes(16).base64EncodedString()
 
         // 3. 发客户端 hello（xfer = 0：iOS 暂不接收大文件主动传输，ver = 3，plat = "ios"）
+        // 固定条目：两边先在 hello 里比摘要，不一样才各发一份。旧版电脑没有这个字段，就不发
+        let peerPins = serverHello.str("pins")
+        let myPins = peerPins == nil ? nil : pins?.digest
+        let exchangePins = myPins != nil && myPins != peerPins
         let clientHello = ClipMessage.of(
             "hello",
             fields: [
+                "pins": myPins,
                 "s": sNonce,
                 "c": cNonce,
                 "from": deviceId,
@@ -457,6 +465,11 @@ enum LanClipClient {
             ]
         )
         try await writeMessage(conn: conn, channel: channel, message: clientHello, timeout: stepTimeout)
+        var receivedPins: PinDoc? = nil
+        if exchangePins, let pins {
+            let m = ClipMessage.of("pins", fields: ["s": sNonce, "c": cNonce], body: pins.encoded())
+            try await writeMessage(conn: conn, channel: channel, message: m, timeout: stepTimeout)
+        }
 
         // 4. 接收电脑在 hello 后主动补发的 clip（最多等一小段空闲窗口）
         var receivedClips: [ClipMessage] = []
@@ -475,6 +488,8 @@ enum LanClipClient {
                         try? await writeMessage(conn: conn, channel: channel, message: ack, timeout: 1.5)
                     }
                     receivedClips.append(msg)
+                } else if msg.op == "pins" {
+                    receivedPins = PinDoc.decode(msg.body)
                 }
             } catch LanClipError.timeout {
                 break
@@ -516,6 +531,8 @@ enum LanClipClient {
                             try? await writeMessage(conn: conn, channel: channel, message: ack, timeout: 1.5)
                         }
                         receivedClips.append(msg)
+                    } else if msg.op == "pins" {
+                        receivedPins = PinDoc.decode(msg.body)
                     }
                 } catch LanClipError.timeout {
                     break
@@ -535,7 +552,8 @@ enum LanClipClient {
             peerId: peerId,
             resolvedAddress: resolvedAddr,
             receivedClips: receivedClips,
-            pushedAcked: pushedAcked
+            pushedAcked: pushedAcked,
+            pins: receivedPins
         )
     }
 

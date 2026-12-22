@@ -74,6 +74,12 @@ jobs:
           test -d "$APPEX/RimeSharedData/build"
           test -d "$SHARE_APPEX"
           test -f "$SHARE_APPEX/IfboardShare"
+          CONTROLS_APPEX="$APP/PlugIns/IfboardControls.appex"
+          test -f "$CONTROLS_APPEX/IfboardControls"
+          # 没有这份清单，系统在控制中心和快捷指令里就找不到这些动作
+          for d in "$APP" "$CONTROLS_APPEX"; do
+            grep -q UploadClipboardIntent -r "$d/Metadata.appintents" || { echo "App Intents metadata missing: $d" >&2; exit 1; }
+          done
           echo "=== iOS 15 compatibility ==="
           for bin in "$APP/Ifboard" "$APPEX/IfboardKeyboard" "$SHARE_APPEX/IfboardShare"; do
             otool -l "$bin" | grep -m1 minos
@@ -87,7 +93,7 @@ jobs:
           IPA="Ifboard-iOS-$VER-unsigned.ipa"
           zip -qry "$IPA" Payload
           echo "=== Verify PlugIns inside IPA ==="
-          unzip -l "$IPA" | grep -E 'PlugIns/Ifboard(Keyboard|Share)\.appex/Info\.plist'
+          unzip -l "$IPA" | grep -E 'PlugIns/Ifboard(Keyboard|Share|Controls)\.appex/Info\.plist'
           echo "=== Verify linked Rime plugins in arm64 appex ==="
           strings "$APPEX/IfboardKeyboard" | grep -E '^(script_translator|lua_translator|lua_filter|grammar|predict)$' | sort -u
           for sym in script_translator lua_translator lua_filter; do
@@ -99,11 +105,12 @@ jobs:
           brew install ldid
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")
           rm -rf ts && mkdir -p ts && cp -R Payload ts/
-          for t in app keyboard share; do
+          for t in app keyboard share controls; do
             case $t in
               app) BID=io.github.wlaina.ifboard; BIN="ts/Payload/Ifboard.app/Ifboard" ;;
               keyboard) BID=io.github.wlaina.ifboard.keyboard; BIN="ts/Payload/Ifboard.app/PlugIns/IfboardKeyboard.appex/IfboardKeyboard" ;;
               share) BID=io.github.wlaina.ifboard.share; BIN="ts/Payload/Ifboard.app/PlugIns/IfboardShare.appex/IfboardShare" ;;
+              controls) BID=io.github.wlaina.ifboard.controls; BIN="ts/Payload/Ifboard.app/PlugIns/IfboardControls.appex/IfboardControls" ;;
             esac
             cat > "ts/$t.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>

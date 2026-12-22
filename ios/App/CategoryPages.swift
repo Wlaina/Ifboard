@@ -1396,6 +1396,23 @@ struct SyncTransferSettingsView: View {
             }
             .settingAnchor("clipSyncEntry", highlightedId: highlightedId)
 
+            if store.clipboardListening && clipSyncVM.syncEnabled {
+                DisclosureGroup {
+                    ControlCenterGuide()
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIconBadge(systemName: "switch.2", size: 32)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("控制中心同步按钮")
+                            Text("自动同步没触发时，下滑点一下就传")
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                }
+                .settingAnchor("clipControlCenter", highlightedId: highlightedId)
+            }
+
             // 规格 A8：只显示当前主同步，其余方式不铺开，只给一行「更换同步方式」
             Button {
                 showSwitchMethodSheet = true

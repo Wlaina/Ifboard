@@ -4,6 +4,8 @@ import UIKit
 
 @main
 struct IfboardApp: App {
+    @UIApplicationDelegateAdaptor(IfboardAppDelegate.self) private var appDelegate
+
     init() {
         // iOS 15 的列表是 UITableView，自带灰底会盖住暖纸底色
         if #unavailable(iOS 16.0) {
@@ -16,6 +18,7 @@ struct IfboardApp: App {
             // 界面统一显示简体中文，不跟系统语言变（与安卓、Windows 1.6.0 一致）；
             // 系统控件的文字由 Info.plist 的 CFBundleLocalizations = zh-Hans 决定
             ContentView()
+                .overlay(ManualClipSyncCard(model: ManualClipSync.shared))
                 .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
         }
     }
@@ -71,6 +74,12 @@ struct ContentView: View {
         }
         .onOpenURL { url in
             handleOpenURL(url)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ClipActionInbox.notification)) { _ in
+            ManualClipSync.shared.runPending()
+        }
+        .onReceive(ManualClipSync.shared.$phase) { phase in
+            if case .done = phase { clipSyncVM.reload() }
         }
         .onChange(of: scenePhase) { newPhase in
             handleScenePhaseChange(newPhase)
@@ -251,6 +260,8 @@ struct ContentView: View {
             return
         }
         didBootstrap = true
+        PinSyncManager.shared.start()
+        PinSyncManager.shared.onChanged = { [weak vm = clipSyncVM] in vm?.reloadHistory() }
         // 冷启动不会触发 scenePhase 的 .active 变化：先把键盘写回钥匙串的设置拉过来再读
         SettingsBridge.shared.sync()
         let settingsStore = store
@@ -286,8 +297,11 @@ struct ContentView: View {
             await LocalNetworkPermissionChecker.shared.probe(force: false)
             FileTransferManager.shared.onAppBecameActive()
             ClipSyncManager.shared.onAppBecameActive()
+            PinSyncManager.shared.sync(minGapMs: 0)
             await RimeDictSyncManager.shared.runAutoSyncIfDueFromMainApp()
         }
+        ManualClipSync.shared.runPending()
+        ClipQuickActions.refresh()
         #if DEBUG
         // 自动验证用：启动参数 -ifboard.debug.url 直接打开某一页，避开系统的「要打开吗」弹窗
         if let raw = UserDefaults.standard.string(forKey: "ifboard.debug.url"), let url = URL(string: raw) {
@@ -313,6 +327,9 @@ struct ContentView: View {
             } else {
                 navPath = [.transfer]
             }
+        } else if host == "clip" {
+            // ifboard://clip/sync、/upload、/download：给旧系统的快捷指令「打开 URL」用
+            ClipActionInbox.post(String(path.drop(while: { $0 == "/" })))
         } else if host == "keyboard" || path.hasPrefix("/keyboard") {
             if isPad {
                 selectedPadRoute = .category(CategoryRoute(.keys))
@@ -334,7 +351,13 @@ struct ContentView: View {
             dictSyncVM.reload()
             isKeyboardEnabled = KeyboardEnableStatus.isEnabled()
             Task {
+                // 从控制中心按钮打开的：先让那个动作做，免得「只下载」时自动同步抢着把本机的发出去
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                while ManualClipSync.shared.isBusy {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
                 await LocalNetworkPermissionChecker.shared.probe(force: false)
+                PinSyncManager.shared.sync(minGapMs: 60_000)
                 if FeatureAvailability.syncEnabled && ClipSyncManager.shared.isEnabled && ClipSyncManager.shared.isPaired {
                     if !FileTransferManager.shared.isLanConnected {
                         _ = await ClipSyncManager.shared.syncNow(readPasteboard: true)
@@ -349,6 +372,7 @@ struct ContentView: View {
             }
         case .background:
             SettingsBridge.shared.sync()
+            ClipQuickActions.refresh()
             RimeDictSyncManager.shared.onAppEnteredBackground()
             FileTransferManager.shared.onAppEnteredBackground()
             ClipSyncManager.shared.onAppEnteredBackground()

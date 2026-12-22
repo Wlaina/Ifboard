@@ -393,8 +393,12 @@ public final class CloudStore: RemoteSettingsStore {
     public private(set) var used: Int64 = 0
     public private(set) var quota: Int64 = 0
 
-    public init(access: CloudStoreAccess, timeout: TimeInterval = 30.0) {
+    /// 写入后让中转只通知这一件事（如 `"pins"`），不让别的设备以为词库也变了；旧版中转不认识，照常通知 `"files"`
+    private let notice: String?
+
+    public init(access: CloudStoreAccess, timeout: TimeInterval = 30.0, notice: String? = nil) {
         self.access = access
+        self.notice = notice
         var base = access.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         self.rootURLString = "\(base)/v1/\(access.room)/f"
@@ -503,6 +507,7 @@ public final class CloudStore: RemoteSettingsStore {
         var req = try makeRequest(urlString: "\(rootURLString)/\(id)", method: "PUT")
         req.setValue(meta, forHTTPHeaderField: "X-Ifb-Meta")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        if let notice { req.setValue(notice, forHTTPHeaderField: "X-Ifb-Notice") }
         req.httpBody = body
 
         let (respData, resp) = try await session.data(for: req)

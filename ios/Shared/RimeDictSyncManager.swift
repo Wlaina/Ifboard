@@ -262,12 +262,12 @@ final class RimeDictSyncManager {
     }
 
     /// 构造供云端备份使用的当前主同步后端句柄（仅局域网或未配好时返回 nil）
-    func activePrimaryBackupHandle() -> CloudBackupRemoteHandle? {
+    func activePrimaryBackupHandle(notice: String? = nil) -> CloudBackupRemoteHandle? {
         guard FeatureAvailability.syncEnabled else { return nil }
         switch SharedSettings.shared.syncMethod {
         case .cloudflare:
             guard let access = ClipSyncManager.shared.cloudAccess() else { return nil }
-            let cloud = CloudStore(access: access, timeout: 30.0)
+            let cloud = CloudStore(access: access, timeout: 30.0, notice: notice)
             return CloudBackupRemoteHandle(
                 label: "Cloudflare",
                 baseDir: CloudStore.rootBaseDir,
