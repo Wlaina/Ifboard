@@ -53,7 +53,7 @@ public static class Paths
             {
                 using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
                 using var key = baseKey.OpenSubKey(@"SOFTWARE\Ifboard\Engine");
-                root = key?.GetValue("WeaselRoot") as string;
+                root = key?.GetValue("EngineDir") as string;
             }
             catch
             {

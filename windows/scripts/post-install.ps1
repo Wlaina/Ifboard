@@ -17,7 +17,7 @@ function Test-MsPinyin { @(Get-WinUserLanguageList | ForEach-Object { $_.InputMe
 
 # 把 Ifboard 放进当前用户的语言列表；旧版带的小狼毫在原来的位置换成 Ifboard
 function Add-IfboardToLanguages {
-    & (Join-Path $engineDir "WeaselLanguageProfile.ps1") -Tip $ifbTip
+    & (Join-Path $engineDir "IfboardLanguageProfile.ps1") -Tip $ifbTip
     if ($LASTEXITCODE -ne 2) { return }
     # 电脑上还没有简体中文：加在最后，显示语言和原来的键盘都不变
     $langs = Get-WinUserLanguageList

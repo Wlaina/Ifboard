@@ -204,7 +204,7 @@ function EngineInstalled(): Boolean;
 var
   Dir: String;
 begin
-  Result := RegQueryStringValue(HKLM32, EngineKey, 'WeaselRoot', Dir)
+  Result := RegQueryStringValue(HKLM32, EngineKey, 'EngineDir', Dir)
     and (CompareText(RemoveBackslash(Dir), ExpandConstant('{app}\engine')) = 0)
     and FileExists(ExpandConstant('{sys}\ifboardtsf.dll'))
     and RegKeyExists(HKLM64, 'Software\Microsoft\CTF\TIP\{60352C7F-29FB-5003-8B8D-8FDC8636120F}');
