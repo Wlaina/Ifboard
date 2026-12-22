@@ -996,42 +996,23 @@ public partial class MainWindow : Window
     private void ExitApp_Click(object sender, RoutedEventArgs e) =>
         (System.Windows.Application.Current as App)?.ExitApplication();
 
-    private async void ImeIconSetting_Click(object sender, RoutedEventArgs e)
+    private bool _imeIconChanged;
+
+    /// <summary>和皮肤走同一条排队保存：部署途中再点也算数，不会弹回去</summary>
+    private void ImeIconSetting_Click(object sender, RoutedEventArgs e)
     {
         if (_isBindingUi || !IsLoaded) return;
-
-        if (_isOperationBusy || App.OperationGate.CurrentCount == 0)
-        {
-            RefreshImeIconChecksFromSettings(_settings);
-            ShowToast("另一项任务还在进行，请稍后再试", isError: true);
-            return;
-        }
-
         if (ReferenceEquals(sender, ShowTaskbarImeIconCheck))
-            _settings.ShowTaskbarImeIcon = ShowTaskbarImeIconCheck.IsChecked == true;
-        else if (ReferenceEquals(sender, ShowAsciiSwitchTipCheck))
-            _settings.ShowAsciiSwitchTip = ShowAsciiSwitchTipCheck.IsChecked == true;
-
-        await RunExclusiveAsync(async () =>
         {
-            try
-            {
-                ShowToast("已保存，正在部署…", sticky: true);
-                SetStatus("正在部署…", isBusy: true, progressPercent: -1);
-                AppSettingsService.Save(_settings);
-                var showTaskbarIcon = _settings.ShowTaskbarImeIcon;
-                await Task.Run(() => RimeProcessService.ApplyTaskbarImeIconState(showTaskbarIcon));
-                WeaselSkinService.WriteWeaselCustomYaml(_settings);
-                var code = await RimeProcessService.DeployAsync();
-                SetStatus(code == 0 ? "已生效" : $"已保存，部署返回码 {code}", isError: code != 0, detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast(code == 0 ? "已生效" : $"部署返回码 {code}", isError: code != 0);
-            }
-            catch (Exception ex)
-            {
-                SetStatus($"更新图标设置失败：{ex.Message}", isError: true);
-                ShowToast("保存失败", isError: true);
-            }
-        });
+            _settings.ShowTaskbarImeIcon = ShowTaskbarImeIconCheck.IsChecked == true;
+            _imeIconChanged = true;
+        }
+        else
+        {
+            _settings.ShowAsciiSwitchTip = ShowAsciiSwitchTipCheck.IsChecked == true;
+        }
+        AppSettingsService.Save(_settings);
+        ScheduleSkinApply();
     }
 
     #endregion
@@ -1109,7 +1090,7 @@ public partial class MainWindow : Window
             try
             {
                 ShowToast("已保存，正在部署…", sticky: true);
-                SetStatus("正在部署皮肤…", isBusy: true, progressPercent: -1);
+                SetStatus("正在部署…", isBusy: true, progressPercent: -1);
                 _settings.WeaselTheme = SelectedSkinFromRadios();
                 _settings.Density = DensityStandardRadio.IsChecked == true ? LayoutDensity.Standard : LayoutDensity.Compact;
                 _settings.FontPoint = _fontPoint;
@@ -1118,6 +1099,12 @@ public partial class MainWindow : Window
                 _settings.DisableAppForcedAscii = DisableForcedAsciiCheck.IsChecked == true;
 
                 AppSettingsService.Save(_settings);
+                if (_imeIconChanged)
+                {
+                    _imeIconChanged = false;
+                    var show = _settings.ShowTaskbarImeIcon;
+                    await Task.Run(() => RimeProcessService.ApplyTaskbarImeIconState(show));
+                }
                 WeaselSkinService.WriteWeaselCustomYaml(_settings);
                 var code = await RimeProcessService.DeployAsync();
                 SetStatus(code == 0 ? "已生效" : $"已保存，部署返回码 {code}", isError: code != 0, detail: DateTime.Now.ToString("HH:mm:ss"));
@@ -1125,7 +1112,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SetStatus($"保存皮肤失败：{ex.Message}", isError: true);
+                SetStatus($"保存失败：{ex.Message}", isError: true);
                 ShowToast("保存失败", isError: true);
             }
         });

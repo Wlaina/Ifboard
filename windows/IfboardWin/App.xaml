@@ -1018,7 +1018,7 @@
             <!-- 皮肤卡片：14 圆角，选中外圈 2px 主题色描边 + 对勾徽标 -->
             <Style x:Key="SkinCardStyle" TargetType="RadioButton">
                 <Setter Property="Cursor" Value="Hand" />
-                <Setter Property="Margin" Value="0,0,12,0" />
+                <Setter Property="Margin" Value="0,0,12,8" />
                 <Setter Property="FocusVisualStyle" Value="{StaticResource WpFocusVisual}" />
                 <Setter Property="Template">
                     <Setter.Value>
