@@ -161,6 +161,8 @@ Root: HKCU; Subkey: "Software\Ifboard\Engine"; Flags: dontcreatekey uninsdeletek
 
 [UninstallRun]
 Filename: "{app}\engine\IfboardEngineSetup.exe"; Parameters: "/u"; Flags: waituntilterminated; RunOnceId: "UnregisterIfboardIme"
+; 注销前如果有程序正好把引擎又带起来了，再停一次，免得删不掉文件
+Filename: "taskkill.exe"; Parameters: "/F /IM IfboardEngine.exe /IM IfboardDeployer.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopIfboardEngine"
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Ifboard Clipboard Sync"""; Flags: runhidden; RunOnceId: "RemoveIfboardClipFirewall"
 Filename: "reg.exe"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v IfboardDesktopTray /f"; Flags: runhidden; RunOnceId: "RemoveIfboardTrayRunKey"
 
