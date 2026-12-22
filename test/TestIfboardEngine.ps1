@@ -36,16 +36,6 @@ $OutputEncoding = [Text.Encoding]::ASCII
 $list = New-WinUserLanguageList 'zh-Hans-CN'
 Set-WinUserLanguageList $list -Force
 Run $OldWeasel '/S' 180
-Write-Output ('after installing the old Weasel: ' + ((Get-Tips) -join ' , '))
-Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\CTF\TIP' | ForEach-Object { '  TIP ' + $_.PSChildName }
-Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}\LanguageProfile' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { '  ' + $_.Name }
-Get-Process WeaselServer -ErrorAction SilentlyContinue | ForEach-Object { '  running ' + $_.Path }
-$list = Get-WinUserLanguageList
-$list | ForEach-Object { '  ' + $_.LanguageTag }
-$list[0].InputMethodTips.Clear()
-foreach ($t in $tipWeasel, $tipPinyin) { [void]$list[0].InputMethodTips.Add($t) }
-Set-WinUserLanguageList $list -Force
-# 服务器版 Windows 可能会调整顺序或丢掉没装的输入法，所以以实际结果为准
 $old = @(Get-Tips)
 Write-Output ('language list: ' + ($old -join ' , '))
 Assert ($old -icontains $tipWeasel) 'the old Weasel layout is in place'
@@ -55,6 +45,7 @@ $expected = @($old | ForEach-Object { if ($_ -ieq $tipWeasel) { $tip } else { $_
 New-Item -ItemType Directory $root -Force | Out-Null
 Copy-Item "$Engine\*" $root -Recurse -Force
 Run "$root\IfboardEngineSetup.exe" '/s'
+foreach ($i in 1..3) { Write-Output ("language list after $i s: " + ((Get-Tips) -join ' , ')); Start-Sleep -Seconds 1 }
 Write-Output ('language list: ' + ((Get-Tips) -join ' , '))
 Assert ((Get-Tips) -join ',' -ieq ($expected -join ',')) 'Ifboard took the place of Weasel in the language list'
 Assert (Test-Path "$env:WINDIR\System32\ifboardtsf.dll") '64-bit DLL installed'
