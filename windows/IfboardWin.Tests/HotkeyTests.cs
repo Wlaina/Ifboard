@@ -1,0 +1,206 @@
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using IfboardWin.Models;
+using IfboardWin.Services;
+using Xunit;
+
+namespace IfboardWin.Tests;
+
+public class HotkeyTests
+{
+    private static string Source(string name, [CallerFilePath] string here = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "IfboardWin", name));
+
+    private static Chord C(string s) => Chord.Parse(s) ?? throw new ArgumentException(s);
+    private static HotkeyAction A(string id) => Hotkeys.Find(id)!;
+
+    [Theory]
+    [InlineData("Alt+V")]
+    [InlineData("Ctrl+Alt+Shift+F12")]
+    [InlineData("Ctrl+.")]
+    [InlineData("Ctrl+-")]
+    [InlineData("Ctrl+=")]
+    [InlineData("Ctrl+`")]
+    [InlineData("Alt+小键盘5")]
+    [InlineData("Alt+←")]
+    [InlineData("F4")]
+    public void ChordTextRoundTrips(string text) => Assert.Equal(text, C(text).ToString());
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Ctrl+")]
+    [InlineData("Ctrl+不存在")]
+    [InlineData(null)]
+    public void UnknownTextIsNoChord(string? text) => Assert.Null(Chord.Parse(text));
+
+    [Fact]
+    public void EveryKeyRoundTripsThroughBothForms()
+    {
+        for (var vk = 1; vk < 256; vk++)
+            foreach (var shift in new[] { false, true })
+            {
+                var c = new Chord(true, false, shift, vk);
+                if (!c.IsKnown) continue;
+                Assert.Equal(c, Chord.Parse(c.ToString()));
+                foreach (var name in c.RimeNames()) Assert.Equal(c, Chord.FromRime(name));
+            }
+    }
+
+    [Fact]
+    public void RimeNamesCoverShiftAndCapsLock()
+    {
+        Assert.Equal(["Control+Shift+F", "Control+Shift+f"], C("Ctrl+Shift+F").RimeNames());
+        Assert.Equal(["Control+Shift+dollar", "Control+Shift+4"], C("Ctrl+Shift+4").RimeNames());
+        Assert.Equal(["Control+d", "Control+D"], C("Ctrl+D").RimeNames());
+        Assert.Equal(["Control+period"], C("Ctrl+.").RimeNames());
+        Assert.Equal(["F4"], C("F4").RimeNames());
+    }
+
+    [Fact]
+    public void DefaultsNeverClashAndPassTheirOwnRules()
+    {
+        var s = new AppSettings();
+        var p = new RimePreferences();
+        foreach (var a in Hotkeys.All)
+        {
+            // RimePreferences 里的默认值和清单里写的默认键必须是同一个
+            if (!a.Global) Assert.Equal(a.Default, Hotkeys.GetRime(p, a.Id));
+            if (Chord.Parse(a.Default) is { } c) Assert.Null(Hotkeys.Reject(a, c, s, p));
+            else Assert.Equal("", a.Default);
+        }
+        Assert.Equal(Hotkeys.All.Count, Hotkeys.All.Select(a => a.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void OldSettingsKeepAltV()
+    {
+        var old = JsonSerializer.Deserialize<AppSettings>("{}")!;
+        Assert.Equal(C("Alt+V"), Hotkeys.Get(A(Hotkeys.Clip), old, new RimePreferences()));
+    }
+
+    [Fact]
+    public void ChangedClearedAndRestoredSurviveSaving()
+    {
+        var s = new AppSettings();
+        Hotkeys.SetGlobal(s, A(Hotkeys.Clip), C("Ctrl+Alt+Q"));
+        Hotkeys.SetGlobal(s, A(Hotkeys.Transfer), null);
+        s = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(s))!;
+        Assert.Equal(C("Ctrl+Alt+Q"), Hotkeys.Get(A(Hotkeys.Clip), s, new()));
+        Assert.Null(Hotkeys.Get(A(Hotkeys.Transfer), s, new()));
+
+        // 恢复默认就不再留记录
+        Hotkeys.SetGlobal(s, A(Hotkeys.Clip), C("Alt+V"));
+        Assert.False(s.Hotkeys!.ContainsKey(Hotkeys.Clip));
+
+        s.Hotkeys[Hotkeys.Clip] = "乱写的";
+        Assert.Equal(C("Alt+V"), Hotkeys.Get(A(Hotkeys.Clip), s, new()));
+    }
+
+    [Fact]
+    public void BackupKeepsHotkeys()
+    {
+        var s = new AppSettings();
+        Hotkeys.SetGlobal(s, A(Hotkeys.Main), C("Ctrl+Alt+I"));
+        var merged = BackupService.MergeRestoredSettings(new AppSettings(), BackupService.SanitizeSettingsForBackup(s));
+        Assert.Equal(C("Ctrl+Alt+I"), Hotkeys.Get(A(Hotkeys.Main), merged, new()));
+    }
+
+    [Theory]
+    [InlineData(Hotkeys.Clip, "V")]          // 打字会误触
+    [InlineData(Hotkeys.Clip, "Shift+V")]
+    [InlineData(Hotkeys.Clip, "F5")]
+    [InlineData(Hotkeys.Clip, "Ctrl+C")]     // 各种软件都在用
+    [InlineData(Hotkeys.Clip, "Ctrl+Space")]
+    [InlineData(Hotkeys.Clip, "Alt+F4")]
+    [InlineData(Hotkeys.Clip, "Alt+Shift+T")] // 已经给了传输文件
+    [InlineData(Hotkeys.Clip, "Ctrl+Shift+F")] // 已经给了简繁
+    [InlineData(Hotkeys.Clip, "Ctrl+Shift+3")]
+    [InlineData(Hotkeys.Trad, "Alt+J")]      // 引擎收不到 Alt 组合键
+    [InlineData(Hotkeys.Trad, "J")]
+    [InlineData(Hotkeys.Trad, "Shift+J")]
+    [InlineData(Hotkeys.Trad, "Ctrl+`")]     // 用 F4 时 Ctrl+` 也是方案选单
+    [InlineData(Hotkeys.Trad, "Ctrl+.")]
+    public void BadChordsAreRejected(string id, string chord) =>
+        Assert.NotNull(Hotkeys.Reject(A(id), C(chord), new AppSettings(), new RimePreferences()));
+
+    [Theory]
+    [InlineData(Hotkeys.Clip, "Ctrl+Shift+V")]
+    [InlineData(Hotkeys.Clip, "F13")]
+    [InlineData(Hotkeys.Main, "Ctrl+Alt+I")]
+    [InlineData(Hotkeys.Menu, "Ctrl+`")]
+    [InlineData(Hotkeys.Full, "F9")]
+    public void GoodChordsPass(string id, string chord) =>
+        Assert.Null(Hotkeys.Reject(A(id), C(chord), new AppSettings(), new RimePreferences()));
+
+    [Fact]
+    public void RimeKeysReadBackExactlyAsWritten()
+    {
+        var p = new RimePreferences
+        {
+            AsciiModeKey = "Ctrl+Shift+K", AsciiPunctKey = "Ctrl+/", TraditionalKey = "", FullShapeKey = "F9",
+            EmojiKey = "Ctrl+Shift+4", MenuKey = "Ctrl+Shift+;", ForgetKey = "Ctrl+D"
+        };
+        var back = new RimePreferences();
+        RimeConfigService.ReadHotkeys(RimeConfigService.BuildDefaultCustomYaml(p), back);
+        foreach (var a in Hotkeys.All.Where(a => !a.Global))
+            Assert.Equal(Hotkeys.GetRime(p, a.Id), Hotkeys.GetRime(back, a.Id));
+
+        back = new RimePreferences();
+        RimeConfigService.ReadHotkeys(RimeConfigService.BuildDefaultCustomYaml(new RimePreferences { MenuKey = "" }), back);
+        Assert.Equal("", back.MenuKey);
+    }
+
+    [Fact]
+    public void DefaultYamlLeavesSchemaMenuAloneAndReadsOldFiles()
+    {
+        Assert.DoesNotContain("switcher/hotkeys", RimeConfigService.BuildDefaultCustomYaml(new RimePreferences()));
+        var back = new RimePreferences();
+        RimeConfigService.ReadHotkeys("""
+              key_binder/bindings/+:
+                - { when: always, accept: Control+space, toggle: ascii_mode }
+                - { when: always, accept: Control+Shift+F, toggle: traditionalization }
+                - { when: always, accept: Control+Shift+f, toggle: traditionalization }
+                - { when: always, accept: Control+period, toggle: ascii_punct }
+                - { when: has_menu, accept: Control+k, send: Control+Delete }
+            """, back);
+        Assert.Equal(("", "Ctrl+.", "Ctrl+Shift+F", "F4", "Ctrl+K"),
+            (back.AsciiModeKey, back.AsciiPunctKey, back.TraditionalKey, back.MenuKey, back.ForgetKey));
+    }
+
+    [Fact]
+    public void NoBindingsMeansNoEmptyList()
+    {
+        var yaml = RimeConfigService.BuildDefaultCustomYaml(new RimePreferences
+        {
+            CtrlSpaceOnlySwitch = false, AsciiPunctKey = "", TraditionalKey = "", TabPageFlip = false,
+            CommaPeriodPageFlip = false, MinusEqualPageFlip = true, BracketPageFlip = false, SemicolonQuoteSelect = false
+        });
+        Assert.DoesNotContain("key_binder/bindings/+:", yaml);
+    }
+
+    [Fact]
+    public void EveryActionHasExactlyOneRow()
+    {
+        var ids = Regex.Matches(Source("MainWindow.xaml"), "ActionId=\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(Hotkeys.All.Select(a => a.Id).Order(), ids.Order());
+    }
+
+    [Fact]
+    public void EveryGlobalActionDoesSomething()
+    {
+        var app = Source("App.Hotkeys.cs");
+        foreach (var f in typeof(Hotkeys).GetFields().Where(f => f is { IsLiteral: true } && A((string)f.GetRawConstantValue()!).Global))
+            Assert.Contains($"case Hotkeys.{f.Name}:", app);
+    }
+
+    [Fact]
+    public void SwitchedOffFeaturesGiveTheirKeysBack()
+    {
+        var s = new AppSettings { ClipboardFeatureEnabled = false, SyncFeatureEnabled = false };
+        foreach (var id in new[] { Hotkeys.Clip, Hotkeys.Plain, Hotkeys.Pin1, Hotkeys.Pin2, Hotkeys.Pin3, Hotkeys.Transfer, Hotkeys.Sync, Hotkeys.ClipSync })
+            Assert.False(Hotkeys.Available(id, s), id);
+        Assert.True(Hotkeys.Available(Hotkeys.Main, s));
+    }
+}

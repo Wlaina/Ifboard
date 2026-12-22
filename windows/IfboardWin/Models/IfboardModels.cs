@@ -93,6 +93,9 @@ public sealed class AppSettings
     /// <summary>任务栏右下角的 Ifboard 图标，默认不显示：右键「中 / 英」就能打开控制中心，不需要两个图标</summary>
     public bool ShowTrayIcon { get; set; }
 
+    /// <summary>改过的全局快捷键（Services/Hotkeys.cs 里的 Id → 「Ctrl+Shift+T」）；空字符串是关掉，没写的用默认</summary>
+    public Dictionary<string, string>? Hotkeys { get; set; }
+
     /// <summary>界面主色（Theme/Accent.cs 里的 Id）；AccentColor 是「自己调」的颜色</summary>
     public string Accent { get; set; } = "coral";
     public string AccentColor { get; set; } = "#CC785C";
@@ -183,8 +186,17 @@ public sealed class RimePreferences
     public bool BracketPageFlip { get; set; }
     /// <summary>用 ; 和 ' 选第 2、3 个候选</summary>
     public bool SemicolonQuoteSelect { get; set; }
-    /// <summary>忘记候选词的附加快捷键（Rime 键名）；空 = 只用 Ctrl+Delete</summary>
+    // 输入法里的快捷键，写成「Ctrl+Shift+F」；空 = 不设
+    /// <summary>忘记候选词的附加快捷键；Ctrl+Delete 始终可用</summary>
     public string ForgetKey { get; set; } = "";
+    /// <summary>切换中英文的附加快捷键；Ctrl+Space 由系统接管，始终可用</summary>
+    public string AsciiModeKey { get; set; } = "";
+    public string AsciiPunctKey { get; set; } = "Ctrl+.";
+    public string TraditionalKey { get; set; } = "Ctrl+Shift+F";
+    public string FullShapeKey { get; set; } = "";
+    public string EmojiKey { get; set; } = "";
+    /// <summary>方案选单；默认 F4 时 Ctrl+` 也能用</summary>
+    public string MenuKey { get; set; } = "F4";
     public bool GrammarEnabled { get; set; } = true;
     /// <summary>librime 拼写纠错会把邻键猜测混进候选、配合语法模型常被排到前面，实测偏激进，默认关闭</summary>
     public bool EnableCorrection { get; set; } = false;

@@ -36,7 +36,7 @@ public class TrayIconTests
     public void EverythingInTheIconMenuIsAlsoInTheControlCenter()
     {
         var xaml = Source("MainWindow.xaml");
-        foreach (var title in new[] { "传输文件", "打开剪贴板面板（Alt+V）", "立即同步词库与设置", "剪贴板同步（手机 ⇄ 电脑）", "退出 Ifboard", "任务栏显示 Ifboard 图标" })
+        foreach (var title in new[] { "传输文件", "打开剪贴板面板", "立即同步词库与设置", "剪贴板同步（手机 ⇄ 电脑）", "退出 Ifboard", "任务栏显示 Ifboard 图标" })
             Assert.Contains($"Title=\"{title}\"", xaml);
         Assert.Contains("QuickDeployBtn", xaml);
     }

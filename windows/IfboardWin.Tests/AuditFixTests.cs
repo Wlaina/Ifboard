@@ -215,7 +215,7 @@ public class AuditFixTests
     {
         var on = RimeConfigService.BuildDefaultCustomYaml(new RimePreferences
         {
-            SemicolonQuoteSelect = true, BracketPageFlip = true, MinusEqualPageFlip = false, CommaPeriodPageFlip = true, ForgetKey = "Control+d"
+            SemicolonQuoteSelect = true, BracketPageFlip = true, MinusEqualPageFlip = false, CommaPeriodPageFlip = true, ForgetKey = "Ctrl+D"
         });
         Assert.Contains("semicolon", on);
         Assert.Contains("bracketleft", on);

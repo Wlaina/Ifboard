@@ -22,8 +22,7 @@ public static class RimeConfigService
             prefs.MinusEqualPageFlip = !text.Contains("accept: equal, send: equal", StringComparison.Ordinal);
             prefs.BracketPageFlip = text.Contains("accept: bracketright, send: Page_Down", StringComparison.Ordinal);
             prefs.SemicolonQuoteSelect = text.Contains("accept: semicolon, send: 2", StringComparison.Ordinal);
-            prefs.ForgetKey = ForgetKeyChoices.FirstOrDefault(k =>
-                k.Length > 0 && text.Contains($"accept: {k}, send: Control+Delete", StringComparison.Ordinal)) ?? "";
+            ReadHotkeys(text, prefs);
             foreach (var raw in lines)
             {
                 var line = raw.Trim();
@@ -128,8 +127,35 @@ public static class RimeConfigService
     private const string LinearArrowsKey = "ifboard/linear_arrows";
     private const string KeepHighlightKey = "ifboard/keep_highlight_on_back";
 
-    /// <summary>忘记候选词可选的附加快捷键（Ctrl+Delete 始终可用）</summary>
-    internal static readonly string[] ForgetKeyChoices = ["", "Control+d", "Control+k"];
+    internal static void ReadHotkeys(string text, RimePreferences prefs)
+    {
+        prefs.ForgetKey = ReadKey(text, "send: Control+Delete");
+        prefs.AsciiModeKey = ReadKey(text, "toggle: ascii_mode");
+        prefs.AsciiPunctKey = ReadKey(text, "toggle: ascii_punct");
+        prefs.TraditionalKey = ReadKey(text, "toggle: traditionalization");
+        prefs.FullShapeKey = ReadKey(text, "toggle: full_shape");
+        prefs.EmojiKey = ReadKey(text, "toggle: emoji");
+        var menu = System.Text.RegularExpressions.Regex.Match(text, @"^\s*switcher/hotkeys:\s*\[([^\]]*)\]",
+            System.Text.RegularExpressions.RegexOptions.Multiline);
+        if (menu.Success) prefs.MenuKey = Chord.FromRime(menu.Groups[1].Value.Split(',')[0])?.ToString() ?? "";
+    }
+
+    /// <summary>从 key_binder 的规则里读回一个快捷键；没有这一条就是没设。Ctrl+Space 是固定的，不算自己设的</summary>
+    private static string ReadKey(string text, string action)
+    {
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                     text, @"accept: ([^,\s]+), " + System.Text.RegularExpressions.Regex.Escape(action) + @"\b"))
+            if (m.Groups[1].Value != "Control+space" && Chord.FromRime(m.Groups[1].Value) is { } chord)
+                return chord.ToString();
+        return "";
+    }
+
+    private static void AppendKey(StringBuilder sb, string key, string when, string action)
+    {
+        if (Chord.Parse(key) is not { } chord) return;
+        foreach (var name in chord.RimeNames())
+            sb.AppendLine($"    - {{ when: {when}, accept: {name}, {action} }}");
+    }
 
     private const string AsciiAutoSpaceProcessor = "lua_processor@*ifb_ascii_autospace";
 
@@ -369,12 +395,23 @@ public static class RimeConfigService
             sb.AppendLine();
         }
 
-        sb.AppendLine("  key_binder/bindings/+:");
+        if (prefs.MenuKey != "F4")
+        {
+            sb.AppendLine("  # 方案选单换了快捷键，F4 和 Ctrl+` 不再使用");
+            sb.AppendLine($"  switcher/hotkeys: [ {string.Join(", ", Chord.Parse(prefs.MenuKey)?.RimeNames() ?? [])} ]");
+            sb.AppendLine();
+        }
+
+        const string bindings = "  key_binder/bindings/+:";
+        sb.AppendLine(bindings);
+        var bindingsEnd = sb.Length;
         if (prefs.CtrlSpaceOnlySwitch)
             sb.AppendLine("    - { when: always, accept: Control+space, toggle: ascii_mode }");
-        sb.AppendLine("    - { when: always, accept: Control+Shift+F, toggle: traditionalization }");
-        sb.AppendLine("    - { when: always, accept: Control+Shift+f, toggle: traditionalization }");
-        sb.AppendLine("    - { when: always, accept: Control+period, toggle: ascii_punct }");
+        AppendKey(sb, prefs.AsciiModeKey, "always", "toggle: ascii_mode");
+        AppendKey(sb, prefs.TraditionalKey, "always", "toggle: traditionalization");
+        AppendKey(sb, prefs.AsciiPunctKey, "always", "toggle: ascii_punct");
+        AppendKey(sb, prefs.FullShapeKey, "always", "toggle: full_shape");
+        AppendKey(sb, prefs.EmojiKey, "always", "toggle: emoji");
         if (prefs.TabPageFlip)
         {
             sb.AppendLine("    - { when: has_menu, accept: Tab, send: Page_Down }");
@@ -401,8 +438,9 @@ public static class RimeConfigService
             sb.AppendLine("    - { when: has_menu, accept: semicolon, send: 2 }");
             sb.AppendLine("    - { when: has_menu, accept: apostrophe, send: 3 }");
         }
-        if (prefs.ForgetKey.Length > 0 && ForgetKeyChoices.Contains(prefs.ForgetKey))
-            sb.AppendLine($"    - {{ when: has_menu, accept: {prefs.ForgetKey}, send: Control+Delete }}");
+        AppendKey(sb, prefs.ForgetKey, "has_menu", "send: Control+Delete");
+        // 全都关掉时不能留一个空的列表
+        if (sb.Length == bindingsEnd) sb.Length -= bindings.Length + Environment.NewLine.Length;
         if (prefs.BracketPageFlip)
         {
             sb.AppendLine("  # [ ] 用来翻页，就不再取词的首字、末字");

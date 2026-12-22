@@ -241,33 +241,7 @@ public partial class App : System.Windows.Application
 
     private TransferWindow? _transferWindow;
     private ClipPanelWindow? _clipPanel;
-    private HotkeyHost? _hotkey;
     private bool _clipPanelToggling;
-
-    /// <summary>只收 WM_HOTKEY 的消息窗口（不初始化 WPF 渲染，常驻零开销）</summary>
-    private sealed class HotkeyHost : WinForms.NativeWindow
-    {
-        private const int WM_HOTKEY = 0x0312;
-        private readonly Action _onHotkey;
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-        public HotkeyHost(Action onHotkey)
-        {
-            _onHotkey = onHotkey;
-            CreateHandle(new WinForms.CreateParams { Caption = "IfboardHotkey", Parent = new IntPtr(-3) });
-        }
-
-        protected override void WndProc(ref WinForms.Message m)
-        {
-            if (m.Msg == WM_HOTKEY) _onHotkey();
-            base.WndProc(ref m);
-        }
-    }
 
     /// <summary>启动后在屏幕外预创建并预热剪贴板面板（不抢焦点、不闪烁）</summary>
     private void PrewarmClipPanel()
@@ -280,7 +254,7 @@ public partial class App : System.Windows.Application
         }
         catch
         {
-            // 预热失败不阻塞启动，首次按 Alt+V 时按需创建
+            // 预热失败不阻塞启动，首次打开时按需创建
         }
     }
 
@@ -289,33 +263,14 @@ public partial class App : System.Windows.Application
         ClipboardSyncService.SetLocalMonitor(settings.ClipboardFeatureEnabled, Dispatcher);
         if (settings.ClipboardFeatureEnabled)
         {
-            if (_hotkey == null)
-                RegisterClipPanelHotkey();
             if (_clipPanel == null)
                 Dispatcher.BeginInvoke(PrewarmClipPanel, DispatcherPriority.ApplicationIdle);
         }
         else
         {
-            UnregisterClipPanelHotkey();
             CloseClipPanelIfOpen();
         }
-    }
-
-    private void UnregisterClipPanelHotkey()
-    {
-        try
-        {
-            if (_hotkey != null)
-            {
-                HotkeyHost.UnregisterHotKey(_hotkey.Handle, 1);
-                _hotkey.DestroyHandle();
-                _hotkey = null;
-            }
-        }
-        catch
-        {
-            _hotkey = null;
-        }
+        ApplyHotkeys(settings);
     }
 
     public void CloseClipPanelIfOpen()
@@ -328,30 +283,6 @@ public partial class App : System.Windows.Application
         }
         catch { }
         _clipPanel = null;
-    }
-
-    /// <summary>Alt+V 呼出全设备剪贴板面板；被别的程序占用时提示一次</summary>
-    private void RegisterClipPanelHotkey()
-    {
-        if (_hotkey != null || !Features.ClipboardEnabled()) return;
-        const uint MOD_ALT = 0x0001, MOD_NOREPEAT = 0x4000, VK_V = 0x56;
-        try
-        {
-            // HotkeyHost 在 UI 线程上创建，同步响应 WM_HOTKEY 可直接承接系统授予的前台切换权限
-            _hotkey = new HotkeyHost(() =>
-            {
-                if (Dispatcher.CheckAccess())
-                    ShowClipPanel();
-                else
-                    Dispatcher.BeginInvoke(ShowClipPanel);
-            });
-            if (!HotkeyHost.RegisterHotKey(_hotkey.Handle, 1, MOD_ALT | MOD_NOREPEAT, VK_V))
-                ShowTrayNotification("Alt+V 被占用", "另一个程序已经占用了 Alt+V，剪贴板面板暂时只能在控制中心的「剪贴板」页打开。");
-        }
-        catch
-        {
-            // 注册失败不影响其他功能
-        }
     }
 
     public void ShowClipPanel()
@@ -427,6 +358,7 @@ public partial class App : System.Windows.Application
             _ = StartClipboardSyncThenTrimAsync();
         if (!Features.TransferAvailable(settings))
             CloseTransferWindowIfOpen();
+        _mainWindow?.RefreshHotkeyUi();
         ConfigureJumpList(settings);
         _ = Task.Run(() => Features.SyncSendToShortcut(settings, allowRemoveOutsideInstallDir: true));
     }
@@ -601,7 +533,7 @@ public partial class App : System.Windows.Application
         _isExplicitExit = true;
         ClipboardSyncService.Stop();
         ClipboardSyncService.SetLocalMonitor(false, Dispatcher);
-        try { if (_hotkey != null) { HotkeyHost.UnregisterHotKey(_hotkey.Handle, 1); _hotkey.DestroyHandle(); } } catch { }
+        DisposeHotkeys();
         _autoBgTimer?.Stop();
         _autoBgTimer = null;
         _lightWatcher?.Dispose();
@@ -988,9 +920,9 @@ public partial class App : System.Windows.Application
         }
 
         if (Features.TransferAvailable(settings))
-            AddFeatureItem(MakeItem("传输文件…（手机 ⇄ 电脑）", () => ShowTransferWindow(null)));
+            AddFeatureItem(MakeItem("传输文件…" + HotkeySuffix(Hotkeys.Transfer, settings), () => ShowTransferWindow(null)));
         if (Features.ClipPanelAvailable(settings))
-            AddFeatureItem(MakeItem("剪贴板面板（Alt+V）", ShowClipPanel));
+            AddFeatureItem(MakeItem("剪贴板面板" + HotkeySuffix(Hotkeys.Clip, settings), ShowClipPanel));
         if (Features.DictSyncAvailable(settings))
             AddFeatureItem(MakeItem("立即同步词库与设置", () => _ = RunTrayWebDavSyncAsync(), isEnabled: !busy));
         if (Features.ClipSyncAvailable(settings))

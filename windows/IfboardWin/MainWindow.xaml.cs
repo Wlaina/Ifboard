@@ -189,6 +189,8 @@ public partial class MainWindow : Window
             RefreshClipboardSyncUi();
             RefreshSyncFeatureUi();
             RefreshClipboardFeatureUi();
+            Host?.ApplyHotkeys(_settings); // 导入备份、同步下来的设置也从这里进来
+            RefreshHotkeyUi();
             AutoCheckUpdateCheck.IsChecked = _settings.AutoCheckUpdate;
 
             var hasSavedPass = !string.IsNullOrWhiteSpace(_webDav.User) && !string.IsNullOrWhiteSpace(_webDav.Password);
@@ -228,9 +230,6 @@ public partial class MainWindow : Window
             ArrowsVerticalRadio.IsChecked = !_rimePrefs.ArrowsSelectHorizontally;
             SemicolonSelectCheck.IsChecked = _rimePrefs.SemicolonQuoteSelect;
             KeepHighlightCheck.IsChecked = _rimePrefs.KeepHighlightOnBack;
-            ForgetKeyDRadio.IsChecked = _rimePrefs.ForgetKey == "Control+d";
-            ForgetKeyKRadio.IsChecked = _rimePrefs.ForgetKey == "Control+k";
-            ForgetKeyDeleteRadio.IsChecked = _rimePrefs.ForgetKey.Length == 0;
             EnableCorrectionCheck.IsChecked = _rimePrefs.EnableCorrection;
             AsciiAutoSpaceCheck.IsChecked = _rimePrefs.AsciiAutoSpace;
             AsciiPunctDefaultCheck.IsChecked = _rimePrefs.AsciiPunctDefault;
@@ -913,7 +912,14 @@ public partial class MainWindow : Window
         ArrowsSelectHorizontally = ArrowsVerticalRadio.IsChecked != true,
         SemicolonQuoteSelect = SemicolonSelectCheck.IsChecked == true,
         KeepHighlightOnBack = KeepHighlightCheck.IsChecked == true,
-        ForgetKey = ForgetKeyDRadio.IsChecked == true ? "Control+d" : ForgetKeyKRadio.IsChecked == true ? "Control+k" : "",
+        // 快捷键页录好就写进 _rimePrefs 了
+        ForgetKey = _rimePrefs.ForgetKey,
+        AsciiModeKey = _rimePrefs.AsciiModeKey,
+        AsciiPunctKey = _rimePrefs.AsciiPunctKey,
+        TraditionalKey = _rimePrefs.TraditionalKey,
+        FullShapeKey = _rimePrefs.FullShapeKey,
+        EmojiKey = _rimePrefs.EmojiKey,
+        MenuKey = _rimePrefs.MenuKey,
         GrammarEnabled = GrammarEnabledCheck.IsChecked == true,
         EnableCorrection = EnableCorrectionCheck.IsChecked == true,
         AsciiAutoSpace = AsciiAutoSpaceCheck.IsChecked == true,

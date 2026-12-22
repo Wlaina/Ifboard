@@ -31,6 +31,8 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=force
 RestartApplications=no
+; 正被别的软件用着的旧输入法文件会改名，下次开机自动删掉，不用为它提醒重启
+RestartIfNeededByRun=no
 ; 引擎看到它就知道正在安装，不会把自己拉起来占住文件（名字和引擎源码里的 IFBOARD_SETUP_MUTEX 一致）
 SetupMutex=IfboardSetupRunning,Global\IfboardSetupRunning
 

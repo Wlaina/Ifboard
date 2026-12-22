@@ -412,8 +412,6 @@ public partial class ClipPanelWindow : Window
             _target = fg;
             GetWindowThreadProcessId(fg, out _targetPid);
         }
-        // Alt+V 的 V 被热键吃掉了，原窗口只看到 Alt 按下又松开，会去激活菜单栏（Office 会冒出一堆字母）。补一个没有含义的键打断它
-        if (GetAsyncKeyState(VkMenu) < 0) SendKeys(0xE8);
 
         _animGen++;
         _closing = false;
@@ -897,7 +895,25 @@ public partial class ClipPanelWindow : Window
         SendCtrlV();
     }
 
-    private static void SendCtrlV()
+    /// <summary>
+    /// 快捷键带 Alt 时，主键被热键吃掉了，原窗口只看到 Alt 按下又松开，会去激活菜单栏（Office 会冒出一堆字母）。
+    /// Alt+Shift、Ctrl+Shift 单独按又是 Windows 切换输入语言的键，道理一样。补一个没有含义的键打断它。
+    /// </summary>
+    internal static void MaskLoneAlt()
+    {
+        if (GetAsyncKeyState(VkMenu) < 0 || GetAsyncKeyState(0x10) < 0) SendKeys(0xE8);
+    }
+
+    /// <summary>等 Ctrl、Alt、Shift 都松开；按住超过一秒就替它松开</summary>
+    internal static async Task WaitModifiersReleasedAsync()
+    {
+        int[] mods = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5];
+        for (var i = 0; i < 100 && mods.Any(m => GetAsyncKeyState(m) < 0); i++) await Task.Delay(10);
+        foreach (var m in mods)
+            if (GetAsyncKeyState(m) < 0) Send(Key(m, true));
+    }
+
+    internal static void SendCtrlV()
     {
         const ushort VK_CONTROL = 0x11, VK_V = 0x56;
         // 先松开 Alt（用 Alt+V 呼出后可能还按着），再 Ctrl+V
