@@ -100,6 +100,15 @@ $result = Update-WeaselLanguageList $languageList $Tip `
 if ($result -eq 2) {
   exit 2
 }
+if ($Uninstall -and $result) {
+  # Ifboard 是这个语言唯一的输入法时，补回系统自带的，免得卸载后打不了中文
+  foreach ($language in $languageList) {
+    if ($language.InputMethodTips.Count) { continue }
+    foreach ($default in (New-WinUserLanguageList $language.LanguageTag)[0].InputMethodTips) {
+      [void]$language.InputMethodTips.Add($default)
+    }
+  }
+}
 if ($result) {
   Set-WinUserLanguageList -LanguageList $languageList -Force
 }

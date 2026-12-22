@@ -208,6 +208,11 @@ $testState.DefaultTip = $tipWeasel
 Assert-Test (($testState.Languages[0].InputMethodTips -join ',') -eq ($tipPinyin + ',' + $tipWeasel)) `
   'Uninstalling Ifboard removed a separately installed Weasel.'
 Assert-Test ($testState.DefaultTip -eq $tipWeasel) 'Uninstalling Ifboard changed an unrelated default.'
+$testState.Languages = @(New-TestLanguage 'zh-Hans-CN' @($tipHans))
+& $scriptPath -Tip $tipHans -Uninstall
+Assert-Test ($testState.Languages[0].InputMethodTips.Count -gt 0 -and
+  $testState.Languages[0].InputMethodTips -inotcontains $tipHans) `
+  'Uninstalling the only Chinese input method left no way to type Chinese.'
 $testState.Layouts = @($layout)
 $testState.DefaultTip = $null
 
