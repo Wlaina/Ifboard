@@ -271,6 +271,19 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   if (m_disabled)
     return FALSE;
   RimeSessionId session_id = to_session_id(ipc_id);
+  // 打到一半按 Ctrl+Space 切中英文：先把已经打的字母上屏（和按回车一样）。
+  // 不然系统关输入法时会自己把拼音留在文本里，引擎里又还有一份，结果出现两遍
+  if (keyEvent.keycode == ibus::Keycode::space &&
+      (keyEvent.mask & ~ibus::Modifier::LOCK_MASK) ==
+          ibus::Modifier::CONTROL_MASK) {
+    RIME_STRUCT(RimeStatus, status);
+    if (rime_api->get_status(session_id, &status)) {
+      const bool composing = !!status.is_composing;
+      rime_api->free_status(&status);
+      if (composing)
+        rime_api->process_key(session_id, ibus::Keycode::Return, 0);
+    }
+  }
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
