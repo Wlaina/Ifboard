@@ -40,13 +40,18 @@ $list = Get-WinUserLanguageList
 $list[0].InputMethodTips.Clear()
 foreach ($t in $tipWeasel, $tipPinyin) { [void]$list[0].InputMethodTips.Add($t) }
 Set-WinUserLanguageList $list -Force
-Assert ((Get-Tips) -join ',' -ieq "$tipWeasel,$tipPinyin") 'the old Weasel layout is in place'
+# 服务器版 Windows 可能会调整顺序或丢掉没装的输入法，所以以实际结果为准
+$old = @(Get-Tips)
+Write-Output ('language list: ' + ($old -join ' , '))
+Assert ($old -icontains $tipWeasel) 'the old Weasel layout is in place'
+$expected = @($old | ForEach-Object { if ($_ -ieq $tipWeasel) { $tip } else { $_ } })
 
 # 2. 装上新引擎，旧小狼毫还在（安装包随后才会卸载它）
 New-Item -ItemType Directory $root -Force | Out-Null
 Copy-Item "$Engine\*" $root -Recurse -Force
 Run "$root\IfboardEngineSetup.exe" '/s'
-Assert ((Get-Tips) -join ',' -ieq "$tip,$tipPinyin") 'Ifboard took the place of Weasel in the language list'
+Write-Output ('language list: ' + ((Get-Tips) -join ' , '))
+Assert ((Get-Tips) -join ',' -ieq ($expected -join ',')) 'Ifboard took the place of Weasel in the language list'
 Assert (Test-Path "$env:WINDIR\System32\ifboardtsf.dll") '64-bit DLL installed'
 Assert (Test-Path "$env:WINDIR\SysWOW64\ifboardtsf.dll") '32-bit DLL installed'
 foreach ($k in 'HKLM:\SOFTWARE\Classes\CLSID', 'HKLM:\SOFTWARE\Classes\WOW6432Node\CLSID') {
@@ -84,7 +89,9 @@ Start-Sleep -Seconds 2
 Assert (-not (Get-Process IfboardEngine -ErrorAction SilentlyContinue)) 'the engine quits on request'
 Run "$root\IfboardEngineSetup.exe" '/u'
 Assert ((Get-Tips) -inotcontains $tip) 'uninstall removed Ifboard from the language list'
-Assert ((Get-Tips) -icontains $tipPinyin) 'uninstall kept Microsoft Pinyin'
+Write-Output ('language list: ' + ((Get-Tips) -join ' , '))
+Assert (@(Get-Tips).Count -ge 1) 'Chinese still has an input method after uninstalling'
+if ($old -icontains $tipPinyin) { Assert ((Get-Tips) -icontains $tipPinyin) 'uninstall kept Microsoft Pinyin' }
 Assert (-not (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\CTF\TIP\$clsid")) 'uninstall removed the text service'
 Assert (-not (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Ifboard\Engine')) 'uninstall removed the registry key'
 Assert (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Rime\Weasel') 'uninstall left the old Weasel registration alone'
