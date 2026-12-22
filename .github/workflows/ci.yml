@@ -98,7 +98,9 @@ jobs:
           Copy-Item output\data\*.yaml, output\data\*.txt engine\data\
           Copy-Item output\data\opencc\*.json, output\data\opencc\*.ocd* engine\data\opencc\
           Copy-Item output\*.pdb symbols\
-          Copy-Item msbuild\Release\x64\TestWeaselIPC.exe, output\rime.dll testbin\
+          $test = Get-ChildItem -Recurse -Filter TestWeaselIPC.exe | Where-Object FullName -match 'x64' | Select-Object -First 1
+          if (-not $test) { throw '没有编出 TestWeaselIPC.exe' }
+          Copy-Item $test.FullName, output\rime.dll testbin\
           Get-ChildItem engine -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@v6
