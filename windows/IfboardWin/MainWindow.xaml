@@ -958,7 +958,7 @@
                             <TextBlock Text="故障排查" Style="{StaticResource CardTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="重启输入法服务" Hint="候选窗不出现或打字没反应时试试。" Keywords="重启 weaselserver 服务 卡住">
+                                    <theme:SettingRow Title="重启输入法服务" Hint="候选窗不出现或打字没反应时试试。" Keywords="重启 引擎 服务 卡住">
                                         <Button x:Name="RestartWeaselBtn" Style="{StaticResource GhostButtonStyle}" Content="重启服务" Click="RestartWeasel_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="从磁盘重新读取设置" Hint="手动改过配置文件后，让这个窗口显示最新的值。" Keywords="重新读取 刷新">
@@ -980,7 +980,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock Text="Ifboard for Windows" Style="{StaticResource CardTitleStyle}" Margin="0" FontSize="19" />
+                                        <TextBlock Text="Ifboard" Style="{StaticResource CardTitleStyle}" Margin="0" FontSize="19" />
                                         <TextBlock x:Name="AboutVersionText" Text="v1.6.0" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5"
                                                    Foreground="{DynamicResource WpMutedBrush}" Margin="0,4,0,0" />
                                         <TextBlock x:Name="AppUpdateInfoText" Text="自带输入引擎、全拼与多种双拼方案，可选下载万象词库与语法模型。" Style="{StaticResource HintTextStyle}" Margin="0,8,12,0" />

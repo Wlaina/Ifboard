@@ -1,4 +1,4 @@
-﻿#define MyAppName "Ifboard for Windows"
+﻿#define MyAppName "Ifboard"
 #define MyAppVersion "1.7.0"
 #define MyAppPublisher "Ifboard"
 #define MyAppURL "https://github.com/Wlaina/Ifboard"
@@ -21,6 +21,7 @@ LicenseFile=..\stage-public\rime-data\LICENSE
 OutputDir=..\dist
 OutputBaseFilename=Ifboard-Windows-Setup-{#MyAppVersion}
 SetupIconFile=..\IfboardWin\Assets\ifboard.ico
+UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
