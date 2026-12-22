@@ -27,11 +27,11 @@ static int ShowHelp() {
         L"/dict restore <file> - Restore a user dictionary snapshot\n"
         L"/dict export <dict> <file> - Export a user dictionary\n"
         L"/dict import <dict> <file> - Import a user dictionary");
-    MessageBox(NULL, help.c_str(), L"Weasel Deployer",
+    MessageBox(NULL, help.c_str(), L"Ifboard",
                MB_ICONINFORMATION | MB_OK);
   } else {
     MessageBox(NULL,
-               L"Usage: WeaselDeployer.exe [options]\n"
+               L"Usage: IfboardDeployer.exe [options]\n"
                L"/? or /help\t\t- Show this help message\n"
                L"/deploy\t\t- Update Workspace\n"
                L"/dict\t\t- Manage dictionary\n"
@@ -41,8 +41,8 @@ static int ShowHelp() {
                L"/dict export <dict> <file>\t- Export a user dictionary\n"
                L"/dict import <dict> <file>\t- Import a user dictionary\n"
                L"/sync\t\t- Sync user data\n"
-               L"/install\t\t- Install Weasel (Initial deployment)",
-               L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
+               L"/install\t\t- Install Ifboard (Initial deployment)",
+               L"Ifboard", MB_ICONINFORMATION | MB_OK);
   }
   return 0;
 }
@@ -97,7 +97,7 @@ int wmain(int argc, wchar_t* argv[]) {
   CreateDirectory(WeaselUserDataPath().c_str(), NULL);
 
   int ret = 0;
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"IfboardDeployerExclusiveMutex");
   if (!hMutex) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {

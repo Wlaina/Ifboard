@@ -79,8 +79,8 @@ void WeaselTrayIcon::DisableRefresh() {
 }
 
 void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
-  if (!state.display_tray_icon &&
-      !state.disabled)  // display notification when deploying
+  // Ifboard 控制中心自己有托盘图标和部署提示，引擎不再冒出第二个
+  if (!state.display_tray_icon)
   {
     if (m_mode != INITIAL) {
       RemoveIcon();

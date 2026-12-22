@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
   [string]$Tip,
@@ -73,14 +73,17 @@ if ($Library) {
   return
 }
 
-$legacyLayouts = @(Get-ChildItem `
+$legacyLayouts = @(if (-not $Uninstall) { Get-ChildItem `
     'Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Keyboard Layouts' |
   Where-Object {
     $imeFile = $_.GetValue('Ime File')
     $_.PSChildName -match '^[0-9a-f]{8}$' -and
     $imeFile -is [string] -and $imeFile -ieq 'weasel.ime'
-  })
+  } })
+# 1.6.2 及以前的 Ifboard 装的是官方小狼毫：换成 Ifboard 时留在原来的位置；卸载 Ifboard 时不碰它
+$weaselTsf = '{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{3D02CAB6-2B8E-4781-BA20-1C9267529467}'
 $legacyIds = @($legacyLayouts | ForEach-Object { $_.PSChildName })
+$legacyIds += if ($Uninstall) { ($Tip -split ':', 2)[1] } else { $weaselTsf }
 $substitutesPath = 'Registry::HKEY_CURRENT_USER\Keyboard Layout\Substitutes'
 $aliases = @()
 if ($legacyIds.Count -and (Test-Path $substitutesPath)) {
@@ -90,7 +93,7 @@ if ($legacyIds.Count -and (Test-Path $substitutesPath)) {
     })
   $legacyIds += $aliases
 }
-$defaultTip = if ($legacyLayouts.Count) { (Get-WinDefaultInputMethodOverride).InputMethodTip }
+$defaultTip = if ($legacyIds.Count) { (Get-WinDefaultInputMethodOverride).InputMethodTip }
 $languageList = Get-WinUserLanguageList
 $result = Update-WeaselLanguageList $languageList $Tip `
   -Remove:$Uninstall -LegacyLayouts $legacyIds
@@ -102,8 +105,8 @@ if ($result) {
 }
 
 # Migrate this user's input methods; other accounts may still use the shared IMM.
-if ($legacyLayouts.Count) {
-  if (-not $Uninstall) {
+if ($legacyIds.Count) {
+  if ($legacyLayouts.Count -and -not $Uninstall) {
     $updatedList = Get-WinUserLanguageList
     foreach ($language in $languageList) {
       $actual = @($updatedList | Where-Object { $_.LanguageTag -ieq $language.LanguageTag })
@@ -155,11 +158,6 @@ if ($legacyLayouts.Count) {
       if ($legacyIds -icontains $substitutes.GetValue($alias)) {
         Remove-ItemProperty -LiteralPath $substitutesPath -Name $alias
       }
-    }
-  }
-  if ($Uninstall) {
-    foreach ($layout in $legacyLayouts) {
-      Remove-Item -LiteralPath $layout.PSPath
     }
   }
 }

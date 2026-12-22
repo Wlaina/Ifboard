@@ -1,11 +1,12 @@
 #include "stdafx.h"
 #include <filesystem>
 #include <string>
+#include <WeaselConstants.h>
 #include <WeaselUtility.h>
 
 fs::path WeaselUserDataPath() {
   WCHAR _path[MAX_PATH] = {0};
-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
+  const WCHAR KEY[] = WEASEL_REG_KEY;
   HKEY hKey;
   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
   if (ret == ERROR_SUCCESS) {

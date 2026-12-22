@@ -21,17 +21,6 @@ int WeaselServerApp::Run() {
   }
   LOG(INFO) << "IPC server window started";
 
-  // win_sparkle_set_appcast_url("http://localhost:8000/weasel/update/appcast.xml");
-  win_sparkle_set_registry_path("Software\\Rime\\Weasel\\Updates");
-  if (GetThreadUILanguage() ==
-      MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
-    win_sparkle_set_lang("zh-TW");
-  else if (GetThreadUILanguage() ==
-           MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
-    win_sparkle_set_lang("zh-CN");
-  else
-    win_sparkle_set_lang("en");
-  win_sparkle_init();
   LOG(INFO) << "creating candidate UI";
   if (!m_ui.Create(m_server.GetHWnd())) {
     LOG(ERROR) << "failed to create candidate UI";
@@ -60,37 +49,27 @@ int WeaselServerApp::Run() {
   m_handler->Finalize();
   m_ui.Destroy();
   tray_icon.RemoveIcon();
-  win_sparkle_cleanup();
 
   return ret;
 }
 
 void WeaselServerApp::SetupMenuHandlers() {
-  std::filesystem::path dir = install_dir();
+  // 引擎装在 Ifboard\engine 里，控制中心在上一层
+  const fs::path dir = install_dir();
+  const fs::path control_center =
+      dir.parent_path().parent_path() / IFBOARD_CONTROL_CENTER_EXE;
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                           [this] { return m_server.Stop() == 0; });
-  m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
-                                    std::wstring(L"/deploy")));
-  m_server.AddMenuHandler(
-      ID_WEASELTRAY_SETTINGS,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring()));
-  m_server.AddMenuHandler(
-      ID_WEASELTRAY_DICT_MANAGEMENT,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));
-  m_server.AddMenuHandler(
-      ID_WEASELTRAY_SYNC,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/sync")));
-  m_server.AddMenuHandler(ID_WEASELTRAY_WIKI,
-                          std::bind(open, L"https://rime.im/docs/"));
-  m_server.AddMenuHandler(ID_WEASELTRAY_HOMEPAGE,
-                          std::bind(open, L"https://rime.im/"));
-  m_server.AddMenuHandler(ID_WEASELTRAY_FORUM,
-                          std::bind(open, L"https://rime.im/discuss/"));
-  m_server.AddMenuHandler(ID_WEASELTRAY_CHECKUPDATE, check_update);
-  m_server.AddMenuHandler(ID_WEASELTRAY_INSTALLDIR, std::bind(explore, dir));
-  m_server.AddMenuHandler(ID_WEASELTRAY_USERCONFIG,
-                          std::bind(explore, WeaselUserDataPath()));
-  m_server.AddMenuHandler(ID_WEASELTRAY_LOGDIR,
-                          std::bind(explore, WeaselLogPath()));
+  m_server.AddMenuHandler(ID_WEASELTRAY_RERUN_SERVICE, [dir] {
+    return execute(dir / IFBOARD_SERVER_EXE, std::wstring());
+  });
+  const auto open_with = [this, control_center](UINT id, const wchar_t* args) {
+    m_server.AddMenuHandler(id, [control_center, args] {
+      AllowSetForegroundWindow(ASFW_ANY);
+      return execute(control_center, args);
+    });
+  };
+  open_with(ID_IFBOARD_OPEN, L"--show");
+  open_with(ID_IFBOARD_SYNC, L"--sync");
+  open_with(ID_IFBOARD_DEPLOY, L"--deploy");
 }

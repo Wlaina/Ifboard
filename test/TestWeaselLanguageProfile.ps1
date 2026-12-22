@@ -1,8 +1,8 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $scriptPath = Join-Path $PSScriptRoot '..\WeaselSetup\WeaselLanguageProfile.ps1'
-$tipHans = '0804:{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{3D02CAB6-2B8E-4781-BA20-1C9267529467}'
-$tipHant = '0404:{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{3D02CAB6-2B8E-4781-BA20-1C9267529467}'
+$tipHans = '0804:{60352C7F-29FB-5003-8B8D-8FDC8636120F}{0617581A-6457-5B0D-B170-78A2FB448C7F}'
+$tipHant = '0404:{60352C7F-29FB-5003-8B8D-8FDC8636120F}{0617581A-6457-5B0D-B170-78A2FB448C7F}'
 
 . $scriptPath -Tip $tipHans -Library
 
@@ -185,10 +185,31 @@ Assert-Test ($testState.Languages[0].InputMethodTips[0] -eq $tipHans) `
   'The legacy input method was not migrated.'
 Assert-Test ($testState.DefaultTip -eq $tipHans) 'The legacy default input method was not migrated.'
 Assert-Test ($testState.Removed.Count -eq 0) 'Migration removed the shared legacy registration.'
-$testState.DefaultTip = '0804:E0FE0804'
 & $scriptPath -Tip $tipHans -Uninstall
 Assert-Test (-not $testState.DefaultTip) 'Uninstall left an obsolete default input method override.'
-Assert-Test ($testState.Removed -contains $layout.PSPath) 'Uninstall left the shared legacy registration.'
+Assert-Test ($testState.Removed.Count -eq 0) 'Uninstall touched a Weasel registration that is not ours.'
+
+# 旧版 Ifboard 装的是官方小狼毫：换成 Ifboard 时留在原位，默认输入法也跟着换
+$tipWeasel = '0804:{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{3D02CAB6-2B8E-4781-BA20-1C9267529467}'
+$testState.Layouts = @()
+$testState.DefaultTip = $tipWeasel
+$testState.Languages = @(
+  (New-TestLanguage 'zh-CN' @($tipWeasel, $tipPinyin)),
+  (New-TestLanguage 'en-US' @('0409:00000409')))
+& $scriptPath -Tip $tipHans
+Assert-Test (($testState.Languages[0].InputMethodTips -join ',') -eq ($tipHans + ',' + $tipPinyin)) `
+  'The official Weasel input method was not replaced in place.'
+Assert-Test ($testState.DefaultTip -eq $tipHans) 'The default input method was not moved to Ifboard.'
+Assert-Test ($testState.Languages[1].InputMethodTips[0] -eq '0409:00000409') `
+  'Replacing Weasel changed the English keyboard.'
+$testState.Languages[0].InputMethodTips.Add($tipWeasel) | Out-Null
+$testState.DefaultTip = $tipWeasel
+& $scriptPath -Tip $tipHans -Uninstall
+Assert-Test (($testState.Languages[0].InputMethodTips -join ',') -eq ($tipPinyin + ',' + $tipWeasel)) `
+  'Uninstalling Ifboard removed a separately installed Weasel.'
+Assert-Test ($testState.DefaultTip -eq $tipWeasel) 'Uninstalling Ifboard changed an unrelated default.'
+$testState.Layouts = @($layout)
+$testState.DefaultTip = $null
 
 $substitutesPath = 'Registry::HKEY_CURRENT_USER\Keyboard Layout\Substitutes'
 $preloadPath = 'Registry::HKEY_CURRENT_USER\Keyboard Layout\Preload'

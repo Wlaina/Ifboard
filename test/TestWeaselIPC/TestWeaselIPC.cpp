@@ -60,7 +60,7 @@ bool read_buffer(LPWSTR buffer, UINT length, LPWSTR dest) {
 const char* wcstomb(const wchar_t* wcs) {
   const int buffer_len = 8192;
   static char buffer[buffer_len];
-  WideCharToMultiByte(CP_OEMCP, NULL, wcs, -1, buffer, buffer_len, NULL, FALSE);
+  WideCharToMultiByte(CP_UTF8, NULL, wcs, -1, buffer, buffer_len, NULL, FALSE);
   return buffer;
 }
 

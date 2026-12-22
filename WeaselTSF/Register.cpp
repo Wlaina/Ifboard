@@ -185,14 +185,14 @@ BOOL RegisterServer() {
 #ifdef _M_ARM64
       {
         // On ARM64 we use ARM64X redirection DLL.
-        // When loaded, weasel.dll will be redirected to weaselARM64.dll on
-        // ARM64 processes, and weaselx64.dll on x64 processes.
+        // When loaded, ifboardtsf.dll will be redirected to ifboardtsfARM64.dll on
+        // ARM64 processes, and ifboardtsfx64.dll on x64 processes.
         //
         // But GetModuleFileNameA will return the actual loaded DLL name aka
-        // weaselARM64.dll Rewrite the path to point to the redirector.
+        // ifboardtsfARM64.dll Rewrite the path to point to the redirector.
 
         char wrapperPath[MAX_PATH];
-        StringCbCatA(achFileName, MAX_PATH, "\\..\\weasel.dll");
+        StringCbCatA(achFileName, MAX_PATH, "\\..\\ifboardtsf.dll");
         GetFullPathNameA(achFileName, MAX_PATH, wrapperPath, NULL);
         memcpy(achFileName, wrapperPath, MAX_PATH);
       }

@@ -1,66 +1,47 @@
-name: CI
+name: Ifboard Windows engine
 
 on:
   push:
-    branches:
-      - '*'
-    tags:
-      - '[0-9]+.*'
-  pull_request:
+    branches: [windows-engine]
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  lint:
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Checkout last commit
-        uses: actions/checkout@v5
-
-      - name: Install clang-format 18
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: |
-          wget https://apt.llvm.org/llvm-snapshot.gpg.key
-          sudo gpg --dearmor < llvm-snapshot.gpg.key > /usr/share/keyrings/llvm-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm-toolchain-jammy-18.list
-          sudo apt-get update
-          sudo apt-get install -y clang-format-18
-          sudo ln -sf /usr/bin/clang-format-18 /usr/local/bin/clang-format
-          clang-format --version
-
-      - name: Code style lint
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        shell: bash
-        run: ./clang-format.sh -i
-
   build:
-    needs: lint
     runs-on: windows-2022
+    timeout-minutes: 120
     env:
       boost_version: 1.84.0
       BOOST_ROOT: ${{ github.workspace }}\deps\boost_1_84_0
       SDKVER: 10.0.19041.0
-    strategy:
-      matrix:
-        variant: [msbuild, xmake]
+      # 跟 Ifboard 的 Windows 版本号保持一致
+      VERSION_MAJOR: 1
+      VERSION_MINOR: 7
+      VERSION_PATCH: 0
+      RELEASE_BUILD: 1
+      # 固定版本，免得同一份源码在不同日子编出不同的引擎
+      LIBRIME_TAG: 1.18.0
     steps:
-      - name: Checkout last commit
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           submodules: true
-          fetch-depth: 0
 
       - name: Configure build environment
         shell: bash
-        run: |
-          cp env.vs2022.bat env.bat
-          echo git_ref_name="$(git describe --always)" >> $GITHUB_ENV
+        run: cp env.vs2022.bat env.bat
 
-      - name: Cache Boost
+      - name: Restore Boost
         id: cache-boost
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
-          path: |
-            ${{ env.BOOST_ROOT }}
+          path: ${{ env.BOOST_ROOT }}
           key: ${{ runner.os }}-boost-${{ env.boost_version }}
 
       - name: Install Boost
@@ -70,133 +51,86 @@ jobs:
           ./install_boost.bat
           ./build.bat boost arm64
 
+      # 单独保存：后面的步骤失败时也不用重编 Boost
+      - name: Save Boost
+        if: steps.cache-boost.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.BOOST_ROOT }}
+          key: ${{ runner.os }}-boost-${{ env.boost_version }}
+
       - uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
           sdk: ${{ env.SDKVER }}
 
-      # bundled winsparkle v0.9.2 to disable auto open ReleaseNoteUrl in default browser
-      - name: cache bundled winsparkle
-        id: cache-winsparkle
-        uses: actions/cache@v5
-        with:
-          path: |
-            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.dll
-            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.lib
-            ${{ github.workspace }}\winsparkle\Release\WinSparkle.dll
-            ${{ github.workspace }}\winsparkle\Release\WinSparkle.lib
-          key: ${{ runner.os }}-winsparkle-v0.9.2-bundled
-          restore-keys: |
-            winsparkle-v0.9.2-bundled
-
-      - name: Build bundled winsparkle
-        if: steps.cache-winsparkle.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path winsparkle) { Remove-Item -Recurse -Force winsparkle }
-          # Clone winsparkle repo v0.9.2
-          git clone https://github.com/vslavik/winsparkle.git -b v0.9.2 --depth 1
-          cd winsparkle
-          git submodule update --init --recursive
-          copy ..\bundled_winsparkle.patch .
-          git apply bundled_winsparkle.patch
-          nuget restore
-          msbuild -m -t:Build -p:Configuration=Release -p:Platform=x64 WinSparkle.sln
-          msbuild -m -t:Build -p:Configuration=Release -p:Platform=Win32 WinSparkle.sln
-
-      - name: Install WinSparkle files
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          copy .\winsparkle\x64\Release\WinSparkle.dll .\output\
-          copy .\winsparkle\x64\Release\WinSparkle.lib .\lib64\
-          copy .\winsparkle\Release\WinSparkle.dll .\output\Win32\
-          copy .\winsparkle\Release\WinSparkle.lib .\lib\
-
       - name: Get Rime files
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          .\get-rime.ps1 -use dev
+          .\get-rime.ps1 -use dev -tag $env:LIBRIME_TAG
+          if (-not (Test-Path output\rime.dll)) { throw '没有拿到 rime.dll' }
 
       - name: Build data
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           .\build.bat data
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Setup xmake
-        if: matrix.variant == 'xmake'
-        uses: xmake-io/github-action-setup-xmake@v1
-
-      - name: Build Weasel
+      - name: Build engine
         shell: pwsh
-        id: build_weasel
-        env:
-          RELEASE_BUILD: ${{ (github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/')) && '1' || '' }}
+        run: |
+          .\build.bat arm64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Collect engine folder
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ('${{ matrix.variant }}' -eq 'msbuild') {
-            .\build.bat arm64 installer
-          } else {
-            .\xbuild.bat arm64 installer
+          New-Item -ItemType Directory engine\data\opencc, symbols, testbin | Out-Null
+          foreach ($f in 'IfboardEngine.exe', 'IfboardDeployer.exe', 'IfboardEngineSetup.exe', 'rime.dll',
+              'ifboardtsf.dll', 'ifboardtsfx64.dll', 'ifboardtsfARM.dll', 'ifboardtsfARM64.dll', 'ifboardtsfARM64X.dll') {
+            Copy-Item "output\$f" engine\
           }
+          Copy-Item WeaselSetup\WeaselLanguageProfile.ps1 engine\
+          Copy-Item LICENSE.txt engine\
+          Copy-Item README.md engine\README.txt
+          Copy-Item output\data\*.yaml, output\data\*.txt engine\data\
+          Copy-Item output\data\opencc\*.json, output\data\opencc\*.ocd* engine\data\opencc\
+          Copy-Item output\*.pdb symbols\
+          Copy-Item msbuild\Release\x64\TestWeaselIPC.exe, output\rime.dll testbin\
+          Get-ChildItem engine -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ifboard-engine
+          path: engine
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ifboard-engine-debug
+          path: |
+            symbols
+            testbin
 
       - name: Test language profile helper
-        if: matrix.variant == 'msbuild'
         shell: powershell
         run: .\test\TestWeaselLanguageProfile.ps1
 
-      - name: Test upgrade language settings
-        if: matrix.variant == 'msbuild'
+      - name: Install, type and uninstall
         shell: powershell
-        timeout-minutes: 5
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $installer = Get-Item .\output\archives\weasel*-installer.exe
-          .\test\TestWeaselUpgrade.ps1 -Installer $installer.FullName
+          gh release download 0.17.4 -R rime/weasel -p '*installer.exe' -D old-weasel
+          .\test\TestIfboardEngine.ps1 -Engine .\engine -TestBin .\testbin -OldWeasel (Get-Item .\old-weasel\*.exe).FullName
 
-      - name: Compress Debug Symbols
-        if: matrix.variant == 'msbuild'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          output\7z.exe a -t7z "./output/archives/debug_symbols.7z" "output/*.pdb" -r
-
-      - name: Upload artifacts
-        if: matrix.variant == 'msbuild'
+      - name: Upload engine logs
+        if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: weasel-artifact-${{ env.git_ref_name }}
-          if-no-files-found: error
-          path: |
-            .\output\archives\weasel*.exe
-            .\output\archives\debug_symbols.7z
-
-      # Release-only steps (run on tags or master)
-      - name: Extract changelog
-        if: ${{ github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
-        shell: pwsh
-        run: .\extract_changelog.ps1
-
-      - name: Create Nightly release
-        if: ${{ github.repository == 'rime/weasel' && github.ref == 'refs/heads/master' && matrix.variant == 'msbuild' }}
-        uses: 'marvinpinto/action-automatic-releases@latest'
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          automatic_release_tag: latest
-          prerelease: true
-          title: "Nightly Build"
-          files: |
-            ./output/archives/weasel*.exe
-            ./output/archives/debug_symbols.7z
-
-      - name: Release (stable)
-        if: ${{ github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          files: |
-            ./output/archives/weasel*.exe
-            ./output/archives/debug_symbols.7z
-          body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md
+          name: engine-logs
+          path: ~\AppData\Local\Temp\ifboard-engine
+          if-no-files-found: ignore
