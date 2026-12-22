@@ -66,7 +66,7 @@ if (Select-String -Path $dictPath -Pattern "^# Ifboard: wanxiang dictionary" -Qu
 if (-not (Test-Path $RimeIceSchemaSource)) { throw "缺少 rime_ice.schema.yaml: $RimeIceSchemaSource" }
 Copy-Item -Path $RimeIceSchemaSource -Destination (Join-Path $stageDir "rime_ice.schema.yaml") -Force
 
-# 自学习脚本：以仓库里的正本为准（上面从本机小狼毫拷来的可能是旧版）
+# 自学习脚本：以仓库里的正本为准（上面从本机 Rime 目录拷来的可能是旧版）
 Copy-Item -Path (Join-Path (Split-Path $RepoRoot -Parent) "ifboard\data\lua\*.lua") -Destination (Join-Path $stageDir "lua") -Force
 
 # 3b. 其余双拼与墨奇音形：和安卓端用仓库里的同一份（默认不启用，在控制中心里选）

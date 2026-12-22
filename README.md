@@ -96,7 +96,7 @@ Ifboard 想做的是：在哪台设备上打字，手感和词都一样；在一
 
 ## 许可与致谢
 
-Ifboard 的安卓版最初从 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 分出来，之后加入了大量自己的功能和界面：设置、新手引导、多设备同步、盲打纠错、滑行输入、剪贴板等，现在已经和原版有很大不同。电脑版用 [小狼毫](https://github.com/rime/weasel) 作为输入引擎，iPhone 版直接使用 Rime 引擎。没有这些开源项目就没有 Ifboard，谢谢它们。
+Ifboard 的安卓版最初从 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 分出来，之后加入了大量自己的功能和界面：设置、新手引导、多设备同步、盲打纠错、滑行输入、剪贴板等，现在已经和原版有很大不同。电脑版的输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（GPL-3.0，源码在 [`windows-engine` 分支](https://github.com/Wlaina/Ifboard/tree/windows-engine)），iPhone 版直接使用 Rime 引擎。没有这些开源项目就没有 Ifboard，谢谢它们。
 
 - 源代码使用 [LGPL-2.1-or-later](LICENSE) 协议（与原项目相同）。
 - [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)、[librime-xcframework](https://github.com/ghostflyby/librime-xcframework)（iOS 版使用）、[fcitx5-rime](https://github.com/fcitx/fcitx5-rime)、[librime](https://github.com/rime/librime)、[librime-octagram](https://github.com/lotem/librime-octagram)

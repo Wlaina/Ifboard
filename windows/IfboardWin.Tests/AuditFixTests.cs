@@ -133,6 +133,52 @@ public class AuditFixTests
     }
 
     [Fact]
+    public void EngineNextToAppWinsAndIncompleteFoldersAreSkipped()
+    {
+        var root = Directory.CreateTempSubdirectory("ifb_engine").FullName;
+        try
+        {
+            string Make(string name, params string[] files)
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+                foreach (var f in files) File.WriteAllText(Path.Combine(dir, f), "");
+                return dir;
+            }
+            var installed = Make("installed", "IfboardEngine.exe", "IfboardDeployer.exe");
+            var broken = Make("broken", "IfboardEngine.exe");
+            var app = Make("app");
+
+            // 编译目录里没有 engine：用已安装的；缺文件的那份不算
+            Assert.Equal(installed, Paths.FindEngineDir(app, [broken, installed]));
+            Assert.Null(Paths.FindEngineDir(app, [broken]));
+            // 正式安装：旁边的 engine 优先
+            var own = Make(Path.Combine("app", "engine"), "IfboardEngine.exe", "IfboardDeployer.exe");
+            Assert.Equal(own, Paths.FindEngineDir(app, [installed]));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    /// <summary>安装脚本、安装包和引擎里写着同一组名字，改了一处忘了另一处就会装不上</summary>
+    [Fact]
+    public void InstallerNamesMatchTheApp()
+    {
+        var windows = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(windows, "installer", "IfboardSetup.iss"))) windows = Path.GetDirectoryName(windows)!;
+        var iss = File.ReadAllText(Path.Combine(windows, "installer", "IfboardSetup.iss"));
+        var post = File.ReadAllText(Path.Combine(windows, "scripts", "post-install.ps1"));
+
+        Assert.Contains($"#define MyAppVersion \"{Paths.AppVersion}\"", iss);
+        Assert.Contains($"distribution_version: {Paths.AppVersion}", post);
+        foreach (var text in new[] { iss, post })
+        {
+            Assert.Contains(Paths.EngineProcess + ".exe", text);
+            Assert.Contains(Paths.DeployerProcess + ".exe", text);
+            Assert.Contains("{60352C7F-29FB-5003-8B8D-8FDC8636120F}", text);
+        }
+        Assert.DoesNotContain("weasel-0.17.4", iss);
+    }
+
+    [Fact]
     public async Task ForeignBackupIsRejectedBeforeTouchingAnything()
     {
         var dir = Directory.CreateTempSubdirectory("ifb_audit").FullName;

@@ -7,7 +7,7 @@ namespace IfboardWin;
 
 /// <summary>
 /// 管理自动学到的词：分「中文」「英文」「已忘记」三页，前两页可以删除，第三页可以恢复。
-/// · 中文：来自小狼毫用户词库快照（ChineseUserDictService），删除靠负次数快照合并；
+/// · 中文：来自 Rime 用户词库快照（ChineseUserDictService），删除靠负次数快照合并；
 /// · 英文：来自 ifb_learn 快照（LearnedWordsService），删除后写入共享屏蔽表，跨设备同步不会恢复。
 /// </summary>
 public partial class LearnedWordsWindow : Window

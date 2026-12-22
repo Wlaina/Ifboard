@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace IfboardWin.Services;
 
 /// <summary>
-/// 用户多久没碰键盘鼠标了。自动同步要跑 WeaselDeployer /sync，期间小狼毫暂停输入，
+/// 用户多久没碰键盘鼠标了。自动同步要跑 IfboardDeployer /sync，期间输入法暂停输入，
 /// 所以只在用户空闲时做，免得打字打到一半被打断。
 /// </summary>
 public static class UserIdle

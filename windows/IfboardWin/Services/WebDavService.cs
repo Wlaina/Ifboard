@@ -562,11 +562,11 @@ public static class WebDavService
     {
         var cloud = store as CloudStore;
 
-        progress?.Report("1/5 正在触发小狼毫导出本地词频快照...");
+        progress?.Report("1/5 正在导出本地词频快照...");
         Directory.CreateDirectory(GetSyncRoot());
         var preSyncCode = await RimeProcessService.SyncAsync();
         if (preSyncCode != 0)
-            throw new InvalidOperationException($"小狼毫本地词库导出失败（WeaselDeployer /sync 返回码 {preSyncCode}）。");
+            throw new InvalidOperationException($"本地词库导出失败（返回码 {preSyncCode}）。");
 
         var syncRoot = GetSyncRoot();
         var deviceId = ResolveDeviceId(syncRoot);
@@ -606,7 +606,7 @@ public static class WebDavService
             progress?.Report($"3/5 已获取 {downloaded} 份云端词库，正在合并生效...");
             var mergeCode = await RimeProcessService.SyncAsync();
             if (mergeCode != 0)
-                throw new InvalidOperationException($"云端词库已拉取，但合并时返回码 {mergeCode}，请点击左侧「立即部署小狼毫」重试。");
+                throw new InvalidOperationException($"云端词库已拉取，但合并时返回码 {mergeCode}，请点击左侧「重新部署」重试。");
         }
         else
         {
@@ -646,11 +646,11 @@ public static class WebDavService
         }
         if (settingsRes.Downloaded > 0)
         {
-            progress?.Report($"正在应用 {settingsRes.Downloaded} 项设置并重新部署小狼毫...");
+            progress?.Report($"正在应用 {settingsRes.Downloaded} 项设置并重新部署...");
             RimeConfigService.EnsurePostSyncSupportFiles();
             var deployCode = await RimeProcessService.DeployAsync();
             if (deployCode != 0)
-                throw new InvalidOperationException($"云端设置已拉取，但小狼毫部署返回码 {deployCode}，请点击左侧「重新部署小狼毫」重试。");
+                throw new InvalidOperationException($"云端设置已拉取，但部署返回码 {deployCode}，请点击左侧「重新部署」重试。");
         }
 
         var touchSamples = 0;
@@ -926,7 +926,7 @@ public static class WebDavService
             }
         }
 
-        // 确保 Tab 翻页、内置扩展皮肤（含动态系统皮肤）与小狼毫配置规范完整写入
+        // 确保 Tab 翻页、内置扩展皮肤（含动态系统皮肤）与输入法配置规范完整写入
         progress?.Report("2/4 正在整合个人设定与系统皮肤方案...");
         var currentSettings = AppSettingsService.Load();
         WeaselSkinService.WriteWeaselCustomYaml(currentSettings);
@@ -971,7 +971,7 @@ public static class WebDavService
             }
         }
 
-        progress?.Report("4/4 正在合并词频并重新部署小狼毫...");
+        progress?.Report("4/4 正在合并词频并重新部署...");
         try
         {
             await RimeProcessService.SyncAsync();

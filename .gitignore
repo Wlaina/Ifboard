@@ -110,6 +110,7 @@ lint/tmp/
 # Ifboard Windows build artifacts & large binaries
 /windows/dist/
 /windows/stage-public/
+/windows/engine/
 /windows/installer-assets/
 /windows/IfboardWin/bin/
 /windows/IfboardWin/obj/

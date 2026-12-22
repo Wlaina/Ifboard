@@ -10,12 +10,12 @@ public static class RimeProcessService
     private const string MsPinyinTip =
         "0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}";
 
-    public static async Task EnsureWeaselServerRunningAsync()
+    public static async Task EnsureEngineRunningAsync()
     {
-        if (Process.GetProcessesByName("WeaselServer").Length > 0)
+        if (Process.GetProcessesByName(Paths.EngineProcess).Length > 0)
             return;
 
-        var server = Paths.FindWeaselServer();
+        var server = Paths.FindEngine();
         if (server == null || !File.Exists(server))
             return;
 
@@ -28,10 +28,10 @@ public static class RimeProcessService
         await Task.Delay(900);
     }
 
-    public static async Task StopWeaselAsync()
+    public static async Task StopEngineAsync()
     {
-        var server = Paths.FindWeaselServer();
-        if (server != null && File.Exists(server) && Process.GetProcessesByName("WeaselServer").Length > 0)
+        var server = Paths.FindEngine();
+        if (server != null && File.Exists(server) && Process.GetProcessesByName(Paths.EngineProcess).Length > 0)
         {
             try
             {
@@ -52,7 +52,7 @@ public static class RimeProcessService
         }
 
         await Task.Delay(300);
-        foreach (var name in new[] { "WeaselDeployer", "WeaselServer" })
+        foreach (var name in new[] { Paths.DeployerProcess, Paths.EngineProcess })
         {
             foreach (var proc in Process.GetProcessesByName(name))
             {
@@ -65,10 +65,10 @@ public static class RimeProcessService
 
     public static async Task<int> RunDeployerAsync(string argument, int timeoutMs = 45000)
     {
-        var deployer = Paths.FindWeaselDeployer()
-            ?? throw new InvalidOperationException("未找到 WeaselDeployer.exe，请先安装或修复小狼毫输入法。");
+        var deployer = Paths.FindDeployer()
+            ?? throw new InvalidOperationException("没有找到 Ifboard 的输入引擎，请重新运行一次安装程序。");
 
-        await EnsureWeaselServerRunningAsync();
+        await EnsureEngineRunningAsync();
 
         return await Task.Run(() =>
         {
@@ -79,12 +79,12 @@ public static class RimeProcessService
                 WorkingDirectory = Path.GetDirectoryName(deployer)!,
                 UseShellExecute = false,
                 CreateNoWindow = true
-            }) ?? throw new InvalidOperationException("无法启动 WeaselDeployer.exe");
+            }) ?? throw new InvalidOperationException("无法启动 Ifboard 部署工具。");
 
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(); } catch { }
-                throw new TimeoutException($"WeaselDeployer {argument} 执行超时（{timeoutMs / 1000} 秒）。");
+                throw new TimeoutException($"部署工具（{argument}）执行超时（{timeoutMs / 1000} 秒）。");
             }
             return p.ExitCode;
         });
@@ -92,12 +92,12 @@ public static class RimeProcessService
 
     public static Task<int> DeployAsync() => RunDeployerAsync("/deploy", 45000);
 
-    /// <summary>部署并检查结果：小狼毫报失败时抛出说明，调用方才不会显示「已生效」</summary>
+    /// <summary>部署并检查结果：引擎报失败时抛出说明，调用方才不会显示「已生效」</summary>
     public static async Task DeployOrThrowAsync()
     {
         var code = await DeployAsync();
         if (code != 0)
-            throw new InvalidOperationException($"小狼毫部署没有成功（返回码 {code}），改动还没生效。请在托盘菜单里点「重新部署小狼毫」再试一次。");
+            throw new InvalidOperationException($"部署没有成功（返回码 {code}），改动还没生效。请在托盘菜单里点「重新部署」再试一次。");
     }
 
     public static Task<int> SyncAsync() => RunDeployerAsync("/sync", 30000);
@@ -215,7 +215,7 @@ if ($removed) {{ Set-WinUserLanguageList $langs -Force; 'REMOVED' }} elseif ($on
     }
 
     /// <summary>
-    /// 控制 Windows 任务栏右下角输入指示器中的小狼毫「中 / 英」输入模式图标。
+    /// 控制 Windows 任务栏右下角输入指示器中的「中 / 英」输入模式图标。
     /// Windows 11 的新版输入指示器总会显示 TSF 输入模式按钮，ITfLangBarMgr::ShowFloating 对它无效，
     /// 且本机实测不接受 MINIMIZED / DOCK，只接受 SHOWNORMAL 与 HIDDEN。
     /// 因此隐藏 = 切到「桌面语言栏」模式并将语言栏设为 HIDDEN | NOEXTRAICONS；

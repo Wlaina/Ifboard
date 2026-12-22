@@ -1,14 +1,16 @@
 # Ifboard 电脑版（Windows）
 
-一个安装包装好输入法和控制中心，和手机上的 Ifboard 互通剪贴板、词库、设置和文件。输入引擎是 [小狼毫](https://github.com/rime/weasel)（Rime）。
+一个安装包装好输入法和控制中心，和手机上的 Ifboard 互通剪贴板、词库、设置和文件。输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（Rime），源码在 [`windows-engine` 分支](https://github.com/Wlaina/Ifboard/tree/windows-engine)。
 
 ## 安装
 
 1. 到 [Releases](https://github.com/Wlaina/Ifboard/releases/latest) 下载 `Ifboard-Windows-Setup-<版本>.exe`。
-2. 双击安装。小狼毫 0.17.4 会一起装好，不用另外下载。
+2. 双击安装。只装这一个就够了，输入引擎已经在里面，也只有它一个要更新和卸载。
 3. 装好后按 `Win+Space` 切换输入法就能用。控制中心在开始菜单和右下角托盘里。
 
-升级直接装新版本，设置、词库和下载过的模型都会保留。
+升级直接装新版本，设置、词库和下载过的模型都会保留。1.6.x 及以前会另外装一个「小狼毫输入法」，升级时会自动移除。
+
+如果你自己另外装过小狼毫：Ifboard 和它共用 `%APPDATA%\Rime` 里的词库，不能同时用，安装时会先问你要不要换成 Ifboard。
 
 批量部署时可以静默安装（务必带上 `/NORESTART`，否则可能直接重启电脑）：
 
@@ -30,7 +32,7 @@
 
 需要 `.NET 8 SDK` 和 `Inno Setup 6`。
 
-1. 把 `weasel-0.17.4.0-installer.exe` 放进 `windows/installer-assets/`。
+1. 准备输入引擎：下载 `windows-engine` 分支 GitHub Actions 的产物 `ifboard-engine`，解压到 `windows/engine/`（里面直接就是 `IfboardEngine.exe`）。
 2. 准备雾凇拼音数据目录，用 `-RimeIceSource` 或环境变量 `RIME_ICE_DIR` 指定（默认读 `%APPDATA%\Rime`）。想换成更新的雾凇词典，把官方仓库的 `cn_dicts` 放在 `RIME_ICE_DICTS` 指定的目录里（默认是仓库旁边的 `rime-ice-dicts`），打包时会覆盖进去。
 3. 在 `windows/` 目录依次执行：
 
@@ -44,6 +46,7 @@ dotnet publish .\IfboardWin\IfboardWin.csproj -c Release -r win-x64 --self-conta
 
 ```text
 windows/
+├─ engine/              输入引擎（从 windows-engine 分支编译，不进仓库）
 ├─ IfboardWin/          控制中心（.NET 8 WPF）
 ├─ IfboardWin.Tests/    单元测试
 ├─ scripts/             整理词库、隐私检查、安装后部署

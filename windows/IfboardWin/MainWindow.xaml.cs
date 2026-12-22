@@ -278,7 +278,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            MsPinyinRow.Hint = "简体中文下只剩小狼毫一个输入法，切换不会冲突。";
+            MsPinyinRow.Hint = "简体中文下只剩 Ifboard 一个输入法，切换不会冲突。";
             RemoveMsPinyinBtn.IsEnabled = false;
             RemoveMsPinyinBtn.Content = "已移除";
         }
@@ -2575,11 +2575,11 @@ public partial class MainWindow : Window
             LicenseDictRun.Text = wanxiang
                 ? "词库与方案：万象拼音词库（amzxyz，CC BY 4.0）与全拼、多种双拼方案"
                 : "词库与方案：雾凇拼音 rime-ice（全拼、多种双拼、英文混输）";
-            if (AppUpdateInfoText.Text.StartsWith("内置小狼毫", StringComparison.Ordinal))
+            if (AppUpdateInfoText.Text.StartsWith("自带输入引擎", StringComparison.Ordinal))
             {
                 AppUpdateInfoText.Text = wanxiang
-                    ? "内置小狼毫 0.17.4、全拼与多种双拼方案（当前使用万象词库），可选下载万象语法模型。"
-                    : "内置小狼毫 0.17.4、雾凇词库与多种双拼方案，可选下载万象词库与语法模型。";
+                    ? "自带输入引擎、全拼与多种双拼方案（当前使用万象词库），可选下载万象语法模型。"
+                    : "自带输入引擎、雾凇词库与多种双拼方案，可选下载万象词库与语法模型。";
             }
             BuildSchemaChoices(_rimePrefs.PrimarySchema);
             UpdateRowSeparators();
@@ -2750,7 +2750,7 @@ public partial class MainWindow : Window
                 var msg = removed switch
                 {
                     RimeProcessService.MsPinyinRemoval.Removed => "已移除微软拼音",
-                    RimeProcessService.MsPinyinRemoval.OnlyOne => "中文下只有微软拼音一个输入法，没有移除。先在 Windows 设置里添加小狼毫",
+                    RimeProcessService.MsPinyinRemoval.OnlyOne => "中文下只有微软拼音一个输入法，没有移除。先在 Windows 设置里添加 Ifboard",
                     _ => "没有检测到微软拼音"
                 };
                 SetStatus(msg);
@@ -2771,8 +2771,8 @@ public partial class MainWindow : Window
             try
             {
                 SetStatus("正在重启输入法服务…", isBusy: true, progressPercent: -1);
-                await RimeProcessService.StopWeaselAsync();
-                await RimeProcessService.EnsureWeaselServerRunningAsync();
+                await RimeProcessService.StopEngineAsync();
+                await RimeProcessService.EnsureEngineRunningAsync();
                 SetStatus("输入法服务已重启", detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast("已重启");
             }

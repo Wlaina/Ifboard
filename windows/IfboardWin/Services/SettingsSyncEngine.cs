@@ -568,7 +568,7 @@ public static class SettingsSyncEngine
                         {
                             var bytes = remoteBytes!;
                             var sha = remoteSha!;
-                            // 保留当前写入时间而不回拨旧的远端 mtime，确保小狼毫 /deploy 识别源文件变更并重编译 build/*
+                            // 保留当前写入时间而不回拨旧的远端 mtime，确保 /deploy 识别源文件变更并重编译 build/*
                             WriteAtomically(localPath, bytes, 0L);
                             var newLocalMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
                             state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);

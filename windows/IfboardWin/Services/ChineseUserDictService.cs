@@ -7,7 +7,7 @@ namespace IfboardWin.Services;
 /// <summary>
 /// 查看、删除中文里打过的词（与安卓端 ChineseUserDict.kt 行为一致）：
 ///  · 读：sync/&lt;本机&gt;/&lt;词库&gt;.userdb.txt，只列两个字以上且含汉字的词；
-///  · 删：往临时目录 ifboard-delete 写一份负次数快照（c=-(count+1)），让小狼毫 /sync 合并，用完即删临时目录。
+///  · 删：往临时目录 ifboard-delete 写一份负次数快照（c=-(count+1)），让引擎 /sync 合并，用完即删临时目录。
 /// </summary>
 public static partial class ChineseUserDictService
 {
@@ -160,7 +160,7 @@ public static partial class ChineseUserDictService
         return hits.Count;
     }
 
-    /// <summary>写入负次数快照 → 触发小狼毫同步合并 → 立刻清理临时目录 → 确认已移除</summary>
+    /// <summary>写入负次数快照 → 触发引擎同步合并 → 立刻清理临时目录 → 确认已移除</summary>
     public static async Task<bool> DeleteAsync(
         string syncRoot,
         string deviceId,
@@ -170,7 +170,7 @@ public static partial class ChineseUserDictService
         var ownDir = Path.Combine(syncRoot, deviceId);
         var tempDir = Path.Combine(syncRoot, DeleteDirName);
         var sync = rimeSync ?? RimeProcessService.SyncAsync;
-        // 小狼毫可能还攒着刚打的几次没写盘，合并后次数会比快照里大，这时按新次数再删一次
+        // 引擎可能还攒着刚打的几次没写盘，合并后次数会比快照里大，这时按新次数再删一次
         for (var i = 0; i < 2; i++)
         {
             try

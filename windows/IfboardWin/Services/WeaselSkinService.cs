@@ -158,7 +158,7 @@ public static class WeaselSkinService
         sb.AppendLine("  style/inline_preedit: true");
         sb.AppendLine($"  show_notifications: {(settings.ShowAsciiSwitchTip ? "true" : "false")}");
         // 任务栏「中 / 英」由系统输入指示器显示（见 RimeProcessService.ApplyTaskbarImeIconState），
-        // 小狼毫自带托盘图标始终关闭，避免开启时出现两个重复的「中 / 英」图标
+        // 引擎自带的托盘图标始终关闭，避免开启时出现两个重复的「中 / 英」图标
         sb.AppendLine("  style/display_tray_icon: false");
         sb.AppendLine($"  style/font_point: {settings.FontPoint}");
         sb.AppendLine($"  style/label_font_point: {labelFont}");

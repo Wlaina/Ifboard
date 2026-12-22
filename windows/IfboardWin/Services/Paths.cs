@@ -30,57 +30,46 @@ public static class Paths
     public static string RimeIceCustomYaml => Path.Combine(RimeUserDir, "rime_ice.custom.yaml");
     public static string WeaselCustomYaml => Path.Combine(RimeUserDir, "weasel.custom.yaml");
 
-    public static string? FindWeaselDir()
+    public const string EngineProcess = "IfboardEngine";
+    public const string DeployerProcess = "IfboardDeployer";
+
+    /// <summary>
+    /// 输入引擎的位置：平时就在控制中心旁边的 engine 文件夹；
+    /// 直接跑编译目录里的控制中心时，用已安装的那一份（注册表由 IfboardEngineSetup 写入）
+    /// </summary>
+    public static string? FindEngineDir() => FindEngineDir(AppContext.BaseDirectory, RegisteredEngineDirs());
+
+    internal static string? FindEngineDir(string appDir, IEnumerable<string> registered) =>
+        registered.Prepend(Path.Combine(appDir, "engine"))
+            .FirstOrDefault(d => File.Exists(Path.Combine(d, EngineProcess + ".exe"))
+                                 && File.Exists(Path.Combine(d, DeployerProcess + ".exe")));
+
+    private static IEnumerable<string> RegisteredEngineDirs()
     {
-        var candidates = new List<string>();
-
-        foreach (var root in new[]
+        foreach (var view in new[] { RegistryView.Registry32, RegistryView.Registry64 })
         {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
-        })
-        {
-            if (string.IsNullOrEmpty(root)) continue;
-            var rime = Path.Combine(root, "Rime");
-            if (!Directory.Exists(rime)) continue;
-            candidates.AddRange(
-                Directory.GetDirectories(rime, "weasel-*")
-                    .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
-            );
-        }
-
-        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
-        {
+            string? root = null;
             try
             {
                 using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
-                using var key = baseKey.OpenSubKey(@"SOFTWARE\Rime\Weasel");
-                var root = key?.GetValue("WeaselRoot") as string;
-                if (!string.IsNullOrWhiteSpace(root))
-                    candidates.Insert(0, root);
+                using var key = baseKey.OpenSubKey(@"SOFTWARE\Ifboard\Engine");
+                root = key?.GetValue("WeaselRoot") as string;
             }
             catch
             {
                 // 忽略无权限或键不存在
             }
+            if (!string.IsNullOrWhiteSpace(root)) yield return root;
         }
-
-        return candidates.FirstOrDefault(d => File.Exists(Path.Combine(d, "WeaselDeployer.exe")));
     }
 
-    public static string? FindWeaselDeployer()
-    {
-        var dir = FindWeaselDir();
-        return dir == null ? null : Path.Combine(dir, "WeaselDeployer.exe");
-    }
+    public static string? FindDeployer() =>
+        FindEngineDir() is { } dir ? Path.Combine(dir, DeployerProcess + ".exe") : null;
 
-    public static string? FindWeaselServer()
-    {
-        var dir = FindWeaselDir();
-        return dir == null ? null : Path.Combine(dir, "WeaselServer.exe");
-    }
+    public static string? FindEngine() =>
+        FindEngineDir() is { } dir ? Path.Combine(dir, EngineProcess + ".exe") : null;
 
-    /// <summary>尝试定位历史上小狼毫同步目录中的旧版 webdav_config.json，方便一键导入迁移</summary>
+    /// <summary>尝试定位历史上同步目录中的旧版 webdav_config.json，方便一键导入迁移</summary>
     public static string? FindLegacyWebDavJson()
     {
         var candidates = new List<string>();
@@ -98,7 +87,7 @@ public static class Paths
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    /// <summary>同步目录；写成相对路径时和小狼毫一样从用户文件夹算起</summary>
+    /// <summary>同步目录；写成相对路径时和输入引擎一样从用户文件夹算起</summary>
     public static string? ReadInstallationSyncDir() => ResolveSyncDir(ReadInstallationValue("sync_dir"), RimeUserDir);
 
     internal static string? ResolveSyncDir(string? dir, string rimeUserDir)

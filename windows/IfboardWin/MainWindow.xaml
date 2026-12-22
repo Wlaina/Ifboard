@@ -98,7 +98,7 @@
                     </StackPanel>
 
                     <StackPanel DockPanel.Dock="Bottom" Margin="2,12,2,0">
-                        <Button x:Name="QuickDeployBtn" Style="{StaticResource GhostButtonStyle}" Content="重新部署小狼毫"
+                        <Button x:Name="QuickDeployBtn" Style="{StaticResource GhostButtonStyle}" Content="重新部署"
                                 ToolTip="设置改动会自动部署；改了自定义短语等文件后可手动点这里" Click="QuickDeploy_Click" />
                         <TextBlock x:Name="DeviceBadgeText" Text="v1.6.0" Margin="4,10,0,0" FontSize="11.5"
                                    FontFamily="{StaticResource WpMonoFont}" Foreground="{DynamicResource WpMutedBrush}"
@@ -919,10 +919,10 @@
                             <TextBlock Text="自定义短语与学词" Style="{StaticResource CardTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="全拼短语" Hint="自己加的常用短语（全拼用），保存后点左下角「重新部署小狼毫」。" Keywords="短语 自定义 custom_phrase">
+                                    <theme:SettingRow Title="全拼短语" Hint="自己加的常用短语（全拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 custom_phrase">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditFullPhrase_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="双拼短语" Hint="自己加的常用短语（双拼用），保存后点左下角「重新部署小狼毫」。" Keywords="短语 自定义 双拼 custom_phrase_double">
+                                    <theme:SettingRow Title="双拼短语" Hint="自己加的常用短语（双拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 双拼 custom_phrase_double">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditDoublePhrase_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="个人补全词条" Hint="邮箱、常用地址等，打到前 4 个字母就会出现在候选里；也可以写「缩写 = 内容」。和手机共用，保存即生效并马上同步。" Keywords="补全 邮箱 自学习 个人词条 completions ifb_completions">
@@ -983,7 +983,7 @@
                                         <TextBlock Text="Ifboard for Windows" Style="{StaticResource CardTitleStyle}" Margin="0" FontSize="19" />
                                         <TextBlock x:Name="AboutVersionText" Text="v1.6.0" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5"
                                                    Foreground="{DynamicResource WpMutedBrush}" Margin="0,4,0,0" />
-                                        <TextBlock x:Name="AppUpdateInfoText" Text="内置小狼毫 0.17.4、全拼与多种双拼方案，可选下载万象词库与语法模型。" Style="{StaticResource HintTextStyle}" Margin="0,8,12,0" />
+                                        <TextBlock x:Name="AppUpdateInfoText" Text="自带输入引擎、全拼与多种双拼方案，可选下载万象词库与语法模型。" Style="{StaticResource HintTextStyle}" Margin="0,8,12,0" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                                         <Button x:Name="AboutCheckAllBtn" Style="{StaticResource BrandButtonStyle}" Content="检查更新与同步" Margin="0,0,8,0" Click="CheckAllUpdates_Click" />
@@ -1004,7 +1004,7 @@
                             <TextBlock Text="开源许可" Style="{StaticResource CardTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}" Padding="18,14">
                                 <TextBlock Style="{StaticResource HintTextStyle}" Foreground="{DynamicResource WpTextSecondaryBrush}" LineHeight="22">
-                                    <Run Text="输入引擎：Rime / 小狼毫 Weasel 0.17.4（GPL-3.0）" /><LineBreak />
+                                    <Run Text="输入引擎：Rime 1.18.0，基于小狼毫 Weasel 0.18.0 修改（GPL-3.0）" /><LineBreak />
                                     <Run x:Name="LicenseDictRun" Text="词库与方案：雾凇拼音 rime-ice（全拼、多种双拼、英文混输）" /><LineBreak />
                                     <Run Text="语法模型：amzxyz/rime-wanxiang-data 万象中文语法模型 LTS" />
                                 </TextBlock>

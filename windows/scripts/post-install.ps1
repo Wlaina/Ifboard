@@ -1,10 +1,60 @@
 ﻿param(
     [switch]$AutoStart,
     [switch]$RemoveMsPinyin,
+    [switch]$LanguageOnly,
     [string]$AppDir = (Split-Path $PSScriptRoot -Parent)
 )
 
 $ErrorActionPreference = "Continue"
+
+$ifbTip = "0804:{60352C7F-29FB-5003-8B8D-8FDC8636120F}{0617581A-6457-5B0D-B170-78A2FB448C7F}"
+$msTip = "0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}"
+$engineDir = Join-Path $AppDir "engine"
+# 装之前语言列表里有没有微软拼音：旧输入法卸载后系统可能自己把它加回来，靠这个还原
+$pinyinMark = Join-Path $env:TEMP "ifboard-setup-no-mspinyin.txt"
+
+function Test-MsPinyin { @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -contains $msTip }
+
+# 把 Ifboard 放进当前用户的语言列表；旧版带的小狼毫在原来的位置换成 Ifboard
+function Add-IfboardToLanguages {
+    & (Join-Path $engineDir "WeaselLanguageProfile.ps1") -Tip $ifbTip
+    if ($LASTEXITCODE -ne 2) { return }
+    # 电脑上还没有简体中文：加在最后，显示语言和原来的键盘都不变
+    $langs = Get-WinUserLanguageList
+    $zh = (New-WinUserLanguageList "zh-Hans-CN")[0]
+    $zh.InputMethodTips.Clear()
+    [void]$zh.InputMethodTips.Add($ifbTip)
+    $langs.Add($zh)
+    Set-WinUserLanguageList $langs -Force
+}
+
+# 从中文里移除微软拼音；只剩它一个输入法的语言不动，免得打不了字
+function Remove-MsPinyin {
+    $langs = Get-WinUserLanguageList
+    $changed = $false
+    foreach ($l in $langs) {
+        if ($l.LanguageTag -notlike "zh*" -or $l.InputMethodTips.Count -le 1) { continue }
+        if ($l.InputMethodTips -contains $msTip) {
+            [void]$l.InputMethodTips.Remove($msTip)
+            $changed = $true
+        }
+    }
+    if ($changed) { Set-WinUserLanguageList $langs -Force }
+}
+
+# 第一步：趁旧输入法还在，先把语言列表换过来（安装程序确认换好以后才会卸载旧的）
+if ($LanguageOnly) {
+    Remove-Item $pinyinMark -Force -ErrorAction SilentlyContinue
+    try {
+        if (-not (Test-MsPinyin)) { Set-Content -Path $pinyinMark -Value "1" }
+        Add-IfboardToLanguages
+    }
+    catch {
+        Write-Warning "没能自动把 Ifboard 加进语言列表: $_"
+        exit 1
+    }
+    exit 0
+}
 
 function Test-GrammarFileValid([string]$Path, [long]$ExpectedSize) {
     if (-not (Test-Path $Path)) { return $false }
@@ -26,15 +76,15 @@ function Test-GrammarFileValid([string]$Path, [long]$ExpectedSize) {
     }
 }
 
-# 结束小狼毫并等它真正退出（Stop-Process 不等）
-function Stop-Weasel {
-    $procs = @(Get-Process -Name "WeaselServer", "WeaselDeployer", "WeaselSetup" -ErrorAction SilentlyContinue)
+# 结束输入引擎（和旧版的小狼毫）并等它真正退出（Stop-Process 不等）
+function Stop-Engine {
+    $procs = @(Get-Process -Name "IfboardEngine", "IfboardDeployer", "WeaselServer", "WeaselDeployer" -ErrorAction SilentlyContinue)
     if ($procs.Count -eq 0) { return }
     $procs | Stop-Process -Force -ErrorAction SilentlyContinue
     $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
 }
 
-# 复制单个文件。小狼毫被结束后，只要有窗口聚焦输入框，系统就会把它重新拉起，
+# 复制单个文件。引擎被结束后，只要有窗口聚焦输入框，系统就会把它重新拉起，
 # 它一启动就重新编译词典、长时间读着 *.dict.yaml；所以被占用时再结束一次、等它退出再试，最后仍失败就明确报出来
 function Copy-WithRetry([string]$Path, [string]$Destination) {
     for ($i = 1; $i -le 10; $i++) {
@@ -43,7 +93,7 @@ function Copy-WithRetry([string]$Path, [string]$Destination) {
             return $true
         }
         catch [System.IO.IOException] {
-            Stop-Weasel
+            Stop-Engine
             Start-Sleep -Milliseconds 300
         }
     }
@@ -78,8 +128,8 @@ if (-not (Test-Path $rimeUserDir)) {
 }
 
 if (Test-Path $stageSrc) {
-    # 停掉可能占用词库或 .gram 句柄的小狼毫进程，确保纯静默部署无冲突
-    Stop-Weasel
+    # 停掉可能占用词库或 .gram 句柄的引擎进程，确保纯静默部署无冲突
+    Stop-Engine
     Start-Sleep -Milliseconds 400
 
     # 仅增量复制安装包内置的纯净词库，绝不删除或覆盖用户目录中已存在的个人配置与 wanxiang-lts-zh-hans.gram
@@ -138,26 +188,19 @@ if (-not (Test-Path $installYaml)) {
     if ([string]::IsNullOrWhiteSpace($safeMachine)) { $safeMachine = "Desktop" }
     $starterYaml = @"
 distribution_code_name: Weasel
-distribution_name: "小狼毫"
-distribution_version: 0.17.4
+distribution_name: "Ifboard"
+distribution_version: 1.7.0
 installation_id: "PC-$safeMachine"
 "@
     [System.IO.File]::WriteAllText($installYaml, $starterYaml, [System.Text.UTF8Encoding]::new($false))
 }
 
-# 定位小狼毫安装目录并执行非交互式静默部署（必须使用 ProcessStartInfo CreateProcess，避免 ShellExecute 触发弹窗挂起）
-$weaselDirs = @()
-foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-    if ($pf -and (Test-Path (Join-Path $pf "Rime"))) {
-        $weaselDirs += Get-ChildItem -Path (Join-Path $pf "Rime") -Directory -Filter "weasel-*" | Sort-Object Name -Descending
-    }
-}
+# 非交互式部署（必须使用 ProcessStartInfo CreateProcess，避免 ShellExecute 触发弹窗挂起）
+$deployer = Join-Path $engineDir "IfboardDeployer.exe"
+$server = Join-Path $engineDir "IfboardEngine.exe"
 
-$deployer = $weaselDirs | ForEach-Object { Join-Path $_.FullName "WeaselDeployer.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
-$server = $weaselDirs | ForEach-Object { Join-Path $_.FullName "WeaselServer.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
-
-if ($deployer) {
-    Write-Host "[Ifboard Setup] 正在静默部署小狼毫引擎 (WeaselDeployer /deploy)..."
+if (Test-Path $deployer) {
+    Write-Host "[Ifboard Setup] 正在部署输入引擎..."
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $deployer
     $psi.Arguments = "/deploy"
@@ -169,16 +212,16 @@ if ($deployer) {
     if ($proc) {
         $completed = $proc.WaitForExit(90000)
         if (-not $completed) {
-            Write-Warning "[Ifboard Setup] WeaselDeployer /deploy 超过 90 秒未退出，强制清理避免阻塞安装。"
+            Write-Warning "[Ifboard Setup] 部署超过 90 秒未退出，强制清理避免阻塞安装。"
             try { $proc.Kill() } catch {}
         }
         else {
-            Write-Host "[Ifboard Setup] 小狼毫静默部署完成，ExitCode=$($proc.ExitCode)"
+            Write-Host "[Ifboard Setup] 部署完成，ExitCode=$($proc.ExitCode)"
         }
     }
 }
 
-if ($server) {
+if (Test-Path $server) {
     # 交给桌面去启动：安装包带管理员权限运行时，输入法服务也仍是普通权限
     Start-Process -FilePath (Join-Path $env:WINDIR "explorer.exe") -ArgumentList "`"$server`""
     Start-Sleep -Milliseconds 600
@@ -194,23 +237,12 @@ if ($AutoStart) {
     }
 }
 
-# 可选：移除系统自带微软拼音，防止 Ctrl+Space 抢占
-if ($RemoveMsPinyin) {
-    $msTip = "0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}"
-    try {
-        $langs = Get-WinUserLanguageList
-        $changed = $false
-        foreach ($l in $langs) {
-            if ($l.LanguageTag -notlike "zh*") { continue }
-            $tip = @($l.InputMethodTips) | Where-Object { $_ -eq $msTip } | Select-Object -First 1
-            # 这个语言下只剩它一个输入法时不删，免得打不了字
-            if (-not $tip -or $l.InputMethodTips.Count -le 1) { continue }
-            [void]$l.InputMethodTips.Remove($tip)
-            $changed = $true
-        }
-        if ($changed) { Set-WinUserLanguageList $langs -Force }
-    }
-    catch {
-        Write-Warning "移除微软拼音时出现警告（不影响安装）: $_"
-    }
+# 收尾：确认 Ifboard 还在语言列表里；旧输入法卸载时系统自己加回来的微软拼音去掉；勾选了移除的也在这里做
+try {
+    if (@(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -notcontains $ifbTip) { Add-IfboardToLanguages }
+    if ($RemoveMsPinyin -or (Test-Path $pinyinMark)) { Remove-MsPinyin }
 }
+catch {
+    Write-Warning "整理语言列表时出现警告（不影响安装）: $_"
+}
+Remove-Item $pinyinMark -Force -ErrorAction SilentlyContinue

@@ -566,7 +566,7 @@ public static class BackupService
             },
             async token =>
             {
-                progress?.Report("正在整合皮肤、词频并重新部署小狼毫…");
+                progress?.Report("正在整合皮肤、词频并重新部署…");
                 var latest = AppSettingsService.Load();
                 WeaselSkinService.WriteWeaselCustomYaml(latest);
                 RimeConfigService.EnsurePostSyncSupportFiles();

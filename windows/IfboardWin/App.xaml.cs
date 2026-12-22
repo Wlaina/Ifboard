@@ -858,7 +858,7 @@ public partial class App : System.Windows.Application
             jumpList.JumpItems.Add(new JumpTask
             {
                 Title = "切换：陶土橙皮肤",
-                Description = "应用默认暖纸陶土橙小狼毫候选窗",
+                Description = "应用默认暖纸陶土橙候选窗",
                 ApplicationPath = exePath,
                 Arguments = "--theme-terracotta",
                 IconResourcePath = exePath,
@@ -875,8 +875,8 @@ public partial class App : System.Windows.Application
             });
             jumpList.JumpItems.Add(new JumpTask
             {
-                Title = "重新部署小狼毫",
-                Description = "重新加载小狼毫输入方案、词库与外观皮肤",
+                Title = "重新部署",
+                Description = "重新加载输入方案、词库与外观皮肤",
                 ApplicationPath = exePath,
                 Arguments = "--deploy",
                 IconResourcePath = exePath,
@@ -911,7 +911,7 @@ public partial class App : System.Windows.Application
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = icon ?? SystemIcons.Application,
-            Text = "Ifboard 控制中心（小狼毫伴侣）",
+            Text = "Ifboard",
             Visible = true
         };
         _trayIcon.MouseUp += (_, e) =>
@@ -1001,7 +1001,7 @@ public partial class App : System.Windows.Application
         }
 
         menu.Items.Add(MakeSep());
-        menu.Items.Add(MakeItem("重新部署小狼毫", () => _ = SafeDeployFromTrayAsync(), isEnabled: !busy));
+        menu.Items.Add(MakeItem("重新部署", () => _ = SafeDeployFromTrayAsync(), isEnabled: !busy));
         menu.Items.Add(MakeSep());
         menu.Items.Add(MakeItem("退出托盘", ExitApplication));
 
@@ -1109,7 +1109,7 @@ public partial class App : System.Windows.Application
         var isMetered = settings.AutoSyncWifiOnly && SyncPolicy.IsMeteredNetwork();
         if (!SyncPolicy.ShouldAutoSync(settings, lastSyncMs, DateTimeOffset.Now, isMetered, appVersion))
             return;
-        // 同步会让小狼毫暂停输入：等用户空闲了再做，计时器每分钟会再来看
+        // 同步会让输入法暂停输入：等用户空闲了再做，计时器每分钟会再来看
         if (!UserIdle.IdleEnoughForSync)
             return;
 
@@ -1512,7 +1512,7 @@ public partial class App : System.Windows.Application
         try
         {
             await RimeProcessService.DeployOrThrowAsync();
-            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "小狼毫已重新部署生效。", WinForms.ToolTipIcon.Info);
+            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "已重新部署生效。", WinForms.ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
