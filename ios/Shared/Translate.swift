@@ -63,7 +63,7 @@ struct TranslateLang: Equatable, Identifiable {
     ]
 
     /// 长按语言弹出的列表要放得下
-    static let maxShown = 12
+    static let maxShown = 10
 
     /// 翻译栏里能切换到的语言，用户自己挑；不足两种时用默认的
     static func shown(saved: String?) -> [TranslateLang] {

@@ -225,7 +225,9 @@ public enum KeyboardLayoutMetrics {
         let availHeight = max(120, placeBelow ? availBelow : availAbove)
 
         let rawRowH = floor((availHeight - padY * 2) / CGFloat(count))
-        let rowHeight = min(32, max(24, rawRowH))
+        // 条目多、键盘矮（横屏）时再压一点，整张列表不能超出键盘
+        let fitRowH = floor((bounds.height - 8 - padY * 2) / CGFloat(count))
+        let rowHeight = max(1, min(32, max(24, rawRowH), fitRowH))
         let containerHeight = padY * 2 + rowHeight * CGFloat(count)
 
         let desiredRowW = max(triggerFrame.width + 16, maxTextWidth + 28, 92)

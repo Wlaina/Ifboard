@@ -148,4 +148,17 @@ final class KeyboardLayoutMetricsTests: XCTestCase {
         XCTAssertEqual(padded.totalHeight, base.totalHeight)
         XCTAssertEqual(KeyboardLayoutMetrics.metrics(isLandscape: false, sidePadding: 999).sideInset, base.sideInset + 40)
     }
+
+    func testLanguageMenuStaysInsideTheKeyboard() {
+        for h in [CGFloat(201), 249] {
+            for n in 2...10 {
+                let b = CGRect(x: 0, y: 0, width: 375, height: h)
+                let p = KeyboardLayoutMetrics.verticalChoiceMenuPlacement(
+                    itemCount: n, maxTextWidth: 60, triggerFrame: CGRect(x: 60, y: 6, width: 70, height: 28), in: b
+                )
+                XCTAssertTrue(b.contains(p.frame), "\(n) 种语言，键盘高 \(h)：\(p.frame)")
+                XCTAssertGreaterThanOrEqual(p.rowHeight, 17)
+            }
+        }
+    }
 }

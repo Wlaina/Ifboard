@@ -469,6 +469,10 @@ final class TranslatePanelView: UIView {
     private func scheduleTranslate() {
         debounceTimer?.invalidate()
         currentTask?.cancel()
+        if statusHint != nil {
+            statusHint = nil
+            updateInputDisplay()
+        }
         let q = sourceBuffer
         if q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if !lastInsertedTranslation.isEmpty {
@@ -500,7 +504,7 @@ final class TranslatePanelView: UIView {
                 self.showTranslation(text, for: query, commitImmediately: commitImmediately)
             case .failed(let error):
                 guard self.stillWanted(query, commitImmediately) else { return }
-                self.statusHint = error.needsSetup ? error.message + "，在 Ifboard 的「翻译」设置里填" : error.message
+                self.statusHint = error.needsSetup ? error.message + "，去 Ifboard 设置的「翻译」里填" : error.message
                 self.updateInputDisplay()
             case nil:
                 break
@@ -617,7 +621,12 @@ final class TranslatePanelView: UIView {
         inputLabelTrailingToBox?.isActive = !showClear
         inputLabelTrailingToClear?.isActive = showClear
 
-        if !combined.isEmpty {
+        if !combined.isEmpty, let statusHint, composingText.isEmpty {
+            // 没翻出来：在原文后面写上原因。标签从开头省略，原因总能看见
+            let t = NSMutableAttributedString(string: combined + "　", attributes: [.foregroundColor: theme.keyText])
+            t.append(NSAttributedString(string: statusHint, attributes: [.foregroundColor: theme.candidateComment]))
+            inputLabel.attributedText = t
+        } else if !combined.isEmpty {
             inputLabel.text = combined
             inputLabel.textColor = theme.keyText
         } else if let statusHint {
