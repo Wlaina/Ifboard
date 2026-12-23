@@ -85,7 +85,6 @@ import org.fcitx.fcitx5.android.utils.styledFloat
 import org.fcitx.fcitx5.android.utils.withBatchEdit
 import splitties.bitflags.hasFlag
 import splitties.dimensions.dp
-import org.fcitx.fcitx5.android.utils.styledColorCompat
 import timber.log.Timber
 import kotlin.math.max
 
@@ -1112,11 +1111,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         inputView?.requestApplyInsets()
         inputView?.playBeam()
         ClipboardManager.syncFromSystemClipboard()
-        try {
-            highlightColor = styledColorCompat(android.R.attr.colorAccent).alpha(0.4f)
-        } catch (_: Exception) {
-            Timber.w("Device does not support android.R.attr.colorAccent which it should have.")
-        }
+        // 输入框里正在转换的那一段跟着键盘的主色，不用系统自带的粉色、青色
+        highlightColor = ThemeManager.activeTheme.genericActiveBackgroundColor.alpha(0.3f)
         InputFeedbacks.syncSystemPrefs()
     }
 
@@ -1604,11 +1600,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 // - cursor position is invalid
                 if (text.cursor == text.length || text.cursor < 0) {
                     selection.predict(composing.end)
-                    ic.setComposingText(text.toSpannedString(highlightColor), 1)
+                    ic.setComposingText(text.toSpannedString(highlightColor, plainWhole = true), 1)
                 } else {
                     val p = text.cursor + composing.start
                     selection.predict(p)
-                    ic.setComposingText(text.toSpannedString(highlightColor), 1)
+                    ic.setComposingText(text.toSpannedString(highlightColor, plainWhole = true), 1)
                     ic.setSelection(p, p)
                 }
             }

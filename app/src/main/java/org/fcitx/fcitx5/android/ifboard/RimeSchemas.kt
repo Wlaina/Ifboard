@@ -107,11 +107,14 @@ object RimeSchemas {
         "double_pinyin_ziguang" to BuiltinMeta(Category.DoublePinyin, "紫光华宇双拼键位，适合紫光双拼用户"),
         "double_pinyin_jiajia" to BuiltinMeta(Category.DoublePinyin, "拼音加加双拼键位，适合拼音加加老用户"),
         "ifb_moqi_xh" to BuiltinMeta(Category.Shape, "小鹤双拼加开源墨奇形码，打满四码自动上屏，适合进阶提速"),
-        "stroke" to BuiltinMeta(Category.Stroke, "用 h s p n z 打横竖撇捺折，不会拼音也能查字")
+        "stroke" to BuiltinMeta(Category.Stroke, "按横、竖、撇、点、折的笔顺打字，不会拼音也能用")
     )
 
     /** 方案文件里写的是繁体名字，界面上统一用简体 */
     private val plainNames = mapOf("stroke" to "五笔画", "luna_pinyin" to "明月拼音（繁体）")
+
+    /** 键盘上只知道方案文件里写的名字（空格键、切换列表），和设置里叫一样的 */
+    fun plainName(raw: String) = if (raw == "朙月拼音") plainNames.getValue("luna_pinyin") else raw
 
     /** 只给别的方案当依赖、单独启用没有意义的方案 */
     private val helperOnly = setOf(
@@ -257,6 +260,7 @@ object RimeSchemas {
             try {
                 val on = withContext(Dispatchers.IO) {
                     downloadAndInstall(app, entry)
+                    if (autoPatch(app)) Bootstrap.ensureZhuyinCommits(userDir(app))
                     // 下载完自动加入已启用列表，离开页面或立即触发部署
                     val now = enabled(app)
                     entry.id in now || setEnabled(app, (now + entry.id).distinct())
@@ -340,6 +344,8 @@ object RimeSchemas {
         File(dir, "build").listFiles().orEmpty()
             .filter { b -> files.any { b.name.startsWith(it.name.removeSuffix(".dict.yaml").removeSuffix(SUFFIX) + ".") } }
             .forEach { it.delete() }
+        // 我们自己补的那份配置也收走；用户改过的留着
+        File(dir, "$id.custom.yaml").takeIf { SettingsSync.ANDROID_DEFAULT_MARKER in it.readTextOrEmpty() }?.delete()
         setDownloadState(id, DownloadState.Idle)
         return null
     }

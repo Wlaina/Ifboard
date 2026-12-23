@@ -28,6 +28,19 @@ rm -rf "$L"
 # 「Anthy」没人认得，列表里直接叫日语
 printf '%s\n' '[InputMethod]' 'Name=Japanese' 'Name[zh_CN]=日语' 'Name[zh_TW]=日語' 'Name[ja]=日本語' \
   'Icon=fcitx-anthy' 'LangCode=ja' 'Addon=anthy' 'Configurable=True' 'Label=あ' > $A/usr/share/fcitx5/inputmethod/anthy.conf
+# 1b2. 韩语（Hangul）、越南语 Telex（Unikey）：引擎加起来 0.2 MB，直接带着，不用下载。
+#      韩文转汉字的表有 6.7 MB 又很少用到，换成一行的占位（引擎没有这个文件会加载失败）
+for p in hangul unikey; do
+  X=$(mktemp -d); unzip -q -o "$(ls -t plugin/$p/build/outputs/apk/release/*arm64-v8a-release.apk | head -1)" -d "$X"
+  cp "$X"/lib/arm64-v8a/lib$p.so app/src/main/jniLibs/arm64-v8a/
+  cp -r "$X"/assets/usr/share/* $A/usr/share/
+  rm -rf "$X"
+done
+echo '가:家:집 가' > $A/usr/share/libhangul/hanja/hanja.txt
+printf '%s\n' '[InputMethod]' 'Name=Korean' 'Name[zh_CN]=韩语' 'Name[zh_TW]=韓語' 'Name[ko]=한국어' \
+  'Icon=fcitx-hangul' 'LangCode=ko' 'Addon=hangul' 'Configurable=True' 'Label=한' > $A/usr/share/fcitx5/inputmethod/hangul.conf
+printf '%s\n' '[InputMethod]' 'Name=Vietnamese (Telex)' 'Name[zh_CN]=越南语（Telex）' 'Name[zh_TW]=越南語（Telex）' 'Name[vi]=Tiếng Việt (Telex)' \
+  'Icon=fcitx-unikey' 'LangCode=vi' 'Addon=unikey' 'Configurable=True' > $A/usr/share/fcitx5/inputmethod/unikey.conf
 # 1c. 多语言与键盘布局：静态输入法声明（由 androidkeyboard 驱动）
 mkdir -p $A/usr/share/fcitx5/inputmethod
 cp ifboard/data/inputmethod/keyboard-*.conf $A/usr/share/fcitx5/inputmethod/
@@ -43,7 +56,9 @@ fi
 # rime-ice's opencc dir (emoji only) replaces the plugin's rime-data/opencc -> usr/share/opencc symlink,
 # so the 简→繁 switch (traditionalize, s2t.json) found no config and silently did nothing. Bring s2t back.
 if [ -f $A/usr/share/opencc/s2t.json ]; then
-  cp $A/usr/share/opencc/s2t.json $A/usr/share/opencc/STCharacters.ocd2 $A/usr/share/opencc/STPhrases.ocd2 $R/opencc/
+  # 繁→简、香港字形、台湾字形：明月拼音、注音、五笔画要用
+  for f in s2t.json STCharacters.ocd2 STPhrases.ocd2 t2s.json TSCharacters.ocd2 TSPhrases.ocd2 \
+           t2hk.json HKVariants.ocd2 t2tw.json TWVariants.ocd2; do cp $A/usr/share/opencc/$f $R/opencc/; done
 else
   echo "WARNING: usr/share/opencc not staged yet (run the app build once, then stage again); 简→繁 will not work" >&2
 fi

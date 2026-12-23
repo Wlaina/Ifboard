@@ -84,7 +84,9 @@ data class FormattedText(
 
     fun isNotEmpty() = strings.any { it.isNotEmpty() }
 
-    fun toSpannedString(highlightColor: Int) = buildSpannedString {
+    /** [plainWhole]：整段都标了高亮等于没有重点（韩语正在拼的字），画成下划线就好 */
+    fun toSpannedString(highlightColor: Int, plainWhole: Boolean = false) = buildSpannedString {
+        val whole = plainWhole && strings.indices.all { strings[it].isEmpty() || flags[it].hasFlag(TextFormatFlag.HighLight) }
         for (i in strings.indices) {
             val str = strings[i]
             val fmt = flags[i]
@@ -92,10 +94,10 @@ data class FormattedText(
             append(str)
             if (fmt == TextFormatFlag.NoFlag.flag) continue
             val end = length
-            if (fmt.hasFlag(TextFormatFlag.Underline)) {
+            if (fmt.hasFlag(TextFormatFlag.Underline) || whole) {
                 setSpan(UnderlineSpan(), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
             }
-            if (fmt.hasFlag(TextFormatFlag.HighLight)) {
+            if (fmt.hasFlag(TextFormatFlag.HighLight) && !whole) {
                 setSpan(BackgroundColorSpan(highlightColor), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
             }
             if (fmt.hasFlag(TextFormatFlag.Bold)) {

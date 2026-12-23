@@ -285,7 +285,7 @@ object WanxiangDict {
 
     /** 全拼方案自带的名字是「雾凇拼音」，换成万象词库后要显示「万象拼音」 */
     fun schemaName(ctx: Context, name: String): String =
-        if (name == RIME_ICE_NAME && activeCached(ctx)) "万象拼音" else name
+        if (name == RIME_ICE_NAME && activeCached(ctx)) "万象拼音" else RimeSchemas.plainName(name)
 
     const val RIME_ICE_NAME = "雾凇拼音"
 
@@ -627,6 +627,51 @@ object WanxiangDict {
         return sb.toString()
     }
 
+    /**
+     * 万象给「嗯」「哼」标了不带元音的读音（n、ng、hm……）。留着的话，双拼打到第三键就会拆成「n + 两键」，
+     * 「ni h」的第一个候选变成「嗯长」。改成雾凇的写法 en、heng、mu
+     */
+    internal fun fixSyllables(code: String): String {
+        val padded = " $code "
+        if (NO_VOWEL.keys.none { it in padded }) return code
+        return code.split(' ').joinToString(" ") { NO_VOWEL[" $it "] ?: it }
+    }
+
+    private val NO_VOWEL = mapOf(" n " to "en", " ng " to "en", " m " to "mu", " hm " to "heng", " hng " to "heng")
+
+    /** 转换规则改了就加一，以前下载好的词典会在启动后按新规则重写，不用重新下载 */
+    private const val HEAD = "# Ifboard 2"
+
+    private fun outdated(f: File) = f.bufferedReader().use { it.readLine() } != HEAD
+
+    /** 以前的版本转换好的词典，按现在的规则再过一遍 */
+    fun repair(ctx: Context) {
+        val app = ctx.applicationContext
+        FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
+            try {
+                work.withLock {
+                    if (!downloaded(app) || !outdated(File(dir(app), "zi.dict.yaml"))) return@withLock
+                    val version = installedVersion(app) ?: VERSION
+                    // zi 放最后：中途被打断的话，下次启动会接着做
+                    for (name in FILES.keys.sortedBy { it == "zi" }) {
+                        val f = File(dir(app), "$name.dict.yaml")
+                        if (!outdated(f)) continue
+                        val tmp = File(f.parentFile, "$name.ifbtmp")
+                        f.inputStream().use { i -> tmp.outputStream().use { convert(name, i, it, dedupe = name != BIG, version = version) } }
+                        if (!tmp.renameTo(f)) error("无法写入 $name")
+                    }
+                    if (!active(app)) return@withLock
+                    refreshActiveMainDictVersion(app, version)
+                    IfboardSync.rimeDeploy()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Timber.w(e, "wanxiang dictionary not repaired")
+            }
+        }
+    }
+
     /** 「词<Tab>带声调编码<Tab>权重<Tab>说明」→ 雾凇格式。读到文件末尾，供调用方校验整个文件 */
     internal fun convert(
         name: String,
@@ -636,7 +681,7 @@ object WanxiangDict {
         version: String = VERSION
     ) {
         val out = output.bufferedWriter()
-        out.write("---\nname: $name\nversion: \"$version\"\nsort: by_weight\n...\n")
+        out.write("$HEAD\n---\nname: $name\nversion: \"$version\"\nsort: by_weight\n...\n")
         // 去掉声调后，同一个字的几个读音会变成同一条，只留权重最大的
         val merged = if (dedupe) LinkedHashMap<String, Int>() else null
         var body = false
@@ -645,7 +690,7 @@ object WanxiangDict {
             if (line.isEmpty() || line[0] == '#') return@forEachLine
             val a = line.split('\t')
             if (a.size < 2) return@forEachLine
-            val key = a[0] + "\t" + stripTone(a[1])
+            val key = a[0] + "\t" + fixSyllables(stripTone(a[1]))
             val weight = a.getOrNull(2)?.takeWhile { it in '0'..'9' }?.toIntOrNull() ?: 0
             if (merged == null) out.write("$key\t$weight\n")
             else if (weight > (merged[key] ?: -1)) merged[key] = weight

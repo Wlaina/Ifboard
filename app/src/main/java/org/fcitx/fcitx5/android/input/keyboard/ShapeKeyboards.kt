@@ -14,6 +14,9 @@ internal object ShapeKeyboards {
     const val WUBI = "rime:wubi"
     const val STROKE = "rime:stroke"
 
+    /** 韩语（两套式，두벌식）：引擎的名字就是 hangul */
+    const val HANGUL = "hangul"
+
     /** 按方案名认；都不是返回 null */
     fun layoutFor(schema: String): String? = when {
         // 「五筆畫」里也有「五筆」，要先认笔画
@@ -32,6 +35,7 @@ internal object ShapeKeyboards {
     fun rows(layout: String): List<List<KeyDef>> = when (layout) {
         ZHUYIN -> zhuyin()
         CANGJIE -> cangjie()
+        HANGUL -> hangul()
         STROKE -> stroke()
         else -> wubi()
     }
@@ -137,6 +141,49 @@ internal object ShapeKeyboards {
                 KeyDef.Popup.Keyboard.Explicit(listOfNotNull(digit, c.toString(), c.uppercase()).toTypedArray())
             )
         )
+    }
+
+    // ------------------------------------------------------------ 韩语
+
+    /** 两套式键位：引擎收到的还是字母 */
+    internal val HangulRows = listOf(
+        "qwertyuiop" to "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", "asdfghjkl" to "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "zxcvbnm" to "ㅋㅌㅊㅍㅠㅜㅡ"
+    )
+
+    /** 按住 Shift 才有的字母：紧音和 ㅒ ㅖ */
+    private val HangulShifted =
+        mapOf("ㅂ" to "ㅃ", "ㅈ" to "ㅉ", "ㄷ" to "ㄸ", "ㄱ" to "ㄲ", "ㅅ" to "ㅆ", "ㅐ" to "ㅒ", "ㅔ" to "ㅖ")
+
+    fun hangulCap(text: String, shifted: Boolean): String = if (shifted) HangulShifted[text] ?: text else text
+
+    /** 长按选出来的 ㅃ、ㅒ 这类字母，引擎要收到大写的 Q、O 才会拼进音节里 */
+    fun hangulKeyOf(text: String): String? {
+        val base = HangulShifted.entries.firstOrNull { it.value == text }?.key ?: return null
+        return HangulRows.firstNotNullOf { (keys, caps) -> caps.indexOf(base).takeIf { it >= 0 }?.let { keys[it].uppercase() } }
+    }
+
+    private fun hangul(): List<List<KeyDef>> {
+        // 数字和符号的角标与英文键盘同一套
+        val alts = TextKeyboard.Layout.flatten().filterIsInstance<AlphabetKey>()
+            .associate { it.character.lowercase() to it.punctuation }
+        val rows = HangulRows.map { (keys, caps) ->
+            keys.mapIndexed { i, key ->
+                val cap = caps[i].toString()
+                val alt = alts.getValue(key.toString())
+                KeyDef(
+                    KeyDef.Appearance.AltText(displayText = cap, altText = alt, textSize = 22f),
+                    setOf(
+                        KeyDef.Behavior.Press(KeyAction.FcitxKeyAction(key.toString())),
+                        KeyDef.Behavior.Swipe(KeyAction.FcitxKeyAction(alt))
+                    ),
+                    arrayOf(
+                        KeyDef.Popup.AltPreview(cap, alt),
+                        KeyDef.Popup.Keyboard.Explicit(listOfNotNull(alt, HangulShifted[cap]).toTypedArray())
+                    )
+                )
+            }
+        }
+        return listOf(rows[0], rows[1], listOf<KeyDef>(CapsKey()) + rows[2] + BackspaceKey(), bottomRow())
     }
 
     private fun bottomRow() = listOf(

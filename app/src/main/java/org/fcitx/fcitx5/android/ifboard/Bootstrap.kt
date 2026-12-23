@@ -23,7 +23,10 @@ object Bootstrap {
         } finally {
             // 自学习新词 / 个人补全词条（ifb_learn.lua）：每次启动都检查（在首次导入之后，
             // 免得抢先建出只有一行的补丁文件），同步回来的配置缺了也会补上
-            if (RimeSchemas.autoPatch(ctx)) ensureLearnFilter(File(ext, "data/rime"))
+            if (RimeSchemas.autoPatch(ctx)) {
+                ensureLearnFilter(File(ext, "data/rime"))
+                ensureZhuyinCommits(File(ext, "data/rime"))
+            }
         }
     }
 
@@ -46,6 +49,22 @@ object Bootstrap {
             }
             marker.writeText(stamp)
         }.onFailure { Timber.w(it, "Ifboard bootstrap failed") }
+    }
+
+    /**
+     * 官方注音方案是给电脑键盘做的：选了字先留着，整句按回车才上屏。手机上点了候选就该上屏。
+     * 用户自己写过 bopomofo.custom.yaml 的不动。
+     */
+    internal fun ensureZhuyinCommits(rimeDir: File): Boolean {
+        val patch = File(rimeDir, "bopomofo.custom.yaml")
+        if (!File(rimeDir, "bopomofo.schema.yaml").isFile || patch.exists()) return false
+        return runCatching {
+            SettingsSync.writeAtomically(
+                patch, ("${SettingsSync.ANDROID_DEFAULT_MARKER}\npatch:\n" +
+                    "  \"engine/processors/@last\": express_editor\n" +
+                    "  \"editor/bindings/Return\": commit_composition\n").toByteArray(), 0L
+            )
+        }.onFailure { Timber.w(it, "patch bopomofo failed") }.isSuccess
     }
 
     private const val LEARN_FILTER = "lua_filter@*ifb_learn"

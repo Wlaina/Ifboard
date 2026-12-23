@@ -1364,9 +1364,15 @@ public partial class App : System.Windows.Application
         try
         {
             await Task.Delay(4000);
-            if (!RimeConfigService.EnsureSelectAllInstalled()) return;
+            var changed = RimeConfigService.EnsureSelectAllInstalled();
+            if (!changed && !WanxiangDictService.NeedsRepair()) return;
             await OperationGate.WaitAsync();
-            try { await RimeProcessService.DeployAsync(); }
+            try
+            {
+                try { changed |= await Task.Run(() => WanxiangDictService.Repair()); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* 下次启动再试 */ }
+                if (changed) await RimeProcessService.DeployAsync();
+            }
             finally
             {
                 OperationGate.Release();

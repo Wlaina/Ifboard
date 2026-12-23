@@ -166,6 +166,23 @@ class KeyboardCatalogTest {
         }
     }
 
+    /** 角上标了什么，长按默认就是什么 */
+    @Test
+    fun longPressStartsWithTheCornerLabel() {
+        for (spec in KeyboardCatalog.allLayouts) for (key in KeyboardCatalog.buildKeyLayout(spec).flatten()) {
+            val alt = (key.appearance as? KeyDef.Appearance.AltText)?.altText.orEmpty()
+            if (key !is AlphabetKey || alt.isEmpty()) continue
+            val first = key.popup.orEmpty().firstNotNullOfOrNull { p ->
+                when (p) {
+                    is KeyDef.Popup.Keyboard.Explicit -> p.items.first()
+                    is KeyDef.Popup.Keyboard.Preset -> PopupPreset[p.label]?.first()
+                    else -> null
+                }
+            }
+            assertEquals("${spec.displayName} ${key.character}", alt, first)
+        }
+    }
+
     @Test
     fun lettersShrinkOnlyWhenKeysAreShort() {
         assertEquals(1f, keyTextFit(41f, false), 0f)

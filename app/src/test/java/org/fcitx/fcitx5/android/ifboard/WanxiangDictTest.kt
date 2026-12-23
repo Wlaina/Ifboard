@@ -30,6 +30,15 @@ class WanxiangDictTest {
     }
 
     @Test
+    fun syllablesWithoutVowelsAreSpelledLikeRimeIce() {
+        val src = "---\n...\n嗯\tń\t7\n嗯\tńg\t4\n嗯嗯\tńg ń\t3\n哼\thèng\t9\n哼\thng\t1\n呣\tḿ\t2\n能\tnéng\t5\n"
+        val once = convert(src, true)
+        assertEquals("嗯\ten\t7\n嗯嗯\ten en\t3\n哼\theng\t9\n呣\tmu\t2\n能\tneng\t5\n", once)
+        // 旧词典就地再转一遍，结果要一样
+        assertEquals(once, convert("---\n...\n$once", true))
+    }
+
+    @Test
     fun mainDictOnlyReplacesImportTables() {
         val src = "# Rime dictionary\n---\nname: rime_ice\nversion: \"1\"\nimport_tables:\n  - cn_dicts/8105 # 字表\n  # - mydict\n...\n\nA\tA\n"
         val out = WanxiangDict.mainDict(src)

@@ -536,11 +536,51 @@ public static class WanxiangDictService
         return sb.ToString();
     }
 
+    /// <summary>
+    /// 万象给「嗯」「哼」标了不带元音的读音（n、ng、hm……）。留着的话，双拼打到第三键就会拆成「n + 两键」，
+    /// 「ni h」的第一个候选变成「嗯长」。改成雾凇的写法 en、heng、mu（和安卓端一致）
+    /// </summary>
+    internal static string FixSyllables(string code)
+    {
+        var padded = " " + code + " ";
+        if (!NoVowel.Keys.Any(k => padded.Contains(k, StringComparison.Ordinal))) return code;
+        return string.Join(' ', code.Split(' ').Select(s => NoVowel.GetValueOrDefault(" " + s + " ", s)));
+    }
+
+    private static readonly Dictionary<string, string> NoVowel = new(StringComparer.Ordinal)
+        { [" n "] = "en", [" ng "] = "en", [" m "] = "mu", [" hm "] = "heng", [" hng "] = "heng" };
+
+    /// <summary>转换规则改了就加一，以前下载好的词典会在启动后按新规则重写，不用重新下载</summary>
+    private const string Head = "# Ifboard 2";
+
+    private static bool Outdated(string file) => File.ReadLines(file).FirstOrDefault() != Head;
+
+    public static bool NeedsRepair(string? rimeDir = null) =>
+        IsDownloaded(rimeDir) && Outdated(Path.Combine(rimeDir ?? Paths.RimeUserDir, DirName, "zi.dict.yaml"));
+
+    /// <summary>以前的版本转换好的词典，按现在的规则再过一遍；返回要不要重新部署</summary>
+    public static bool Repair(string? rimeDir = null, string? dataDir = null)
+    {
+        if (!NeedsRepair(rimeDir)) return false;
+        var version = ReadLocalMeta(rimeDir, dataDir)?.Version ?? Version;
+        // zi 放最后：中途被打断的话，下次启动会接着做
+        foreach (var name in Files.Select(f => f.Name).OrderBy(n => n == "zi"))
+        {
+            var file = Path.Combine(rimeDir ?? Paths.RimeUserDir, DirName, name + ".dict.yaml");
+            if (!Outdated(file)) continue;
+            using (var input = File.OpenRead(file))
+            using (var output = File.Create(file + ".tmp"))
+                Convert(name, input, output, dedupe: name != "jichu", version);
+            File.Move(file + ".tmp", file, true);
+        }
+        return IsActive(rimeDir);
+    }
+
     /// <summary>「词、带声调编码、权重、说明」→ 雾凇格式。读到文件末尾，供调用方校验整个文件</summary>
     internal static void Convert(string name, Stream input, Stream output, bool dedupe, string version = Version)
     {
         using var writer = new StreamWriter(output, new UTF8Encoding(false), 64 * 1024, leaveOpen: true) { NewLine = "\n" };
-        writer.Write($"---\nname: {name}\nversion: \"{version}\"\nsort: by_weight\n...\n");
+        writer.Write($"{Head}\n---\nname: {name}\nversion: \"{version}\"\nsort: by_weight\n...\n");
         // 去掉声调后，同一个字的几个读音会变成同一条，只留权重最大的；按首次出现的顺序写出
         var order = new List<string>();
         var weights = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -552,7 +592,7 @@ public static class WanxiangDictService
             if (line.Length == 0 || line[0] == '#') continue;
             var a = line.Split('\t');
             if (a.Length < 2) continue;
-            var key = a[0] + "\t" + StripTone(a[1]);
+            var key = a[0] + "\t" + FixSyllables(StripTone(a[1]));
             var digits = a.Length > 2 ? new string(a[2].TakeWhile(char.IsAsciiDigit).ToArray()) : "";
             var weight = int.TryParse(digits, out var w) ? w : 0;
             if (!dedupe) { writer.WriteLine($"{key}\t{weight}"); continue; }

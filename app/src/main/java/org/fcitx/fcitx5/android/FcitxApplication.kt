@@ -157,6 +157,7 @@ class FcitxApplication : Application() {
         if (!isDirectBootMode) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.startBackgroundLoop()
             runCatching { org.fcitx.fcitx5.android.ifboard.Features.applyShareTarget() }
+            org.fcitx.fcitx5.android.ifboard.WanxiangDict.repair(this)
             // 以前导入过、但在雾凇和双拼里打不出来的词库，更新后自动补上
             org.fcitx.fcitx5.android.ifboard.UserDicts.sync(this, quiet = true)
         }, 3000)

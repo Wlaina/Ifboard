@@ -343,9 +343,9 @@ open class TextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Text) 
         }
     }
 
-    /** 用户自己调的字母大小；空格键上写的是方案名，不跟着变 */
+    /** 用户自己调的字母大小；空格上的方案名、「?123」这类功能键不跟着变 */
     private val userScale =
-        if (def.viewId == R.id.button_space) 1f else ThemeManager.prefs.keyTextScale.getValue() / 100f
+        if (def.viewId == R.id.button_space || def.variant != KeyDef.Appearance.Variant.Normal) 1f else ThemeManager.prefs.keyTextScale.getValue() / 100f
 
     /** 排版决定的字母大小，和 [fit]、[userScale] 相乘后才是真正的缩放 */
     protected var mainScale = 1f
@@ -702,6 +702,7 @@ class ImageTextKeyView(ctx: Context, theme: Theme, private val imageDef: KeyDef.
         img.scaleX = fit
         img.scaleY = fit
         img.translationY = -dp(16) * (1f - fit)
+        mainText.translationY = dp(24) * (1f - fit)
     }
 
     override fun onMarginsUpdated() {

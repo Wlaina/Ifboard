@@ -427,8 +427,8 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
             val dataDir = DataManager.dataDir.absolutePath
             val plugins = DataManager.getLoadedPlugins()
             val nativeLibDir = StringBuilder(context.applicationInfo.nativeLibraryDir)
-            // Ifboard: 中文与日语引擎直接打在主程序里，不经过插件清单，翻译域要自己登记
-            val extDomains = arrayListOf("fcitx5-rime", "fcitx5-anthy")
+            // Ifboard: 中文、日语、韩语、越南语引擎直接打在主程序里，不经过插件清单，翻译域要自己登记
+            val extDomains = arrayListOf("fcitx5-rime", "fcitx5-anthy", "fcitx5-hangul", "fcitx5-unikey")
             plugins.forEach {
                 if (it.nativeLibraryDir.isNotBlank()) {
                     nativeLibDir.append(':')

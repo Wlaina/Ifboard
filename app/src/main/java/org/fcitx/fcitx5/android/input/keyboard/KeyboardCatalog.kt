@@ -1068,7 +1068,7 @@ object KeyboardCatalog {
             defaultLayoutZhName = "QWERTY（长按输入声调）",
             defaultRows = ROW_QWERTY,
             longPress = LP_VI,
-            note = "仅提供拉丁字母与长按声调，暂不支持 Telex 输入法"
+            note = "声调靠长按字母选。习惯用 Telex 的，添加下面的「越南语（Telex）」"
         )
     )
 
@@ -1105,6 +1105,8 @@ object KeyboardCatalog {
         // 引擎自己的名字（中州韵、Anthy）普通人看不懂
         if (uniqueName == "rime") return "中文"
         if (uniqueName == "anthy") return "日语"
+        if (uniqueName == HANGUL_IME) return "韩语"
+        if (uniqueName == TELEX_IME) return "越南语（Telex）"
         return fallback
             .removePrefix("键盘 - ")
             .removePrefix("Keyboard - ")
@@ -1113,7 +1115,15 @@ object KeyboardCatalog {
     }
 
     /** 空格键上显示的简短名 */
-    fun spaceLabelOf(uniqueName: String): String? = layoutByUniqueName[uniqueName]?.spaceLabel
+    fun spaceLabelOf(uniqueName: String): String? = when (uniqueName) {
+        HANGUL_IME -> "한국어"
+        TELEX_IME -> "Tiếng Việt"
+        else -> layoutByUniqueName[uniqueName]?.spaceLabel
+    }
+
+    /** 自带引擎、不用下载词典的语言（引擎随主程序带着，各 100 KB 左右） */
+    const val HANGUL_IME = "hangul"
+    const val TELEX_IME = "unikey"
 
     /** 按关键词搜索语言（匹配中文名、本族语名、语言代码、布局名） */
     fun searchLanguages(query: String): List<KeyboardLanguage> {
@@ -1226,10 +1236,11 @@ object KeyboardCatalog {
         }
         val extras = spec.longPress[ch].orEmpty()
         val popup: Array<KeyDef.Popup> = if (extras.isNotEmpty()) {
+            // 和其他键一样：默认选中角上标的那个，带重音的字母紧挨着它
             val items = buildList {
-                if (alt.length == 1 && alt[0].isDigit()) add(alt)
-                add(ch)
+                if (alt.isNotEmpty()) add(alt)
                 addAll(extras)
+                add(ch)
             }.distinct().toTypedArray()
             if (alt.isNotEmpty()) {
                 arrayOf(KeyDef.Popup.AltPreview(ch, alt), KeyDef.Popup.Keyboard.Explicit(items))

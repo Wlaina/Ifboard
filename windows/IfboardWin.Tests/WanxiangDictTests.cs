@@ -32,6 +32,33 @@ public class WanxiangDictTests
     }
 
     [Fact]
+    public void SyllablesWithoutVowelsAreSpelledLikeRimeIce()
+    {
+        const string src = "---\n...\n嗯\tń\t7\n嗯\tńg\t4\n嗯嗯\tńg ń\t3\n哼\thèng\t9\n哼\thng\t1\n呣\tḿ\t2\n能\tnéng\t5\n";
+        var once = Convert(src, true);
+        Assert.Equal("嗯\ten\t7\n嗯嗯\ten en\t3\n哼\theng\t9\n呣\tmu\t2\n能\tneng\t5\n", once);
+        Assert.Equal(once, Convert("---\n...\n" + once, true));
+    }
+
+    [Fact]
+    public void OldDictionariesAreRepairedOnce()
+    {
+        var dir = Directory.CreateTempSubdirectory("ifbwx").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "wanxiang_dicts"));
+            string F(string n) => Path.Combine(dir, "wanxiang_dicts", n + ".dict.yaml");
+            foreach (var n in new[] { "zi", "jichu", "cuoyin", "duoyin", "diming", "mingren", "yiren" })
+                File.WriteAllText(F(n), $"---\nname: {n}\nversion: \"18.4.1\"\nsort: by_weight\n...\n嗯\tng\t4\n你\tni\t9\n");
+            Assert.True(WanxiangDictService.NeedsRepair(dir));
+            Assert.False(WanxiangDictService.Repair(dir, dir)); // 没在用万象，不用部署
+            Assert.False(WanxiangDictService.NeedsRepair(dir));
+            Assert.EndsWith("name: jichu\nversion: \"18.4.1\"\nsort: by_weight\n...\n嗯\ten\t4\n你\tni\t9\n", File.ReadAllText(F("jichu")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void MainDictOnlyReplacesImportTables()
     {
         const string src = "# Rime dictionary\r\n---\r\nname: rime_ice\r\nimport_tables:\r\n  - cn_dicts/8105 # 字表\r\n...\r\n\r\nA\tA\r\n";

@@ -186,8 +186,8 @@ object Glass {
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(
                 ColorUtils.setAlphaComponent(panel, 0),
-                ColorUtils.setAlphaComponent(panel, 0xA6),
-                ColorUtils.setAlphaComponent(panel, 0xE6)
+                ColorUtils.setAlphaComponent(panel, 0xC8),
+                ColorUtils.setAlphaComponent(panel, 0xF0)
             )
         )
 

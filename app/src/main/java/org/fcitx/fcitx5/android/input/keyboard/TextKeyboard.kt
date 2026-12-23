@@ -95,6 +95,7 @@ class TextKeyboard(
                     else -> "keyboard-us"
                 }
             }
+            if (ime.uniqueName == ShapeKeyboards.HANGUL) return ShapeKeyboards.HANGUL
             return KeyboardCatalog.findLayout(ime.uniqueName)?.uniqueName ?: "keyboard-us"
         }
 
@@ -200,7 +201,8 @@ class TextKeyboard(
             "rime:t9" -> T9Keyboard(context, theme)
             "rime:14" -> TextKeyboard(context, theme, customKeys = buildPinyin14Keys(), fixedLayoutId = key)
             "rime:18" -> TextKeyboard(context, theme, customKeys = buildPinyin18Keys(), fixedLayoutId = key)
-            ShapeKeyboards.ZHUYIN, ShapeKeyboards.CANGJIE, ShapeKeyboards.WUBI, ShapeKeyboards.STROKE ->
+            ShapeKeyboards.ZHUYIN, ShapeKeyboards.CANGJIE, ShapeKeyboards.WUBI, ShapeKeyboards.STROKE,
+            ShapeKeyboards.HANGUL ->
                 TextKeyboard(context, theme, customKeys = ShapeKeyboards.rows(key), fixedLayoutId = key)
             else -> TextKeyboard(context, theme, KeyboardCatalog.findLayout(key) ?: KeyboardCatalog.defaultEnglish)
         }
@@ -333,6 +335,7 @@ class TextKeyboard(
     }
 
     private fun transformAlphabet(c: String): String {
+        if (hangul) return ShapeKeyboards.hangulCap(c, capsState != CapsState.None)
         return when (capsState) {
             CapsState.None -> KeyboardCatalog.lowercaseChar(c, layoutLocale)
             else -> KeyboardCatalog.uppercaseChar(c, layoutLocale)
@@ -364,9 +367,11 @@ class TextKeyboard(
             else -> null
         }
 
+    private val hangul get() = fixedLayoutId == ShapeKeyboards.HANGUL
+
     override val splittable
         get() = fixedLayoutId == null || fixedLayoutId == ShapeKeyboards.ZHUYIN ||
-            fixedLayoutId == ShapeKeyboards.CANGJIE || fixedLayoutId == ShapeKeyboards.WUBI
+            fixedLayoutId == ShapeKeyboards.CANGJIE || fixedLayoutId == ShapeKeyboards.WUBI || hangul
 
     /** 键帽不是字母的键盘 */
     private val signKeys = fixedLayoutId != null && ShapeKeyboards.hidesLetters(fixedLayoutId)
@@ -626,7 +631,8 @@ class TextKeyboard(
                             } else {
                                 action.copy(
                                     act = up,
-                                    states = KeyStates(KeyState.Virtual, KeyState.CapsLock)
+                                    // 韩语引擎见到大写锁定会把字母换回小写，锁定时也按 Shift 送
+                                    states = KeyStates(KeyState.Virtual, if (hangul) KeyState.Shift else KeyState.CapsLock)
                                 )
                             }
                         }
@@ -638,6 +644,9 @@ class TextKeyboard(
                     }
                     // 长按选出来的数字、字母直接上屏；交给引擎会被当成注音或字根
                     if (signKeys) transformed = KeyAction.CommitAction(action.act)
+                    if (hangul) ShapeKeyboards.hangulKeyOf(action.act)?.let {
+                        transformed = action.copy(act = it, states = KeyStates(KeyState.Virtual, KeyState.Shift))
+                    }
                 }
             }
             is KeyAction.CapsAction -> switchCapsState(action.lock)
@@ -783,7 +792,7 @@ class TextKeyboard(
             val def = it.def as? KeyDef.Appearance.AltText ?: return@forEach
             val str = def.displayText
             if (str.length != 1 || !str[0].isLetter()) return@forEach
-            val displayed = if (keepLettersUppercase) {
+            val displayed = if (keepLettersUppercase && !hangul) {
                 KeyboardCatalog.uppercaseChar(str, layoutLocale)
             } else {
                 transformAlphabet(str)

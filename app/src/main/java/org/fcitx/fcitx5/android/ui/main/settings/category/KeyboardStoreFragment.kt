@@ -106,7 +106,7 @@ class KeyboardStoreFragment : Fragment() {
             background = boxDrawable(16f, p.cardBg, p.borderStrong, 1f)
         }
         searchInput = EditText(ctx).apply {
-            hint = "搜索语言或布局（如 匈牙利、Magyar、de、Dvorak）"
+            hint = "搜索语言或布局"
             isSingleLine = true
             background = null
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -312,6 +312,7 @@ class KeyboardStoreFragment : Fragment() {
             val sub = when {
                 entry.uniqueName == "rime" -> "中文输入法（在「中文 → 输入方案」里增删拼音/双拼/九键等）"
                 entry.uniqueName == JapaneseDict.IME -> "日语 · 罗马字输入"
+                builtinImes.any { it.ime == entry.uniqueName } -> builtinImes.first { it.ime == entry.uniqueName }.note
                 lang != null && spec != null -> {
                     val dictHint = when {
                         lang.dictCode == null -> "内置英文词典"
@@ -370,6 +371,33 @@ class KeyboardStoreFragment : Fragment() {
         val q = searchQuery.trim().lowercase()
         return q.isEmpty() || listOf("日语", "日語", "日本語", "japanese", "ja-jp", "anthy", "假名", "罗马字")
             .any { it.contains(q) }
+    }
+
+    /** 引擎随主程序带着、点一下就能用的语言 */
+    private class BuiltinIme(val ime: String, val title: String, val note: String, val words: List<String>)
+
+    private val builtinImes = listOf(
+        BuiltinIme(
+            KeyboardCatalog.HANGUL_IME, "韩语", "한국어 · 两套式（두벌식）· 不用下载词典",
+            listOf("韩语", "韓語", "朝鲜语", "한국어", "korean", "ko-kr", "hangul", "谚文")
+        ),
+        BuiltinIme(
+            KeyboardCatalog.TELEX_IME, "越南语（Telex）", "Tiếng Việt · 用字母打声调：aa→â，dd→đ，as→á",
+            listOf("越南语", "越南語", "tiếng việt", "tieng viet", "vietnamese", "vi-vn", "telex", "unikey")
+        )
+    )
+
+    private fun builtinCard(item: BuiltinIme): View {
+        val enabled = item.ime in enabledSet
+        return cardRow(
+            title = item.title,
+            subtitle = item.note,
+            badgeText = if (enabled) "已添加" else null,
+            actionText = if (enabled) "移除" else "添加",
+            actionPrimary = false,
+            onAction = { setImeEnabled(item.ime, !enabled) },
+            onCardClick = { if (!enabled) setImeEnabled(item.ime, true) }
+        )
     }
 
     /** 日语用自己的转换引擎，不是一种键盘布局，所以卡片单独拼，位置和样子同其他语言一样 */
@@ -446,8 +474,12 @@ class KeyboardStoreFragment : Fragment() {
         catalogSection.removeAllViews()
         val matched = KeyboardCatalog.searchLanguages(searchQuery)
         val showJa = japaneseMatches()
-        catalogSection.addView(sectionHeader("所有语言（${matched.size + if (showJa) 1 else 0}）"))
-        if (matched.isEmpty() && !showJa) {
+        val q = searchQuery.trim().lowercase()
+        val (telex, korean) = builtinImes.filter { b -> q.isEmpty() || b.words.any { it.contains(q) } }
+            .partition { it.ime == KeyboardCatalog.TELEX_IME }
+        val extra = telex.size + korean.size + if (showJa) 1 else 0
+        catalogSection.addView(sectionHeader("所有语言（${matched.size + extra}）"))
+        if (matched.isEmpty() && extra == 0) {
             catalogSection.addView(TextView(ctx).apply {
                 text = "没有找到匹配的语言或键盘布局"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -457,13 +489,16 @@ class KeyboardStoreFragment : Fragment() {
             return
         }
 
-        // 日语排在越南语前面，和其他亚洲语言挨着；越南语没被搜出来时放最后
-        var jaLeft = showJa
+        // 日语、韩语排在越南语前面，和其他亚洲语言挨着；越南语没被搜出来时放最后
+        var asianLeft = true
+        fun addAsian() {
+            if (!asianLeft) return
+            asianLeft = false
+            if (showJa) catalogSection.addView(japaneseCard(ctx), cardMarginParams())
+            korean.forEach { catalogSection.addView(builtinCard(it), cardMarginParams()) }
+        }
         for (lang in matched) {
-            if (jaLeft && lang.code == "vi") {
-                catalogSection.addView(japaneseCard(ctx), cardMarginParams())
-                jaLeft = false
-            }
+            if (lang.code == "vi") addAsian()
             val enabledCount = lang.layouts.count { it.uniqueName in enabledSet }
             val dictCode = lang.dictCode
             val pack = dictCode?.let { LanguagePacks.PACKS[it] }
@@ -505,7 +540,8 @@ class KeyboardStoreFragment : Fragment() {
                 cardMarginParams()
             )
         }
-        if (jaLeft) catalogSection.addView(japaneseCard(ctx), cardMarginParams())
+        addAsian()
+        telex.forEach { catalogSection.addView(builtinCard(it), cardMarginParams()) }
     }
 
     // ---------------------------------------------------------------- 语言详情与小键盘预览弹窗

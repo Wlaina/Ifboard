@@ -106,6 +106,27 @@ class RimeSchemasTest {
         assertThrows(IllegalStateException::class.java) { RimeSchemas.install(tmp.newFolder("s2"), tmp.newFolder("u2")) }
     }
 
+    /** 注音装好后点候选就上屏；自己写过配置的不动，没装注音的不多出文件 */
+    @Test
+    fun zhuyinCommitsOnTapUnlessUserHasOwnConfig() {
+        val dir = tmp.newFolder()
+        val patch = java.io.File(dir, "bopomofo.custom.yaml")
+        assertFalse(Bootstrap.ensureZhuyinCommits(dir))
+        assertFalse(patch.exists())
+        java.io.File(dir, "bopomofo.schema.yaml").writeText(schema("bopomofo", "注音"))
+        assertTrue(Bootstrap.ensureZhuyinCommits(dir))
+        assertTrue("express_editor" in patch.readText())
+        patch.writeText("patch:\n  mine: 1\n")
+        assertFalse(Bootstrap.ensureZhuyinCommits(dir))
+        assertEquals("patch:\n  mine: 1\n", patch.readText())
+    }
+
+    @Test
+    fun traditionalSchemaNamesAreShownLikeInSettings() {
+        assertEquals("明月拼音（繁体）", RimeSchemas.plainName("朙月拼音"))
+        assertEquals("小鹤双拼", RimeSchemas.plainName("小鹤双拼"))
+    }
+
     @Test
     fun glideModeFollowsSchema() {
         assertEquals(GlideTyping.Mode.Flypy, TextKeyboard.rimeGlideMode("小鹤双拼 小"))

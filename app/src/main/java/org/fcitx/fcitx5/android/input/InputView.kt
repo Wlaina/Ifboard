@@ -182,7 +182,7 @@ class InputView(
     /** 模糊会把导航条的颜色往上晕开，所以垫得比导航条高出一截 */
     private fun updateGlassFoot() {
         val sheen = customBackground.drawable as? Glass.Sheen ?: return
-        sheen.footPx = if (isFloating || navBarBottomInsetPx == 0) 0 else navBarBottomInsetPx + dp(28)
+        sheen.footPx = if (isFloating || navBarBottomInsetPx == 0) 0 else navBarBottomInsetPx + dp(40)
     }
 
     /** 玻璃现在的浓淡；null 表示底板不透明 */

@@ -8,6 +8,21 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ShapeKeyboardsTest {
+
+    /** 韩语两套式：字母键一个不缺，Shift 出紧音，长按选出来的紧音也能送回引擎 */
+    @Test
+    fun hangulKeysAreComplete() {
+        val caps = ShapeKeyboards.HangulRows.joinToString("") { it.second }
+        assertEquals(26, caps.toSet().size)
+        assertEquals(('a'..'z').toSet(), ShapeKeyboards.HangulRows.flatMap { it.first.toList() }.toSet())
+        assertEquals("ㅃ", ShapeKeyboards.hangulCap("ㅂ", true))
+        assertEquals("ㅂ", ShapeKeyboards.hangulCap("ㅂ", false))
+        assertEquals("ㅁ", ShapeKeyboards.hangulCap("ㅁ", true))
+        assertEquals("Q", ShapeKeyboards.hangulKeyOf("ㅃ"))
+        assertEquals("P", ShapeKeyboards.hangulKeyOf("ㅖ"))
+        assertEquals(null, ShapeKeyboards.hangulKeyOf("1"))
+        assertEquals(4, ShapeKeyboards.rows(ShapeKeyboards.HANGUL).size)
+    }
     @Test
     fun zhuyinKeysMatchTheSchema() {
         // bopomofo.schema.yaml 里 preedit 的对照表
