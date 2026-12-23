@@ -28,6 +28,9 @@ data class Plate(val color: Int, val corners: Pair<Int, Int>? = null, val pureCo
     val left get() = corners?.first ?: color
     val right get() = corners?.second ?: color
 
+    /** 横屏翻了个面：左右两角对调 */
+    fun flipped() = copy(corners = corners?.let { it.second to it.first })
+
     /** 差得看不出来就不值得重建键盘；图片会滚动、有噪点，再放宽些 */
     fun near(other: Plate): Boolean {
         val tolerance = if (solid && other.solid) 3 else 12

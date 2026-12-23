@@ -176,7 +176,8 @@ object Glass {
     )
 
     /**
-     * 上沿一层高光；下沿再垫一层面板颜色。不少应用给导航条画了黑底，模糊以后会在键盘最底下透出一条灰雾
+     * 上沿一层高光；下沿再垫一层面板颜色。不少应用给导航条画了黑底，模糊以后会在键盘最底下透出一条灰雾。
+     * 横屏时很多应用让开摄像头，那一侧露出黑边，也这样垫
      */
     class Sheen(@ColorInt highlight: Int, @ColorInt panel: Int) : Drawable() {
         private val glow = GradientDrawable(
@@ -200,7 +201,28 @@ object Glass {
                 invalidateSelf()
             }
 
-        private fun place() = foot.setBounds(bounds.left, bounds.bottom - footPx, bounds.right, bounds.bottom)
+        private val side = intArrayOf(
+            ColorUtils.setAlphaComponent(panel, 0xF0), ColorUtils.setAlphaComponent(panel, 0xD8), ColorUtils.setAlphaComponent(panel, 0)
+        )
+        private val left = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, side)
+        private val right = GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, side)
+        private var leftPx = 0
+        private var rightPx = 0
+
+        /** 左右两侧那一层有多宽；0 表示不画 */
+        fun setSides(l: Int, r: Int) {
+            if (leftPx == l && rightPx == r) return
+            leftPx = l
+            rightPx = r
+            place()
+            invalidateSelf()
+        }
+
+        private fun place() {
+            foot.setBounds(bounds.left, bounds.bottom - footPx, bounds.right, bounds.bottom)
+            left.setBounds(bounds.left, bounds.top, bounds.left + leftPx, bounds.bottom)
+            right.setBounds(bounds.right - rightPx, bounds.top, bounds.right, bounds.bottom)
+        }
 
         override fun onBoundsChange(bounds: Rect) {
             glow.bounds = bounds
@@ -210,16 +232,22 @@ object Glass {
         override fun draw(canvas: Canvas) {
             glow.draw(canvas)
             if (footPx > 0) foot.draw(canvas)
+            if (leftPx > 0) left.draw(canvas)
+            if (rightPx > 0) right.draw(canvas)
         }
 
         override fun setAlpha(alpha: Int) {
             glow.alpha = alpha
             foot.alpha = alpha
+            left.alpha = alpha
+            right.alpha = alpha
         }
 
         override fun setColorFilter(filter: ColorFilter?) {
             glow.colorFilter = filter
             foot.colorFilter = filter
+            left.colorFilter = filter
+            right.colorFilter = filter
         }
 
         @Deprecated("Deprecated in Java")

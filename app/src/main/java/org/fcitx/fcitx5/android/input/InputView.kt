@@ -183,6 +183,27 @@ class InputView(
     private fun updateGlassFoot() {
         val sheen = customBackground.drawable as? Glass.Sheen ?: return
         sheen.footPx = if (isFloating || navBarBottomInsetPx == 0) 0 else navBarBottomInsetPx + dp(40)
+        val sides = rootWindowInsets?.takeIf { !isFloating }?.let {
+            WindowInsetsCompat.toWindowInsetsCompat(it)
+                .getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.navigationBars())
+        }
+        fun reach(px: Int?) = if (px == null || px <= 0) 0 else px + dp(40)
+        sheen.setSides(reach(sides?.left), reach(sides?.right))
+    }
+
+    /** 摄像头在哪一侧：-1 左，1 右，0 不在两侧 */
+    private var cutoutSide = 0
+
+    /** 横屏翻面时键盘不重建，圆角外面补的颜色要跟着左右对调 */
+    private fun watchFlip() {
+        val cut = rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it).displayCutout } ?: return
+        val side = (cut.safeInsetRight - cut.safeInsetLeft).coerceIn(-1, 1)
+        if (side == cutoutSide) return
+        if (side == -cutoutSide) {
+            cornerPlate?.let { recolorCorners(it.flipped()) }
+            HostAppearance.onFlipped()
+        }
+        cutoutSide = side
     }
 
     /** 玻璃现在的浓淡；null 表示底板不透明 */
@@ -961,6 +982,8 @@ class InputView(
         val bar = barInsets
         val keys = keysInsets
         measureSideInsets()
+        updateGlassFoot()
+        watchFlip()
         if (bar != barInsets || keys != keysInsets) updateKeyboardSize()
     }
 

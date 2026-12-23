@@ -564,6 +564,7 @@ object WarmPaperUi {
             { which -> dialog.getButton(which) },
             destructive
         )
+        spaceChoices(dialog.listView)
         return dialog
     }
 }

@@ -5,6 +5,7 @@ package org.fcitx.fcitx5.android.input
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,7 @@ import org.fcitx.fcitx5.android.data.theme.Plate
 import org.fcitx.fcitx5.android.data.theme.PlateColor
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.utils.appContext
 import java.util.concurrent.Executors
 import kotlin.system.measureTimeMillis
 
@@ -94,11 +96,15 @@ object HostAppearance {
     private fun autoKey(pkg: String) = "auto|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}"
     private fun choiceKey(pkg: String) = "set|$pkg"
 
+    /** 横屏时一边常是摄像头的黑边，和竖屏分开记 */
+    private val turned
+        get() = if (appContext.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "|land" else ""
+
     /** 同一个应用里不同输入框旁边的颜色常常不一样，分开记 */
-    private fun plateKey(pkg: String) = "edge|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}|$currentField"
+    private fun plateKey(pkg: String) = "edge|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}|$currentField$turned"
 
     /** 有的应用每次给的输入框编号都不一样，按输入框找不到时用这个应用最近一次的 */
-    private fun lastKey(pkg: String) = "last|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}"
+    private fun lastKey(pkg: String) = "last|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}$turned"
 
     /**
      * 上次在这里取到的颜色。一起记着当时的字色：字色还和那时一样就照用，
@@ -162,17 +168,21 @@ object HostAppearance {
         if (ms > 1) HostColorService.trace { "switched to $look in $ms ms" }
     }
 
+    /** 上次开始输入时是横屏还是竖屏：转过屏，刚看到的颜色就不算数了 */
+    private var currentTurn = ""
+
     /** 开始在 [pkg] 里输入：先用上次记住的，再向输入框要一次字色 */
     fun onStart(info: EditorInfo, ic: InputConnection?) {
         val pkg = info.packageName
         waitingFor = null
         val tight = isTight(info)
-        if (pkg != currentPkg || info.fieldId != currentField || tight != tightField) {
+        if (pkg != currentPkg || info.fieldId != currentField || tight != tightField || turned != currentTurn) {
             fresh = null
             overlapNow = null
             doubt = null
         }
         tightField = tight
+        currentTurn = turned
         webField = isWeb(info.inputType)
         lostChecked = null
         currentPkg = pkg
@@ -464,6 +474,12 @@ object HostAppearance {
     private fun scheduleSample(delay: Long) {
         main.removeCallbacks(sampleTask)
         main.postDelayed(sampleTask, maxOf(delay, lastShot + SHOT_INTERVAL_MS - SystemClock.uptimeMillis()))
+    }
+
+    /** 横屏翻了个面，等应用排好再看一眼圆角旁边的颜色 */
+    fun onFlipped() {
+        main.removeCallbacks(lateTask)
+        main.postDelayed(lateTask, LATE_MS)
     }
 
     fun onTouch() {
