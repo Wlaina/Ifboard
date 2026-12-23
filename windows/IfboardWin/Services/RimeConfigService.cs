@@ -220,7 +220,7 @@ public static class RimeConfigService
         File.WriteAllText(Path.Combine(dir, SelectAllLua.FilterFileName), SelectAllLua.FilterSource, new UTF8Encoding(false));
     }
 
-    private static void AppendSelectAllPatch(StringBuilder sb, RimePreferences prefs)
+    private static void AppendSelectAllPatch(StringBuilder sb, RimePreferences prefs, string schemaId)
     {
         sb.AppendLine("  # 打拼音时 Ctrl+A 全选拼音，退格一次删光");
         sb.AppendLine(SelectAllLua.PatchLine);
@@ -228,6 +228,9 @@ public static class RimeConfigService
         sb.AppendLine(LearnLua.ProcessorPatchLine);
         sb.AppendLine(LearnLua.SegmentorPatchLine);
         sb.AppendLine(CombinedFilterPatchLine);
+        sb.AppendLine("  # 自己导入的词库，和其中自带编码的字词");
+        sb.AppendLine(UserDictService.PackPatchLine);
+        sb.AppendLine(UserDictService.CodesPatchLine(schemaId));
         sb.AppendLine("  # 候选栏：方向键左右选词；退格改选时高亮是否停在原来的词上");
         sb.AppendLine($"  {LinearArrowsKey}: {(prefs.ArrowsSelectHorizontally ? "true" : "false")}");
         sb.AppendLine($"  {KeepHighlightKey}: {(prefs.KeepHighlightOnBack ? "true" : "false")}");
@@ -246,6 +249,7 @@ public static class RimeConfigService
         File.WriteAllText(Path.Combine(dir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.RankFileName), LearnLua.RankSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n"), new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource, new UTF8Encoding(false));
         LearnLua.EnsureCompletionsPlaceholder();
     }
 
@@ -269,6 +273,7 @@ public static class RimeConfigService
         if (FileDiffers(Path.Combine(luaDir, LearnLua.FileName), LearnLua.Source) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.RankFileName), LearnLua.RankSource) ||
+            FileDiffers(Path.Combine(luaDir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n")))
         {
             WriteLearnLua();
@@ -294,6 +299,7 @@ public static class RimeConfigService
                 txt.Contains(LearnLua.Processor, StringComparison.Ordinal) &&
                 txt.Contains(LearnLua.Segmentor, StringComparison.Ordinal) &&
                 txt.Contains(LinearArrowsKey, StringComparison.Ordinal) &&
+                txt.Contains(UserDictService.CodesFilter, StringComparison.Ordinal) &&
                 txt.Contains(LearnLua.Filter, StringComparison.Ordinal)) continue;
             var m = System.Text.RegularExpressions.Regex.Match(txt, @"^patch:[ \t]*\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline);
             if (!m.Success) continue;
@@ -308,6 +314,9 @@ public static class RimeConfigService
             // 1.6 之前的配置没有这一行：升级后用新的默认方式（左右选词）
             if (!txt.Contains(LinearArrowsKey, StringComparison.Ordinal))
                 add += "  " + LinearArrowsKey + ": true" + nl;
+            if (!txt.Contains(UserDictService.CodesFilter, StringComparison.Ordinal))
+                add += "  # 自己导入的词库，和其中自带编码的字词" + nl + UserDictService.PackPatchLine + nl +
+                       UserDictService.CodesPatchLine(Path.GetFileName(yaml).Replace(".custom.yaml", "")) + nl;
             // engine/filters/+ 只能出现一次：已有这一行就把缺的过滤器插进列表，没有就补一整行
             var filtersLine = System.Text.RegularExpressions.Regex.Match(txt, @"^([ \t]*engine/filters/\+:[ \t]*\[)[ \t]*",
                 System.Text.RegularExpressions.RegexOptions.Multiline);
@@ -640,7 +649,7 @@ public static class RimeConfigService
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb, prefs);
+        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.RimeIce);
         AppendSwitches(sb, prefs);
 
         var fuzzyRules = BuildFuzzyRules(prefs);
@@ -670,7 +679,7 @@ public static class RimeConfigService
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb, prefs);
+        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.Flypy);
 
         AppendSwitches(sb, prefs);
 
@@ -733,7 +742,7 @@ public static class RimeConfigService
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb, prefs);
+        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.Flypy);
         AppendSwitches(sb, prefs);
         if (prefs.KeepRawFlypyPreedit)
         {

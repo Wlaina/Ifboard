@@ -101,4 +101,11 @@
     <string name="ifb_candidate_pull_expand">Show all candidates</string>
     <string name="ifb_candidate_pull_hide">Hide keyboard</string>
     <string name="ifb_candidate_pull_off">Do nothing</string>
+    <string name="ifb_preedit_inline">Show pinyin inside the text field</string>
+    <string name="ifb_key_text_scale">Key text size</string>
+    <string name="ifb_key_font">Key font</string>
+    <string name="ifb_key_font_builtin">Built-in (rounded)</string>
+    <string name="ifb_key_font_system">System font and weight</string>
+    <string name="ifb_beam_dim">Always very faint</string>
+    <string name="ifb_beam_level">Light brightness</string>
 </resources>

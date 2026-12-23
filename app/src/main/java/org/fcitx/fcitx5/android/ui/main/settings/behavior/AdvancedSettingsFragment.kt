@@ -21,6 +21,7 @@ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.UserDataManager
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -136,7 +137,7 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
                     importLauncher.launch("application/zip")
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .show()
+                .create().showWarm()
         }
         // Ifboard：底层引擎设置平时用不到，从主页挪到这里
         screen.addCategory("专家选项") {

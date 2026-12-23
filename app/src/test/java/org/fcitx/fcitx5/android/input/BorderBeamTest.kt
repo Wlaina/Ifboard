@@ -5,6 +5,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BorderBeamTest {
+    /** 「一直很淡」：任何时候都不会亮起来，转得也匀 */
+    @Test
+    fun dimModeNeverFlares() {
+        val dim = BorderBeam.Mode.Dim
+        var t = 0f
+        while (t < 20_000f) {
+            assertTrue(BorderBeam.strength(t, dim) <= dim.rest + 1e-4f)
+            t += 50f
+        }
+        assertEquals(dim.rest, BorderBeam.strength(10_000f, dim), 1e-4f)
+        assertEquals(360f, BorderBeam.angle(dim.lapMs, dim), 0.1f)
+    }
+
     @Test
     fun fadesInAndOutWithoutJumps() {
         val end = BorderBeam.DURATION_MS.toFloat()

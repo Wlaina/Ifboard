@@ -54,6 +54,7 @@ import splitties.views.dsl.core.verticalLayout
 import splitties.views.imageDrawable
 import splitties.views.setPaddingDp
 import java.util.concurrent.atomic.AtomicBoolean
+import org.fcitx.fcitx5.android.ui.common.showWarm
 
 class QuickPhraseListFragment : Fragment(), OnItemChangedListener<QuickPhrase> {
 
@@ -159,7 +160,7 @@ class QuickPhraseListFragment : Fragment(), OnItemChangedListener<QuickPhrase> {
                         }
                     }
                     .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                    .create().showWarm()
             }
 
             private fun showCreateQuickPhraseDialog() {
@@ -175,7 +176,7 @@ class QuickPhraseListFragment : Fragment(), OnItemChangedListener<QuickPhrase> {
                     .setView(layout)
                     .setPositiveButton(android.R.string.ok, null)
                     .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                    .create().showWarm()
                     .onPositiveButtonClick onClick@{
                         val name = editText.str.trim()
                         if (name.isBlank()) {

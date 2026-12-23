@@ -44,7 +44,7 @@ class ThemeSelectPreference(context: Context, private val defaultTheme: Theme) :
             }
             .setNegativeButton(android.R.string.cancel, null)
             .setView(view)
-            .show()
+            .create().showWarm()
     }
 
 }

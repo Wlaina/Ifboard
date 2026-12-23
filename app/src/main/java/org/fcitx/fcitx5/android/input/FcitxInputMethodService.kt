@@ -52,6 +52,7 @@ import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.FcitxEvent
@@ -61,6 +62,7 @@ import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.core.ScancodeMapping
 import org.fcitx.fcitx5.android.core.SubtypeManager
+import org.fcitx.fcitx5.android.core.TextFormatFlag
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.InputFeedbacks
@@ -461,7 +463,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             is FcitxEvent.ClientPreeditEvent -> {
                 val interceptor = textInterceptor
                 if (interceptor != null) interceptor.onComposing(event.data.toString())
-                else updateComposingText(event.data)
+                // 拼音由下面的 InputPanelEvent 写进输入框，这里总是空的，别把它清掉
+                else if (!event.data.isEmpty() || !inlinePreedit()) updateComposingText(event.data)
+            }
+            is FcitxEvent.InputPanelEvent -> if (inlinePreedit()) {
+                val p = event.data.preedit
+                updateComposingText(
+                    FormattedText(p.strings, IntArray(p.flags.size) { p.flags[it] or TextFormatFlag.Underline.flag }, p.cursor)
+                )
             }
             is FcitxEvent.DeleteSurroundingEvent -> {
                 val (before, after) = event.data
@@ -616,6 +625,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun isAsciiWord(w: String) = w.isNotEmpty() && w.all { it in 'a'..'z' || it in 'A'..'Z' }
+
+    private val preeditInline by AppPrefs.getInstance().keyboard.preeditInline
+
+    /** 现在的拼音是不是写在应用的输入框里：用户打开了、在打中文、这个输入框也支持 */
+    fun inlinePreedit(): Boolean = preeditInline && textInterceptor == null &&
+        capabilityFlags.has(CapabilityFlag.Preedit) &&
+        runCatching { fcitx.runImmediately { inputMethodEntryCached }.uniqueName == "rime" }.getOrDefault(false)
 
     /** 当前是英文键盘 */
     private fun isEnglishInput(): Boolean = runCatching {
@@ -1530,6 +1546,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             resetComposingState()
             // cursor outside composing range, finish composing as-is
             currentInputConnection?.finishComposingText()
+            if (inlinePreedit()) {
+                // 字母已经留在原处，引擎那边直接清掉；走失焦的话会在新位置再上屏一次
+                postFcitxJob { reset() }
+                return
+            }
             // `fcitx.reset()` here would commit preedit after new cursor position
             // since we have `ClientUnfocusCommit`, focus out and in would do the trick
             postFcitxJob {

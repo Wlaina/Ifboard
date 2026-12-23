@@ -16,6 +16,7 @@ import org.fcitx.fcitx5.android.core.Key
 import org.fcitx.fcitx5.android.core.RawConfig
 import org.fcitx.fcitx5.android.ui.common.BaseDynamicListUi
 import org.fcitx.fcitx5.android.ui.common.DynamicListUi
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.EditDeleteMenuProvider
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.MainViewModel.ButtonMode
@@ -115,7 +116,7 @@ class ListFragment : Fragment() {
                                         }
                                     }
                                     .setNegativeButton(android.R.string.cancel, null)
-                                    .show()
+                                    .create().showWarm()
                             }
                         }.apply {
                             addTouchCallback()

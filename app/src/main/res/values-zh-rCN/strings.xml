@@ -33,7 +33,7 @@
     <string name="done">完成</string>
     <string name="setup_keyboard">请完成键盘设置</string>
     <string name="setup_channel">设置向导</string>
-    <string name="pinyin_dict">拼音词库</string>
+    <string name="pinyin_dict">导入词库</string>
     <string name="reloading">重新加载中</string>
     <string name="importing">正在导入</string>
     <string name="import_error">导入错误</string>
@@ -413,5 +413,5 @@
     <string name="ifb_side_pad_order">数字排列</string>
     <string name="ifb_side_pad_order_phone">1 2 3 在上</string>
     <string name="ifb_side_pad_order_computer">7 8 9 在上</string>
-    <string name="ifb_dict_empty">还没有导入词库\n点右下角的加号，选搜狗 .scel、.txt 或 .yaml 文件</string>
+    <string name="ifb_dict_empty">还没有导入词库\n点右下角的加号，选词库文件：搜狗 .scel、.txt、.ini、.yaml 都行</string>
 </resources>

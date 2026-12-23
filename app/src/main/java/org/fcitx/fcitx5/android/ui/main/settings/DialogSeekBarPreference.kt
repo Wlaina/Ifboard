@@ -10,6 +10,7 @@ import android.util.AttributeSet
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.DialogPreference
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.utils.setOnChangeListener
 import splitties.dimensions.dp
 import splitties.resources.resolveThemeAttribute
@@ -133,7 +134,7 @@ class DialogSeekBarPreference @JvmOverloads constructor(
                 setValue(default)
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create().showWarm()
     }
 
     private fun setValue(value: Int) {

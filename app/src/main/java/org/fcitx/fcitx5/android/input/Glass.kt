@@ -6,6 +6,10 @@
 package org.fcitx.fcitx5.android.input
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -167,9 +171,59 @@ object Glass {
     fun sheenTop(dark: Boolean) = (if (dark) SHEEN_DARK else SHEEN_LIGHT) / 255f
 
     /** 玻璃上半截的一层高光，盖在模糊背景上面、按键下面 */
-    fun sheen(dark: Boolean): Drawable {
-        val top = (if (dark) SHEEN_DARK else SHEEN_LIGHT) shl 24 or 0xffffff
-        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, 0x00ffffff, 0x00ffffff))
+    fun sheen(dark: Boolean, @ColorInt panel: Int) = Sheen(
+        (if (dark) SHEEN_DARK else SHEEN_LIGHT) shl 24 or 0xffffff, panel
+    )
+
+    /**
+     * 上沿一层高光；下沿再垫一层面板颜色。不少应用给导航条画了黑底，模糊以后会在键盘最底下透出一条灰雾
+     */
+    class Sheen(@ColorInt highlight: Int, @ColorInt panel: Int) : Drawable() {
+        private val glow = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(highlight, 0x00ffffff, 0x00ffffff)
+        )
+        private val foot = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                ColorUtils.setAlphaComponent(panel, 0),
+                ColorUtils.setAlphaComponent(panel, 0xA6),
+                ColorUtils.setAlphaComponent(panel, 0xE6)
+            )
+        )
+
+        /** 下沿那一层有多高；0 表示不画 */
+        var footPx = 0
+            set(value) {
+                if (field == value) return
+                field = value
+                place()
+                invalidateSelf()
+            }
+
+        private fun place() = foot.setBounds(bounds.left, bounds.bottom - footPx, bounds.right, bounds.bottom)
+
+        override fun onBoundsChange(bounds: Rect) {
+            glow.bounds = bounds
+            place()
+        }
+
+        override fun draw(canvas: Canvas) {
+            glow.draw(canvas)
+            if (footPx > 0) foot.draw(canvas)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            glow.alpha = alpha
+            foot.alpha = alpha
+        }
+
+        override fun setColorFilter(filter: ColorFilter?) {
+            glow.colorFilter = filter
+            foot.colorFilter = filter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     /** 只改玻璃的浓淡，不重建键盘 */

@@ -31,6 +31,7 @@ import org.fcitx.fcitx5.android.utils.toast
 import org.fcitx.fcitx5.android.utils.styledColorCompat
 import splitties.views.topPadding
 import kotlin.math.max
+import org.fcitx.fcitx5.android.ui.common.showWarm
 
 class LogActivity : AppCompatActivity() {
 
@@ -83,7 +84,7 @@ class LogActivity : AppCompatActivity() {
                 .setTitle(R.string.app_crash)
                 .setMessage(R.string.app_crash_message)
                 .setPositiveButton(android.R.string.ok, null)
-                .show()
+                .create().showWarm()
             logView.append("--------- Crash stacktrace")
             logView.append(intent.getStringExtra(CRASH_STACK_TRACE) ?: "<empty>")
             logView.setLogcat(Logcat(FcitxApplication.getLastPid()))

@@ -14,6 +14,7 @@ import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.ui.common.BaseDynamicListUi
 import org.fcitx.fcitx5.android.ui.common.CheckBoxListUi
 import org.fcitx.fcitx5.android.ui.common.OnItemChangedListener
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.ProgressFragment
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
@@ -83,7 +84,7 @@ class AddonListFragment : ProgressFragment(), OnItemChangedListener<AddonInfo> {
                         }
                         ui.updateItem(ui.indexItem(entry), entry.copy(enabled = false))
                     }
-                    .show()
+                    .create().showWarm()
             } else {
                 ui.updateItem(ui.indexItem(entry), entry.copy(enabled = false))
             }

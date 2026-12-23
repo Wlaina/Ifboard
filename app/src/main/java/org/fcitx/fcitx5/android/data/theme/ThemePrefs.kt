@@ -15,6 +15,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceCategory
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 import org.fcitx.fcitx5.android.input.BorderBeam
+import org.fcitx.fcitx5.android.input.keyboard.GboardFont
 
 class ThemePrefs(sharedPreferences: SharedPreferences) :
     ManagedPreferenceCategory(R.string.theme, sharedPreferences) {
@@ -64,6 +65,11 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
 
     val borderBeamMode = enumList(
         R.string.ifb_beam_mode, "ifb_border_beam_mode", BorderBeam.Mode.Once,
+        enableUiOn = { borderBeam.getValue() }
+    )
+
+    val borderBeamLevel = int(
+        R.string.ifb_beam_level, "ifb_border_beam_level", 100, 20, 100, "%", 5,
         enableUiOn = { borderBeam.getValue() }
     )
 
@@ -172,6 +178,10 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
 
     /** 九键、九宫格数字实际用的圆角 */
     fun gridKeyRadiusDp(): Int = gridKeyShape.getValue().radiusDp
+
+    val keyFont = enumList(R.string.ifb_key_font, "ifb_key_font", GboardFont.Choice.BuiltIn)
+
+    val keyTextScale = int(R.string.ifb_key_text_scale, "ifb_key_text_scale", 100, 60, 130, "%", 5)
 
     val textEditingButtonRadius =
         int(R.string.text_editing_button_radius, "text_editing_button_radius", 8, 0, 48, "dp")

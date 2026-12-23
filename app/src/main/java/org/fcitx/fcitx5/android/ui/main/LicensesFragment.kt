@@ -14,6 +14,7 @@ import com.mikepenz.aboutlibraries.entity.License
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.utils.addPreference
 
 class LicensesFragment : PaddingPreferenceFragment() {
@@ -56,7 +57,7 @@ class LicensesFragment : PaddingPreferenceFragment() {
                         showLicenseContent(licenseArray[idx])
                     }
                     .setPositiveButton(android.R.string.cancel, null)
-                    .show()
+                    .create().showWarm()
             }
         }
         return true

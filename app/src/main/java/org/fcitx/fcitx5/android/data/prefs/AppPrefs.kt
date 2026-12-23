@@ -384,6 +384,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val candidateShowPinyin =
             switch(R.string.ifb_candidate_show_pinyin, "ifb_candidate_show_pinyin", false)
 
+        /** 正在打的拼音写在应用的输入框里，不在键盘上边另开一条 */
+        val preeditInline = switch(R.string.ifb_preedit_inline, "ifb_preedit_inline", false)
+
         val horizontalCandidateStyle = enumList(
             R.string.horizontal_candidate_style,
             "horizontal_candidate_style",

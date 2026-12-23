@@ -43,6 +43,7 @@
     <!-- 自学习新词 / 个人补全词条：和安卓共用的 Lua -->
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn.lua" LogicalName="IfboardWin.Lua.ifb_learn.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn_processor.lua" LogicalName="IfboardWin.Lua.ifb_learn_processor.lua" />
+    <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_codes.lua" LogicalName="IfboardWin.Lua.ifb_codes.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_en_rank.lua" LogicalName="IfboardWin.Lua.ifb_en_rank.lua" />
     <!-- Cloudflare 中转脚本：直接链接仓库源码，不复制副本 -->
     <EmbeddedResource Include="..\..\cloudflare\relay\src\index.js" LogicalName="IfboardWin.Cloudflare.relay.js" />

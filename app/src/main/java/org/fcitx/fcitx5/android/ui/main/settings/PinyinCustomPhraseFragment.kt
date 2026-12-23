@@ -39,6 +39,7 @@ import splitties.views.dsl.core.verticalLayout
 import splitties.views.setPaddingDp
 import kotlin.math.absoluteValue
 import kotlin.math.min
+import org.fcitx.fcitx5.android.ui.common.showWarm
 
 class PinyinCustomPhraseFragment : Fragment(), OnItemChangedListener<PinyinCustomPhrase> {
 
@@ -141,7 +142,7 @@ class PinyinCustomPhraseFragment : Fragment(), OnItemChangedListener<PinyinCusto
                     .setView(layout)
                     .setPositiveButton(android.R.string.ok, null)
                     .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                    .create().showWarm()
                     .onPositiveButtonClick onClick@{
                         val key = keyField.str
                         if (key.isBlank()) {

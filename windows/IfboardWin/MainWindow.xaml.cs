@@ -665,6 +665,8 @@ public partial class MainWindow : Window
         DictRimeIceRadio.IsEnabled = enabled;
         DictWanxiangRadio.IsEnabled = enabled;
         DeleteWanxiangBtn.IsEnabled = enabled;
+        ImportDictBtn.IsEnabled = enabled;
+        UserDictList.IsEnabled = enabled;
         DownloadGrammarBtn.IsEnabled = enabled;
         BannerDownloadGrammarBtn.IsEnabled = enabled;
         DeleteGrammarBtn.IsEnabled = enabled && (GrammarModelService.IsLocalModelValid() || GrammarModelService.GetPendingPartSizeBytes() > 0);
@@ -2546,9 +2548,102 @@ public partial class MainWindow : Window
                     : "自带输入引擎、雾凇词库与多种双拼方案，可选下载万象词库与语法模型。";
             }
             BuildSchemaChoices(_rimePrefs.PrimarySchema);
+            BuildUserDictRows();
             UpdateRowSeparators();
         }
         finally { _isBindingUi = prev; }
+    }
+
+    /// <summary>列出自己导入的词库，每份能停用、删除</summary>
+    private void BuildUserDictRows()
+    {
+        UserDictList.Children.Clear();
+        var dicts = UserDictService.List();
+        foreach (var d in dicts)
+        {
+            var toggle = new CheckBox { Style = (Style)FindResource("PillSwitchStyle"), IsChecked = d.Enabled, Margin = new Thickness(12, 0, 0, 0) };
+            var delete = new Button { Style = (Style)FindResource("GhostButtonStyle"), Content = "删除" };
+            toggle.Click += async (_, _) =>
+            {
+                var on = toggle.IsChecked == true;
+                await ChangeUserDictsAsync(() => UserDictService.SetEnabled(d.Name, on), on ? $"已启用「{d.Name}」" : $"已停用「{d.Name}」");
+            };
+            delete.Click += async (_, _) =>
+            {
+                if (MessageBox.Show(this, $"删除「{d.Name}」？原来的文件不受影响，需要时可以再导入。", "删除词库",
+                        MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+                await ChangeUserDictsAsync(() => UserDictService.Delete(d.Name), $"已删除「{d.Name}」");
+            };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            buttons.Children.Add(delete);
+            buttons.Children.Add(toggle);
+            UserDictList.Children.Add(new Theme.SettingRow { Title = d.Name, Hint = DictSize(d.Words, d.Codes), Content = buttons });
+        }
+        CodePlaceRow.Visibility = dicts.Any(d => d.Enabled && d.Codes > 0) ? Visibility.Visible : Visibility.Collapsed;
+        var place = UserDictService.Place;
+        foreach (var r in new[] { CodePlaceAutoRadio, CodePlaceFirstRadio, CodePlaceSecondRadio }) r.IsChecked = (string)r.Tag == place;
+    }
+
+    private static string DictSize(int words, int codes) => (words, codes) switch
+    {
+        (_, 0) => $"{words} 个词",
+        (0, _) => $"{codes} 个字词，要打完整的编码",
+        _ => $"{words} 个词，另有 {codes} 个要打完整的编码"
+    };
+
+    private async void ImportDict_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "导入词库",
+            Filter = "词库 (*.scel;*.txt;*.ini;*.yaml)|*.scel;*.txt;*.ini;*.yaml;*.yml|所有文件 (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        var done = "";
+        await ChangeUserDictsAsync(() =>
+        {
+            int words = 0, codes = 0;
+            foreach (var f in dlg.FileNames)
+            {
+                UserDictText.Report r;
+                try { r = UserDictService.Import(f).Report; }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { throw new InvalidDataException($"「{Path.GetFileName(f)}」{ex.Message}", ex); }
+                words += r.Words;
+                codes += r.Codes;
+            }
+            done = $"已导入 {DictSize(words, codes)}";
+        }, null, () => done);
+    }
+
+    private async Task ChangeUserDictsAsync(Action change, string? done, Func<string>? doneLater = null)
+    {
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在处理词库…", isBusy: true, progressPercent: -1);
+                try { await Task.Run(change); }
+                finally { await Task.Run(UserDictService.Rebuild); } // 一次选了几个、后面的失败时，前面的照样能用
+                await RimeProcessService.DeployOrThrowAsync();
+                var text = doneLater?.Invoke() ?? done!;
+                SetStatus(text, detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast(text);
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"词库没有加进去：{ex.Message}", isError: true);
+                ShowToast("词库没有加进去", isError: true);
+            }
+        });
+        RefreshPinyinDictUi();
+    }
+
+    private void CodePlace_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded || sender is not RadioButton { Tag: string place }) return;
+        try { UserDictService.Place = place; }
+        catch (Exception ex) { SetStatus($"没有改成：{ex.Message}", isError: true); }
     }
 
     private async void PinyinDict_Changed(object sender, RoutedEventArgs e)

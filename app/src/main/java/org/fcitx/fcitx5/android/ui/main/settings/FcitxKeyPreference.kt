@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.Key
+import org.fcitx.fcitx5.android.ui.common.showWarm
 
 class FcitxKeyPreference : Preference {
 
@@ -60,7 +61,7 @@ class FcitxKeyPreference : Preference {
                 }
             }
             .setNeutralButton(android.R.string.cancel, null)
-            .show()
+            .create().showWarm()
     }
 
     object SimpleSummaryProvider : SummaryProvider<FcitxKeyPreference> {

@@ -52,6 +52,9 @@ class BorderBeam(private val view: View, private val content: View, private val 
         if (saving) Mode.Once else it
     }
 
+    /** 不能叫 level：[Light] 里会取到 Drawable 自己的 level，永远是 0 */
+    private val brightness = ThemeManager.prefs.borderBeamLevel.getValue() / 100f
+
     /** 开头那几秒过去以后的慢速 */
     private val cruise = object : Runnable {
         override fun run() {
@@ -102,7 +105,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
         view.addOnLayoutChangeListener(follow)
         view.overlay.add(light)
         content.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        if (from >= DURATION_MS) return cruise.run()
+        if (from >= DURATION_MS || mode == Mode.Dim) return cruise.run()
         animator = ValueAnimator.ofFloat(0f, DURATION_MS.toFloat()).apply {
             duration = DURATION_MS
             interpolator = LinearInterpolator()
@@ -236,7 +239,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
         }
 
         override fun draw(canvas: Canvas) {
-            val strength = strength(time, mode)
+            val strength = strength(time, mode) * brightness
             if (strength <= 0f || bounds.isEmpty || headings.isEmpty()) return
             // 先转再拉成键盘的长宽比：走长边和短边一样从容
             spin.setRotate(heading(headings, angle(time, mode) / 360f) - HEAD * 360f)
@@ -270,7 +273,8 @@ class BorderBeam(private val view: View, private val content: View, private val 
     enum class Mode(override val stringRes: Int, val frameMs: Long, val lapMs: Float, val rest: Float) : ManagedPreferenceEnum {
         Once(R.string.ifb_beam_once, 0L, 2400f, 0f),
         Always(R.string.ifb_beam_always, 45L, 7000f, 0.8f),
-        Faint(R.string.ifb_beam_faint, 95L, 12000f, 0.24f) // 又淡又慢，每秒 10 次就看不出一格一格
+        Faint(R.string.ifb_beam_faint, 95L, 12000f, 0.24f), // 又淡又慢，每秒 10 次就看不出一格一格
+        Dim(R.string.ifb_beam_dim, 95L, 12000f, 0.24f) // 从头到尾都淡，没有开头那几秒
     }
 
     enum class Tint(override val stringRes: Int) : ManagedPreferenceEnum {
@@ -296,11 +300,15 @@ class BorderBeam(private val view: View, private val content: View, private val 
         private fun smooth(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
         /** 起步是渐变，开头几秒过去再慢慢落到 [Mode.rest]；只播一次的落到 0 */
-        fun strength(ms: Float, mode: Mode = Mode.Once) =
-            smooth(ms / FADE_IN_MS) * (mode.rest + (1 - mode.rest) * smooth((DURATION_MS - ms) / FADE_OUT_MS))
+        fun strength(ms: Float, mode: Mode = Mode.Once): Float {
+            val fadeIn = smooth(ms / FADE_IN_MS)
+            if (mode == Mode.Dim) return fadeIn * mode.rest
+            return fadeIn * (mode.rest + (1 - mode.rest) * smooth((DURATION_MS - ms) / FADE_OUT_MS))
+        }
 
         /** 从左下角出发，顺时针。暗下来的同时慢慢减速，不会突然一顿 */
         fun angle(ms: Float, mode: Mode = Mode.Once): Float {
+            if (mode == Mode.Dim) return ms / mode.lapMs * 360f
             val brake = DURATION_MS - FADE_OUT_MS
             val slow = (ms - brake).coerceIn(0f, FADE_OUT_MS)
             val laps = minOf(ms, DURATION_MS.toFloat()) / LAP_MS +

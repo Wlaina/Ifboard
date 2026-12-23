@@ -196,7 +196,7 @@ abstract class BaseDynamicListUi<T>(
                         AlertDialog.Builder(ctx)
                             .setTitle(R.string.add)
                             .setItems(items) { _, which -> addItem(item = candidatesSource[which]) }
-                            .show()
+                            .create().showWarm()
                     }
                 }
             }
@@ -258,7 +258,7 @@ abstract class BaseDynamicListUi<T>(
             .setView(layout)
             .setPositiveButton(android.R.string.ok, null)
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create().showWarm()
             .onPositiveButtonClick {
                 val str = editText.str
                 if (mode.validator(str)) {

@@ -418,5 +418,5 @@
     <string name="ifb_side_pad_order">Number order</string>
     <string name="ifb_side_pad_order_phone">1 2 3 on top</string>
     <string name="ifb_side_pad_order_computer">7 8 9 on top</string>
-    <string name="ifb_dict_empty">No dictionaries yet.\nTap + to import a .scel, .dict, .txt or .yaml file.</string>
+    <string name="ifb_dict_empty">No dictionaries yet.\nTap + to import a .scel, .dict, .txt, .ini or .yaml file.</string>
 </resources>

@@ -12,6 +12,7 @@ import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Variant
+import org.fcitx.fcitx5.android.input.popup.PopupPreset
 import java.util.Locale
 
 enum class KeyboardScript {
@@ -176,11 +177,11 @@ object KeyboardCatalog {
     )
 
     private val LP_PT = mapOf(
-        "a" to listOf("á", "à", "â", "ã", "ª"),
+        "a" to listOf("ã", "á", "â", "à", "ª"),
         "c" to listOf("ç"),
         "e" to listOf("é", "ê", "è", "ë"),
         "i" to listOf("í", "ì", "î", "ï"),
-        "o" to listOf("ó", "ô", "õ", "ò", "º"),
+        "o" to listOf("õ", "ó", "ô", "ò", "º"),
         "u" to listOf("ú", "ü", "ù", "û")
     )
 
@@ -301,7 +302,9 @@ object KeyboardCatalog {
         "ι" to listOf("ί", "ϊ", "ΐ"),
         "ο" to listOf("ό"),
         "υ" to listOf("ύ", "ϋ", "ΰ"),
-        "ω" to listOf("ώ")
+        "ω" to listOf("ώ"),
+        // 首行只有 9 个键，0 放在 9 的后面
+        "π" to listOf("0")
     )
 
     private val LP_HR = mapOf(
@@ -1234,7 +1237,11 @@ object KeyboardCatalog {
                 arrayOf(KeyDef.Popup.Preview(ch), KeyDef.Popup.Keyboard.Explicit(items))
             }
         } else if (alt.isNotEmpty()) {
-            arrayOf(KeyDef.Popup.AltPreview(ch, alt), KeyDef.Popup.Keyboard.Preset(ch))
+            // 俄语、希腊语等没有现成长按表的字母：长按至少要能打出角上标的那个
+            val preset = PopupPreset[ch].orEmpty()
+            val menu = if (alt in preset) KeyDef.Popup.Keyboard.Preset(ch)
+            else KeyDef.Popup.Keyboard.Explicit((listOf(alt, ch) + preset).distinct().toTypedArray())
+            arrayOf(KeyDef.Popup.AltPreview(ch, alt), menu)
         } else {
             arrayOf(KeyDef.Popup.Preview(ch))
         }

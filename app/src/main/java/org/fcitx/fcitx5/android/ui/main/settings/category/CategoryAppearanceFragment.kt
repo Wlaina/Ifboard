@@ -19,6 +19,7 @@ import org.fcitx.fcitx5.android.input.BorderBeam
 import org.fcitx.fcitx5.android.input.ExactColorKeeper
 import org.fcitx.fcitx5.android.input.HostColorService
 import org.fcitx.fcitx5.android.ui.common.AppAccent
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
@@ -100,8 +101,8 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         }
 
         screen.addSection("流光和动画") {
-            addManaged(themePrefs, "ifb_border_beam", "ifb_border_beam_mode", "ifb_border_beam_color")
-            beamPrefs = listOf("ifb_border_beam_mode", "ifb_border_beam_color").mapNotNull { findPreference(it) }
+            addManaged(themePrefs, "ifb_border_beam", "ifb_border_beam_mode", "ifb_border_beam_level", "ifb_border_beam_color")
+            beamPrefs = listOf("ifb_border_beam_mode", "ifb_border_beam_level", "ifb_border_beam_color").mapNotNull { findPreference(it) }
             beamCustomPref = addKeyedPreference("ifb_border_beam_custom_pick", "流光的颜色") {
                 AccentPicker.show(requireContext(), themePrefs.borderBeamCustom.getValue()) {
                     themePrefs.borderBeamCustom.setValue(it)
@@ -166,6 +167,6 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
             )
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton("去开启") { _, _ -> open() }
-            .show()
+            .create().showWarm()
     }
 }

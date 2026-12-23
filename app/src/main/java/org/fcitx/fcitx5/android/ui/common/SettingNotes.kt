@@ -74,6 +74,10 @@ object SettingNotes {
         "keyboard_height_percent_base" to "「固定高度」在任何手机上都一样高",
         // ---- 候选词
         "ifb_candidate_show_pinyin" to "九键等方案在候选词后面写上拼音",
+        "ifb_preedit_inline" to "正在打的拼音直接写在光标处，键盘上边不再单独显示一条",
+        "ifb_key_text_scale" to "只改按键上的字，不改键盘高度",
+        "ifb_key_font" to "选「系统字体」后，字体和粗细都跟着手机的设置走",
+        "ifb_border_beam_level" to "嫌亮就往左拖",
         "horizontal_candidate_style" to "按词长排列，或平分宽度",
         "expanded_candidate_style" to "点开右侧箭头后怎么排",
         "expanded_candidate_grid_span_count_portrait" to "展开候选时每行放几个（竖屏）",

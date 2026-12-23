@@ -343,6 +343,41 @@ open class TextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Text) 
         }
     }
 
+    /** 用户自己调的字母大小；空格键上写的是方案名，不跟着变 */
+    private val userScale =
+        if (def.viewId == R.id.button_space) 1f else ThemeManager.prefs.keyTextScale.getValue() / 100f
+
+    /** 排版决定的字母大小，和 [fit]、[userScale] 相乘后才是真正的缩放 */
+    protected var mainScale = 1f
+        set(value) {
+            field = value
+            mainText.scaleX = value * fit * userScale
+            mainText.scaleY = mainText.scaleX
+        }
+
+    /** 键太矮（匈牙利语五行、键盘高度调得很低）时按比例缩小，字母才不会和角上的小字叠在一起 */
+    protected var fit = 1f
+        private set
+
+    init {
+        if (userScale != 1f) mainScale = 1f
+    }
+
+    protected open fun onFitChanged() {
+        mainScale = mainScale
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val now = keyTextFit(
+            (h - vMargin * 2) / resources.displayMetrics.density,
+            isLandscapeFor(resources.configuration.orientation)
+        )
+        if (now == fit) return
+        fit = now
+        onFitChanged()
+    }
+
     private var signatureDot: View? = null
 
     /** A tiny dot right after the label (used as a subtle signature on the space bar) */
@@ -367,6 +402,10 @@ open class TextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Text) 
         dot.visibility = View.VISIBLE
     }
 }
+
+/** 键面高 [heightDp] 时文字缩到几成；横屏的键本来就矮，另有排版，不动 */
+internal fun keyTextFit(heightDp: Float, landscape: Boolean): Float =
+    if (landscape || heightDp <= 0f) 1f else (heightDp / 37f).coerceIn(0.7f, 1f)
 
 private val KeyDef.Appearance.ImageText.iconOnly get() = iconOnlyDp > 0
 
@@ -478,8 +517,7 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
         altText.visibility = if (shown) View.VISIBLE else View.GONE
         applyLowerText(both)
         // 下面还要写一行小字：字母缩一点，q、g、y 的尾巴才不会压到
-        mainText.scaleX = if (both && !lowerInCorner) 0.84f else 1f
-        mainText.scaleY = mainText.scaleX
+        mainScale = if (both && !lowerInCorner) 0.84f else 1f
         altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (actionHint) 8.5f else 10.5f)
         altText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
@@ -496,8 +534,7 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
 
     private fun applyBottomAltTextPosition() {
         applyLowerText(false)
-        mainText.scaleX = 1f
-        mainText.scaleY = 1f
+        mainScale = 1f
         mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             bottomToBottom = unset
@@ -522,8 +559,7 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     private fun applyNoAltTextPosition() {
         val named = altDef.root.isNotEmpty()
         applyLowerText(named)
-        mainText.scaleX = 1f
-        mainText.scaleY = 1f
+        mainScale = 1f
         mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             topMargin = 0
@@ -551,6 +587,13 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
             PunctuationPosition.TopRightDigits -> applyTopRightAltTextPosition(digitsOnly = true)
             PunctuationPosition.None -> applyNoAltTextPosition()
         }
+    }
+
+    override fun onFitChanged() {
+        super.onFitChanged()
+        altText.scaleX = fit
+        altText.scaleY = fit
+        altText.translationY = -dp(6) * (1f - fit)
     }
 
     override fun onMarginsUpdated() {
@@ -651,6 +694,14 @@ class ImageTextKeyView(ctx: Context, theme: Theme, private val imageDef: KeyDef.
                 topMargin = vMargin + dp(8)
             }
         }
+    }
+
+    override fun onFitChanged() {
+        super.onFitChanged()
+        if (imageDef.iconOnly) return
+        img.scaleX = fit
+        img.scaleY = fit
+        img.translationY = -dp(16) * (1f - fit)
     }
 
     override fun onMarginsUpdated() {

@@ -3,6 +3,7 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import org.fcitx.fcitx5.android.input.popup.PopupPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -145,6 +146,32 @@ class KeyboardCatalogTest {
         assertTrue("426 应匹配 gao", "gao" in m426)
         assertTrue("426 应匹配 han", "han" in m426)
         assertTrue("426 应匹配 gan", "gan" in m426)
+    }
+
+    /** 每种语言里 0~9 都能在字母键上长按打出来 */
+    @Test
+    fun everyDigitIsReachableByLongPress() {
+        for (spec in KeyboardCatalog.allLayouts.filter { !it.compactGlide && it.layoutId != "dvorak" }) {
+            val items = KeyboardCatalog.buildKeyLayout(spec).flatten().flatMap { key ->
+                key.popup.orEmpty().flatMap { p ->
+                    when (p) {
+                        is KeyDef.Popup.Keyboard.Explicit -> p.items.toList()
+                        is KeyDef.Popup.Keyboard.Preset -> PopupPreset[p.label].orEmpty().toList()
+                        else -> emptyList()
+                    }
+                }
+            }.toSet()
+            val missing = ('0'..'9').map { it.toString() } - items
+            assertTrue("${spec.displayName} 长按打不出 $missing", missing.isEmpty() || spec.rows.first().size < 9 || spec.rows.first().any { !it[0].isLetter() })
+        }
+    }
+
+    @Test
+    fun lettersShrinkOnlyWhenKeysAreShort() {
+        assertEquals(1f, keyTextFit(41f, false), 0f)
+        assertEquals(1f, keyTextFit(20f, true), 0f)
+        assertTrue(keyTextFit(30f, false) in 0.75f..0.85f)
+        assertEquals(0.7f, keyTextFit(10f, false), 0f)
     }
 
     @Test

@@ -80,6 +80,7 @@ import splitties.views.horizontalPadding
 import splitties.views.textAppearance
 import splitties.views.topPadding
 import java.io.File
+import org.fcitx.fcitx5.android.ui.common.showWarm
 
 class CustomThemeActivity : AppCompatActivity() {
 
@@ -461,7 +462,7 @@ class CustomThemeActivity : AppCompatActivity() {
                 delete()
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create().showWarm()
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {

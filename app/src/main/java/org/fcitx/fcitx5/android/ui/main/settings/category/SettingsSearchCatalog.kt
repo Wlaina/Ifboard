@@ -831,6 +831,15 @@ object SettingsSearchCatalog {
             keywords = "拼音 注释 提示 候选 九键 隐藏 comment pinyin hxpy pyzs"
         ),
         SearchableSettingItem(
+            id = "cand_preedit_inline",
+            category = SettingsCategory.Candidates,
+            sectionTitle = "候选栏",
+            title = "拼音写在输入框里",
+            subtitle = "正在打的拼音直接写在光标处，键盘上边不再单独显示一条",
+            targetKey = "ifb_preedit_inline",
+            keywords = "内嵌 嵌入 预编辑 拼音 编码 输入框 光标 inline preedit nq qr pyxs"
+        ),
+        SearchableSettingItem(
             id = "cand_expanded_style",
             category = SettingsCategory.Candidates,
             sectionTitle = "候选栏",
@@ -1070,7 +1079,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Appearance,
             sectionTitle = "流光和动画",
             title = "边框流光",
-            subtitle = "键盘边缘走一圈淡淡的光，可以一直亮着，颜色能选",
+            subtitle = "键盘边缘走一圈淡淡的光，什么时候亮、多亮、什么颜色都能选",
             targetKey = "ifb_border_beam",
             keywords = "流光 跑马灯 边框 发光 光效 动画 边缘 bklg pmd"
         ),
@@ -1091,6 +1100,24 @@ object SettingsSearchCatalog {
             subtitle = "键盘背景与长按弹窗采用模糊半透明液态玻璃质感",
             targetKey = "ifb_glass_effect",
             keywords = "液态玻璃 毛玻璃 模糊 透明 glass blur ytbl bl"
+        ),
+        SearchableSettingItem(
+            id = "look_key_text_scale",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "按键上的字",
+            title = "字母大小",
+            subtitle = "按键上的字放大或缩小，不改键盘高度",
+            targetKey = "ifb_key_text_scale",
+            keywords = "字号 字体大小 字母 大小 放大 缩小 zmdx zh ztdx"
+        ),
+        SearchableSettingItem(
+            id = "look_key_font",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "按键上的字",
+            title = "字母字体",
+            subtitle = "用自带的圆润字体，或跟随系统的字体和粗细",
+            targetKey = "ifb_key_font",
+            keywords = "字体 粗细 字重 加粗 系统字体 font weight zt cx jc"
         ),
         SearchableSettingItem(
             id = "look_key_margin_h",
@@ -1710,7 +1737,7 @@ object SettingsSearchCatalog {
             id = "dict_pinyin_dict",
             category = SettingsCategory.Dictionary,
             sectionTitle = "中文词库",
-            title = "拼音词库",
+            title = "导入词库",
             subtitle = "导入搜狗细胞词库、文本词库、.ini 自定义短语，全拼和双拼都能用",
             targetKey = "ifb_dict_pinyin_dict",
             keywords = "拼音词典 词库 细胞词库 搜狗 导入 scel dict pycd ck"

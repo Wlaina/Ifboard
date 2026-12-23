@@ -94,4 +94,11 @@
     <string name="ifb_candidate_pull_expand">展開候選詞</string>
     <string name="ifb_candidate_pull_hide">收起鍵盤</string>
     <string name="ifb_candidate_pull_off">關閉</string>
+    <string name="ifb_preedit_inline">拼音寫在輸入框裡</string>
+    <string name="ifb_key_text_scale">字母大小</string>
+    <string name="ifb_key_font">字母字體</string>
+    <string name="ifb_key_font_builtin">內建（圓潤）</string>
+    <string name="ifb_key_font_system">系統字體（跟隨粗細）</string>
+    <string name="ifb_beam_dim">一直很淡</string>
+    <string name="ifb_beam_level">流光的亮度</string>
 </resources>

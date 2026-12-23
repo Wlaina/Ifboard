@@ -23,6 +23,9 @@ class CategoryKeyStyleFragment : CategoryPreferenceFragment(ThemeManager.prefs) 
         screen.addSection("边框与间距") {
             addManaged(theme, "key_border", "key_border_stroke", "key_horizontal_margin", "key_vertical_margin")
         }
+        screen.addSection("按键上的字") {
+            addManaged(theme, "ifb_key_text_scale", "ifb_key_font")
+        }
         screen.addSection("角标与效果") {
             addManaged(theme, "punctuation_position", "key_ripple_effect")
         }

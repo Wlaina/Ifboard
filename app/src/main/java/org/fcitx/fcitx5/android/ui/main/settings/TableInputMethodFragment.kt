@@ -30,6 +30,7 @@ import org.fcitx.fcitx5.android.data.table.TableManager
 import org.fcitx.fcitx5.android.data.table.dict.Dictionary
 import org.fcitx.fcitx5.android.ui.common.BaseDynamicListUi
 import org.fcitx.fcitx5.android.ui.common.OnItemChangedListener
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.EditDeleteMenuProvider
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.MainViewModel.ButtonMode
@@ -188,7 +189,7 @@ class TableInputMethodFragment : Fragment(), OnItemChangedListener<TableBasedInp
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create().showWarm()
     }
 
     private fun showFilesSelectionDialog() {
@@ -204,7 +205,7 @@ class TableInputMethodFragment : Fragment(), OnItemChangedListener<TableBasedInp
             .setOnDismissListener {
                 (filesSelectionUi.root.parent as? ViewGroup)?.removeView(filesSelectionUi.root)
             }
-            .show()
+            .create().showWarm()
             .onPositiveButtonClick {
                 positiveButton.isEnabled = false
                 importConfAndDictUri()
@@ -373,7 +374,7 @@ class TableInputMethodFragment : Fragment(), OnItemChangedListener<TableBasedInp
                 replaceLauncher.launch("*/*")
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create().showWarm()
     }
 
     private fun showMissingTableDictDialog(im: TableBasedInputMethod) {
@@ -385,7 +386,7 @@ class TableInputMethodFragment : Fragment(), OnItemChangedListener<TableBasedInp
             .setNeutralButton(R.string.table_file_placeholder) { _, _ ->
                 replaceLauncher.launch("*/*")
             }
-            .show()
+            .create().showWarm()
     }
 
     private fun reloadConfig() {

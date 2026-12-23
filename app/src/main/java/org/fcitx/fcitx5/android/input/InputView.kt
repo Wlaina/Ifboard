@@ -165,7 +165,8 @@ class InputView(
         glass = null
         if (Glass.applyBackgroundBlur(keyboardView, theme.backgroundColor, alpha, cornerRadiusDp = cornerDp, topCornerRadiusDp = topCornerDp, host = this)) {
             glass = alpha
-            customBackground.imageDrawable = Glass.sheen(theme.isDark)
+            customBackground.imageDrawable = Glass.sheen(theme.isDark, theme.backgroundColor)
+            updateGlassFoot()
             if (keyBorder) {
                 Glass.applyBackgroundBlur(
                     preedit.ui.root,
@@ -176,6 +177,12 @@ class InputView(
                 )
             }
         }
+    }
+
+    /** 模糊会把导航条的颜色往上晕开，所以垫得比导航条高出一截 */
+    private fun updateGlassFoot() {
+        val sheen = customBackground.drawable as? Glass.Sheen ?: return
+        sheen.footPx = if (isFloating || navBarBottomInsetPx == 0) 0 else navBarBottomInsetPx + dp(28)
     }
 
     /** 玻璃现在的浓淡；null 表示底板不透明 */
@@ -816,6 +823,7 @@ class InputView(
         ) {
             return
         }
+        updateGlassFoot()
         if (isFloating) {
             floatingHandleBar.visibility = VISIBLE
             bottomPaddingSpace.visibility = GONE

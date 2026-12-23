@@ -135,8 +135,19 @@ class IdleUi(
 
     /** 语音条盖在工具栏上时调用：自动填充建议画在系统的独立图层上，工具栏变透明也盖不住，要直接藏起来 */
     fun setCoveredByVoice(covered: Boolean) {
-        val v = if (covered) View.INVISIBLE else View.VISIBLE
-        inlineSuggestionsBar.root.visibility = v
+        coveredByVoice = covered
+        syncSuggestionsLayer(currentState)
+    }
+
+    private var coveredByVoice = false
+
+    /** 建议条是透明的，没轮到它时必须收起来：留在上面会把下面一排按钮的点按全吃掉 */
+    private fun syncSuggestionsLayer(state: State) {
+        inlineSuggestionsBar.root.visibility = when {
+            state != State.InlineSuggestion -> View.GONE
+            coveredByVoice -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
     }
 
     private val animator = ViewAnimator(ctx).apply {
@@ -283,6 +294,7 @@ class IdleUi(
             State.NumberRow -> {}
             State.InlineSuggestion -> animator.displayedChild = 3
         }
+        syncSuggestionsLayer(state)
         if (state == State.NumberRow) {
             numberRow.keyActionListener = commonKeyActionListener.listener
             numberRow.popupActionListener = popup.listener

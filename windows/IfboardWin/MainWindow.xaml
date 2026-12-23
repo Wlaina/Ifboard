@@ -283,6 +283,24 @@
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
+                            <TextBlock Text="自己的词库" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="导入词库" Hint="搜狗 .scel、.txt、.ini、.yaml 都可以，全拼和双拼都能用。五笔、音形这类自带编码的词库，打完整的编码就会出来。" Keywords="导入 词库 搜狗 百度 scel 细胞词库 小鹤 音形 五笔 码表 自定义短语 ini txt">
+                                        <Button x:Name="ImportDictBtn" Style="{StaticResource GhostButtonStyle}" Content="选择文件…" Click="ImportDict_Click" />
+                                    </theme:SettingRow>
+                                    <StackPanel x:Name="UserDictList" />
+                                    <theme:SettingRow x:Name="CodePlaceRow" Title="自带编码的字词排在哪" Hint="打出完整编码时，这些字词放在候选的什么位置。" Keywords="音形 五笔 码表 位置 首选 置顶" Visibility="Collapsed">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="CodePlaceAutoRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="CodePlace" Content="按词库写的" Tag="auto" Checked="CodePlace_Changed" />
+                                                <RadioButton x:Name="CodePlaceFirstRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="CodePlace" Content="总在最前" Tag="first" Checked="CodePlace_Changed" />
+                                                <RadioButton x:Name="CodePlaceSecondRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="CodePlace" Content="从第二位起" Tag="second" Checked="CodePlace_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
                             <Grid>
                                 <TextBlock Text="万象语法模型" Style="{StaticResource SectionTitleStyle}" />
                                 <Border x:Name="GrammarBadge" Style="{StaticResource BadgeStyle}" HorizontalAlignment="Right" Margin="0,0,0,8">

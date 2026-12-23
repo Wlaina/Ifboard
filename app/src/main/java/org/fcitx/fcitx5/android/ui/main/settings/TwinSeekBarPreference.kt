@@ -14,6 +14,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.edit
 import androidx.preference.DialogPreference
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.utils.setOnChangeListener
 import splitties.dimensions.dp
 import splitties.resources.resolveThemeAttribute
@@ -160,7 +161,7 @@ class TwinSeekBarPreference @JvmOverloads constructor(
                 setValue(default, secondaryDefault)
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create().showWarm()
     }
 
     private fun setValue(primary: Int, secondary: Int) {
