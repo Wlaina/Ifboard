@@ -97,7 +97,7 @@ public static class RimeProcessService
         });
     }
 
-    public static Task<int> DeployAsync() => RunDeployerAsync("/deploy", 45000);
+    public static Task<int> DeployAsync() => RunDeployerAsync("/deploy", 300000); // 换词库后要重新编译，旧电脑上可能要一两分钟
 
     /// <summary>部署并检查结果：引擎报失败时抛出说明，调用方才不会显示「已生效」</summary>
     public static async Task DeployOrThrowAsync()

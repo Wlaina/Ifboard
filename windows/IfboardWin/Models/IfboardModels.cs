@@ -174,7 +174,11 @@ public sealed class RimePreferences
         FuzzyZZh || FuzzyCCh || FuzzySSh || FuzzyNL || FuzzyFH || FuzzyRL ||
         FuzzyAnAng || FuzzyEnEng || FuzzyInIng || FuzzyIanIang || FuzzyUanUang;
     public bool KeepRawFlypyPreedit { get; set; } = true;
-    public bool CtrlSpaceOnlySwitch { get; set; }
+    /// <summary>单按哪个 Shift 切换中英文；都不切换时用 Ctrl+Space</summary>
+    public bool ShiftLeftSwitch { get; set; } = true;
+    public bool ShiftRightSwitch { get; set; }
+    /// <summary>打到一半按 Shift：commit_code 字母上屏，commit_text 选中的词上屏，clear 清空</summary>
+    public string ShiftComposing { get; set; } = "commit_code";
     public bool TabPageFlip { get; set; } = true;
     /// <summary>候选栏方向键：true = ← → 选词、↑ ↓ 翻页；false = ↑ ↓ 选词、← → 移动光标（旧方式）</summary>
     public bool ArrowsSelectHorizontally { get; set; } = true;

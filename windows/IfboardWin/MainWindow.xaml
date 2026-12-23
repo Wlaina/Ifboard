@@ -333,8 +333,24 @@
                             <TextBlock Text="中英切换" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="只用 Ctrl+Space 切换中英文" Hint="打开后，单按 Shift 不再切到英文，写代码、全选时不会误触。" Keywords="shift 误触 中英文 切换键">
-                                        <CheckBox x:Name="CtrlSpaceOnlyCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    <theme:SettingRow Title="单按 Shift 切换中英文" Hint="总是误触就选「不切换」。Ctrl+Space 一直能切换。" Keywords="shift 禁用 关闭 锁定 误触 中英文 切换键 左右">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="ShiftOffRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="不切换" Checked="ShiftSwitch_Changed" />
+                                                <RadioButton x:Name="ShiftLeftRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="左 Shift" Checked="ShiftSwitch_Changed" />
+                                                <RadioButton x:Name="ShiftRightRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="右 Shift" Checked="ShiftSwitch_Changed" />
+                                                <RadioButton x:Name="ShiftBothRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="都可以" Checked="ShiftSwitch_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="ShiftComposingRow" Title="打到一半按 Shift" Hint="还没选词时，已经打的字母怎么处理。" Keywords="shift 上屏 清空 字母 编码 切换键">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="ShiftCodeRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftComposing" Content="字母上屏" Checked="RimeControl_Changed" />
+                                                <RadioButton x:Name="ShiftTextRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftComposing" Content="选词上屏" Checked="RimeControl_Changed" />
+                                                <RadioButton x:Name="ShiftClearRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftComposing" Content="清空" Checked="RimeControl_Changed" />
+                                            </StackPanel>
+                                        </Border>
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="切换时在光标旁提示「中 / 英」" Hint="切换中英文时，光标旁短暂弹出一个小图标。" Keywords="浮动提示 图标 show_notifications">
                                         <CheckBox x:Name="ShowAsciiSwitchTipCheck" Style="{StaticResource PillSwitchStyle}" Click="ImeIconSetting_Click" />
@@ -430,7 +446,7 @@
                             <TextBlock Text="打字时用" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="切换中英文" Hint="Ctrl+Space 一直能用，这里可以再加一个。" Keywords="快捷键 中英文 ctrl space">
+                                    <theme:SettingRow Title="切换中英文" Hint="Ctrl+Space 一直能用，这里可以再加一个。单按 Shift 要不要切换，在「按键与纠错」里选。" Keywords="快捷键 中英文 ctrl space shift">
                                         <theme:HotkeyBox ActionId="ime.ascii" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="切换中英文标点" Hint="Ctrl+Shift+3 也一直能用。" Keywords="快捷键 标点">

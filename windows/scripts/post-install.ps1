@@ -103,14 +103,35 @@ function Copy-WithRetry([string]$Path, [string]$Destination) {
 
 # 词典开头的 version（日期），没有就返回空
 function Get-DictVersion([string]$Path) {
-    foreach ($line in [System.IO.File]::ReadLines($Path)) {
-        if ($line -match '^version:\s*["'']?([^"''#\s]+)') { return $Matches[1] }
-        if ($line -eq '...') { break }
+    # 用完必须立刻关掉：开着的话，下面覆盖这个文件时会被自己挡住
+    $reader = [System.IO.File]::OpenText($Path)
+    try {
+        while ($null -ne ($line = $reader.ReadLine())) {
+            if ($line -match '^version:\s*["'']?([^"''#\s]+)') { return $Matches[1] }
+            if ($line -eq '...') { break }
+        }
     }
+    finally { $reader.Dispose() }
     return ""
 }
 
 $rimeUserDir = Join-Path $env:APPDATA "Rime"
+
+# 自己装过小狼毫、把用户文件夹放在别处的人：Ifboard 固定用 %APPDATA%\Rime，把那边的词库和学到的词抄过来。
+# 只抄这边没有的，原来的文件夹一个字不动；这边已经有学到的词就不抄
+function Import-OldUserDir([string]$From, [string]$To) {
+    if ([string]::IsNullOrWhiteSpace($From)) { return }
+    $From = [Environment]::ExpandEnvironmentVariables($From).TrimEnd('\', '/')
+    if (-not (Test-Path -LiteralPath $From -PathType Container)) { return }
+    if ([System.IO.Path]::GetFullPath($From) -ieq [System.IO.Path]::GetFullPath($To)) { return }
+    if (@(Get-ChildItem -LiteralPath $To -Directory -Filter "*.userdb" -ErrorAction SilentlyContinue).Count -gt 0) { return }
+    New-Item -ItemType Directory -Path $To -Force | Out-Null
+    foreach ($item in Get-ChildItem -LiteralPath $From -Force) {
+        if ($item.Name -eq "build" -or (Test-Path -LiteralPath (Join-Path $To $item.Name))) { continue }
+        Copy-Item -LiteralPath $item.FullName -Destination $To -Recurse -Force -ErrorAction Continue
+    }
+    Write-Host "[Ifboard Setup] 已从原来的用户文件夹抄来词库和设置"
+}
 $stageSrc = Join-Path $AppDir "defaults\rime-data"
 $preserveIfExists = @(
     "custom_phrase.txt",
@@ -131,6 +152,7 @@ if (Test-Path $stageSrc) {
     # 停掉可能占用词库或 .gram 句柄的引擎进程，确保纯静默部署无冲突
     Stop-Engine
     Start-Sleep -Milliseconds 400
+    Import-OldUserDir (Get-ItemProperty "HKCU:\Software\Rime\Weasel" -Name RimeUserDir -ErrorAction SilentlyContinue).RimeUserDir $rimeUserDir
 
     # 仅增量复制安装包内置的纯净词库，绝不删除或覆盖用户目录中已存在的个人配置与 wanxiang-lts-zh-hans.gram
     Get-ChildItem -Path $stageSrc -Force | ForEach-Object {
@@ -210,9 +232,10 @@ if (Test-Path $deployer) {
 
     $proc = [System.Diagnostics.Process]::Start($psi)
     if ($proc) {
-        $completed = $proc.WaitForExit(90000)
+        # 词库更新后第一次部署要重新编译，旧电脑上可能要一两分钟
+        $completed = $proc.WaitForExit(300000)
         if (-not $completed) {
-            Write-Warning "[Ifboard Setup] 部署超过 90 秒未退出，强制清理避免阻塞安装。"
+            Write-Warning "[Ifboard Setup] 部署超过 5 分钟未退出，强制清理避免阻塞安装。"
             try { $proc.Kill() } catch {}
         }
         else {

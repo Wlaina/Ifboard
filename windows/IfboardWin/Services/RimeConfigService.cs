@@ -23,6 +23,7 @@ public static class RimeConfigService
             prefs.BracketPageFlip = text.Contains("accept: bracketright, send: Page_Down", StringComparison.Ordinal);
             prefs.SemicolonQuoteSelect = text.Contains("accept: semicolon, send: 2", StringComparison.Ordinal);
             ReadHotkeys(text, prefs);
+            ReadShiftSwitch(text, prefs);
             foreach (var raw in lines)
             {
                 var line = raw.Trim();
@@ -47,10 +48,6 @@ public static class RimeConfigService
                     int.TryParse(line["menu/page_size:".Length..].Split('#')[0].Trim(), out var ps))
                 {
                     prefs.PageSize = Math.Clamp(ps, 5, 9);
-                }
-                else if (line.Contains("Shift_L: noop", StringComparison.Ordinal))
-                {
-                    prefs.CtrlSpaceOnlySwitch = true;
                 }
             }
 
@@ -126,6 +123,24 @@ public static class RimeConfigService
 
     private const string LinearArrowsKey = "ifboard/linear_arrows";
     private const string KeepHighlightKey = "ifboard/keep_highlight_on_back";
+
+    private static readonly string[] ShiftStyles = ["commit_code", "commit_text", "clear"];
+
+    /// <summary>读「单按 Shift」的设置；旧版写成整段 ascii_composer，也认得。没写过就是雾凇默认的左 Shift</summary>
+    internal static void ReadShiftSwitch(string text, RimePreferences prefs)
+    {
+        string? Read(string key)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(text, $@"(?:^|/|\s){key}:\s*[""']?([a-z_]+)",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+        var left = Read("Shift_L");
+        var right = Read("Shift_R");
+        if (left != null) prefs.ShiftLeftSwitch = left != "noop";
+        if (right != null) prefs.ShiftRightSwitch = right != "noop";
+        prefs.ShiftComposing = new[] { left, right }.FirstOrDefault(s => ShiftStyles.Contains(s)) ?? "commit_code";
+    }
 
     internal static void ReadHotkeys(string text, RimePreferences prefs)
     {
@@ -381,19 +396,10 @@ public static class RimeConfigService
         sb.AppendLine($"  menu/page_size: {Math.Clamp(prefs.PageSize, 5, 9)}");
         sb.AppendLine();
 
-        if (prefs.CtrlSpaceOnlySwitch)
-        {
-            sb.AppendLine("  # 屏蔽单按 Shift / Ctrl 误触切换中英，统一使用 Ctrl+Space");
-            sb.AppendLine("  ascii_composer:");
-            sb.AppendLine("    good_old_caps_lock: true");
-            sb.AppendLine("    switch_key:");
-            sb.AppendLine("      Caps_Lock: noop");
-            sb.AppendLine("      Shift_L: noop");
-            sb.AppendLine("      Shift_R: noop");
-            sb.AppendLine("      Control_L: noop");
-            sb.AppendLine("      Control_R: noop");
-            sb.AppendLine();
-        }
+        sb.AppendLine("  # 单按 Shift 切换中英文：noop = 不切换");
+        sb.AppendLine($"  ascii_composer/switch_key/Shift_L: {(prefs.ShiftLeftSwitch ? prefs.ShiftComposing : "noop")}");
+        sb.AppendLine($"  ascii_composer/switch_key/Shift_R: {(prefs.ShiftRightSwitch ? prefs.ShiftComposing : "noop")}");
+        sb.AppendLine();
 
         if (prefs.MenuKey != "F4")
         {
@@ -404,9 +410,7 @@ public static class RimeConfigService
 
         const string bindings = "  key_binder/bindings/+:";
         sb.AppendLine(bindings);
-        var bindingsEnd = sb.Length;
-        if (prefs.CtrlSpaceOnlySwitch)
-            sb.AppendLine("    - { when: always, accept: Control+space, toggle: ascii_mode }");
+        sb.AppendLine("    - { when: always, accept: Control+space, toggle: ascii_mode }");
         AppendKey(sb, prefs.AsciiModeKey, "always", "toggle: ascii_mode");
         AppendKey(sb, prefs.TraditionalKey, "always", "toggle: traditionalization");
         AppendKey(sb, prefs.AsciiPunctKey, "always", "toggle: ascii_punct");
@@ -416,6 +420,12 @@ public static class RimeConfigService
         {
             sb.AppendLine("    - { when: has_menu, accept: Tab, send: Page_Down }");
             sb.AppendLine("    - { when: has_menu, accept: Shift+Tab, send: Page_Up }");
+        }
+        else
+        {
+            // 雾凇的 default.yaml 里 Tab 也固定翻页，同样要写一条原样送回才关得掉
+            sb.AppendLine("    - { when: has_menu, accept: Tab, send: Tab }");
+            sb.AppendLine("    - { when: has_menu, accept: Shift+Tab, send: Shift+Tab }");
         }
         if (prefs.CommaPeriodPageFlip)
         {
@@ -439,8 +449,6 @@ public static class RimeConfigService
             sb.AppendLine("    - { when: has_menu, accept: apostrophe, send: 3 }");
         }
         AppendKey(sb, prefs.ForgetKey, "has_menu", "send: Control+Delete");
-        // 全都关掉时不能留一个空的列表
-        if (sb.Length == bindingsEnd) sb.Length -= bindings.Length + Environment.NewLine.Length;
         if (prefs.BracketPageFlip)
         {
             sb.AppendLine("  # [ ] 用来翻页，就不再取词的首字、末字");

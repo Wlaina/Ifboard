@@ -221,7 +221,14 @@ public partial class MainWindow : Window
             FuzzyUanUangCheck.IsChecked = _rimePrefs.FuzzyUanUang;
 
             KeepRawFlypyCheck.IsChecked = _rimePrefs.KeepRawFlypyPreedit;
-            CtrlSpaceOnlyCheck.IsChecked = _rimePrefs.CtrlSpaceOnlySwitch;
+            ShiftOffRadio.IsChecked = !_rimePrefs.ShiftLeftSwitch && !_rimePrefs.ShiftRightSwitch;
+            ShiftLeftRadio.IsChecked = _rimePrefs.ShiftLeftSwitch && !_rimePrefs.ShiftRightSwitch;
+            ShiftRightRadio.IsChecked = !_rimePrefs.ShiftLeftSwitch && _rimePrefs.ShiftRightSwitch;
+            ShiftBothRadio.IsChecked = _rimePrefs.ShiftLeftSwitch && _rimePrefs.ShiftRightSwitch;
+            ShiftCodeRadio.IsChecked = _rimePrefs.ShiftComposing == "commit_code";
+            ShiftTextRadio.IsChecked = _rimePrefs.ShiftComposing == "commit_text";
+            ShiftClearRadio.IsChecked = _rimePrefs.ShiftComposing == "clear";
+            UpdateShiftRow();
             TabPageFlipCheck.IsChecked = _rimePrefs.TabPageFlip;
             MinusEqualPageCheck.IsChecked = _rimePrefs.MinusEqualPageFlip;
             CommaPeriodPageCheck.IsChecked = _rimePrefs.CommaPeriodPageFlip;
@@ -904,7 +911,9 @@ public partial class MainWindow : Window
         FuzzyIanIang = FuzzyIanIangCheck.IsChecked == true,
         FuzzyUanUang = FuzzyUanUangCheck.IsChecked == true,
         KeepRawFlypyPreedit = KeepRawFlypyCheck.IsChecked == true,
-        CtrlSpaceOnlySwitch = CtrlSpaceOnlyCheck.IsChecked == true,
+        ShiftLeftSwitch = ShiftLeftRadio.IsChecked == true || ShiftBothRadio.IsChecked == true,
+        ShiftRightSwitch = ShiftRightRadio.IsChecked == true || ShiftBothRadio.IsChecked == true,
+        ShiftComposing = ShiftTextRadio.IsChecked == true ? "commit_text" : ShiftClearRadio.IsChecked == true ? "clear" : "commit_code",
         TabPageFlip = TabPageFlipCheck.IsChecked == true,
         MinusEqualPageFlip = MinusEqualPageCheck.IsChecked == true,
         CommaPeriodPageFlip = CommaPeriodPageCheck.IsChecked == true,
@@ -925,6 +934,17 @@ public partial class MainWindow : Window
         AsciiAutoSpace = AsciiAutoSpaceCheck.IsChecked == true,
         AsciiPunctDefault = AsciiPunctDefaultCheck.IsChecked == true
     };
+
+    /// <summary>不用 Shift 切换时，「打到一半按 Shift」就没有意义，收起来</summary>
+    private void UpdateShiftRow() =>
+        ShiftComposingRow.Visibility = ShiftOffRadio.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+
+    private void ShiftSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        UpdateShiftRow();
+        RimeControl_Changed(sender, e);
+    }
 
     private void RimeControl_Changed(object sender, RoutedEventArgs e)
     {

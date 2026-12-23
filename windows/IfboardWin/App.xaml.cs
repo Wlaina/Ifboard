@@ -155,6 +155,7 @@ public partial class App : System.Windows.Application
         if (!settings.ShowTaskbarImeIcon)
             _ = Task.Run(() => RimeProcessService.ApplyTaskbarImeIconState(false));
         TitleBarTheme.Install();
+        Theme.RenderGuard.Install();
         EnsureImeIconCustomConfigOnStartup(settings);
         _ = Task.Run(EnsureSelectAllOnStartupAsync);
 
@@ -397,6 +398,7 @@ public partial class App : System.Windows.Application
 
         _mainWindow.ShowInTaskbar = true;
         ForceForegroundWindow(_mainWindow);
+        Theme.RenderGuard.Watch(_mainWindow);
         if (startGrammarDownload)
             _mainWindow.NavigateToDictAndDownloadGrammar();
     }

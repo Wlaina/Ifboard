@@ -170,14 +170,49 @@ public class HotkeyTests
     }
 
     [Fact]
-    public void NoBindingsMeansNoEmptyList()
+    public void CtrlSpaceAlwaysSwitchesEvenWithEverythingOff()
     {
         var yaml = RimeConfigService.BuildDefaultCustomYaml(new RimePreferences
         {
-            CtrlSpaceOnlySwitch = false, AsciiPunctKey = "", TraditionalKey = "", TabPageFlip = false,
+            ShiftLeftSwitch = false, AsciiPunctKey = "", TraditionalKey = "", TabPageFlip = false,
             CommaPeriodPageFlip = false, MinusEqualPageFlip = true, BracketPageFlip = false, SemicolonQuoteSelect = false
         });
-        Assert.DoesNotContain("key_binder/bindings/+:", yaml);
+        Assert.Contains("accept: Control+space, toggle: ascii_mode", yaml);
+        Assert.Contains("ascii_composer/switch_key/Shift_L: noop", yaml);
+        Assert.Contains("ascii_composer/switch_key/Shift_R: noop", yaml);
+        // 词库自带的按键表里 Tab 固定翻页，关掉时要写一条盖过它
+        Assert.Contains("accept: Tab, send: Tab }", yaml);
+        Assert.DoesNotContain("send: Page_Down", yaml);
+    }
+
+    [Theory]
+    [InlineData(false, false, "commit_code")]
+    [InlineData(true, false, "commit_text")]
+    [InlineData(false, true, "clear")]
+    [InlineData(true, true, "commit_code")]
+    public void ShiftSwitchRoundTrips(bool left, bool right, string style)
+    {
+        var yaml = RimeConfigService.BuildDefaultCustomYaml(new RimePreferences
+        {
+            ShiftLeftSwitch = left, ShiftRightSwitch = right, ShiftComposing = style
+        });
+        var back = new RimePreferences();
+        RimeConfigService.ReadShiftSwitch(yaml, back);
+        Assert.Equal((left, right, style), (back.ShiftLeftSwitch, back.ShiftRightSwitch, back.ShiftComposing));
+    }
+
+    [Fact]
+    public void OldShiftSettingIsKeptOnUpgrade()
+    {
+        // 1.6.x 打开「只用 Ctrl+Space 切换中英文」写的是整段
+        var off = new RimePreferences();
+        RimeConfigService.ReadShiftSwitch("patch:\n  ascii_composer:\n    good_old_caps_lock: true\n    switch_key:\n" +
+            "      Caps_Lock: noop\n      Shift_L: noop\n      Shift_R: noop\n", off);
+        Assert.False(off.ShiftLeftSwitch || off.ShiftRightSwitch);
+        // 没动过的人保持雾凇默认：左 Shift 切换、字母上屏
+        var untouched = new RimePreferences();
+        RimeConfigService.ReadShiftSwitch("patch:\n  menu/page_size: 5\n", untouched);
+        Assert.Equal((true, false, "commit_code"), (untouched.ShiftLeftSwitch, untouched.ShiftRightSwitch, untouched.ShiftComposing));
     }
 
     [Fact]

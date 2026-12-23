@@ -451,6 +451,7 @@ public partial class ClipPanelWindow : Window
         ScrollToTop(List);
         ScrollToTop(PinList);
         Animate(show: true);
+        Theme.RenderGuard.Watch(this);
     }
 
     private static void ScrollToTop(ListBox list)
