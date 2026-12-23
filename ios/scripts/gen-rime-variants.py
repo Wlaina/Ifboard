@@ -163,6 +163,21 @@ for sid in ["luna_pinyin", "stroke", "ifb_moqi_xh", "wubi86", "wubi_pinyin", "ca
         raise RuntimeError(f"Missing {sid}.schema.yaml")
     all_schema_ids.append(sid)
 
+# 五笔、笔画原本没有繁简转换：补上，「输出繁体字」对它们才有用
+for sid in ["stroke", "wubi86", "wubi_pinyin"]:
+    text = read_text(f"{sid}.schema.yaml")
+    line = "    - simplifier@traditionalize\n"
+    if line in text:
+        continue
+    if "  filters:\n" in text:
+        text = text.replace("    - uniquifier\n", line + "    - uniquifier\n", 1)
+    else:
+        text = text.replace("\nspeller:\n", "  filters:\n" + line + "    - uniquifier\n\nspeller:\n", 1)
+    if line not in text:
+        raise RuntimeError(f"Failed to add traditionalize filter to {sid}")
+    text += "\ntraditionalize:\n  option_name: traditionalization\n  opencc_config: s2t.json\n  tips: none\n"
+    write_text(f"{sid}.schema.yaml", text)
+
 # Put default cold-start variant (rime_ice_f011: en/eng + in/ing ON, zh/z OFF) first in schema_list
 # so first-ever cold boot only loads 1 schema instead of loading rime_ice then switching.
 ordered_ids = ["rime_ice_f011"] + [s for s in all_schema_ids if s != "rime_ice_f011"]

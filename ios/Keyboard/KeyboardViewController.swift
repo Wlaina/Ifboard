@@ -2846,7 +2846,11 @@ final class KeyboardViewController: UIInputViewController,
                 return
             }
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
-            let snapshot = rime.processKey(0x0020, mask: 0, candidateLimit: UInt(batch))
+            var snapshot = rime.processKey(0x0020, mask: 0, candidateLimit: UInt(batch))
+            // 注音的空格先补一声；音节已经完整时引擎只是收起候选，这里直接上屏
+            if keyboard.board == .zhuyin, snapshot.isComposing, snapshot.candidates.isEmpty {
+                snapshot = rime.processKey(0xff0d, mask: 0, candidateLimit: UInt(batch))
+            }
             if snapshot.handled {
                 applyRimeSnapshot(snapshot)
             } else {
