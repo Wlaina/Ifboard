@@ -1588,6 +1588,15 @@ object SettingsSearchCatalog {
             keywords = "截图 截屏 同步 电脑 screenshot jt jp"
         ),
         SearchableSettingItem(
+            id = "clip_sync_save_images",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "和其他设备同步",
+            title = "收到的图片存到相册",
+            subtitle = "关着只放进剪贴板，不留在手机里",
+            targetKey = ClipSync.PREF_SAVE_IMAGES,
+            keywords = "图片 相册 保存 下载 同步 临时 电脑 album photo tp xc bc"
+        ),
+        SearchableSettingItem(
             id = "clip_sync_pins",
             category = SettingsCategory.Clipboard,
             sectionTitle = "和其他设备同步",
@@ -2132,6 +2141,7 @@ object SettingsSearchCatalog {
         ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC -> Features.syncEnabled && Features.clipboardAvailable
         "ifb_sync_clip_enabled" -> Features.clipSyncAvailable
         "ifb_clip_sync_here" -> Features.clipboardAvailable
+        ClipSync.PREF_SAVE_IMAGES -> ClipSync.canSaveImages && Features.clipSyncAvailable && ClipSync.isEnabled()
         ClipSync.PREF_SHOTS, org.fcitx.fcitx5.android.ifboard.clipsync.PinSync.PREF_ON, "ifb_clip_tiles" ->
             Features.clipSyncAvailable && ClipSync.isEnabled()
         ClipSync.PREF_RELAY_URL -> syncReady && SyncPlan.method() == SyncPlan.Method.Cloudflare

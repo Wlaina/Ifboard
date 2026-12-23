@@ -117,15 +117,19 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
                     }
                 }
             }.also { addPreference(it) }
-            fun switch(prefKey: String, name: String, note: String) = SwitchPreferenceCompat(ctx).apply {
+            fun switch(prefKey: String, name: String, note: String, default: Boolean = true) = SwitchPreferenceCompat(ctx).apply {
                 key = prefKey
                 title = name
                 summary = note
-                setDefaultValue(true)
+                setDefaultValue(default)
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
             }.also { addPreference(it); syncExtras += it }
             syncShotsPref = switch(ClipSync.PREF_SHOTS, "截图也同步", SYNC_SHOTS_NOTE)
+            if (ClipSync.canSaveImages) switch(
+                ClipSync.PREF_SAVE_IMAGES, "收到的图片存到相册",
+                "存进「下载/Ifboard」。关着也能照常粘贴和发送", default = false
+            )
             switch(PinSync.PREF_ON, "固定的内容也同步", "固定、取消固定和删除都会同步，只限文字").setOnPreferenceChangeListener { _, on ->
                 if (on == true) view?.post { PinSync.check() } // 等开关存好再查
                 true

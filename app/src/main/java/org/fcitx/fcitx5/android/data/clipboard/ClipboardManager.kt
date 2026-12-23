@@ -28,6 +28,7 @@ import org.fcitx.fcitx5.android.ifboard.clipsync.PinSync
 import org.fcitx.fcitx5.android.utils.WeakHashSet
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.clipboardManager
+import org.fcitx.fcitx5.android.utils.timestamp
 import timber.log.Timber
 
 object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
@@ -361,7 +362,8 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
                     val imageClip = extractReadableImage(clip)
                     if (imageClip != null) {
                         val (uri, mime) = imageClip
-                        val ts = System.currentTimeMillis()
+                        // 按复制的时间算：键盘重启后补读到很久以前的图，不能当成刚复制的又弹出来
+                        val ts = clip.timestamp()
                         lastImageUri = uri
                         lastImageMime = mime
                         lastImageTimestamp = ts
@@ -426,8 +428,8 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         val descMimes = clip.description.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }
         for (i in 0 until clip.itemCount) {
             val uri = clip.getItemAt(i).uri ?: continue
-            // 跳过本输入法兜底复制回剪贴板的 FileProvider URI，避免自我循环提醒
-            if (uri.authority == ownAuthority) continue
+            // 自己兜底复制回剪贴板的图不再提醒，免得循环；别的设备同步来的图照常提醒
+            if (uri.authority == ownAuthority && !org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.isSyncedImage(uri)) continue
             val mime = appContext.contentResolver.getType(uri)
                 ?: descMimes.firstOrNull { it.startsWith("image/") }
                 ?: continue

@@ -438,7 +438,8 @@ object ClipSync {
 
     /** 本机复制了图片（由剪贴板监听调用） */
     fun onLocalImage(uri: Uri, mime: String) {
-        if (!isEnabled() || uri == lastAppliedFileUri) return // 刚收到的图片文件，不再发回
+        // 收到的图片不再发回（自己的 FileProvider 里只有收来的和准备粘贴的图）
+        if (!isEnabled() || uri == lastAppliedFileUri || uri.authority == "${app.packageName}.clipimage") return
         scope.launch {
             val bytes = runCatching {
                 app.contentResolver.openInputStream(uri)?.use { input ->
@@ -744,8 +745,12 @@ object ClipSync {
         val file = m.str("file")?.let { safeFileName(it) }
         runCatching {
             when {
+                imageMime(mime, file) != null -> {
+                    val type = imageMime(mime, file) ?: mime
+                    if (savesImages()) saveFile(id, file ?: imageName(type), type, m.body)
+                    keepImage(m, id, type)
+                }
                 file != null -> saveFile(id, file, mime, m.body)
-                mime.startsWith("image/") -> keepImage(m, id, mime)
                 else -> clips.addText(String(m.body, Charsets.UTF_8), m.long("ts"))
             }
             markKnown(hashOfRemote(m))
@@ -865,17 +870,24 @@ object ClipSync {
             // 存进历史时可能去掉了网址里的跟踪参数，两种写法都算收过
             markKnown(hash, contentHash(mime, clips.cleaned(String(body, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null))
         } else markKnown(hash)
-        val clip: ClipData = if (file != null) {
+        val image = imageMime(mime, file)
+        // 图片文件从剪贴板读回来时按图片算，那种写法也要认得
+        if (file != null && image != null) markKnown(contentHash(image, body, null))
+        val toAlbum = image != null && savesImages()
+        val clip: ClipData = if (image != null) {
+            val uri = runCatching {
+                if (toAlbum) saveFile(id, file ?: imageName(image), image, body) else saveImage(id, image, body, file)
+            }.getOrElse {
+                Timber.w(it, "clip sync: save image failed"); return
+            }
+            lastAppliedFileUri = uri
+            ClipData.newUri(app.contentResolver, file ?: "image", uri)
+        } else if (file != null) {
             val uri = runCatching { saveFile(id, file, mime, body) }.getOrElse {
                 Timber.w(it, "clip sync: save file failed"); return
             }
             lastAppliedFileUri = uri
             ClipData.newUri(app.contentResolver, file, uri)
-        } else if (mime.startsWith("image/")) {
-            val uri = runCatching { saveImage(id, mime, body) }.getOrElse {
-                Timber.w(it, "clip sync: save image failed"); return
-            }
-            ClipData.newUri(app.contentResolver, "image", uri)
         } else {
             ClipData.newPlainText("Ifboard", String(body, Charsets.UTF_8))
         }
@@ -887,8 +899,9 @@ object ClipSync {
                 wroteAt = System.currentTimeMillis()
                 Timber.i("clip sync: applied %s %dB via %s", mime, body.size, via)
                 val kind = when {
+                    toAlbum -> "图片（已存到 下载/Ifboard）"
+                    image != null -> "图片"
                     file != null -> "文件 $file（已存到 下载/Ifboard）"
-                    mime.startsWith("image/") -> "图片"
                     else -> "文字"
                 }
                 setStatus("已收到 $name 的$kind（$via）")
@@ -941,18 +954,62 @@ object ClipSync {
         return FileProvider.getUriForFile(app, "${app.packageName}.clipimage", f)
     }
 
-    private fun saveImage(id: String, mime: String, body: ByteArray): Uri {
-        val file = imageFile("sync_", id, mime)
+    /** 收到的图片要不要另存一份到「下载/Ifboard」（相册里看得到）；默认不存，只放进剪贴板 */
+    const val PREF_SAVE_IMAGES = "ifb_sync_save_images"
+
+    /** 安卓 9 及以下存不进公共的下载文件夹 */
+    val canSaveImages get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    /**
+     * 收到的是图片时返回它的类型，否则 null。电脑认不出的图片文件（heic、bmp 等）按扩展名补认；
+     * psd、svg 这类不是照片的图片文件仍当普通文件收。
+     */
+    private fun imageMime(mime: String, file: String?): String? {
+        if (file == null) return mime.takeIf { it.startsWith("image/") }
+        val byName = MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(file.substringAfterLast('.', "").lowercase())
+        return listOfNotNull(mime, byName).firstOrNull { it in PHOTO_TYPES }
+    }
+
+    private val PHOTO_TYPES = setOf(
+        "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif",
+        "image/avif", "image/bmp", "image/x-ms-bmp"
+    )
+
+    private fun savesImages() = canSaveImages && sp.getBoolean(PREF_SAVE_IMAGES, false)
+
+    private fun imageExt(mime: String) = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
+
+    private fun imageName(mime: String) =
+        "图片_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())}.${imageExt(mime)}"
+
+    /** 只供粘贴的图片，放在应用自己的缓存里；[name] 是原来的文件名，粘贴成文件时还用它 */
+    private fun saveImage(id: String, mime: String, body: ByteArray, name: String?): Uri {
+        val key = "${SyncedImage.PREFIX}${id.filter { it.isLetterOrDigit() }}"
+        // 别的应用按扩展名认类型：认不出是图片的扩展名就换成按类型起的名字
+        val keep = name?.takeIf {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.substringAfterLast('.', "").lowercase())
+                ?.startsWith("image/") == true
+        }
+        val file = if (keep == null) imageFile(SyncedImage.PREFIX, id, mime)
+        else File(File(imageCache(SyncedImage.PREFIX), key).apply { mkdirs() }, keep)
         file.writeBytes(body)
         return FileProvider.getUriForFile(app, "${app.packageName}.clipimage", file)
     }
 
-    private fun imageFile(prefix: String, id: String, mime: String): File {
+    /** 这个链接是不是别的设备同步来的图片（[saveImage] 存的） */
+    fun isSyncedImage(uri: Uri): Boolean =
+        uri.authority == "${app.packageName}.clipimage" && SyncedImage.isPath(uri.pathSegments)
+
+    private fun imageFile(prefix: String, id: String, mime: String): File =
+        File(imageCache(prefix), "$prefix${id.filter { it.isLetterOrDigit() }}.${imageExt(mime)}")
+
+    /** 放图片的缓存文件夹，顺手清掉同类里超过一天的 */
+    private fun imageCache(prefix: String): File {
         val dir = File(app.cacheDir, "clip_images").apply { mkdirs() }
         val expire = System.currentTimeMillis() - 24L * 60 * 60 * 1000
-        dir.listFiles()?.forEach { if (it.name.startsWith(prefix) && it.lastModified() < expire) it.delete() }
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-        return File(dir, "$prefix${id.filter { it.isLetterOrDigit() }}.$ext")
+        dir.listFiles()?.forEach { if (it.name.startsWith(prefix) && it.lastModified() < expire) it.deleteRecursively() }
+        return dir
     }
 
     // ------------------------------------------------------------------ Cloudflare 中转
