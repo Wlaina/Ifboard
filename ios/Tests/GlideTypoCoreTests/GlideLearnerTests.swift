@@ -143,7 +143,7 @@ final class GlideLearnerTests: XCTestCase {
                 let d = try XCTUnwrap(glide.dict(for: mode))
                 var rnd = SeededRandom(11)
                 let ids = d.freq.indices.sorted { d.freq[$0] > d.freq[$1] }.prefix(9000)
-                    .filter { (4...10).contains(d.codes[$0].count) }.shuffled(using: &rnd).prefix(100)
+                    .filter { (4...10).contains(d.codes[$0].count) }.shuffled(using: &rnd).prefix(200)
                 var right = 0
                 var wrong = 0
                 var fits = 0
