@@ -27,6 +27,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView.GestureType
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView.OnGestureListener
+import org.fcitx.fcitx5.android.input.cursor.CursorPad
 import org.fcitx.fcitx5.android.input.popup.PopupAction
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import splitties.dimensions.dp
@@ -65,11 +66,6 @@ abstract class BaseKeyboard(
 
     private val spaceSwipeMoveCursor = prefs.keyboard.spaceSwipeMoveCursor
     private val spaceKeys = mutableListOf<KeyView>()
-    private val spaceSwipeChangeListener = ManagedPreference.OnChangeListener<Boolean> { _, v ->
-        spaceKeys.forEach {
-            it.swipeEnabled = v
-        }
-    }
 
     private val vivoKeypressWorkaround by prefs.advanced.vivoKeypressWorkaround
 
@@ -170,7 +166,35 @@ abstract class BaseKeyboard(
         spanKeys.forEach { it.view.cancelPendingLongPress() }
     }
 
+    /** 候选栏：打字时左右滑选词 */
+    var candidateSlider: CandidateSlider? = null
+    private val candidateSlideArea by prefs.keyboard.candidateSlide
+    private val candidateSlide = CandidateSlideTracker(dp(30f), dp(10f))
+    private var slideArmed = false
+
+    private fun slideStep(x: Float) {
+        val slider = candidateSlider ?: return
+        val shown = slider.highlight(candidateSlide.index)
+        candidateSlide.clamp(shown, x)
+        InputFeedbacks.hapticFeedback(this)
+    }
+
+    /** 松手或中断 */
+    private fun finishCandidateSlide(cancelled: Boolean): Boolean {
+        slideArmed = false
+        if (!candidateSlide.active) return false
+        candidateSlide.end()
+        if (cancelled) candidateSlider?.cancel() else candidateSlider?.pick()
+        return true
+    }
+
+    private val cursorPad = CursorPad(selectionSwipeThreshold, cursorLineStep)
+
+    /** 开始 / 结束用触控板移光标（开始时要向应用打听光标的位置） */
+    var onCursorPad: ((Boolean) -> Unit)? = null
+
     fun setCursorPad(on: Boolean) {
+        onCursorPad?.invoke(on)
         (keyRows + spanKeys.map { it.view }).forEach {
             it.animate().alpha(if (on) 0.35f else 1f).setDuration(120L).start()
         }
@@ -267,7 +291,6 @@ abstract class BaseKeyboard(
                 matchConstraintPercentWidth = s.view.def.percentWidth
             })
         }
-        spaceSwipeMoveCursor.registerOnChangeListener(spaceSwipeChangeListener)
     }
 
     // ---------------------------------------------------------------- 平板、手机横屏：左右分体
@@ -465,20 +488,40 @@ abstract class BaseKeyboard(
             }
             if (def is SpaceKey) {
                 spaceKeys.add(this)
-                swipeEnabled = spaceSwipeMoveCursor.getValue()
+                swipeEnabled = true
                 swipeRepeatEnabled = true
                 swipeThresholdX = selectionSwipeThreshold
                 swipeThresholdY = disabledSwipeThreshold
                 onGestureListener = OnGestureListener { view, event ->
                     when (event.type) {
-                        GestureType.Move -> {
+                        GestureType.Down -> {
+                            slideArmed = candidateSlideArea != CandidateSlideArea.Off && candidateSlider?.available() == true
+                            if (slideArmed) candidateSlide.down(event.x, event.y)
+                            false
+                        }
+                        GestureType.Move -> if (slideArmed && !(view as CustomGestureView).dragAfterLongPress) {
+                            if (candidateSlide.move(event.x, event.y)) {
+                                view.cancelPendingLongPress()
+                                slideStep(event.x)
+                            }
+                            candidateSlide.active
+                        } else {
                             // 没长按时只左右移动；长按进入触控板后上下也能动
-                            val dy = if ((view as CustomGestureView).dragAfterLongPress) event.countY else 0
-                            moveCursor(event.countX, dy)
-                            event.countX != 0 || dy != 0
+                            if ((view as CustomGestureView).dragAfterLongPress) {
+                                if (cursorPad.move(event.x, event.y)) {
+                                    moveCursor(cursorPad.dx, cursorPad.dy)
+                                    true
+                                } else false
+                            } else {
+                                val on = spaceSwipeMoveCursor.getValue()
+                                if (on) moveCursor(event.countX, 0)
+                                on && event.countX != 0
+                            }
                         }
                         GestureType.Up -> {
                             view as CustomGestureView
+                            if (finishCandidateSlide(view.lastGestureCancelled)) return@OnGestureListener true
+                            slideArmed = false
                             if (view.dragAfterLongPress) {
                                 // resetState() 还要用这个标记清计数，等这次触摸处理完再关
                                 view.post {
@@ -547,6 +590,7 @@ abstract class BaseKeyboard(
                             if (def is SpaceKey && spaceLongPressBehavior == SpaceLongPressBehavior.MoveCursor) {
                                 (v as CustomGestureView).swipeThresholdY = cursorLineStep
                                 v.dragAfterLongPress = true
+                                cursorPad.start(v.lastTouchX, v.lastTouchY)
                                 setCursorPad(true)
                             } else if (it.action is KeyAction.ShowInputMethodPickerAction && imeSlidePicker != null) {
                                 // 长按地球键：弹出键盘列表，不松手上下滑选，松手切换
@@ -988,7 +1032,53 @@ abstract class BaseKeyboard(
         letterKeys.keys.forEach { it.tapSlack = slack }
     }
 
+    /** 「在整个键盘上滑」：字母、九键上横着滑也选词。滑行输入开着时字母要留给滑行 */
+    private var boardSlide = false
+
+    private fun handleBoardSlide(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val gliding = glideMode != null && !isSplit && glideTyping.getValue()
+                boardSlide = candidateSlideArea == CandidateSlideArea.Keyboard && !gliding &&
+                    candidateSlider?.available() == true && slidableAt(ev.x, ev.y)
+                if (boardSlide) candidateSlide.down(ev.x, ev.y)
+            }
+            // 第二根手指落下是在快打，不是在选词
+            MotionEvent.ACTION_POINTER_DOWN -> if (boardSlide && !candidateSlide.active) boardSlide = false
+            MotionEvent.ACTION_MOVE -> if (boardSlide) {
+                val was = candidateSlide.active
+                if (candidateSlide.move(ev.x, ev.y)) {
+                    if (!was) {
+                        // 手指下面那个键不再算按下
+                        val cancel = MotionEvent.obtain(ev)
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        super.dispatchTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    slideStep(ev.x)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (boardSlide) {
+                boardSlide = false
+                return finishCandidateSlide(ev.actionMasked == MotionEvent.ACTION_CANCEL)
+            }
+        }
+        return boardSlide && candidateSlide.active
+    }
+
+    /** 空格、删除键有自己的左右滑 */
+    private fun slidableAt(x: Float, y: Float): Boolean {
+        for ((v, a) in pressActions) {
+            if (!v.isShown) continue
+            keyRectOf(v, glideRect)
+            if (!glideRect.contains(x.toInt(), y.toInt())) continue
+            return v !in spaceKeys && (a as? KeyAction.SymAction)?.sym?.sym != FcitxKeyMapping.FcitxKey_BackSpace
+        }
+        return true
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (handleBoardSlide(ev)) return true
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> beforeDown(ev)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {

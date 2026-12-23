@@ -64,6 +64,27 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
         })
     }
 
+    private val pickedBackground by lazy {
+        val color = theme.genericActiveBackgroundColor
+        android.graphics.drawable.InsetDrawable(
+            android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 10f * ctx.resources.displayMetrics.density
+                setColor(android.graphics.Color.argb(72, android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color)))
+            },
+            (2 * ctx.resources.displayMetrics.density).toInt(), (5 * ctx.resources.displayMetrics.density).toInt(),
+            (2 * ctx.resources.displayMetrics.density).toInt(), (5 * ctx.resources.displayMetrics.density).toInt()
+        )
+    }
+    private val normalBackground = root.background
+
+    /** 滑动选词时正停在这个词上 */
+    var picked = false
+        set(value) {
+            if (field == value) return
+            field = value
+            root.background = if (value) pickedBackground else normalBackground
+        }
+
     fun updateCandidate(candidate: CandidateWord) {
         val fg = theme.candidateTextColor
         val altFg = theme.candidateCommentColor

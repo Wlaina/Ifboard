@@ -21,6 +21,9 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
         screen.addSection("滑行输入") {
             addManaged(kb, "glide_typing", "glide_sensitivity", "glide_typing_trail")
         }
+        screen.addSection("候选词") {
+            addManaged(kb, "ifb_candidate_slide")
+        }
         screen.addSection("空格键") {
             addManaged(kb, "space_long_press_behavior", "space_swipe_move_cursor")
         }

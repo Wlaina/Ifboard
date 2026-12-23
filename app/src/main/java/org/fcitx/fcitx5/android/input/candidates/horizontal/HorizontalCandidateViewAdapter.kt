@@ -40,6 +40,9 @@ open class HorizontalCandidateViewAdapter(val theme: Theme) :
         if (!same) notifyDataSetChanged()
     }
 
+    /** 滑动选词停在第几个；-1 表示没有 */
+    var pickedIndex = -1
+
     override fun getItemCount() = candidates.size
 
     override fun getItemId(position: Int) = candidates.getOrNull(position).hashCode().toLong()
@@ -58,10 +61,12 @@ open class HorizontalCandidateViewAdapter(val theme: Theme) :
     @CallSuper
     override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
         holder.update(position, candidates[position])
+        holder.ui.picked = position == pickedIndex
     }
 
     @CallSuper
     override fun onViewRecycled(holder: CandidateViewHolder) {
+        holder.ui.picked = false
         holder.clear()
     }
 

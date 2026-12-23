@@ -418,6 +418,15 @@ object SettingsSearchCatalog {
             keywords = "中英文 地球键 切换键 行为 下一个输入法 language behavior qhj"
         ),
         SearchableSettingItem(
+            id = "keys_candidate_slide",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "候选词",
+            title = "左右滑动选候选词",
+            subtitle = "打字时在空格或键盘上滑动，松手上屏",
+            targetKey = "ifb_candidate_slide",
+            keywords = "滑动选词 滑行选词 候选词 选字 空格 键盘区 candidate slide hdxc"
+        ),
+        SearchableSettingItem(
             id = "keys_space_swipe",
             category = SettingsCategory.Gestures,
             sectionTitle = "空格键",

@@ -40,8 +40,7 @@ internal class TwoFingerPad(private val density: Float) {
     private val y0 = FloatArray(2)
     private val xn = FloatArray(2)
     private val yn = FloatArray(2)
-    private var lastX = 0f
-    private var lastY = 0f
+    private val pad = org.fcitx.fcitx5.android.input.cursor.CursorPad(stepX, stepY)
 
     /** 这一次移动了几格（右、下为正），仅在返回 [Result.Move] 时有效 */
     var dx = 0
@@ -74,11 +73,10 @@ internal class TwoFingerPad(private val density: Float) {
                     if (xs.size < 2) return Result.Swallow
                     val cx = (xs[0] + xs[1]) / 2
                     val cy = (ys[0] + ys[1]) / 2
-                    dx = ((cx - lastX) / stepX).toInt()
-                    dy = ((cy - lastY) / stepY).toInt()
-                    lastX += dx * stepX
-                    lastY += dy * stepY
-                    return if (dx != 0 || dy != 0) Result.Move else Result.Swallow
+                    if (!pad.move(cx, cy)) return Result.Swallow
+                    dx = pad.dx
+                    dy = pad.dy
+                    return Result.Move
                 }
                 State.Ending -> return Result.Swallow
                 State.Idle -> {}
@@ -112,8 +110,7 @@ internal class TwoFingerPad(private val density: Float) {
 
     private fun activate() {
         state = State.Active
-        lastX = (xn[0] + xn[1]) / 2
-        lastY = (yn[0] + yn[1]) / 2
+        pad.start((xn[0] + xn[1]) / 2, (yn[0] + yn[1]) / 2)
     }
 
     private fun decide(): Result {

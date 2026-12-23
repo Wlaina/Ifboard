@@ -81,6 +81,8 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     private var swipeRepeatTriggered = false
     private var swipeLastX = -1f
     private var swipeLastY = -1f
+    val lastTouchX get() = swipeLastX
+    val lastTouchY get() = swipeLastY
     private var swipeXUnconsumed = 0f
     private var swipeYUnconsumed = 0f
     private var swipeTotalX = 0

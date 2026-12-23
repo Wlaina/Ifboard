@@ -43,6 +43,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     InputBroadcastReceiver {
 
     private val service by manager.inputMethodService()
+    private val horizontalCandidate: org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent by manager.must()
     private val fcitx by manager.fcitx()
     private val theme by manager.theme()
     private val commonKeyActionListener: CommonKeyActionListener by manager.must()
@@ -318,6 +319,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         if (target == TextKeyboard.Name) textLayout = textLayoutFor(ime)
         currentKeyboard?.let {
             it.keyActionListener = keyActionListener
+            it.onCursorPad = service::setCursorPad
+            it.candidateSlider = horizontalCandidate.slider
             it.imeSlidePicker = { v -> showImeSlidePicker(it, v) }
             it.popupActionListener = popupActionListener
             keyboardView.apply { add(it, lParams(matchParent, matchParent)) }
@@ -479,6 +482,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         currentKeyboard?.let {
             it.invalidateKeyMetrics()
             it.keyActionListener = keyActionListener
+            it.onCursorPad = service::setCursorPad
+            it.candidateSlider = horizontalCandidate.slider
             it.imeSlidePicker = { v -> showImeSlidePicker(it, v) }
             it.popupActionListener = popupActionListener
             it.onAttach()

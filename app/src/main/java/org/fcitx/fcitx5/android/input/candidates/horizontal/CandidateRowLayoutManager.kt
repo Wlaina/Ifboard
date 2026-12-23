@@ -21,6 +21,18 @@ abstract class CandidateRowLayoutManager : RecyclerView.LayoutManager() {
     /** 摆好了 [count] 个 */
     protected abstract fun onRowLaidOut(count: Int)
 
+    /** 从第几个候选开始摆；滑动选词滑过这一排时往后翻 */
+    var first = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+        }
+
+    /** 这一排摆了几个 */
+    var shown = 0
+        private set
+
     override fun generateDefaultLayoutParams() =
         RecyclerView.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
@@ -31,19 +43,21 @@ abstract class CandidateRowLayoutManager : RecyclerView.LayoutManager() {
         detachAndScrapAttachedViews(recycler)
         val room = width - paddingLeft - paddingRight
         val h = height - paddingTop - paddingBottom
+        shown = 0
+        if (first >= state.itemCount) first = 0
         if (state.itemCount == 0 || room <= 0 || h <= 0) return
         val heightSpec = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
         val freeSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         val min = minItemWidth()
         val widths = ArrayList<Int>()
         var used = 0
-        for (i in 0 until state.itemCount) {
+        for (i in first until state.itemCount) {
             val v = recycler.getViewForPosition(i)
             addView(v)
             val gap = getLeftDecorationWidth(v) + getRightDecorationWidth(v)
             v.measure(freeSpec, heightSpec)
             val w = maxOf(v.measuredWidth, min)
-            if (i > 0 && used + w + gap > room) {
+            if (i > first && used + w + gap > room) {
                 removeAndRecycleView(v, recycler)
                 break
             }
@@ -52,7 +66,7 @@ abstract class CandidateRowLayoutManager : RecyclerView.LayoutManager() {
             used += minOf(w + gap, room)
         }
         val n = widths.size
-        val spare = if (stretch(n == state.itemCount)) room - used else 0
+        val spare = if (stretch(first == 0 && n == state.itemCount)) room - used else 0
         val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
         var x = 0
         for (i in 0 until n) {
@@ -65,6 +79,7 @@ abstract class CandidateRowLayoutManager : RecyclerView.LayoutManager() {
             layoutDecorated(v, left, paddingTop, left + full, paddingTop + h)
             x += full
         }
+        shown = n
         onRowLaidOut(n)
     }
 }

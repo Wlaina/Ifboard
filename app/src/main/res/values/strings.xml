@@ -283,6 +283,10 @@
     <string name="clipboard_mask_sensitive">Mask sensitive data (such as passwords)</string>
     <string name="open_rime_user_data_dir">Application data directory will be opened. RIME user data directory is located in \"data/rime\".</string>
     <string name="restart_to_apply_settings">Application will restart to apply new settings. Proceed?</string>
+    <string name="ifb_candidate_slide">左右滑动选候选词</string>
+    <string name="ifb_candidate_slide_off">关闭</string>
+    <string name="ifb_candidate_slide_space">在空格上滑</string>
+    <string name="ifb_candidate_slide_keyboard">在整个键盘上滑</string>
     <string name="space_swipe_move_cursor">Swipe on space key to move cursor</string>
     <string name="glide_typing">Glide typing</string>
     <string name="glide_typing_trail">Show glide trail</string>

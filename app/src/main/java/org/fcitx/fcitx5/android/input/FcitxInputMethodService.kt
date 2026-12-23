@@ -70,6 +70,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.input.cursor.CursorMover
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
@@ -566,22 +567,34 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             sendDownUpKeyEvents(keyCode)
             return
         }
-        val (start, end) = currentInputSelection
-        val offset = if (start == end) 1 else 0
-        val target = when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> start - offset
-            KeyEvent.KEYCODE_DPAD_RIGHT -> end + offset
-            else -> return
-        }
-        currentInputConnection.setSelection(target, target)
+        cursorMover.move(keyCode)
     }
 
-    /** Ifboard: 触控板上下移动。已经在最前 / 最后时不再发方向键，否则焦点会跳到别的控件上 */
+    /** Ifboard: 触控板上下移动 */
     private fun handleVerticalArrow(keyCode: Int) {
-        val ic = currentInputConnection ?: return
-        val rest = if (keyCode == KeyEvent.KEYCODE_DPAD_UP) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
-        if (rest != null && rest.isEmpty()) return
-        sendDownUpKeyEvents(keyCode)
+        // 单行输入框没有上下行，发过去只会把光标甩到头尾或把焦点移走
+        val type = currentInputEditorInfo.inputType
+        if (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            type and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) == 0
+        ) return
+        cursorMover.move(keyCode)
+    }
+
+    private val cursorMover by lazy {
+        CursorMover(
+            connection = { currentInputConnection },
+            position = { currentInputSelection },
+            predict = { selection.predict(it) },
+            sendKey = { sendDownUpKeyEvents(it) },
+            stopMonitor = {
+                if (inputDeviceMgr.isVirtualKeyboard) currentInputConnection?.monitorCursorAnchor(false)
+            }
+        )
+    }
+
+    /** 手指开始 / 停止在空格触控板上移动光标 */
+    fun setCursorPad(on: Boolean) {
+        if (on) cursorMover.begin() else cursorMover.end()
     }
 
     /** Ifboard: 自动补在「.」「,」后面的空格所在的光标位置（-1 表示没有） */
@@ -1299,6 +1312,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         // 换了输入框：不再跟踪上一个框里的网址后缀
         resetDomainTracking()
+        cursorMover.reset()
         if (!restarting) autoPair.reset()
         // 在键盘显示之前就去要字色，尽量不让人看到换色
         if (!attribute.isTypeNull()) {
@@ -1387,6 +1401,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             cursorUpdateIndex
         )
         inputView?.updateSelection(newSelStart, newSelEnd)
+        cursorMover.onSelection(newSelStart, newSelEnd)
     }
 
     private val contentSize = floatArrayOf(0f, 0f)
@@ -1411,6 +1426,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onUpdateCursorAnchorInfo(info: CursorAnchorInfo) {
         if (HostAppearance.onCursorAnchorInfo(this, info, currentInputConnection, inputDeviceMgr.isVirtualKeyboard)) inputView?.invalidate()
+        cursorMover.onAnchor(info)
         if (inputDeviceMgr.isVirtualKeyboard) return
         val bounds = info.getCharacterBounds(0)
         if (bounds != null) {

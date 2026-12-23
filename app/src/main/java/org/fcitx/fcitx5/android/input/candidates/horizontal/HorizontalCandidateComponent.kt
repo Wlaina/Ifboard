@@ -16,6 +16,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.core.FormattedText
 import org.fcitx.fcitx5.android.input.LocalLayout
+import org.fcitx.fcitx5.android.input.keyboard.CandidateSlider
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import org.fcitx.fcitx5.android.input.keyboard.GlideAlternates
@@ -156,7 +157,10 @@ class HorizontalCandidateComponent :
                 AutoFillWidth -> !allFit || adapter.candidates.size >= maxSpanCountPref.getValue()
             }
 
-            override fun onRowLaidOut(count: Int) = refreshExpanded(count)
+            override fun onRowLaidOut(count: Int) {
+                // 滑动选词翻过去的那几排只是临时的，展开面板仍从第一排之后接着
+                if (first == 0) refreshExpanded(count)
+            }
         }
     }
 
@@ -219,6 +223,64 @@ class HorizontalCandidateComponent :
     private var engineIdx: IntArray = IntArray(0)
     private var lastEngineData: FcitxEvent.CandidateListEvent.Data? = null
     private var cachedClientPreedit: FormattedText = FormattedText.Empty
+
+    // ---------------------------------------------------------------- 滑动选词
+
+    /** 每一排从第几个开始，滑回来时照原路翻回去 */
+    private val pageStarts = ArrayList<Int>()
+
+    val slider = object : CandidateSlider {
+        override fun available() = view.isAttachedToWindow && adapter.candidates.isNotEmpty()
+
+        override fun highlight(index: Int): Int {
+            val at = index.coerceAtMost(adapter.candidates.size - 1)
+            if (at >= 0) {
+                if (at >= layoutManager.first + layoutManager.shown && layoutManager.shown > 0) {
+                    pageStarts.add(layoutManager.first)
+                    layoutManager.first = at
+                } else if (at < layoutManager.first) {
+                    var start = 0
+                    while (pageStarts.isNotEmpty()) {
+                        start = pageStarts.removeAt(pageStarts.size - 1)
+                        if (start <= at) break
+                    }
+                    layoutManager.first = start
+                }
+            }
+            mark(at)
+            return at
+        }
+
+        override fun pick() {
+            val at = adapter.pickedIndex
+            val holder = if (at >= 0) view.findViewHolderForAdapterPosition(at) else null
+            if (holder != null) {
+                // 和点它一样处理：纠错词、滑行备选、学词都走同一条路
+                holder.itemView.performClick()
+                cancel()
+            } else if (at >= 0) {
+                // 刚翻过去还没摆出来：等这一帧摆好再选
+                view.post {
+                    view.findViewHolderForAdapterPosition(at)?.itemView?.performClick()
+                    cancel()
+                }
+            } else cancel()
+        }
+
+        override fun cancel() {
+            mark(-1)
+            pageStarts.clear()
+            layoutManager.first = 0
+        }
+
+        private fun mark(at: Int) {
+            adapter.pickedIndex = at
+            for (i in 0 until view.childCount) {
+                val h = view.getChildViewHolder(view.getChildAt(i)) as? CandidateViewHolder ?: continue
+                h.ui.picked = at >= 0 && h.idx == at
+            }
+        }
+    }
 
     fun commitPrimaryCorrection(): Boolean {
         val word = primaryCorrectionWord ?: return false
@@ -378,6 +440,8 @@ class HorizontalCandidateComponent :
     }
 
     private fun show(candidates: Array<CandidateWord>, total: Int) {
+        // 候选换了，滑到一半的位置不再作数
+        if (adapter.pickedIndex >= 0 || layoutManager.first != 0) slider.cancel()
         adapter.updateCandidates(candidates, total)
         // 没有候选时不会走到布局
         if (candidates.isEmpty()) {

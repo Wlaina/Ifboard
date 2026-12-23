@@ -236,6 +236,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         )
         val spaceSwipeMoveCursor =
             switch(R.string.space_swipe_move_cursor, "space_swipe_move_cursor", true)
+        /** 正在打字时左右滑选候选词 */
+        val candidateSlide = enumList(
+            R.string.ifb_candidate_slide, "ifb_candidate_slide",
+            org.fcitx.fcitx5.android.input.keyboard.CandidateSlideArea.Space
+        )
         // Gboard style glide typing on the letter keyboard
         val swipeDistance = enumList(R.string.ifb_swipe_distance, "key_swipe_distance", SwipeDistance.Standard)
         val smartTarget = enumList(R.string.ifb_smart_target, "ifb_smart_target", SmartTargetLevel.Standard)
