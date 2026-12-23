@@ -74,4 +74,24 @@ class TabletGestureTest {
         assertEquals(5, SplitLayout.splitIndex(floatArrayOf(.15f, .1f, .1f, .1f, .1f, .1f, .1f, .1f, .15f))) // ⇧ Z X C V | B N M ⌫
         assertEquals(-1, SplitLayout.splitIndex(floatArrayOf(.15f, .1f, .1f, 0f, .1f, .15f)))
     }
+
+    /** 分开后 G、V 两边都有：三排都是左五右五，上下对齐 */
+    @Test
+    fun split_repeats_the_middle_letter() {
+        val top: List<Char?> = "qwertyuiop".toList()
+        val home: List<Char?> = "asdfghjkl".toList()
+        val bottom = listOf(null) + "zxcvbnm".toList() + listOf(null)
+        assertEquals(-1, SplitLayout.twinIndex(top))
+        assertEquals('g', home[SplitLayout.twinIndex(home)])
+        assertEquals('v', bottom[SplitLayout.twinIndex(bottom)])
+        assertEquals(-1, SplitLayout.twinIndex(listOf(null, null, null, null, null)))
+
+        val h = SplitLayout.twinWidths(FloatArray(9) { .1f }, home, 4)
+        assertEquals(10, h.size)
+        assertEquals(5, SplitLayout.splitIndex(h))
+        val b = SplitLayout.twinWidths(floatArrayOf(.15f, .1f, .1f, .1f, .1f, .1f, .1f, .1f, .15f), bottom, 4)
+        assertEquals(1f, b.sum(), 1e-4f)
+        assertEquals(.1f, b.first(), 1e-4f)
+        assertEquals(5, SplitLayout.splitIndex(b))
+    }
 }

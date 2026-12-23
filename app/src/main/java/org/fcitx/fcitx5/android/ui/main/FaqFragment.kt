@@ -44,6 +44,14 @@ class FaqFragment : PaddingPreferenceFragment() {
                     summary = "长按「撤回」可上下切换撤回 / 重做；长按翻译栏中的「原语言 / 翻译语言」可上下滑动直接选择语种；剪贴板支持左右双栏文本与截图并排清理。"
                 )
             }
+            addCategory("剪贴板") {
+                addPreference(
+                    title = "剪贴板里看不到截图？",
+                    summary = "Ifboard 要能读取全部照片，才看得到截图。点这里去允许"
+                ) {
+                    org.fcitx.fcitx5.android.ui.main.PhotoPermissionActivity.ask(requireActivity())
+                }
+            }
             addCategory("同步") {
                 addPreference(
                     title = "怎么让手机和电脑互通？",

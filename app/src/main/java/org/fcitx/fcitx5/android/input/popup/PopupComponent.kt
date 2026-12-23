@@ -281,6 +281,15 @@ class PopupComponent :
                 labels = if (keyboard.transformPunctuation && punctuation.enabled) {
                     Array(keys.size) { punctuation.transform(keys[it]) }
                 } else keys
+                val extra = keyboard.extra.filter { it !in keys }
+                if (extra.isNotEmpty()) {
+                    keys += extra
+                    // 一格放不下一整句，只写开头
+                    labels += extra.map { t ->
+                        if (t.length == 1) punctuation.transform(t)
+                        else t.lineSequence().first().let { if (it.length <= 3) it else it.take(2) + "…" }
+                    }
+                }
             }
             is KeyDef.Popup.Keyboard.Explicit -> {
                 keys = keyboard.items

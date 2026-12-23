@@ -138,7 +138,10 @@ class TranslatePanel(
         setPadding(ctx.dpi(16), 0, ctx.dpi(16), 0)
     }
 
-    /** 输入框右端的小字：用的是不是离线翻译，或者为什么没翻出来 */
+    /** 输入框右端的小标签：这句是谁翻的。点一下去翻译设置里换 */
+    private val scheme = SchemeChip(ctx, theme, SchemeChip.PREF_TRANSLATE).apply { setOnClickListener { openSettings() } }
+
+    /** 输入框右端的小字：为什么没翻出来。和 [scheme] 只显示一个 */
     private val status = TextView(ctx).apply {
         textSize = 12f
         isSingleLine = true
@@ -148,17 +151,29 @@ class TranslatePanel(
         setPadding(ctx.dpi(8), 0, ctx.dpi(16), 0)
         maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.62f).toInt()
         visibility = View.GONE
+    }
+
+    /** 小标签和提示占多宽，输入的文字就让开多宽 */
+    private val tail = FrameLayout(ctx).apply {
+        addView(scheme, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = ctx.dpi(8) })
+        addView(status, FrameLayout.LayoutParams(-2, -1, Gravity.END))
         addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
-            val pad = if (visibility == View.VISIBLE) r - l else ctx.dpi(16)
+            val pad = (r - l + ctx.dpi(6)).coerceAtLeast(ctx.dpi(16))
             if (input.paddingRight != pad) input.post { input.setPadding(ctx.dpi(16), 0, pad, 0) }
         }
     }
 
+    /** @param via 刚翻完的这句是谁翻的；null 表示还没翻 */
+    private fun showScheme(via: String? = null) {
+        showStatus(null)
+        scheme.show(if (via == null) Translate.plan(ctx) else Translate.used(ctx, via), via != null)
+    }
+
     private fun showStatus(text: String?, settings: Boolean = false) {
+        if (text != null) scheme.visibility = View.GONE
         status.text = text.orEmpty()
         status.setTextColor(if (settings) theme.genericActiveBackgroundColor else theme.candidateCommentColor)
         status.visibility = if (text == null) View.GONE else View.VISIBLE
-        if (text == null) input.setPadding(ctx.dpi(16), 0, ctx.dpi(16), 0)
         status.setOnClickListener(if (settings) View.OnClickListener { openSettings() } else null)
         status.isClickable = settings
     }
@@ -196,7 +211,7 @@ class TranslatePanel(
         addView(langRow, LinearLayout.LayoutParams(-1, ctx.dpi(38)))
         addView(FrameLayout(ctx).apply {
             addView(input, FrameLayout.LayoutParams(-1, -1))
-            addView(status, FrameLayout.LayoutParams(-2, -1, Gravity.END))
+            addView(tail, FrameLayout.LayoutParams(-2, -1, Gravity.END))
         }, LinearLayout.LayoutParams(-1, ctx.dpi(42)).apply { topMargin = ctx.dpi(4) })
     }
 
@@ -298,7 +313,7 @@ class TranslatePanel(
         if (on) {
             buffer.clear(); composing = ""; lastInserted = ""; translatedFor = ""
             langs = TranslateLangs.shown(ctx)
-            showStatus(null)
+            showScheme()
             service.textInterceptor = this
         } else {
             if (service.textInterceptor === this) service.textInterceptor = null
@@ -422,7 +437,7 @@ class TranslatePanel(
     private suspend fun request(q: String): Boolean = when (val r = Translate.run(ctx, q, src, dst)) {
         is TranslateResult.Ok -> {
             lastOffline = r.offline
-            showStatus(if (r.offline) "离线" else null)
+            showScheme(r.via)
             write(r.text, q)
             true
         }
@@ -449,7 +464,7 @@ class TranslatePanel(
             // 原文删空：立即移除编辑框里的译文，不等防抖（上一句还在等译文时先不动）
             if (finishing?.isActive != true) {
                 write("")
-                showStatus(null)
+                showScheme()
             }
             return
         }
@@ -508,7 +523,8 @@ class VoiceBar(
         override fun onReady() {
             ready = true
             segPrefix = null
-            status.text = "正在听取…（离线）"
+            status.text = "正在听取…"
+            showScheme(true)
             Timber.i("IfboardVoiceT offline ready +%dms", System.currentTimeMillis() - sessionStartMs)
         }
 
@@ -535,7 +551,8 @@ class VoiceBar(
                 .separator(ic?.getTextBeforeCursor(1, 0), text)
             segPrefix = null
             ic?.commitText(prefix + text, 1)
-            if (!finishing) status.text = "正在听取…（离线）"
+            if (!finishing) status.text = "正在听取…"
+            showScheme(true) // AI 接口中途连不上时会自动不用它，标签要跟着变
         }
 
         override fun onLevel(level: Float) = pulseTo(level)
@@ -564,6 +581,7 @@ class VoiceBar(
             }
             // 离线识别不可用（模型损坏、麦克风被占用等）：改用系统识别服务
             status.text = "离线语音不可用，改用在线识别"
+            showScheme(false)
             handler.postDelayed({ if (active && !listening) listen() }, 300)
         }
     }
@@ -614,6 +632,23 @@ class VoiceBar(
     /** Ifboard: lets the input view hide the toolbar underneath while listening */
     var onActiveChanged: ((Boolean) -> Unit)? = null
 
+    private val scheme = SchemeChip(ctx, theme, SchemeChip.PREF_VOICE).apply {
+        setOnClickListener { AppUtil.launchMainToVoice(ctx) }
+    }
+
+    /** 现在用哪种方案听写：离线、离线 · 精准、接了哪家 AI，还是手机系统自带的识别 */
+    private fun showScheme(working: Boolean) = scheme.show(
+        if (offlineMode) org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner.plan(service) else systemSchemeName(), working
+    )
+
+    private fun systemSchemeName(): String {
+        val pkg = systemServicePkg ?: resolveRecognitionService(service)?.packageName.orEmpty().also { systemServicePkg = it }
+        val name = if (pkg == GoogleTtsPackage || pkg == GooglePackage) "谷歌语音" else "系统语音"
+        return if (preferOffline) "$name · 离线" else name
+    }
+
+    private var systemServicePkg: String? = null
+
     private val status = TextView(ctx).apply {
         textSize = 15f
         gravity = Gravity.CENTER
@@ -659,8 +694,12 @@ class VoiceBar(
         // transparent: the toolbar underneath is hidden while listening, so this shows exactly the keyboard background
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         addView(back, FrameLayout.LayoutParams(ctx.dpi(48), -1, Gravity.START))
-        addView(status, FrameLayout.LayoutParams(-1, -1).apply {
-            leftMargin = ctx.dpi(56); rightMargin = ctx.dpi(56)
+        addView(LinearLayout(ctx).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(scheme, LinearLayout.LayoutParams(-2, -2))
+            addView(status, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = ctx.dpi(8) })
+        }, FrameLayout.LayoutParams(-1, -1).apply {
+            leftMargin = ctx.dpi(48); rightMargin = ctx.dpi(52)
         })
         addView(pulse, FrameLayout.LayoutParams(ctx.dpi(MicSize), ctx.dpi(MicSize), Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = ctx.dpi(9)
@@ -674,6 +713,7 @@ class VoiceBar(
         override fun onReadyForSpeech(params: Bundle?) {
             ready = true
             status.text = "正在听取…"
+            showScheme(true)
             Timber.i("IfboardVoiceT ready +%dms offline=%s segmented=%s", System.currentTimeMillis() - sessionStartMs, preferOffline, segmentedSession)
         }
         override fun onBeginningOfSpeech() {
@@ -840,6 +880,8 @@ class VoiceBar(
         status.text = "请稍候…"
         onActiveChanged?.invoke(true)
         offlineMode = offlineFits(languageProvider())
+        systemServicePkg = null
+        showScheme(false)
         if (!offlineMode) probeOfflineSupport()
         listen()
     }
@@ -1044,7 +1086,8 @@ class VoiceBar(
     private fun finish() {
         if (!offlineMode || !listening || finishing) return stop()
         finishing = true
-        status.text = "正在收尾…"
+        // 多半一眨眼就好；要改准而且等得久了，[offlineListener] 会换成「正在改准…」
+        status.text = lastPartial.ifEmpty { "好了" }
         pulse.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
         org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.finish()
         handler.postDelayed({ stop() }, FinishTimeoutMs)

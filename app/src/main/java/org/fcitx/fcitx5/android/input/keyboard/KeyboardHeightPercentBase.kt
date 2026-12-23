@@ -28,8 +28,11 @@ enum class KeyboardHeightPercentBase(override val stringRes: Int) : ManagedPrefe
             // 横屏下读取竖屏高度（悬浮模式）时切换为 xdpi，与竖屏实测 ydpi 一致
             val currentLandscape = dm.widthPixels > dm.heightPixels && dm.heightPixels > 0
             val targetYdpi = if (currentLandscape == landscape) dm.ydpi else dm.xdpi
-            val phone = computeGboardHeightPx(dm.density, targetYdpi, percent, landscape)
-            if (!fullWidth || !DeviceType.detected(context.resources)) return phone
+            val tablet = DeviceType.detected(context.resources)
+            val phone = computeGboardHeightPx(
+                dm.density, if (tablet) saneTabletYdpi(targetYdpi, dm.density) else targetYdpi, percent, landscape
+            )
+            if (!fullWidth || !tablet) return phone
             val screen = if (landscape) minOf(dm.widthPixels, dm.heightPixels) else maxOf(dm.widthPixels, dm.heightPixels)
             return maxOf(phone, computeTabletHeightPx(screen, percent, landscape))
         }
@@ -67,6 +70,10 @@ enum class KeyboardHeightPercentBase(override val stringRes: Int) : ManagedPrefe
         // 平板的键比手机宽得多，还按手机的物理高度算会又扁又难按（横屏最明显），所以按屏幕高度的比例算
         private const val TABLET_PORTRAIT_RATIO = 0.23f
         private const val TABLET_LANDSCAPE_RATIO = 0.36f
+
+        /** 有的平板把物理 DPI 报得比实际高很多，照着算键盘会占掉半个屏幕；差得离谱就改用系统的显示密度 */
+        internal fun saneTabletYdpi(ydpi: Float, density: Float): Float =
+            if (ydpi > density * 160f * 1.5f) density * 160f else ydpi
 
         internal fun computeTabletHeightPx(screenHeightPx: Int, percent: Int, landscape: Boolean): Int =
             if (landscape) (screenHeightPx * TABLET_LANDSCAPE_RATIO * (percent / DEFAULT_PERCENT_LANDSCAPE)).roundToInt()

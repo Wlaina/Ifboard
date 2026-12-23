@@ -27,7 +27,9 @@ enum class KeySwipeCommand(val id: String, val short: String, val label: String)
     Floating("floating", "悬浮", "开关悬浮键盘"),
     SwitchInputMethod("switch_im", "切换", "切换输入法面板"),
     HideKeyboard("hide", "收起", "收起键盘"),
-    Settings("settings", "设置", "打开 Ifboard 设置");
+    Settings("settings", "设置", "打开 Ifboard 设置"),
+    /** 这个方向不起作用：不出符号，手指划过去归滑行输入 */
+    None("none", "", "无动作");
 
     companion object {
         fun of(id: String) = entries.firstOrNull { it.id == id }
@@ -70,6 +72,17 @@ object KeySwipeActions {
         get() = enabledPref.getValue()
         set(value) = enabledPref.setValue(value)
 
+    /** 指定动作打开后，没指定动作的键什么都不做，而不是照旧输入符号 */
+    var restSilent: Boolean
+        get() = restPref.getValue()
+        set(value) = restPref.setValue(value)
+
+    private val restPref by lazy { AppPrefs.getInstance().internal.keySwipeRestSilent }
+
+    /** 实际要做的动作；null 是照旧输入符号 */
+    internal fun resolve(set: KeySwipeBinding?, silent: Boolean): KeySwipeBinding? =
+        set ?: if (silent) KeySwipeBinding.Command(KeySwipeCommand.None) else null
+
     @Volatile
     private var cache: Pair<String, Map<Char, KeySwipeBinding>> = "" to emptyMap()
 
@@ -96,9 +109,13 @@ object KeySwipeActions {
      */
     fun get(letter: Char, up: Boolean, direction: SwipeSymbolDirection): KeySwipeBinding? = when {
         !enabled -> null
-        up && direction == SwipeSymbolDirection.Both -> allUp()[letter]
-        else -> all()[letter]
+        up && direction == SwipeSymbolDirection.Both -> resolve(allUp()[letter], restSilent)
+        else -> resolve(all()[letter], restSilent)
     }
+
+    /** 给这个键设过的文字，长按菜单里也放一份。滑动关着时也算 */
+    fun textsOf(letter: Char): List<String> = if (!enabled) emptyList() else
+        listOfNotNull(all()[letter], allUp()[letter]).filterIsInstance<KeySwipeBinding.Text>().map { it.text }.distinct()
 
     fun set(letter: Char, binding: KeySwipeBinding?, up: Boolean = false) {
         val map = LinkedHashMap(if (up) allUp() else all())

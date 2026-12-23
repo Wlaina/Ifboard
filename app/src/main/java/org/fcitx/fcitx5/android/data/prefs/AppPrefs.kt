@@ -62,6 +62,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val keySwipeActions = string("key_swipe_actions", "")
         /** 下滑动作的总开关，默认关；关掉时保留已经设好的动作 */
         val keySwipeEnabled = bool("key_swipe_enabled", false)
+        /** 指定动作打开时，没指定的键滑动什么都不做 */
+        val keySwipeRestSilent = bool("key_swipe_rest_silent", false)
+
+        /** 打中文时用英文标点，见 PunctSwitch */
+        val punctEnglish = bool("punct_english", false)
+        /** 刚在设置里改过，等键盘出来时告诉引擎 */
+        val punctPending = bool("punct_pending", false)
     }
 
     inner class Advanced : ManagedPreferenceCategory(R.string.advanced, sharedPreferences) {
@@ -205,6 +212,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val toolbarNumRowOnPassword =
             switch(R.string.toolbar_num_row_on_password, "toolbar_num_row_on_password", true)
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
+        val capsSeparator = switch(R.string.ifb_caps_separator, "ifb_caps_separator", true)
         val keepLettersUppercase = switch(
             R.string.keep_keyboard_letters_uppercase,
             "keep_keyboard_letters_uppercase",
@@ -275,6 +283,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val tabletSplitGesture = switch(R.string.ifb_tablet_split_gesture, "ifb_tablet_split_gesture", true)
         val tabletSplitGap = int(R.string.ifb_tablet_split_gap, "ifb_tablet_split_gap", 24, 12, 44, "%", 2)
         // 手机横屏（平板用上面的分体设置）
+        val splitTwins = switch(R.string.ifb_split_twins, "ifb_split_twins", true)
         val landscapeSplit = switch(R.string.ifb_landscape_split, "ifb_landscape_split", false)
         val landscapeSplitGesture = switch(R.string.ifb_landscape_split_gesture, "ifb_landscape_split_gesture", true)
         val landscapeGap = int(R.string.ifb_tablet_split_gap, "ifb_landscape_gap", 34, 16, 56, "%", 2)

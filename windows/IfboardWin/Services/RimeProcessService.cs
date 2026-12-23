@@ -97,7 +97,13 @@ public static class RimeProcessService
         });
     }
 
-    public static Task<int> DeployAsync() => RunDeployerAsync("/deploy", 300000); // 换词库后要重新编译，旧电脑上可能要一两分钟
+    public static Task<int> DeployAsync()
+    {
+        // 方案不管是下载、导入还是手动放进来的，都在这里让它的 Shift 跟总设置一致
+        if (File.Exists(Paths.DefaultCustomYaml))
+            RimeConfigService.SyncShiftIntoSchemas(RimeConfigService.LoadPreferences(), Paths.RimeUserDir);
+        return RunDeployerAsync("/deploy", 300000); // 换词库后要重新编译，旧电脑上可能要一两分钟
+    }
 
     /// <summary>部署并检查结果：引擎报失败时抛出说明，调用方才不会显示「已生效」</summary>
     public static async Task DeployOrThrowAsync()

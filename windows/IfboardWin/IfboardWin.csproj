@@ -15,6 +15,7 @@
     <!-- 通知、任务管理器、防火墙里显示的名字 -->
     <AssemblyTitle>Ifboard</AssemblyTitle>
     <RootNamespace>IfboardWin</RootNamespace>
+    <StartupObject>IfboardWin.Program</StartupObject>
     <Version>1.7.0</Version>
     <AssemblyVersion>1.7.0.0</AssemblyVersion>
     <FileVersion>1.7.0.0</FileVersion>

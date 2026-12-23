@@ -59,14 +59,38 @@ object Bootstrap {
     internal fun ensureZhuyinCommits(rimeDir: File): Boolean {
         val patch = File(rimeDir, "bopomofo.custom.yaml")
         if (!File(rimeDir, "bopomofo.schema.yaml").isFile || patch.exists()) return false
-        return runCatching {
-            SettingsSync.writeAtomically(
-                patch, ("${SettingsSync.ANDROID_DEFAULT_MARKER}\npatch:\n" +
-                    "  \"engine/processors/@last\": express_editor\n" +
-                    "  \"editor/bindings/Return\": commit_composition\n").toByteArray(), 0L
-            )
-        }.onFailure { Timber.w(it, "patch bopomofo failed") }.isSuccess
+        return writeZhuyinPatch(patch, "")
     }
+
+    private fun writeZhuyinPatch(patch: File, script: String) = runCatching {
+        SettingsSync.writeAtomically(
+            patch, ("${SettingsSync.ANDROID_DEFAULT_MARKER}\npatch:\n" +
+                "  \"engine/processors/@last\": express_editor\n" +
+                "  \"editor/bindings/Return\": commit_composition\n" +
+                script).toByteArray(), 0L
+        )
+    }.onFailure { Timber.w(it, "patch bopomofo failed") }.isSuccess
+
+    /** 第 3 个开关是「傳統漢字 / 简化字 / 香港 / 臺灣」四选一，每次打开键盘都从第 2 个开始 */
+    private const val ZHUYIN_SIMPLIFIED = "  \"switches/@2/reset\": 1\n"
+    /** 关掉时要写明回到繁体：只删掉上面那行的话，引擎还留着刚才的简体 */
+    private const val ZHUYIN_TRADITIONAL = "  \"switches/@2/reset\": 0\n"
+
+    /** 注音打出简体还是繁体；null 表示用户自己写了配置，或者方案里没有这个开关，这里不管 */
+    fun zhuyinSimplified(rimeDir: File): Boolean? = runCatching {
+        val switches = File(rimeDir, "bopomofo.schema.yaml").readText()
+            .substringAfter("\nswitches:").substringBefore("\nengine:").split(Regex("\n  - ")).drop(1)
+        if ("zh_hans" !in switches.getOrElse(2) { "" }) return null
+        val patch = File(rimeDir, "bopomofo.custom.yaml")
+        if (!patch.exists()) return false
+        val text = patch.readText()
+        if (SettingsSync.ANDROID_DEFAULT_MARKER in text) ZHUYIN_SIMPLIFIED in text else null
+    }.getOrNull()
+
+    fun setZhuyinSimplified(rimeDir: File, on: Boolean): Boolean =
+        zhuyinSimplified(rimeDir) != null && writeZhuyinPatch(
+            File(rimeDir, "bopomofo.custom.yaml"), if (on) ZHUYIN_SIMPLIFIED else ZHUYIN_TRADITIONAL
+        )
 
     private const val CORRECTION_DROPPED = ".ifboard_correction_v2"
     private const val CORRECTION_LINE = "  translator/enable_correction: true"

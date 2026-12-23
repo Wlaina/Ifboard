@@ -334,6 +334,15 @@ object SettingsSearchCatalog {
             keywords = "离线翻译 语言包 模型 下载 offline translate lxfy fy"
         ),
         SearchableSettingItem(
+            id = "translate_show_scheme",
+            category = SettingsCategory.Translate,
+            sectionTitle = "用什么翻译",
+            title = "翻译时显示当前方案",
+            subtitle = "输入框右边的小标签，写着是哪家在翻译",
+            targetKey = "ifb_translate_show_scheme",
+            keywords = "翻译 方案 标签 谷歌 微软 显示 隐藏 fa fy"
+        ),
+        SearchableSettingItem(
             id = "translate_custom",
             category = SettingsCategory.Translate,
             sectionTitle = "自己的接口",
@@ -388,6 +397,15 @@ object SettingsSearchCatalog {
             keywords = "离线语音 优先离线 本地识别 offline voice lxyy"
         ),
         SearchableSettingItem(
+            id = "voice_show_scheme",
+            category = SettingsCategory.Voice,
+            sectionTitle = "语音按钮",
+            title = "说话时显示当前方案",
+            subtitle = "菜单栏上的小标签，写着在用哪种识别",
+            targetKey = "ifb_voice_show_scheme",
+            keywords = "语音 方案 标签 离线 精准 显示 隐藏 状态栏 fa yy"
+        ),
+        SearchableSettingItem(
             id = "voice_precise",
             category = SettingsCategory.Voice,
             sectionTitle = "离线识别",
@@ -432,6 +450,15 @@ object SettingsSearchCatalog {
             subtitle = "往哪边滑、滑多远，给字母键指定滑动时做什么，或输入自定义文字和符号",
             targetKey = "ifb_keys_swipe_actions",
             keywords = "下滑 滑动 手势 自定义 快捷 全选 复制 粘贴 撤销 swipe gesture xh zdy ss"
+        ),
+        SearchableSettingItem(
+            id = "lang_punct_english",
+            category = SettingsCategory.Languages,
+            sectionTitle = "标点",
+            title = "打中文时用英文标点",
+            subtitle = "逗号、句号等打出来是英文的",
+            targetKey = "ifb_punct_english",
+            keywords = "标点 英文标点 中文标点 逗号 句号 半角 punctuation bd ywbd dh jh"
         ),
         SearchableSettingItem(
             id = "keys_auto_pair",
@@ -711,6 +738,33 @@ object SettingsSearchCatalog {
             subtitle = "按下按键时在上方弹出放大的字符气泡预览",
             targetKey = "popup_on_key_press",
             keywords = "气泡 放大 预览 弹出 popup qp"
+        ),
+        SearchableSettingItem(
+            id = "keys_caps_separator",
+            category = SettingsCategory.Keys,
+            sectionTitle = "按键",
+            title = "打拼音时大写键变成「分词」",
+            subtitle = "全拼打字途中先当分词键用",
+            targetKey = "ifb_caps_separator",
+            keywords = "分词 隔音 大写 shift 拼音 separator fc"
+        ),
+        SearchableSettingItem(
+            id = "tablet_split_twins",
+            category = SettingsCategory.Tablet,
+            sectionTitle = "左右分体键盘",
+            title = "分开后两边都有 G 和 V",
+            subtitle = "哪只手都按得到",
+            targetKey = "ifb_split_twins",
+            keywords = "平板 分体 重复 gboard split pb"
+        ),
+        SearchableSettingItem(
+            id = "clip_sync_here",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "和其他设备同步",
+            title = "剪贴板同步",
+            subtitle = "复制的文字和图片与其他设备互通",
+            targetKey = "ifb_clip_sync_here",
+            keywords = "剪贴板 同步 开关 clipboard sync jtb tb"
         ),
         SearchableSettingItem(
             id = "keys_uppercase",
@@ -1562,6 +1616,15 @@ object SettingsSearchCatalog {
             keywords = "剪贴板 历史 记录 复制 截图 clipboard listening jtb ls"
         ),
         SearchableSettingItem(
+            id = "clip_screenshots",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
+            title = "截图也放进剪贴板",
+            subtitle = "截完图，在键盘的剪贴板和菜单栏里点一下就能发",
+            targetKey = "ifb_clip_screenshots_here",
+            keywords = "截图 截屏 照片 权限 图片 相册 screenshot photo jt jp zpqx"
+        ),
+        SearchableSettingItem(
             id = "sync_local_clip_limit",
             category = SettingsCategory.Clipboard,
             sectionTitle = "历史记录",
@@ -1979,6 +2042,7 @@ object SettingsSearchCatalog {
         in clipboardKeys -> Features.clipboardAvailable
         ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC -> Features.syncEnabled && Features.clipboardAvailable
         "ifb_sync_clip_enabled" -> Features.clipSyncAvailable
+        "ifb_clip_sync_here" -> Features.clipboardAvailable
         ClipSync.PREF_SHOTS, org.fcitx.fcitx5.android.ifboard.clipsync.PinSync.PREF_ON, "ifb_clip_tiles" ->
             Features.clipSyncAvailable && ClipSync.isEnabled()
         ClipSync.PREF_RELAY_URL -> syncReady && SyncPlan.method() == SyncPlan.Method.Cloudflare

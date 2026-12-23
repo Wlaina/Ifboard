@@ -97,6 +97,8 @@
     <string name="ifb_haptic_custom">Custom</string>
     <string name="ifb_haptic_strength">Vibration strength</string>
     <string name="ifb_candidate_bar_scroll">Drag the candidate bar</string>
+    <string name="ifb_split_twins">Show G and V on both halves</string>
+    <string name="ifb_caps_separator">Shift splits syllables while typing pinyin</string>
     <string name="ifb_candidate_pull">Swipe down on candidates</string>
     <string name="ifb_candidate_pull_expand">Show all candidates</string>
     <string name="ifb_candidate_pull_hide">Hide keyboard</string>

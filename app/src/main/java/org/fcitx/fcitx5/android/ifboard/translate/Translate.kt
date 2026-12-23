@@ -94,6 +94,8 @@ enum class TranslateSource(val key: String, val label: String, val note: String)
     Auto("auto", "自动", "先用谷歌，连不上就用微软，都不行再用离线语言包"),
     Google("google", "只用谷歌在线", "国内网络一般连不上"),
     Bing("bing", "只用微软在线", "不用申请，国内一般能连"),
+    Yandex("yandex", "只用 Yandex 在线", "不用申请，俄语和东欧语言较好"),
+    MyMemory("mymemory", "只用 MyMemory 在线", "不用申请，每天限量，适合短句"),
     Offline("offline", "只用离线", "文字不离开手机，需要先下载语言包"),
     Custom("custom", "自己的接口", "用自己申请的 AI、DeepL、微软或百度接口");
 
@@ -117,7 +119,8 @@ enum class TranslateService(val key: String, val label: String, val note: String
 
 /** 译文，或者一句能看懂的失败原因 */
 sealed class TranslateResult {
-    class Ok(val text: String, val offline: Boolean) : TranslateResult()
+    /** [via] 这句是谁翻的，显示在翻译栏的小标签里 */
+    class Ok(val text: String, val offline: Boolean, val via: String) : TranslateResult()
 
     /** [settings] 为真时，点提示会打开翻译设置 */
     class Failed(val message: String, val settings: Boolean) : TranslateResult()
@@ -156,14 +159,40 @@ object Translate {
     private var bingRetryAt = 0L
     private const val PAUSE_MS = 5 * 60_000L
 
+    private const val GOOGLE = "谷歌"
+    private const val BING = "微软"
+
+    private fun serviceName(ctx: Context) = when (service(ctx)) {
+        TranslateService.Ai -> AiEndpoint.shortName(AiEndpoint.url(ctx)).ifEmpty { "AI" }
+        TranslateService.DeepL -> "DeepL"
+        TranslateService.Azure -> "Azure"
+        TranslateService.Baidu -> "百度"
+    }
+
+    /** 还没翻之前，翻译栏小标签上写什么 */
+    fun plan(ctx: Context): String = when (source(ctx)) {
+        TranslateSource.Auto -> "自动"
+        TranslateSource.Google -> GOOGLE
+        TranslateSource.Bing -> BING
+        TranslateSource.Yandex -> "Yandex"
+        TranslateSource.MyMemory -> "MyMemory"
+        TranslateSource.Offline -> "离线"
+        TranslateSource.Custom -> serviceName(ctx)
+    }
+
+    /** 翻完一句后：自动模式要说清这次到底是谁翻的 */
+    fun used(ctx: Context, via: String): String = if (source(ctx) == TranslateSource.Auto) "自动 · $via" else via
+
     suspend fun run(ctx: Context, text: String, from: String, to: String): TranslateResult {
         val a = TranslateLangs.offline(from)
         val b = TranslateLangs.offline(to)
         return when (source(ctx)) {
-            TranslateSource.Google -> attempt("连不上谷歌翻译") { google(text, from, to) }
-            TranslateSource.Bing -> attempt("连不上微软翻译") { bing(text, from, to) }
+            TranslateSource.Google -> attempt("连不上谷歌翻译", GOOGLE) { google(text, from, to) }
+            TranslateSource.Bing -> attempt("连不上微软翻译", BING) { bing(text, from, to) }
+            TranslateSource.Yandex -> attempt("连不上 Yandex 翻译", "Yandex") { yandex(text, from, to) }
+            TranslateSource.MyMemory -> attempt("连不上 MyMemory", "MyMemory") { myMemory(text, from, to) }
             TranslateSource.Offline -> offline(ctx, text, a, b) ?: needPack(ctx, a, b)
-            TranslateSource.Custom -> attempt("接口没有连上") { custom(ctx, text, from, to) }
+            TranslateSource.Custom -> attempt("接口没有连上", serviceName(ctx)) { custom(ctx, text, from, to) }
             TranslateSource.Auto -> auto(ctx, text, from, to)
         }
     }
@@ -173,19 +202,19 @@ object Translate {
         val b = TranslateLangs.offline(to)
         val steps = if (OfflineTranslator.supported) OfflineTranslate.route(ctx, a, b) else null
         if (System.currentTimeMillis() >= googleRetryAt) {
-            val r = attempt("") { google(text, from, to, quick) }
+            val r = attempt("", GOOGLE) { google(text, from, to, quick) }
             if (r is TranslateResult.Ok) return r
             googleRetryAt = System.currentTimeMillis() + PAUSE_MS
         }
         if (steps == null) {
             // 没有离线语言包：微软是最后的办法，不催它
-            val r = attempt("") { bing(text, from, to) }
+            val r = attempt("", BING) { bing(text, from, to) }
             if (r is TranslateResult.Ok) return r
             googleRetryAt = 0 // 多半是整个断网了，网一好就该马上能用
             return TranslateResult.Failed(if (OfflineTranslator.supported) "没连上网，点这里下载离线翻译" else "没连上翻译，检查一下网络", OfflineTranslator.supported)
         }
         if (System.currentTimeMillis() >= bingRetryAt) {
-            val r = attempt("") { bing(text, from, to, quick) }
+            val r = attempt("", BING) { bing(text, from, to, quick) }
             if (r is TranslateResult.Ok) return r
             bingRetryAt = System.currentTimeMillis() + PAUSE_MS
         }
@@ -196,7 +225,7 @@ object Translate {
         if (!OfflineTranslator.supported) return TranslateResult.Failed("这台手机用不了离线翻译", true)
         val steps = OfflineTranslate.route(ctx, a, b) ?: return null
         return try {
-            TranslateResult.Ok(OfflineTranslate.translate(ctx, text, steps), true)
+            TranslateResult.Ok(OfflineTranslate.translate(ctx, text, steps), true, "离线")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -210,9 +239,9 @@ object Translate {
         return TranslateResult.Failed("缺${names}语言包，点这里下载", true)
     }
 
-    private suspend fun attempt(offlineMessage: String, block: () -> String): TranslateResult = try {
+    private suspend fun attempt(offlineMessage: String, via: String, block: () -> String): TranslateResult = try {
         val t = runInterruptible(Dispatchers.IO) { block() }
-        if (t.isBlank()) TranslateResult.Failed("没有得到译文", false) else TranslateResult.Ok(t, false)
+        if (t.isBlank()) TranslateResult.Failed("没有得到译文", false) else TranslateResult.Ok(t, false, via)
     } catch (e: CancellationException) {
         throw e
     } catch (e: SetupNeeded) {
@@ -253,6 +282,47 @@ object Translate {
             if (!r.isSuccessful) throw ServiceError(if (r.code == 429) "微软说请求太多，歇一会儿再试" else "微软翻译出错（${r.code}）")
             microsoftText(r.body?.string().orEmpty())
         }
+    }
+
+    /** Yandex 手机版用的接口，不用密钥。它不分简体和繁体，返回简体 */
+    private fun yandex(text: String, from: String, to: String): String {
+        val url = "https://translate.yandex.net/api/v1/tr.json/translate?srv=android".toHttpUrl().newBuilder()
+            .addQueryParameter("id", java.util.UUID.randomUUID().toString().replace("-", "") + "-0-0").build()
+        val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0")
+            .post(FormBody.Builder().add("lang", "${yandexCode(from)}-${yandexCode(to)}").add("text", text).build()).build()
+        return IfboardSync.executeFriendly(http, req).use { r ->
+            if (!r.isSuccessful) throw ServiceError(if (r.code == 429) "Yandex 说请求太多，歇一会儿再试" else "Yandex 翻译出错（${r.code}）")
+            yandexText(r.body?.string().orEmpty())
+        }
+    }
+
+    internal fun yandexCode(code: String) = if (code.startsWith("zh")) "zh" else code
+
+    internal fun yandexText(json: String): String {
+        val a = JSONObject(json).getJSONArray("text")
+        return (0 until a.length()).joinToString("") { a.getString(it) }
+    }
+
+    /** MyMemory 的公开接口：不登录每天约 5000 字，一次最多 500 字节 */
+    private fun myMemory(text: String, from: String, to: String): String {
+        if (text.toByteArray().size > 500) throw ServiceError("这句太长，MyMemory 翻不了，换一种翻译方式")
+        val req = Request.Builder().url(
+            "https://api.mymemory.translated.net/get".toHttpUrl().newBuilder()
+                .addQueryParameter("q", text).addQueryParameter("langpair", "$from|$to").build()
+        ).build()
+        return IfboardSync.executeFriendly(http, req).use { r ->
+            if (r.code == 429) throw ServiceError("MyMemory 今天的免费额度用完了")
+            if (!r.isSuccessful) throw ServiceError("MyMemory 出错（${r.code}）")
+            myMemoryText(r.body?.string().orEmpty()) ?: throw ServiceError("MyMemory 没翻出来，换一种翻译方式")
+        }
+    }
+
+    /** 出错时它也回 200，把英文说明塞在译文的位置上，不能写进用户的输入框 */
+    internal fun myMemoryText(json: String): String? {
+        val o = JSONObject(json)
+        if (o.optInt("responseStatus", 200) != 200 || o.optBoolean("quotaFinished")) return null
+        return o.optJSONObject("responseData")?.takeUnless { it.isNull("translatedText") }?.optString("translatedText")
+            ?.takeUnless { it.isBlank() || it.startsWith("MYMEMORY WARNING", true) }
     }
 
     internal fun microsoftText(json: String): String =

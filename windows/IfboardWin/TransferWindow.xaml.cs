@@ -80,6 +80,7 @@ public partial class TransferWindow : Window
     public TransferWindow(IEnumerable<string>? staged = null)
     {
         InitializeComponent();
+        Theme.WindowReveal.Attach(this);
         XferList.ItemsSource = Rows;
         if (staged != null) _staged.AddRange(staged.Where(p => !string.IsNullOrWhiteSpace(p)));
         HookEvents();

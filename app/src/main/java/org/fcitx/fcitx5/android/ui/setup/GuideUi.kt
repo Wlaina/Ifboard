@@ -192,3 +192,22 @@ class GuideUi(private val context: Context) {
         status.setTextColor(if (error) palette.error else palette.textSecondary)
     }
 }
+
+/** 引导页的一栏内容：平板上最宽 640dp、居中，卡片不会拉满整个屏幕 */
+class GuideColumn(ctx: android.content.Context) : LinearLayout(ctx) {
+    init {
+        orientation = VERTICAL
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val side = WarmPaperUi.dp(context, 24f) + extraSide(context, MeasureSpec.getSize(widthMeasureSpec))
+        if (paddingLeft != side) setPadding(side, WarmPaperUi.dp(context, 8f), side, WarmPaperUi.dp(context, 16f))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    companion object {
+        /** 比 640dp（外加两边各 24dp）宽出来的部分，左右平分 */
+        fun extraSide(ctx: android.content.Context, width: Int): Int =
+            ((width - WarmPaperUi.dp(ctx, 688f)) / 2).coerceAtLeast(0)
+    }
+}

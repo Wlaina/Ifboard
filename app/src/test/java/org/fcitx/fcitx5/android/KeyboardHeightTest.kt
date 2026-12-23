@@ -80,4 +80,13 @@ class KeyboardHeightTest {
         val port = KeyboardHeightPercentBase.computeTabletHeightPx(2560, 27, landscape = false)
         assertEquals(589, port)
     }
+
+    @Test
+    fun `tablet reporting a wrong physical dpi does not get a giant keyboard`() {
+        // 正常平板：物理 DPI 和显示密度接近，照用
+        assertEquals(280f, KeyboardHeightPercentBase.saneTabletYdpi(280f, 2.0f), 0f)
+        assertEquals(224f, KeyboardHeightPercentBase.saneTabletYdpi(224f, 1.5f), 0f)
+        // 报高了一大截的，改用显示密度
+        assertEquals(216f, KeyboardHeightPercentBase.saneTabletYdpi(397f, 1.35f), 0.01f)
+    }
 }

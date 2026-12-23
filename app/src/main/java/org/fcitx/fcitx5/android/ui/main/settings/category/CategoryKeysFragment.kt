@@ -21,7 +21,7 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
             addManaged(kb, "ifb_smart_target", "ifb_touch_model", "expand_keypress_area")
         }
         screen.addSection("按键") {
-            addManaged(kb, "keyboard_long_press_delay", "keep_keyboard_letters_uppercase")
+            addManaged(kb, "keyboard_long_press_delay", "keep_keyboard_letters_uppercase", "ifb_caps_separator")
         }
     }
 }

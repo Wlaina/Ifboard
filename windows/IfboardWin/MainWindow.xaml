@@ -96,8 +96,9 @@
                                    Foreground="{DynamicResource WpMutedBrush}" TextTrimming="CharacterEllipsis" />
                     </DockPanel>
 
-                    <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,0,5,0" Focusable="False">
-                        <Grid>
+                    <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                        <!-- 留白写在里面：写在外层的话，按下、选中时稍微放大的那一圈会被裁掉左边 -->
+                        <Grid Margin="12,0,5,0">
                             <!-- 当前项背后是一个会滑动的浅色圆角块 -->
                             <Grid x:Name="NavHost" VerticalAlignment="Top" Margin="0,0,7,0">
                                 <Border x:Name="NavIndicator" Height="48" CornerRadius="12" VerticalAlignment="Top"
@@ -159,7 +160,8 @@
                 </Grid>
 
                 <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                              Padding="28,0,20,0" Focusable="False" ScrollChanged="ContentScroll_ScrollChanged">
+                              Focusable="False" ScrollChanged="ContentScroll_ScrollChanged">
+                    <Grid Margin="28,0,20,0">
                     <Grid x:Name="PagesHost" MaxWidth="800" Margin="0,0,0,16">
 
                         <!-- ══════════ 启动与系统 ══════════ -->
@@ -1084,6 +1086,7 @@
                             </Border>
                         </StackPanel>
 
+                    </Grid>
                     </Grid>
                 </ScrollViewer>
             </DockPanel>

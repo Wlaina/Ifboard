@@ -97,6 +97,8 @@
     <string name="ifb_haptic_custom">自定义时长和力度</string>
     <string name="ifb_haptic_strength">振动强度</string>
     <string name="ifb_candidate_bar_scroll">左右拖动候选栏</string>
+    <string name="ifb_split_twins">分开后两边都有 G 和 V</string>
+    <string name="ifb_caps_separator">打拼音时大写键变成「分词」</string>
     <string name="ifb_candidate_pull">候选栏下滑</string>
     <string name="ifb_candidate_pull_expand">展开候选词</string>
     <string name="ifb_candidate_pull_hide">收起键盘</string>

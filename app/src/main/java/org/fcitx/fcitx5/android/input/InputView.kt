@@ -1392,6 +1392,9 @@ class InputView(
             is FcitxEvent.StatusAreaEvent -> {
                 punctuation.updatePunctuationMapping(it.data.actions)
                 org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.cacheRimeSchemasFromActions(it.data.actions)
+                org.fcitx.fcitx5.android.input.status.PunctSwitch.onStatus(it.data.actions) { id ->
+                    fcitx.launchOnReady { f -> f.activateAction(id) }
+                }
                 broadcaster.onStatusAreaUpdate(it.data.actions)
             }
             else -> {}

@@ -4,6 +4,8 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
+import org.fcitx.fcitx5.android.input.clipboard.Screenshots
+import org.fcitx.fcitx5.android.ui.main.PhotoPermissionActivity
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.utils.toast
 import android.Manifest
@@ -27,6 +29,7 @@ import org.fcitx.fcitx5.android.ifboard.clipsync.PinSync
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardSyncBarState
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.setup.SyncSetupActivity
 import org.fcitx.fcitx5.android.utils.lazyRoute
 
 class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstance().clipboard) {
@@ -36,7 +39,11 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
     private var smsOtpPref: SwitchPreferenceCompat? = null
     private var historySection: PreferenceCategory? = null
     private var syncSection: PreferenceCategory? = null
+    private var syncPref: SwitchPreferenceCompat? = null
+    private val syncExtras = ArrayList<androidx.preference.Preference>()
     private var panelSyncPref: SwitchPreferenceCompat? = null
+    private var shotsPref: SwitchPreferenceCompat? = null
+    private var syncShotsPref: SwitchPreferenceCompat? = null
     private var masterPref: SwitchPreferenceCompat? = null
 
     private val smsPermissionLauncher =
@@ -88,7 +95,64 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             }.also { addPreference(it) }
         }
 
+        syncSection = screen.addSection("和其他设备同步") {
+            // 和「同步与传输」里的「剪贴板」是同一个开关
+            syncPref = SwitchPreferenceCompat(ctx).apply {
+                key = "ifb_clip_sync_here"
+                title = "剪贴板同步"
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+                isPersistent = false
+                setOnPreferenceChangeListener { _, on ->
+                    if (on == true && !ClipSync.isPaired()) {
+                        // 还没连过别的设备，光打开开关没有用，带去向导
+                        startActivity(SyncSetupActivity.intent(ctx))
+                        false
+                    } else {
+                        if (on == true && !Features.syncEnabled) Features.setSyncEnabled(true)
+                        ClipSync.setEnabled(on == true)
+                        render()
+                        view?.postDelayed({ if (isAdded) render() }, 1200L)
+                        true
+                    }
+                }
+            }.also { addPreference(it) }
+            fun switch(prefKey: String, name: String, note: String) = SwitchPreferenceCompat(ctx).apply {
+                key = prefKey
+                title = name
+                summary = note
+                setDefaultValue(true)
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+            }.also { addPreference(it); syncExtras += it }
+            syncShotsPref = switch(ClipSync.PREF_SHOTS, "截图也同步", SYNC_SHOTS_NOTE)
+            switch(PinSync.PREF_ON, "固定的内容也同步", "固定、取消固定和删除都会同步，只限文字").setOnPreferenceChangeListener { _, on ->
+                if (on == true) view?.post { PinSync.check() } // 等开关存好再查
+                true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) addKeyedPreference(
+                key = "ifb_clip_tiles",
+                titleRes = R.string.ifb_tile_settings,
+                summary = "下拉控制中心点一下，把还没同步的补齐"
+            ) { addTile() }.also { syncExtras += it }
+        }
+
         historySection = screen.addSection("历史记录") {
+            shotsPref = SwitchPreferenceCompat(ctx).apply {
+                key = "ifb_clip_screenshots_here"
+                title = "截图也放进剪贴板"
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+                isPersistent = false
+                setOnPreferenceChangeListener { _, on ->
+                    Screenshots.setWanted(ctx, on == true)
+                    val ask = on == true && Screenshots.needsPermission(ctx)
+                    // 权限还没给，开关先不拨过去；给了以后回到这一页会自己变成打开
+                    if (ask) PhotoPermissionActivity.ask(requireActivity())
+                    view?.post { if (isAdded) render() }
+                    !ask
+                }
+            }.also { addPreference(it) }
             val clip = AppPrefs.getInstance().clipboard
             addManaged(clip, *clip.managedPreferencesUi.map { it.key }
                 .filter { it != clip.clipboardListening.key }.toTypedArray())
@@ -123,27 +187,6 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             }
         }
 
-        syncSection = screen.addSection("和其他设备同步") {
-            fun switch(prefKey: String, name: String, note: String) = SwitchPreferenceCompat(ctx).apply {
-                key = prefKey
-                title = name
-                summary = note
-                setDefaultValue(true)
-                isIconSpaceReserved = false
-                isSingleLineTitle = false
-            }.also { addPreference(it) }
-            switch(ClipSync.PREF_SHOTS, "截图也同步", "放进其他设备的剪贴板记录，不会换掉它们正在用的内容")
-            switch(PinSync.PREF_ON, "固定的内容也同步", "固定、取消固定和删除都会同步，只限文字").setOnPreferenceChangeListener { _, on ->
-                if (on == true) view?.post { PinSync.check() } // 等开关存好再查
-                true
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) addKeyedPreference(
-                key = "ifb_clip_tiles",
-                titleRes = R.string.ifb_tile_settings,
-                summary = "下拉控制中心点一下，把还没同步的补齐"
-            ) { addTile() }
-        }
-
         screen.addSection("短信验证码") {
             smsOtpPref = SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_sms_otp_ctrl"
@@ -176,7 +219,31 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         masterPref?.isChecked = on // 键盘的剪贴板面板里也能改
         historySection?.isVisible = on
         panelSyncPref?.isVisible = on && Features.syncEnabled
-        syncSection?.isVisible = Features.clipSyncAvailable && ClipSync.isEnabled()
+        syncSection?.isVisible = on
+        val syncing = Features.clipSyncAvailable && ClipSync.isEnabled()
+        syncPref?.isChecked = syncing
+        syncPref?.summary = when {
+            !ClipSync.isPaired() -> "还没连接其他设备，打开后跟着向导设置"
+            syncing -> "状态：${ClipSync.displayStatus}"
+            !Features.syncEnabled -> "「同步与传输」关着，打开时会一起打开"
+            else -> "复制的文字和图片与其他设备互通"
+        }
+        syncExtras.forEach { it.isVisible = syncing }
+        val ctx = context ?: return
+        val access = Screenshots.access(ctx)
+        shotsPref?.isChecked = Screenshots.wanted(ctx) && access == Screenshots.Access.Full
+        shotsPref?.summary = when (access) {
+            Screenshots.Access.Full -> "截完图，在键盘的剪贴板和菜单栏里点一下就能发"
+            Screenshots.Access.Partial -> "现在只允许了选中的几张，看不到新截图。打开时请选允许全部照片"
+            Screenshots.Access.None -> "需要允许读取照片，打开时会问你${Screenshots.pickAll}"
+        }
+        val readable = access == Screenshots.Access.Full
+        syncShotsPref?.isEnabled = readable
+        syncShotsPref?.summary = if (readable) SYNC_SHOTS_NOTE else "还没有照片权限。先打开下面的「截图也放进剪贴板」"
+    }
+
+    private companion object {
+        const val SYNC_SHOTS_NOTE = "放进其他设备的剪贴板记录，不会换掉它们正在用的内容"
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.N)

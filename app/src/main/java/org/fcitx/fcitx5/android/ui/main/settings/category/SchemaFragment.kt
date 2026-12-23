@@ -366,6 +366,7 @@ class SchemaFragment : Fragment() {
             row.addView(btn)
         }
         container.addView(row, LinearLayout.LayoutParams(-1, -2))
+        if (item.id == "bopomofo" && isChecked) zhuyinScriptRow(container)
 
         if (dlState is RimeSchemas.DownloadState.Downloading) {
             val pct = if (dlState.totalBytes > 0) {
@@ -379,6 +380,25 @@ class SchemaFragment : Fragment() {
             }, LinearLayout.LayoutParams(-1, dp(4f)).apply { topMargin = dp(8f) })
         }
         return container
+    }
+
+    /** 注音默认打繁体；想打简体的人不该去翻菜单，每次还得重选 */
+    private fun zhuyinScriptRow(box: LinearLayout) {
+        val ctx = requireContext()
+        val dir = RimeSchemas.userDir(ctx)
+        val simplified = org.fcitx.fcitx5.android.ifboard.Bootstrap.zhuyinSimplified(dir) ?: return
+        box.addView(SwitchCompat(ctx).apply {
+            text = "打出简体字"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(palette.textSecondary)
+            this.isChecked = simplified
+            WarmPaperUi.styleSwitch(this)
+            setPadding(0, dp(8f), 0, 0)
+            setOnClickListener {
+                if (org.fcitx.fcitx5.android.ifboard.Bootstrap.setZhuyinSimplified(dir, this.isChecked)) dirty = true
+                else this.isChecked = !this.isChecked
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun buildImportCard(): View {

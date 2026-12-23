@@ -33,9 +33,7 @@ class SetupFragment : Fragment() {
         fun dp(v: Float) = WarmPaperUi.dp(ctx, v)
         ui = GuideUi(ctx)
         val enable = page == SetupPage.Enable
-        val column = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24f), dp(8f), dp(24f), dp(16f))
+        val column = GuideColumn(ctx).apply {
             addView(ifLogoBadge(ctx, 56f), LinearLayout.LayoutParams(dp(56f), dp(56f)).apply { bottomMargin = dp(20f) })
         }
         if (enable) {

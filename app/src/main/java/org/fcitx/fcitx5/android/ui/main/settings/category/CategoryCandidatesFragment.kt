@@ -32,6 +32,11 @@ class CategoryCandidatesFragment : CategoryPreferenceFragment(
             )
         }
 
+        // 和「滑行与手势」里的是同一份设置：找候选栏怎么用的人会先来这页
+        screen.addSection("候选栏手势") {
+            addManaged(prefs.keyboard, "ifb_candidate_bar_scroll", "ifb_candidate_pull", "ifb_candidate_slide")
+        }
+
         screen.addSection("表情与符号") {
             addManaged(
                 prefs.symbols,

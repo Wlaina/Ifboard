@@ -121,6 +121,31 @@ class RimeSchemasTest {
         assertEquals("patch:\n  mine: 1\n", patch.readText())
     }
 
+    /** 注音打简体：只改我们自己写的那份配置，方案里没有这个开关就不出现 */
+    @Test
+    fun zhuyinCanSwitchToSimplified() {
+        val dir = tmp.newFolder()
+        val schema = java.io.File(dir, "bopomofo.schema.yaml")
+        val patch = java.io.File(dir, "bopomofo.custom.yaml")
+        assertEquals(null, Bootstrap.zhuyinSimplified(dir))
+        schema.writeText("schema:\n  schema_id: bopomofo\n\nswitches:\n  - name: ascii_mode\n    reset: 0\n  - name: full_shape\n" +
+            "  - options:\n      - zh_hant\n      - zh_hans\n    states:\n      - 傳統漢字\n      - 简化字\n  - name: ascii_punct\n\nengine:\n")
+        assertEquals(false, Bootstrap.zhuyinSimplified(dir))
+        assertTrue(Bootstrap.ensureZhuyinCommits(dir))
+        assertTrue(Bootstrap.setZhuyinSimplified(dir, true))
+        assertEquals(true, Bootstrap.zhuyinSimplified(dir))
+        assertTrue("express_editor" in patch.readText() && "switches/@2/reset" in patch.readText())
+        assertTrue(Bootstrap.setZhuyinSimplified(dir, false))
+        assertEquals(false, Bootstrap.zhuyinSimplified(dir))
+        assertTrue("\"switches/@2/reset\": 0" in patch.readText()) // 写明回到繁体，引擎才不会留着简体
+        patch.writeText("patch:\n  mine: 1\n")
+        assertFalse(Bootstrap.setZhuyinSimplified(dir, true))
+        assertEquals("patch:\n  mine: 1\n", patch.readText())
+        patch.delete()
+        schema.writeText("switches:\n  - name: ascii_mode\n\nengine:\n")
+        assertEquals(null, Bootstrap.zhuyinSimplified(dir))
+    }
+
     @Test
     fun engineCorrectionWeAddedIsTakenBackOnce() {
         val dir = tmp.newFolder()

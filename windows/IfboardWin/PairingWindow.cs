@@ -90,6 +90,7 @@ public sealed class PairingWindow : Window
         Owner = owner;
         SizeToContent = SizeToContent.WidthAndHeight;
         ResizeMode = ResizeMode.NoResize;
+        Theme.WindowReveal.Attach(this);
         WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
         Background = (Brush)FindResource("WpCanvasBrush");
         Foreground = (Brush)FindResource("WpTextBrush");

@@ -216,6 +216,35 @@ public class HotkeyTests
     }
 
     [Fact]
+    public void ImportedSchemaFollowsShiftSetting()
+    {
+        var dir = Directory.CreateTempSubdirectory("ifb").FullName;
+        try
+        {
+            string P(string n) => Path.Combine(dir, n);
+            File.WriteAllText(P("own.schema.yaml"), "schema:\n  schema_id: own\nascii_composer:\n  good_old_caps_lock: true\n  # 切换\n  switch_key:\n    Shift_L: commit_code\n    Shift_R: inline_ascii\n");
+            File.WriteAllText(P("own.custom.yaml"), "patch:\n    \"menu/page_size\": 7\n");
+            File.WriteAllText(P("own2.schema.yaml"), "schema:\r\n  schema_id: own2\r\nascii_composer:\r\n  switch_key:\r\n    Shift_L: commit_code\r\n");
+            File.WriteAllText(P("plain.schema.yaml"), "schema:\n  schema_id: plain\nengine:\n  processors:\n    - ascii_composer\n");
+            File.WriteAllText(P("preset.schema.yaml"), "ascii_composer:\n  import_preset: default\nkey_binder:\n  switch_key: x\n");
+            var off = new RimePreferences { ShiftLeftSwitch = false, ShiftRightSwitch = false };
+
+            Assert.True(RimeConfigService.SyncShiftIntoSchemas(off, dir));
+            var own = File.ReadAllText(P("own.custom.yaml"));
+            Assert.Equal("patch:\n    ascii_composer/switch_key/Shift_L: noop\n    ascii_composer/switch_key/Shift_R: noop\n    \"menu/page_size\": 7\n", own);
+            Assert.StartsWith("patch:\n  ascii_composer/switch_key/Shift_L: noop\n", File.ReadAllText(P("own2.custom.yaml")));
+            Assert.False(File.Exists(P("plain.custom.yaml")) || File.Exists(P("preset.custom.yaml")));
+            // 再来一次不改文件，就不会每次启动都重新部署
+            Assert.False(RimeConfigService.SyncShiftIntoSchemas(off, dir));
+            // 改成右 Shift，只换那两行
+            Assert.True(RimeConfigService.SyncShiftIntoSchemas(new RimePreferences { ShiftLeftSwitch = false, ShiftRightSwitch = true, ShiftComposing = "clear" }, dir));
+            Assert.Equal(own.Replace("Shift_R: noop", "Shift_R: clear"), File.ReadAllText(P("own.custom.yaml")));
+            Assert.Null(RimeConfigService.WithShift("customization:\n  a: 1\n", off));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void EveryActionHasExactlyOneRow()
     {
         var ids = Regex.Matches(Source("MainWindow.xaml"), "ActionId=\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();

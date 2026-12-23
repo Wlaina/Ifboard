@@ -21,7 +21,7 @@ class CategoryTabletFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
             addManaged(kb, "ifb_tablet_cursor_pad", "ifb_tablet_split_gesture", "ifb_two_finger_sensitivity")
         }
         screen.addSection("左右分体键盘") {
-            addManaged(kb, "ifb_tablet_split", "ifb_tablet_split_gap")
+            addManaged(kb, "ifb_tablet_split", "ifb_tablet_split_gap", "ifb_split_twins")
         }
         screen.addSection("数字区") {
             addManaged(kb, "ifb_side_pad", "ifb_side_pad_width", "ifb_side_pad_order")

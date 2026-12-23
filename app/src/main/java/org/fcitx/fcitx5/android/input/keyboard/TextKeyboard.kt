@@ -311,8 +311,14 @@ class TextKeyboard(
         showLangSwitchKey.registerOnChangeListener(showLangSwitchKeyListener)
     }
 
-    private val textKeys: List<TextKeyView> by lazy {
-        allViews.filterIsInstance(TextKeyView::class.java).toList()
+    private var textKeysCache: List<TextKeyView>? = null
+    private val textKeys: List<TextKeyView>
+        get() = textKeysCache ?: allViews.filterIsInstance(TextKeyView::class.java).toList().also { textKeysCache = it }
+
+    override fun onKeysAdded() {
+        textKeysCache = null
+        updateAlphabetKeys()
+        updatePunctuationKeys()
     }
 
     private var capsState: CapsState = CapsState.None
@@ -368,6 +374,9 @@ class TextKeyboard(
         }
 
     private val hangul get() = fixedLayoutId == ShapeKeyboards.HANGUL
+
+    private val splitTwinsPref by AppPrefs.getInstance().keyboard.splitTwins
+    override val splitTwins get() = splitTwinsPref && fixedLayoutId == null
 
     override val splittable
         get() = fixedLayoutId == null || fixedLayoutId == ShapeKeyboards.ZHUYIN ||
@@ -650,7 +659,8 @@ class TextKeyboard(
                     }
                 }
             }
-            is KeyAction.CapsAction -> switchCapsState(action.lock)
+            is KeyAction.CapsAction ->
+                if (separating) transformed = KeyAction.FcitxKeyAction("'") else switchCapsState(action.lock)
             else -> {}
         }
         trackEnglish(transformed, source)
@@ -722,6 +732,14 @@ class TextKeyboard(
         return transformPunctuation(c)
     }
 
+    /** 滑动能打出来的，长按菜单里也放一份：键帽上的小符号、用户自己设的文字 */
+    private fun swipeExtras(label: String): List<String> {
+        val symbol = textKeys.firstNotNullOfOrNull { k ->
+            (k.def as? KeyDef.Appearance.AltText)?.takeIf { it.displayText.equals(label, true) }?.altText
+        }
+        return listOfNotNull(symbol?.takeIf { it.isNotBlank() }) + KeySwipeActions.textsOf(label[0].lowercaseChar())
+    }
+
     override fun onPopupAction(action: PopupAction) {
         val newAction = when (action) {
             is PopupAction.PreviewAction -> action.copy(content = transformPopupPreview(action.content))
@@ -732,7 +750,10 @@ class TextKeyboard(
                         val label = action.keyboard.label
                         if (label.length == 1 && label[0].isLetter())
                             action.copy(
-                                keyboard = action.keyboard.copy(label = transformAlphabet(label))
+                                keyboard = action.keyboard.copy(
+                                    label = transformAlphabet(label),
+                                    extra = swipeExtras(label)
+                                )
                             )
                         else action
                     }
@@ -774,12 +795,34 @@ class TextKeyboard(
 
     private fun updateCapsButtonIcon() {
         caps?.img?.apply {
+            if (separating) {
+                setImageDrawable(separatorIcon)
+                caps?.contentDescription = "分词"
+                return
+            }
             imageResource = when (capsState) {
                 CapsState.None -> R.drawable.ic_capslock_none
                 CapsState.Once -> R.drawable.ic_capslock_once
                 CapsState.Lock -> R.drawable.ic_capslock_lock
             }
+            caps?.contentDescription = null
         }
+    }
+
+    // ---- 全拼打字途中，大写键临时变成「分词」
+    private val capsSeparator by AppPrefs.getInstance().keyboard.capsSeparator
+    private var separating = false
+    private val separatorIcon by lazy {
+        org.fcitx.fcitx5.android.input.status.GlyphDrawable("分词", resources.displayMetrics.density)
+    }
+
+    /** @param composing 正在打、还没上屏 */
+    fun onCompositionState(composing: Boolean) {
+        val on = composing && capsSeparator && capsState == CapsState.None && fixedLayoutId == null &&
+            (imeName == "pinyin" || imeName == "rime" && rimeGlideMode(imeSubMode) == GlideTyping.Mode.Pinyin)
+        if (on == separating) return
+        separating = on
+        updateCapsButtonIcon()
     }
 
     private fun updateLangSwitchKey(visible: Boolean) {

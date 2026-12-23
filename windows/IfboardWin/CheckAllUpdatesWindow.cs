@@ -38,6 +38,7 @@ public sealed class CheckAllUpdatesWindow : Window
         SizeToContent = SizeToContent.Height;
         MaxHeight = 720;
         ResizeMode = ResizeMode.NoResize;
+        Theme.WindowReveal.Attach(this);
         WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
         Background = (Brush)FindResource("WpCanvasBrush");
         Foreground = (Brush)FindResource("WpTextBrush");

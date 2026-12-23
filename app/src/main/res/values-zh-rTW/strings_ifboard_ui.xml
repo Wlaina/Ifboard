@@ -90,6 +90,8 @@
     <string name="ifb_haptic_custom">自訂時長和力度</string>
     <string name="ifb_haptic_strength">震動強度</string>
     <string name="ifb_candidate_bar_scroll">左右拖動候選欄</string>
+    <string name="ifb_split_twins">分開後兩邊都有 G 和 V</string>
+    <string name="ifb_caps_separator">打拼音時大寫鍵變成「分詞」</string>
     <string name="ifb_candidate_pull">候選欄下滑</string>
     <string name="ifb_candidate_pull_expand">展開候選詞</string>
     <string name="ifb_candidate_pull_hide">收起鍵盤</string>

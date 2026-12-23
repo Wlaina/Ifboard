@@ -361,6 +361,26 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     private var imageLoadJob: Job? = null
 
+    /** 没有照片权限时，问一句要不要；选「不用了」就关掉截图，以后在设置里打开 */
+    private val screenshotHint: ScreenshotHintAdapter by lazy {
+        ScreenshotHintAdapter(
+            theme,
+            context.dp(clipboardEntryRadius.toFloat()),
+            onAllow = { runCatching { org.fcitx.fcitx5.android.ui.main.PhotoPermissionActivity.launch(service) } },
+            onDismiss = {
+                Screenshots.setWanted(context, false)
+                Toast.makeText(context, "想用时到「设置 › 剪贴板」里打开", Toast.LENGTH_SHORT).show()
+                showImages(imageAdapter.items)
+            }
+        )
+    }
+
+    private fun showImages(images: List<ClipboardImage>) {
+        screenshotHint.visible = Screenshots.needsPermission(context)
+        ui.hintOnly = images.isEmpty() && screenshotHint.visible
+        ui.hasImages = images.isNotEmpty() || screenshotHint.visible
+    }
+
     private val ui by lazy {
         ClipboardUi(context, theme).apply {
             textRecyclerView.apply {
@@ -371,7 +391,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                 itemAnimator = null
             }
             imageRecyclerView.apply {
-                adapter = ConcatAdapter(screenshotHeader, imageAdapter)
+                adapter = ConcatAdapter(screenshotHeader, screenshotHint, imageAdapter)
                 itemAnimator = null
             }
             syncColumnLayoutManagers()
@@ -483,7 +503,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
         }
         pendingDismissedImageUris.addAll(removed.map { it.uri.toString() })
         imageAdapter.submit(remaining)
-        ui.hasImages = remaining.isNotEmpty()
+        showImages(remaining)
         updateSections()
     }
 
@@ -529,7 +549,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                         val restored = pendingImagesBaseline
                         clearPendingImageDismiss()
                         imageAdapter.submit(restored)
-                        ui.hasImages = restored.isNotEmpty()
+                        showImages(restored)
                         updateSections()
                     }
                 }
@@ -605,15 +625,29 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
         defaultSp.registerOnSharedPreferenceChangeListener(syncPrefListener)
         ClipSync.onPanelChanged = { refreshSyncBar() }
         refreshSyncBar()
+        Screenshots.onChanged = { service.lifecycleScope.launch { loadImages() } }
+        ClipboardImages.addOnScreenshotListener(screenshotListener)
+        loadImages()
+    }
+
+    /** 面板开着时截的图也马上出现 */
+    private val screenshotListener = ClipboardImages.OnScreenshotListener {
+        service.lifecycleScope.launch { loadImages() }
+    }
+
+    private fun loadImages() {
+        imageLoadJob?.cancel()
         imageLoadJob = service.lifecycleScope.launch {
             val images = withContext(Dispatchers.IO) { ClipboardImages.load(context) }
             imageAdapter.submit(images)
-            ui.hasImages = images.isNotEmpty()
+            showImages(images)
             updateSections()
         }
     }
 
     override fun onDetached() {
+        Screenshots.onChanged = null
+        ClipboardImages.removeOnScreenshotListener(screenshotListener)
         imageLoadJob?.cancel()
         manualSyncJob?.cancel()
         manualSyncing = false

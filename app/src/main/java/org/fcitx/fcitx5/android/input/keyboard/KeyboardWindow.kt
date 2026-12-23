@@ -231,6 +231,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     override fun onPreeditEmptyStateUpdate(empty: Boolean) {
         preeditActive = !empty
         (currentKeyboard as? T9Keyboard)?.onCompositionState(!empty)
+        (currentKeyboard as? TextKeyboard)?.onCompositionState(!empty)
         if (!empty) clearTokenCompletion() else scheduleTokenCompletion()
     }
 
@@ -494,7 +495,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         val now = with(AppPrefs.getInstance().keyboard) {
             listOf(
                 DeviceType.isTablet, tabletSplit.getValue(), tabletSplitGap.getValue(),
-                landscapeSplit.getValue(), landscapeGap.getValue(),
+                landscapeSplit.getValue(), landscapeGap.getValue(), splitTwins.getValue(),
                 sidePad.getValue(), sidePadWidth.getValue(), sidePadOrder.getValue()
             )
         }

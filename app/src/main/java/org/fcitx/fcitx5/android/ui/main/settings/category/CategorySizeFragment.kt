@@ -35,7 +35,7 @@ class CategorySizeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
         // 平板有自己的分体设置（「平板」分类）
         if (!org.fcitx.fcitx5.android.input.keyboard.DeviceType.isTablet) {
             screen.addSection("手机横过来时") {
-                addManaged(kb, "ifb_landscape_split", "ifb_landscape_split_gesture", "ifb_landscape_gap")
+                addManaged(kb, "ifb_landscape_split", "ifb_landscape_split_gesture", "ifb_landscape_gap", "ifb_split_twins")
             }
             screen.addSection("横屏数字区") {
                 addManaged(kb, "ifb_side_pad", "ifb_side_pad_width", "ifb_side_pad_order")

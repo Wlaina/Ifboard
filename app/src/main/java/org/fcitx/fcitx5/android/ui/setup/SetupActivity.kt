@@ -55,17 +55,19 @@ class SetupActivity : FragmentActivity() {
             val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val mandatory = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
             val navBottom = max(navBars.bottom, mandatory.bottom)
+            // 平板上内容居中限宽，按钮跟着内容的边走
+            val side = GuideColumn.extraSide(this, resources.displayMetrics.widthPixels - navBars.left - navBars.right)
             binding.viewpager.setPadding(navBars.left, statusBars.top, navBars.right, navBottom)
             binding.skipButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
                 topMargin = statusBars.top
-                rightMargin = navBars.right
+                rightMargin = navBars.right + side
             }
             binding.prevButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                leftMargin = navBars.left
+                leftMargin = navBars.left + side
                 bottomMargin = navBottom
             }
             binding.nextButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                rightMargin = navBars.right
+                rightMargin = navBars.right + side
                 bottomMargin = navBottom
             }
             windowInsets

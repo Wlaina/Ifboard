@@ -30,6 +30,7 @@ public sealed class OneDriveLoginWindow : Window
         Title = "登录 OneDrive";
         SizeToContent = SizeToContent.WidthAndHeight;
         ResizeMode = ResizeMode.NoResize;
+        Theme.WindowReveal.Attach(this);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)FindResource("WpCanvasBrush");
         Foreground = (Brush)FindResource("WpTextBrush");

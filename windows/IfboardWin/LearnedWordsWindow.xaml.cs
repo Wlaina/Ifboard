@@ -33,6 +33,7 @@ public partial class LearnedWordsWindow : Window
     public LearnedWordsWindow()
     {
         InitializeComponent();
+        Theme.WindowReveal.Attach(this);
         WordList.ItemsSource = _visible;
         Loaded += (_, _) => SwitchTab(chinese: true);
     }

@@ -169,8 +169,8 @@
     <string name="english_layout_clearflow">ClearFlow（适合滑行）</string>
     <string name="english_layout_kasroz">KASROZ（适合滑行）</string>
     <string name="swipe_symbol_behavior">往哪个方向滑</string>
-    <string name="swipe_down">下划</string>
-    <string name="swipe_up">上划</string>
+    <string name="swipe_down">下滑</string>
+    <string name="swipe_up">上滑</string>
     <string name="disabled">禁用</string>
     <string name="system_default">系统默认</string>
     <string name="editor_info_inspector">编辑器信息 (EditorInfo) 检查器</string>

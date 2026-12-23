@@ -36,6 +36,9 @@ object RimeSwitch {
                 now.any { it in "繁漢傳" }.let { two("简繁", it, "繁体", "简体", if (it) "繁" else "简") }
             "simplification", "zh_simp" ->
                 now.any { it in "简汉" }.let { two("简繁", !it, "繁体", "简体", if (it) "简" else "繁") }
+            // 一组里选一个的字形开关，引擎给的就是现在用的那种（注音、朙月等官方方案）
+            "zh_hant", "zh_hans", "zh_cn", "zh_tw", "zh_hant_hk", "zh_hant_tw" ->
+                Look("简繁", if (now.isEmpty()) "简繁" else "简繁 · $now", StatusAreaEntry.firstGlyph(now.ifEmpty { "繁" }), false)
             "emoji", "emoji_suggestion" ->
                 // 雾凇词库用骷髅头表示关
                 (now.none { it in "关无" } && "\uD83D\uDC80" !in now).let { two("表情候选", it, "开", "关", "表") }

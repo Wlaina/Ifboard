@@ -104,6 +104,10 @@ abstract class BaseKeyboard(
 
     // glide typing: letter keys, filled while the key views are created in init (must be declared before it)
     private val letterKeys = LinkedHashMap<KeyView, Char>()
+    private val keyDefs = HashMap<KeyView, KeyDef>()
+
+    /** 分体键盘右半边重复的字母。猜键、纠错只认左边原来那个的位置 */
+    private val twinKeys = HashSet<KeyView>()
 
     /** 能下滑出符号的键；滑动距离在设置里改过后要重新套用 */
     private val symbolSwipeKeys = ArrayList<KeyView>()
@@ -124,6 +128,15 @@ abstract class BaseKeyboard(
     /** 这个键的滑动方向：设了自定义动作的键，即使关掉了「滑动输入符号」也能下滑触发 */
     private fun swipeDirectionOf(v: View?): SwipeSymbolDirection {
         val dir = swipeSymbolDirection
+        fun silent(up: Boolean) = customSwipe(v, up) == KeySwipeBinding.Command(KeySwipeCommand.None)
+        // 设成「无动作」的方向：不出符号，也不拦着滑行输入
+        val noUp = silent(true)
+        val noDown = silent(false)
+        if (noUp || noDown) return when {
+            dir != SwipeSymbolDirection.Both || (noUp && noDown) -> SwipeSymbolDirection.Disabled
+            noUp -> SwipeSymbolDirection.Down
+            else -> SwipeSymbolDirection.Up
+        }
         // 没有下滑符号的键，整个滑动都归滑行输入
         val blank = ((v as? KeyView)?.def as? KeyDef.Appearance.AltText)?.altText?.isEmpty() == true
         if (dir == SwipeSymbolDirection.Both) {
@@ -338,15 +351,60 @@ abstract class BaseKeyboard(
         return if (kb.landscapeSplit.getValue()) kb.landscapeGap.getValue() / 100f else 0f
     }
 
+    /** 分开后中间的字母（G、V）要不要两边都放 */
+    protected open val splitTwins: Boolean get() = false
+
+    /** 右半边重复的那个字母键，按排存；第一次分开时才建 */
+    private var twins: List<KeyView?>? = null
+    private var twinsShown = false
+
+    /** 多出来的键建好了，子类要给它补上大小写和角标 */
+    protected open fun onKeysAdded() {}
+
+    private fun lettersOf(row: ConstraintLayout) = row.children.map { letterKeys[it] }.toList()
+
+    private fun createTwins(): List<KeyView?> = keyRows.map { row ->
+        val at = SplitLayout.twinIndex(lettersOf(row))
+        val left = row.getChildAt(at) as? KeyView ?: return@map null
+        val def = keyDefs[left] ?: return@map null
+        val right = row.getChildAt(at + 1)
+        createKeyView(def).also { twin ->
+            twin.id = View.generateViewId()
+            row.addView(twin, at + 1, LayoutParams(0, LayoutParams.MATCH_CONSTRAINT).apply {
+                topToTop = LayoutParams.PARENT_ID
+                bottomToBottom = LayoutParams.PARENT_ID
+                leftToRight = left.existingOrNewId
+                rightToLeft = right.existingOrNewId
+            })
+            left.updateLayoutParams<LayoutParams> { rightToLeft = twin.id }
+            right.updateLayoutParams<LayoutParams> { leftToRight = twin.id }
+            twin.visibility = View.GONE
+            twinKeys.add(twin)
+        }
+    }
+
     private fun applySplit(gap: Float, widthPx: Int) {
         val plain = plainWidths ?: keyRows.map { row ->
             FloatArray(row.childCount) { (row.getChildAt(it).layoutParams as LayoutParams).matchConstraintPercentWidth }
         }.also { plainWidths = it }
+        val showTwins = gap > 0f && splitTwins
+        if (showTwins && twins == null) {
+            twins = createTwins()
+            lastMetricsKey = null // 新键也要套上现在的边距和圆角
+            post { onKeysAdded() }
+        }
+        twinsShown = showTwins
+        twins?.forEach { it?.visibility = if (showTwins) View.VISIBLE else View.GONE }
         keyRows.forEachIndexed { r, row ->
-            val widths = plain[r]
+            val twin = twins?.get(r)
+            val keys = row.children.filter { it !== twin || showTwins }.toList()
+            val widths = if (twin == null || !showTwins) plain[r] else {
+                val at = row.indexOfChild(twin) - 1
+                SplitLayout.twinWidths(plain[r], lettersOf(row).filterIndexed { i, _ -> i != at + 1 }, at)
+            }
             val splitAt = if (gap > 0f) SplitLayout.splitIndex(widths) else -1
             for (i in widths.indices) {
-                row.getChildAt(i).updateLayoutParams<LayoutParams> {
+                keys[i].updateLayoutParams<LayoutParams> {
                     matchConstraintPercentWidth = widths[i] * (1f - gap)
                     leftMargin = if (i == splitAt) Math.round(gap * widthPx) else 0
                 }
@@ -451,7 +509,7 @@ abstract class BaseKeyboard(
             hMarginPx.toLong(), vMarginPx.toLong(), radiusPx.toRawBits().toLong()
         )
         val gap = wantedSplitGap(containerWidthPx)
-        if (gap != splitGap || (gap > 0f && containerWidthPx != splitWidthPx)) {
+        if (gap != splitGap || (gap > 0f && (containerWidthPx != splitWidthPx || splitTwins != twinsShown))) {
             splitWidthPx = containerWidthPx
             applySplit(gap, containerWidthPx)
         }
@@ -478,6 +536,7 @@ abstract class BaseKeyboard(
         }.apply {
             if (def is AlphabetKey && def.character.length == 1 && def.character[0].lowercaseChar() in 'a'..'z') {
                 letterKeys[this] = def.character[0].lowercaseChar()
+                keyDefs[this] = def
             }
             soundEffect = when (def) {
                 is SpaceKey -> InputFeedbacks.SoundEffect.SpaceBar
@@ -808,8 +867,11 @@ abstract class BaseKeyboard(
         heldLetters.remove(id)
         val tuning = SmartTarget.tuning(smartTargetLevel) ?: return
         val mode = glideMode ?: return
-        val hit = letterKeyAt(x, y)?.let { letterKeys[it] } ?: return
+        val key = letterKeyAt(x, y) ?: return
+        val hit = letterKeys[key] ?: return
         heldLetters[id] = hit
+        // 按在重复的那个键上，周围的键和它原来的邻居不一样，不猜
+        if (key in twinKeys) return
         pointerHit[id] = hit
         if (guessMemory.trusts(hit)) return
         val before = smartTargetContext() ?: return
@@ -879,6 +941,17 @@ abstract class BaseKeyboard(
     private val pointerDownTime = LongArray(MAX_POINTERS)
 
     protected fun currentGlideGeometry(): GlideTyping.Geometry? = glideGeometry()
+
+    /** 按在右半边重复的字母上时，换算成按在左边原来那个键的同一处，免得纠错以为按偏了很远 */
+    private fun twinOffset(x: Float, y: Float): Float {
+        if (!twinsShown) return 0f
+        val twin = letterKeyAt(x, y)?.takeIf { it in twinKeys } ?: return 0f
+        val left = letterKeys.entries.first { it.value == letterKeys[twin] }.key
+        keyRectOf(twin, glideRect)
+        val from = glideRect.exactCenterX()
+        keyRectOf(left, glideRect)
+        return glideRect.exactCenterX() - from
+    }
     private var trailVisible = false
     private val trailWidth = dp(6.5f)
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -914,7 +987,7 @@ abstract class BaseKeyboard(
         val ws = ArrayList<Int>()
         val hs = ArrayList<Int>()
         letterKeys.forEach { (v, c) ->
-            if (v.width == 0) return@forEach
+            if (v.width == 0 || v in twinKeys) return@forEach
             keyRectOf(v, glideRect)
             val i = c - 'a'
             cx[i] = glideRect.exactCenterX()
@@ -1156,13 +1229,13 @@ abstract class BaseKeyboard(
                 val id = ev.getPointerId(i)
                 if (ev.actionMasked == MotionEvent.ACTION_DOWN) heldLetters.clear()
                 if (id in 0 until MAX_POINTERS) {
-                    pointerDownX[id] = ev.getX(i)
+                    pointerDownX[id] = ev.getX(i) + twinOffset(ev.getX(i), ev.getY(i))
                     pointerDownY[id] = ev.getY(i)
                     pointerDownTime[id] = ev.eventTime
                     retarget(id, ev.getX(i), ev.getY(i))
                 }
                 lastTapHit = if (id in 0 until MAX_POINTERS) pointerHit[id] else SmartTarget.NO_HIT
-                lastTapX = ev.getX(i)
+                lastTapX = ev.getX(i) + twinOffset(ev.getX(i), ev.getY(i))
                 lastTapY = ev.getY(i)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {

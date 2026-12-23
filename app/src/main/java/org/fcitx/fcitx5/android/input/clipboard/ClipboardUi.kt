@@ -14,6 +14,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.TextView
 import android.widget.ViewAnimator
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.core.graphics.ColorUtils
 import androidx.transition.Fade
 import androidx.transition.TransitionManager
@@ -178,6 +181,9 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
             updateColumnVisibility()
         }
 
+    /** 图片一栏里只有「允许读取照片」的说明卡，没有东西可删 */
+    var hintOnly = false
+
     /** Gboard style: separate text and screenshot columns when screenshots are present */
     var hasImages = false
         set(value) {
@@ -194,32 +200,35 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
     }
 
     /**
-     * 仅文本时文本区采用 2 列瀑布流；图文并存时文本与图片各占 1 列；
-     * 仅图片时图片区采用 2 列瀑布流，切换过程双向自适应。
+     * 只有文字或只有图片时占满整宽，两样都有时各占一半；每边放几列看有多宽（见 [clipboardColumns]）。
+     * 手机竖屏是 2 列或各 1 列，平板会多放几列，不让一张卡片拉得老长。
      */
     fun syncColumnLayoutManagers() {
-        if (!hasImages) {
-            if (textRecyclerView.layoutManager !is androidx.recyclerview.widget.StaggeredGridLayoutManager) {
-                textRecyclerView.recycledViewPool.clear()
-                textRecyclerView.layoutManager = androidx.recyclerview.widget.StaggeredGridLayoutManager(
-                    2, androidx.recyclerview.widget.StaggeredGridLayoutManager.VERTICAL
-                )
-            }
-        } else if (textRecyclerView.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager) {
-            textRecyclerView.recycledViewPool.clear()
-            textRecyclerView.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(ctx)
-        }
+        val px = columnsContainer.width.takeIf { it > 0 } ?: ctx.resources.displayMetrics.widthPixels
+        val widthDp = px / ctx.resources.displayMetrics.density
+        val cols = clipboardColumns(widthDp, shared = hasText && hasImages)
+        if (hasText || !hasImages) setColumns(textRecyclerView, cols)
+        if (hasImages) setColumns(imageRecyclerView, cols)
+    }
 
-        if (hasImages && !hasText) {
-            if (imageRecyclerView.layoutManager !is androidx.recyclerview.widget.StaggeredGridLayoutManager) {
-                imageRecyclerView.recycledViewPool.clear()
-                imageRecyclerView.layoutManager = androidx.recyclerview.widget.StaggeredGridLayoutManager(
-                    2, androidx.recyclerview.widget.StaggeredGridLayoutManager.VERTICAL
-                )
-            }
-        } else if (imageRecyclerView.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager) {
-            imageRecyclerView.recycledViewPool.clear()
-            imageRecyclerView.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(ctx)
+    private fun setColumns(rv: RecyclerView, cols: Int) {
+        val now = rv.layoutManager
+        if (cols == 1) {
+            if (now is LinearLayoutManager) return
+            rv.recycledViewPool.clear()
+            rv.layoutManager = LinearLayoutManager(ctx)
+        } else if (now is StaggeredGridLayoutManager) {
+            if (now.spanCount != cols) now.spanCount = cols
+        } else {
+            rv.recycledViewPool.clear()
+            rv.layoutManager = StaggeredGridLayoutManager(cols, StaggeredGridLayoutManager.VERTICAL)
+        }
+    }
+
+    init {
+        // 转屏、改成悬浮或单手后宽度会变
+        columnsContainer.addOnLayoutChangeListener { v, l, _, r, _, ol, _, or, _ ->
+            if (r - l != or - ol) v.post { syncColumnLayoutManagers() }
         }
     }
 
@@ -235,7 +244,7 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
             }
             ClipboardStateMachine.State.AddMore -> {
                 viewAnimator.displayedChild = if (hasImages) 0 else 1
-                setDeleteButtonShown(hasImages)
+                setDeleteButtonShown(hasImages && !hintOnly)
             }
             ClipboardStateMachine.State.EnableListening -> {
                 viewAnimator.displayedChild = 2
@@ -244,3 +253,7 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         }
     }
 }
+
+/** 剪贴板一栏放几列：每列至少 180dp 宽，最多 4 列。[shared] 为真时文字和图片各占一半宽 */
+internal fun clipboardColumns(widthDp: Float, shared: Boolean): Int =
+    if (shared) (widthDp / 2 / 180).toInt().coerceIn(1, 4) else (widthDp / 180).toInt().coerceIn(2, 4)

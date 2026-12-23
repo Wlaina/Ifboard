@@ -5,12 +5,10 @@
  */
 package org.fcitx.fcitx5.android.input.clipboard
 
-import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -34,7 +32,6 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
@@ -157,11 +154,8 @@ object ClipboardImages {
         writeDismissState(sp, state)
     }
 
-    fun hasMediaPermission(ctx: Context): Boolean {
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-        return ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
-    }
+    private fun shotUri(id: Long): Uri =
+        Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString())
 
     /** must be called off the main thread */
     fun load(ctx: Context): List<ClipboardImage> {
@@ -195,34 +189,19 @@ object ClipboardImages {
             }
         }.onFailure { Timber.w(it, "Failed to read clipboard image") }
         // 2. recent screenshots
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasMediaPermission(ctx)) runCatching {
-            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.MIME_TYPE,
-                MediaStore.Images.Media.DATE_ADDED
-            )
+        if (Screenshots.wanted(ctx)) runCatching {
             // 和文字记录用同一个「保留多久」；一直保留时只看最近 MAX_SCREENSHOTS 张
             val since = (org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().clipboard.clipboardKeep.getValue()
                 .cutoff(System.currentTimeMillis()) ?: 0L) / 1000
-            val selection =
-                "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?) AND ${MediaStore.Images.Media.DATE_ADDED} >= ?"
-            val args = arrayOf("%Screenshots%", "%截屏%", since.toString())
-            ctx.contentResolver.query(
-                collection, projection, selection, args,
-                "${MediaStore.Images.Media.DATE_ADDED} DESC"
-            )?.use { c ->
-                val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val mimeCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
-                val dateCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+            Screenshots.query(ctx, since)?.use { c ->
                 var n = 0
                 while (c.moveToNext() && n < MAX_SCREENSHOTS) {
-                    val ts = c.getLong(dateCol) * 1000
-                    val uri = Uri.withAppendedPath(collection, c.getLong(idCol).toString())
+                    val ts = c.getLong(2) * 1000
+                    val uri = shotUri(c.getLong(0))
                     val uriStr = uri.toString()
                     if (shouldFilterImage(uriStr, ts, isFromClipboard = false, dismissState)) continue
                     if (!seenUris.add(uriStr)) continue
-                    result.add(ClipboardImage(uri, c.getString(mimeCol) ?: "image/png", false, ts))
+                    result.add(ClipboardImage(uri, c.getString(1) ?: "image/png", false, ts))
                     n++
                 }
             }
@@ -240,20 +219,11 @@ object ClipboardImages {
 
     /** [sinceMs] 之后的截图，从旧到新，最多最近 [max] 张（必须在非主线程调用） */
     fun screenshotsSince(ctx: Context, sinceMs: Long, max: Int): List<ClipboardImage> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !hasMediaPermission(ctx)) return emptyList()
         return runCatching {
-            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             val out = ArrayList<ClipboardImage>()
-            ctx.contentResolver.query(
-                collection,
-                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DATE_ADDED),
-                "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?) AND " +
-                    "${MediaStore.Images.Media.DATE_ADDED} > ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
-                arrayOf("%Screenshots%", "%截屏%", (sinceMs / 1000).toString()),
-                "${MediaStore.Images.Media.DATE_ADDED} DESC"
-            )?.use { c ->
+            Screenshots.query(ctx, sinceMs / 1000, newerOnly = true)?.use { c ->
                 while (c.moveToNext() && out.size < max) out += ClipboardImage(
-                    Uri.withAppendedPath(collection, c.getLong(0).toString()), c.getString(1) ?: "image/png", false, c.getLong(2) * 1000L
+                    shotUri(c.getLong(0)), c.getString(1) ?: "image/png", false, c.getLong(2) * 1000L
                 )
             }
             out.asReversed().toList()
@@ -290,36 +260,19 @@ object ClipboardImages {
 
     /** 仅查询最新一张未过期、已落盘且未被屏蔽的截屏（供工具栏快捷粘贴用，必须在非主线程调用） */
     fun queryLatestScreenshot(ctx: Context, maxAgeMs: Long = 5 * 60_000L): ClipboardImage? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !hasMediaPermission(ctx)) return null
         val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
         val dismissState = readDismissState(sp)
         return runCatching {
-            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.MIME_TYPE,
-                MediaStore.Images.Media.DATE_ADDED
-            )
-            val sinceSec = (System.currentTimeMillis() - maxAgeMs) / 1000
-            val selection =
-                "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?) AND ${MediaStore.Images.Media.DATE_ADDED} >= ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
-            val args = arrayOf("%Screenshots%", "%截屏%", sinceSec.toString())
-            ctx.contentResolver.query(
-                collection, projection, selection, args,
-                "${MediaStore.Images.Media.DATE_ADDED} DESC"
-            )?.use { c ->
-                val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val mimeCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
-                val dateCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+            Screenshots.query(ctx, (System.currentTimeMillis() - maxAgeMs) / 1000)?.use { c ->
                 while (c.moveToNext()) {
-                    val ts = c.getLong(dateCol) * 1000L
-                    val uri = Uri.withAppendedPath(collection, c.getLong(idCol).toString())
+                    val ts = c.getLong(2) * 1000L
+                    val uri = shotUri(c.getLong(0))
                     if (shouldFilterImage(uri.toString(), ts, isFromClipboard = false, dismissState)) continue
                     val readable = runCatching {
                         ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
                     }.getOrDefault(false)
                     if (!readable) continue
-                    return@runCatching ClipboardImage(uri, c.getString(mimeCol) ?: "image/png", false, ts)
+                    return@runCatching ClipboardImage(uri, c.getString(1) ?: "image/png", false, ts)
                 }
                 null
             }
@@ -331,8 +284,10 @@ object ClipboardImages {
         val img = queryLatestScreenshot(ctx, maxAgeMs) ?: return
         val uriStr = img.uri.toString()
         if (lastDetectedScreenshot?.uri == img.uri || dismissedQuickUri == uriStr) return
-        lastDetectedScreenshot = img
+        // 发给别的设备有自己的开关，和放不放进这台的剪贴板无关
         org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.syncScreenshots()
+        if (!Screenshots.wanted(ctx)) return
+        lastDetectedScreenshot = img
         val snapshot = synchronized(screenshotListeners) { screenshotListeners.toList() }
         snapshot.forEach {
             runCatching { it.onScreenshot(img) }.onFailure { t -> Timber.w(t) }
@@ -445,7 +400,7 @@ class ClipboardImageAdapter(
         val view = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = RecyclerView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(120)
+                ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(CARD_HEIGHT_DP)
             )
             background = GradientDrawable().apply {
                 cornerRadius = radius
@@ -497,16 +452,18 @@ class ClipboardImageAdapter(
             true
         }
         loadJobs.remove(view)?.cancel()
-        val cached = thumbCache.get(item.uri)
-        if (cached != null) {
-            view.setImageBitmap(cached)
-            return
-        }
-        view.setImageDrawable(null)
         val ctx = view.context
+        val w = cardWidth(ctx)
+        val h = ctx.dp(CARD_HEIGHT_DP)
+        val cached = thumbCache.get(item.uri)
+        view.setImageBitmap(cached)
+        // 卡片变宽了（转屏、少了一列）就重新解一张，先用旧的垫着；图本来就小的不用
+        if (cached != null && (cached.width >= w * 4 / 5 || item.uri in smallImages)) return
         loadJobs[view] = scope.launch {
             val bmp = withContext(Dispatchers.IO) {
                 runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeCard(ctx, item.uri, w, h) else null
+                }.getOrNull() ?: runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         runCatching {
                             ctx.contentResolver.loadThumbnail(item.uri, Size(THUMB_TARGET_PX, THUMB_TARGET_PX), null)
@@ -521,9 +478,40 @@ class ClipboardImageAdapter(
             loadJobs.remove(view)
             if (bmp == null) return@launch
             thumbCache.put(item.uri, bmp)
+            if (bmp.width < w * 4 / 5) smallImages += item.uri
             if (view.tag == item.uri) view.setImageBitmap(bmp)
         }
     }
+
+    private var list: RecyclerView? = null
+    private val smallImages = HashSet<Uri>()
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        list = recyclerView
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        list = null
+    }
+
+    private fun cardWidth(ctx: Context): Int {
+        val total = list?.width?.takeIf { it > 0 } ?: (ctx.resources.displayMetrics.widthPixels / 2)
+        return total / ((list?.layoutManager as? StaggeredGridLayoutManager)?.spanCount ?: 1)
+    }
+
+    /** 只解出卡片上看得见的中间那一块，大小正好：清楚，又不占内存 */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
+    private fun decodeCard(ctx: Context, uri: Uri, w: Int, h: Int): Bitmap =
+        android.graphics.ImageDecoder.decodeBitmap(
+            android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
+        ) { decoder, info, _ ->
+            val (tw, th) = coverSize(info.size.width, info.size.height, w, h)
+            val cw = minOf(tw, w)
+            val ch = minOf(th, h)
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetSize(tw, th)
+            decoder.crop = android.graphics.Rect((tw - cw) / 2, (th - ch) / 2, (tw + cw) / 2, (th + ch) / 2)
+        }
 
     private fun decodeSampledThumbnail(ctx: Context, uri: Uri, targetPx: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -546,6 +534,13 @@ class ClipboardImageAdapter(
     companion object {
         private const val THUMB_CACHE_MAX_BYTES = 16 * 1024 * 1024
         private const val THUMB_TARGET_PX = 320
+        private const val CARD_HEIGHT_DP = 120
+
+        /** 等比缩到刚好盖满 [w]×[h]；原图不够大时不放大 */
+        internal fun coverSize(srcW: Int, srcH: Int, w: Int, h: Int): Pair<Int, Int> {
+            val s = maxOf(w.toFloat() / srcW, h.toFloat() / srcH).coerceAtMost(1f)
+            return (srcW * s).toInt().coerceIn(1, srcW) to (srcH * s).toInt().coerceIn(1, srcH)
+        }
     }
 }
 

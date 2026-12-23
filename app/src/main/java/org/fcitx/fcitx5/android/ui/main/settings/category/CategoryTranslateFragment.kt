@@ -14,6 +14,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceManager
 import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -27,6 +28,7 @@ import org.fcitx.fcitx5.android.ifboard.translate.Translate
 import org.fcitx.fcitx5.android.ifboard.translate.TranslateLangs
 import org.fcitx.fcitx5.android.ifboard.translate.TranslateService
 import org.fcitx.fcitx5.android.ifboard.translate.TranslateSource
+import org.fcitx.fcitx5.android.input.inline.SchemeChip
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
@@ -59,6 +61,14 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
         screen.addSection("用什么翻译") {
             sourcePref = addKeyedPreference(TranslateSource.PREF, "翻译方式") { chooseSource() }
             langsPref = addKeyedPreference(TranslateLangs.PREF, "翻译栏里的语言") { chooseLangs() }
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = SchemeChip.PREF_TRANSLATE
+                title = "翻译时显示当前方案"
+                summary = "输入框右边的小标签，写着是哪家在翻译"
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+                setDefaultValue(true)
+            })
         }
         packs = screen.addSection("离线语言包") {}
         custom = screen.addSection("自己的接口") {

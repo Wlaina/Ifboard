@@ -37,6 +37,16 @@ class KeySwipeActionsTest {
     }
 
     @Test
+    fun keysWithoutActionCanDoNothing() {
+        val none = KeySwipeBinding.Command(KeySwipeCommand.None)
+        assertEquals(null, KeySwipeActions.resolve(null, silent = false))
+        assertEquals(none, KeySwipeActions.resolve(null, silent = true))
+        val text = KeySwipeBinding.Text("x")
+        assertEquals(text, KeySwipeActions.resolve(text, silent = true))
+        assertEquals(mapOf('g' to none), KeySwipeActions.parse("g=none"))
+    }
+
+    @Test
     fun commandIdsAreUnique() {
         assertEquals(KeySwipeCommand.entries.size, KeySwipeCommand.entries.map { it.id }.toSet().size)
     }

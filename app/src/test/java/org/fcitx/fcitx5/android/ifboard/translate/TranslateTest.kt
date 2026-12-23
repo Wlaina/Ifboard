@@ -60,6 +60,23 @@ class TranslateTest {
         assertNull(f("not a url"))
     }
 
+    /** 回复的解析要用 org.json，这里只有空壳，在真机上用真实接口测 */
+    @Test
+    fun freeServiceLanguageCodes() {
+        assertEquals("zh", Translate.yandexCode("zh-TW"))
+        assertEquals("hu", Translate.yandexCode("hu"))
+    }
+
+    /** 只给认得的服务关思考；名字不带括号里的说明，也不再写「国内可用」 */
+    @Test
+    fun aiPresets() {
+        assertEquals("enable_thinking" to false, AiEndpoint.noThinking("https://api.siliconflow.cn/v1"))
+        assertNull(AiEndpoint.noThinking("http://192.168.1.5:11434/v1"))
+        assertNull(AiEndpoint.noThinking("https://api.openai.com/v1"))
+        assertTrue(AiEndpoint.PRESETS.none { "国内" in it.name + it.note })
+        assertTrue(AiEndpoint.PRESETS.none { '（' in AiEndpoint.shortName(it.url) })
+    }
+
     @Test
     fun aiReplyCleanup() {
         assertEquals("Hello", AiEndpoint.cleanReply("<think>\nhmm\n</think>\n\nHello"))

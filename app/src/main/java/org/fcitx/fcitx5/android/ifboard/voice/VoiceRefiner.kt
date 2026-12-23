@@ -73,6 +73,25 @@ internal object VoiceRefiner {
     fun preciseEnabled(ctx: Context) =
         PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(PREF_PRECISE, true) && PreciseVoiceModel.installed(ctx)
 
+    /** 说完一句后真的会再听一遍：装了模型、开着，内存也够 */
+    private fun preciseReady(ctx: Context) = preciseEnabled(ctx) && (recognizer != null || roomy(ctx))
+
+    val preciseLoaded get() = recognizer != null
+
+    private fun activeAi(ctx: Context) = if (System.currentTimeMillis() < aiRetryAt) VoiceAi.Off else VoiceAi.active(ctx)
+
+    /** 说完一句后还有没有事要做。没装精准模型、也没用 AI 时就没有，不该让用户看到「正在改准」 */
+    fun hasWork(ctx: Context) = preciseReady(ctx) || activeAi(ctx) != VoiceAi.Off
+
+    /** 语音条小标签上写的方案 */
+    fun plan(ctx: Context): String {
+        val local = if (preciseReady(ctx)) "离线 · 精准" else "离线"
+        val ai = activeAi(ctx)
+        if (ai == VoiceAi.Off) return local
+        val name = AiEndpoint.shortName(AiEndpoint.url(ctx))
+        return if (ai == VoiceAi.Cloud) "$name 听写" else "$local + $name"
+    }
+
     fun load(ctx: Context) {
         if (recognizer != null || !preciseEnabled(ctx) || !roomy(ctx)) return
         synchronized(lock) {
@@ -114,7 +133,7 @@ internal object VoiceRefiner {
     }
 
     /** 整句重听一遍；没装模型或出错时返回 null */
-    private fun precise(ctx: Context, samples: FloatArray): String? = try {
+    fun precise(ctx: Context, samples: FloatArray): String? = try {
         load(ctx)
         synchronized(lock) {
             recognizer?.let { r ->
@@ -133,18 +152,22 @@ internal object VoiceRefiner {
         null
     }
 
-    /** 这一句最后上屏的文字。[draft] 是边听边出的结果。会占用当前线程，联网时可能要几秒 */
-    fun refine(ctx: Context, samples: FloatArray, draft: String): String {
+    /**
+     * 这一句最后上屏的文字。[draft] 是边听边出的结果，[early] 是趁停顿提前听好的那一遍（没有就现听）。
+     * 会占用当前线程，联网时可能要几秒
+     */
+    fun refine(ctx: Context, samples: FloatArray, draft: String, early: java.util.concurrent.Future<String?>? = null): String {
         val t0 = System.currentTimeMillis()
-        val ai = if (t0 < aiRetryAt) VoiceAi.Off else VoiceAi.active(ctx)
+        val ai = activeAi(ctx)
         if (ai == VoiceAi.Cloud) {
             val cloud = runCatching {
                 AiEndpoint.transcribe(AiEndpoint.Config(AiEndpoint.url(ctx), VoiceAi.model(ctx), AiEndpoint.key(ctx)), samples, OfflineAsr.SAMPLE_RATE)
             }.onFailure { pauseAi(it) }.getOrNull()
             if (!cloud.isNullOrBlank()) return OfflineAsr.tidy(cloud)
         }
-        val local = precise(ctx, samples)?.let { OfflineAsr.tidy(it) }?.takeIf { it.isNotEmpty() } ?: draft
-        Timber.i("IfboardVoiceT refine %dms for %.1fs audio", System.currentTimeMillis() - t0, samples.size / OfflineAsr.SAMPLE_RATE.toFloat())
+        val heard = if (early != null) runCatching { early.get() }.getOrNull() else precise(ctx, samples)
+        val local = heard?.let { OfflineAsr.tidy(it) }?.takeIf { it.isNotEmpty() } ?: draft
+        Timber.i("IfboardVoiceT refine %dms early=%s for %.1fs audio", System.currentTimeMillis() - t0, early != null, samples.size / OfflineAsr.SAMPLE_RATE.toFloat())
         if (ai != VoiceAi.Fix || local.length < 2) return local
         val fixed = runCatching { AiEndpoint.config(ctx)?.let { AiEndpoint.chat(it, FIX_PROMPT, local, AiEndpoint.quick) } }
             .onFailure { pauseAi(it) }.getOrNull()?.trim()

@@ -13,6 +13,7 @@ import androidx.preference.PreferenceViewHolder
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.BackgroundStart
+import org.fcitx.fcitx5.android.input.clipboard.Screenshots
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
@@ -24,6 +25,7 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
 
     private var enablePref: Preference? = null
     private var bgStartPref: Preference? = null
+    private var photoPref: Preference? = null
 
     override fun highlightTargetKey(): String? = args.highlightKey
 
@@ -57,6 +59,12 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
             ) {
                 BackgroundStart.openPermissionPage(requireActivity())
             }
+            photoPref = addKeyedPreference(
+                key = "ifb_common_photos",
+                title = "照片权限"
+            ) {
+                org.fcitx.fcitx5.android.ui.main.PhotoPermissionActivity.ask(requireActivity())
+            }
         }
 
         refreshAllDynamicStates()
@@ -70,6 +78,11 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
     private fun refreshAllDynamicStates() {
         refreshEnableStatus()
         refreshBgStartSummary()
+        photoPref?.summary = when (Screenshots.access(context ?: return)) {
+            Screenshots.Access.Full -> "已允许 · 截图会出现在键盘的剪贴板里"
+            Screenshots.Access.Partial -> "只允许了选中的几张，看不到新截图。点此改成允许全部"
+            Screenshots.Access.None -> "未允许 · 截图不会出现在剪贴板里。想用的话点此允许"
+        }
     }
 
     private fun refreshEnableStatus() {

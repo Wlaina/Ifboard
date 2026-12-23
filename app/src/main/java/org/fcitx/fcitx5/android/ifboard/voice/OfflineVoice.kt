@@ -86,6 +86,9 @@ object OfflineAsr {
         }
     }
 
+    /** 趁停顿提前改准，见 [EarlyPass] */
+    private val earlyExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "ifb-offline-asr-early").apply { isDaemon = true } }
+
     private fun usedRecently(ctx: Context): Boolean {
         if (lastUsed < 0) {
             lastUsed = PreferenceManager.getDefaultSharedPreferences(ctx).getLong(PREF_LAST_USED, 0L)
@@ -338,6 +341,48 @@ object OfflineAsr {
         }
     }
 
+    /**
+     * 用户一停顿就先把这句重听一遍，等真的断句（静音 0.8 秒）时结果多半已经好了，不用再等。
+     * 停顿之后又出了新字、或者又有声音，提前听的就作废，照旧现听。
+     */
+    private class EarlyPass(private val ctx: Context) {
+        private var task: java.util.concurrent.Future<String?>? = null
+        private var text = ""
+        private var quiet = 0
+        private var peak = 0f
+        private var louder = false
+
+        /** 每喂进一段声音调用一次。[now] 是流式识别到目前为止的文字 */
+        fun onChunk(samples: FloatArray, now: String, changed: Boolean, audio: () -> FloatArray) {
+            var sum = 0f
+            for (v in samples) sum += v * v
+            val rms = sqrt(sum / samples.size.coerceAtLeast(1))
+            peak = maxOf(peak, rms)
+            val silent = isQuiet(rms, peak)
+            if (task != null && !silent) louder = true
+            quiet = if (changed || !silent) 0 else quiet + 1
+            if (quiet < QUIET_CHUNKS || now.isEmpty() || usable(now)) return
+            // 上一次还没听完就不排队，免得越积越多
+            if (task?.isDone == false || !VoiceRefiner.preciseLoaded) return
+            val all = audio()
+            text = now
+            louder = false
+            task = earlyExecutor.submit<String?> { VoiceRefiner.precise(ctx, all) }
+        }
+
+        private fun usable(now: String) = task != null && text == now && !louder
+        fun take(now: String) = task?.takeIf { usable(now) }
+        fun reset() {
+            task = null; text = ""; quiet = 0; peak = 0f; louder = false
+        }
+    }
+
+    /** 连着几段（每段 100 毫秒）没声音、也没出新字，就当作停顿 */
+    private const val QUIET_CHUNKS = 2
+
+    /** 比这一句最响的地方轻 20 分贝以上，或者本来就几乎没声音 */
+    internal fun isQuiet(rms: Float, peak: Float) = rms < 0.003f || rms < peak * 0.1f
+
     @SuppressLint("MissingPermission")
     private fun loop(ctx: Context, gen: Int, l: Listener) {
         fun current() = generation == gen
@@ -378,27 +423,30 @@ object OfflineAsr {
             bgExecutor.execute { runCatching { if (current()) VoiceRefiner.load(ctx) } }
             val s = r.createStream("").also { stream = it }
             val utterance = Utterance()
+            val early = EarlyPass(ctx)
             var last = ""
 
-            fun feed(samples: FloatArray) {
+            /** @return 有没有出新字 */
+            fun feed(samples: FloatArray): Boolean {
                 s.acceptWaveform(samples, SAMPLE_RATE)
                 while (r.isReady(s)) r.decode(s)
                 val text = tidy(r.getResult(s).text)
-                if (text != last) {
-                    last = text
-                    post { l.onPartial(text) }
-                }
+                if (text == last) return false
+                last = text
+                post { l.onPartial(text) }
+                return true
             }
 
             /** 一句说完：改准、上屏，准备下一句 */
             fun close() {
                 if (last.isNotEmpty() && current()) {
-                    post { l.onRefining() }
-                    val text = VoiceRefiner.refine(ctx, utterance.all(), last)
+                    if (VoiceRefiner.hasWork(ctx)) post { l.onRefining() }
+                    val text = VoiceRefiner.refine(ctx, utterance.all(), last, early.take(last))
                     post { l.onFinal(text) }
                 }
                 r.reset(s)
                 utterance.clear()
+                early.reset()
                 last = ""
             }
 
@@ -414,8 +462,9 @@ object OfflineAsr {
                     break
                 }
                 utterance.add(samples)
-                feed(samples)
+                val changed = feed(samples)
                 if (r.isEndpoint(s)) close()
+                else early.onChunk(samples, last, changed) { utterance.all() }
             }
         } catch (e: Throwable) {
             Timber.w(e, "offline asr loop failed")

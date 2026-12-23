@@ -8,10 +8,12 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.RimeSchemas
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
+import org.fcitx.fcitx5.android.input.status.PunctSwitch
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
@@ -24,6 +26,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
 
     private var schemaPref: Preference? = null
     private var storePref: Preference? = null
+    private var punctPref: SwitchPreferenceCompat? = null
 
     override fun highlightTargetKey(): String? = args.highlightKey
 
@@ -57,6 +60,19 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         }
 
         screen.addSection("标点") {
+            punctPref = SwitchPreferenceCompat(context).apply {
+                key = "ifb_punct_english"
+                title = "打中文时用英文标点"
+                summary = "逗号、句号打成「,」「.」。和键盘面板里的「标点」是同一个开关"
+                isPersistent = false
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+                isChecked = PunctSwitch.english
+                setOnPreferenceChangeListener { _, on ->
+                    PunctSwitch.set(on as Boolean)
+                    true
+                }
+            }.also { addPreference(it) }
             addManaged(kb, "ifb_auto_pair")
         }
 
@@ -88,6 +104,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
 
     override fun onResume() {
         super.onResume()
+        punctPref?.isChecked = PunctSwitch.english
         val ctx = context ?: return
         val names = RimeSchemas.list(ctx).associate { it.id to it.name }
         schemaPref?.summary = "正在用：" + RimeSchemas.enabled(ctx).joinToString("、") { names[it] ?: it }

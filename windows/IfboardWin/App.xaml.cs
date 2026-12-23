@@ -398,7 +398,6 @@ public partial class App : System.Windows.Application
 
         _mainWindow.ShowInTaskbar = true;
         ForceForegroundWindow(_mainWindow);
-        Theme.RenderGuard.Watch(_mainWindow);
         if (startGrammarDownload)
             _mainWindow.NavigateToDictAndDownloadGrammar();
     }
@@ -648,6 +647,23 @@ public partial class App : System.Windows.Application
         }
 
         ShowMainWindow();
+    }
+
+    /// <summary>已经有一份在运行时把命令转告给它，返回 true；没有（或权限不同，看不到）时返回 false，照常启动</summary>
+    internal static bool ForwardIfRunning(string[] args)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(MutexName, out var running)) return false;
+            running.Dispose();
+        }
+        catch
+        {
+            return false;
+        }
+        AllowSetForegroundWindow(AsfwAny); // 现在是用户刚点的这个进程能抢到前台，把资格让给那一份
+        ForwardArgsToExistingInstance(args);
+        return true;
     }
 
     private static void ForwardArgsToExistingInstance(string[] args)

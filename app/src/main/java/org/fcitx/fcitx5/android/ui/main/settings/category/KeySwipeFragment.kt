@@ -30,6 +30,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
     private val rowSections = ArrayList<Pair<String, Preference>>()
     private val directionPref = AppPrefs.getInstance().keyboard.swipeSymbolDirection
 
+    private var restPref: Preference? = null
     private var lastDirection = directionPref.getValue()
 
     @androidx.annotation.Keep
@@ -69,6 +70,19 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                     true
                 }
             })
+            restPref = MySwitchPreference(context).apply {
+                key = "key_swipe_rest_silent"
+                isPersistent = false
+                title = "没指定动作的键不起作用"
+                summary = "关着时，没指定的键照旧滑出符号"
+                isIconSpaceReserved = false
+                isChecked = KeySwipeActions.restSilent
+                setOnPreferenceChangeListener { _, on ->
+                    KeySwipeActions.restSilent = on as Boolean
+                    render()
+                    true
+                }
+            }.also { addPreference(it) }
         }
         // 滑行输入也是在字母键上划动，开关和灵敏度放在一起调，免得互相误触
         screen.addSection("和滑行输入一起调") {
@@ -87,13 +101,15 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             addKeyedPreference(
                 key = "ifb_swipe_clear",
                 title = "全部恢复默认",
-                summary = "所有字母键滑动时都输入符号"
+                summary = "清掉每个键上设过的动作和文字"
             ) {
                 AlertDialog.Builder(requireContext())
                     .setTitle("全部恢复默认？")
                     .setMessage("已设置的动作和自定义文字都会清除。")
                     .setPositiveButton("恢复默认") { _, _ ->
                         KeySwipeActions.save(emptyMap(), emptyMap())
+                        KeySwipeActions.restSilent = false
+                        (restPref as? MySwitchPreference)?.isChecked = false
                         render()
                     }
                     .setNegativeButton("取消", null)
@@ -131,7 +147,8 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
 
     private val both get() = directionPref.getValue() == SwipeSymbolDirection.Both
 
-    private fun labelOf(c: Char, binding: KeySwipeBinding?) = binding?.label ?: "输入 ${symbols[c].orEmpty()}"
+    private fun labelOf(c: Char, binding: KeySwipeBinding?) = 
+        binding?.label ?: if (KeySwipeActions.restSilent) "无动作" else "输入 ${symbols[c].orEmpty()}"
 
     private fun render() {
         val all = KeySwipeActions.all()
@@ -144,9 +161,10 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         }
         rowSections.forEach { (row, section) -> section.title = "$dir · ${row.uppercase()}" }
         sections.forEach { it.isVisible = KeySwipeActions.enabled }
+        restPref?.isVisible = KeySwipeActions.enabled
         letterPrefs.forEach { (c, pref) ->
             pref.summary = if (both) "上滑：${labelOf(c, allUp[c])}\n下滑：${labelOf(c, all[c])}"
-            else all[c]?.label ?: "默认：输入 ${symbols[c].orEmpty()}"
+            else all[c]?.label ?: "默认：${labelOf(c, null)}"
         }
     }
 
@@ -170,7 +188,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             it != KeySwipeCommand.Clipboard || Features.clipboardAvailable
         }
         val current = (if (up) KeySwipeActions.allUp() else KeySwipeActions.all())[c]
-        val items = listOf("默认：输入 ${symbols[c].orEmpty()}", "输入自定义文字或符号…") + commands.map { it.label }
+        val items = listOf("默认：${labelOf(c, null)}", "输入自定义文字或符号…") + commands.map { it.label }
         val checked = when (current) {
             null -> 0
             is KeySwipeBinding.Text -> 1

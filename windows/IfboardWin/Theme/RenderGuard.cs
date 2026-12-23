@@ -26,6 +26,8 @@ public static class RenderGuard
 
     private static bool Software => RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly;
 
+    private static bool _fine;
+
     /// <summary>程序启动时挂一次，之后打开的窗口都会检查</summary>
     public static void Install() =>
         EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
@@ -34,15 +36,17 @@ public static class RenderGuard
     /// <summary>等第一帧画完（约半秒）再看</summary>
     public static void Watch(Window window)
     {
-        if (Software) return;
+        if (Software || _fine) return;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         timer.Tick += (_, _) =>
         {
+            if (WindowReveal.IsHidden(window)) return; // 第一帧还没画完，下一轮再看，免得把它当成白屏
             timer.Stop();
             try
             {
                 if (Software || !window.IsVisible || window.WindowState == WindowState.Minimized || window.Opacity < 1) return;
                 if (IsBlank(new WindowInteropHelper(window).Handle)) RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+                else _fine = true; // 显卡画得出来就不用每次开窗口都再截一次图
             }
             catch
             {

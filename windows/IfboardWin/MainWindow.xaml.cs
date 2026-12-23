@@ -62,12 +62,13 @@ public partial class MainWindow : Window
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); HideToast(); };
 
         _currentPage = PageCommon;
+        // 内容在窗口出来之前就填好，免得先看到一眼默认值再跳成自己的设置
+        LoadAllStateIntoUi();
+        UpdateRowSeparators();
+        WindowReveal.Attach(this);
         Loaded += (_, _) =>
         {
-            LoadAllStateIntoUi();
-            UpdateRowSeparators();
             ShowPage(0, animate: false);
-            Motion.EnterPage(PageCommon);
             // 次要信息（微软拼音检测、系统取色）放到首帧之后，窗口先出来
             Dispatcher.BeginInvoke(async () =>
             {

@@ -35,6 +35,7 @@ public partial class CompletionsWindow : Window
     public CompletionsWindow()
     {
         InitializeComponent();
+        Theme.WindowReveal.Attach(this);
         EntryList.ItemsSource = _visible;
         PreviewKeyDown += (_, e) =>
         {

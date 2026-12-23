@@ -35,6 +35,14 @@ class RimeSwitchTest {
         assertNull(RimeSwitch.lookOf("spell", "拼写"))
     }
 
+    /** 注音等官方方案：几种字形里选一个 */
+    @Test
+    fun scriptGroup() {
+        val l = RimeSwitch.lookOf("fcitx-rime-bopomofo-select-zh_hant", "简化字")!!
+        assertEquals("简", l.glyph)
+        assertEquals("简繁 · 简化字", l.label)
+    }
+
     @Test
     fun sameSwitchKeepsItsPlaceAcrossSchemas() {
         assertEquals(

@@ -127,8 +127,10 @@ open class KeyDef(
         class AltPreview(content: String, val alternative: String) : Preview(content)
 
         sealed class Keyboard : Popup() {
-            data class Preset(val label: String, val transformPunctuation: Boolean = true) :
-                Keyboard()
+            /** @param extra 滑动能打出来的符号和文字，排在最后 */
+            data class Preset(
+                val label: String, val transformPunctuation: Boolean = true, val extra: List<String> = emptyList()
+            ) : Keyboard()
 
             class Explicit(val items: Array<String>) : Keyboard()
         }

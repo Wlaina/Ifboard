@@ -29,11 +29,11 @@ object AiEndpoint {
     class Preset(val name: String, val url: String, val note: String)
 
     val PRESETS = listOf(
-        Preset("DeepSeek", "https://api.deepseek.com/v1", "国内可用"),
-        Preset("通义千问（阿里云百炼）", "https://dashscope.aliyuncs.com/compatible-mode/v1", "国内可用"),
-        Preset("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "国内可用"),
-        Preset("Kimi（月之暗面）", "https://api.moonshot.cn/v1", "国内可用"),
-        Preset("硅基流动", "https://api.siliconflow.cn/v1", "国内可用，也能识别语音"),
+        Preset("DeepSeek", "https://api.deepseek.com/v1", ""),
+        Preset("通义千问（阿里云百炼）", "https://dashscope.aliyuncs.com/compatible-mode/v1", ""),
+        Preset("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", ""),
+        Preset("Kimi（月之暗面）", "https://api.moonshot.cn/v1", ""),
+        Preset("硅基流动", "https://api.siliconflow.cn/v1", "也能识别语音"),
         Preset("OpenAI", "https://api.openai.com/v1", "也能识别语音"),
         Preset("Claude", "https://api.anthropic.com/v1", ""),
         Preset("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", ""),
@@ -60,6 +60,19 @@ object AiEndpoint {
     /** 显示用的名字：认得的服务显示名称，其他的显示域名 */
     fun displayName(url: String): String =
         PRESETS.firstOrNull { it.url == url }?.name ?: url.toHttpUrlOrNull()?.host ?: url
+
+    /** 键盘上的小标签放不下全名：不带括号里的说明 */
+    fun shortName(url: String): String = displayName(url).substringBefore('（')
+
+    /**
+     * 会「先想一想再答」的模型，翻译、改错字时不需要想：DeepSeek 关掉后一句话从约 2 秒降到约 0.5 秒。
+     * 各家的写法不同，只给认得的加；不认得的服务什么都不加，免得被当成错误请求
+     */
+    internal fun noThinking(url: String): Pair<String, Any>? = when (url.toHttpUrlOrNull()?.host) {
+        "api.deepseek.com", "open.bigmodel.cn", "api.moonshot.cn" -> "thinking" to JSONObject().put("type", "disabled")
+        "dashscope.aliyuncs.com", "api.siliconflow.cn" -> "enable_thinking" to false
+        else -> null
+    }
 
     /** 整理用户粘贴的地址：补 https，去掉结尾的 /chat/completions 和斜杠。不对时返回 null */
     fun normalizeUrl(input: String): String? {
@@ -116,20 +129,23 @@ object AiEndpoint {
 
     /** 问一句，拿回纯文字。需要在后台线程调用 */
     fun chat(cfg: Config, system: String, user: String, client: OkHttpClient = http): String {
-        fun body(temperature: Boolean) = JSONObject().apply {
+        fun body(extras: Boolean) = JSONObject().apply {
             put("model", cfg.model)
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", system))
                 put(JSONObject().put("role", "user").put("content", user))
             })
-            if (temperature) put("temperature", 0.2)
+            if (extras) {
+                put("temperature", 0.2)
+                noThinking(cfg.url)?.let { (k, v) -> put(k, v) }
+            }
             put("stream", false)
         }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
-        fun call(temperature: Boolean) = IfboardSync.executeFriendly(
-            client, request(cfg, "/chat/completions").post(body(temperature)).build()
+        fun call(extras: Boolean) = IfboardSync.executeFriendly(
+            client, request(cfg, "/chat/completions").post(body(extras)).build()
         )
-        // 有些推理模型不接受 temperature，去掉再试一次
+        // 有些模型不接受 temperature 或关闭思考，去掉再试一次
         val resp = call(true).let { if (it.code == 400) { it.close(); call(false) } else it }
         return resp.use { r ->
             if (!r.isSuccessful) error(errorFor(r))

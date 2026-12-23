@@ -68,10 +68,7 @@ class SetupGuideFragment : Fragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         ui = GuideUi(requireContext())
-        val column = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24f), dp(8f), dp(24f), dp(16f))
-        }
+        val column = GuideColumn(requireContext())
         when (page) {
             SetupPage.Typing -> buildTyping(column)
             SetupPage.Extras -> buildExtras(column)
@@ -548,6 +545,12 @@ class SetupGuideFragment : Fragment() {
         }
         renderToolbarCard()
         switch("剪贴板历史", "记住复制过的文字，只存在这台手机上", AppPrefs.getInstance().clipboard.clipboardListening)
+        val shots = org.fcitx.fcitx5.android.input.clipboard.Screenshots
+        ui.toggle(this, "截图也放进剪贴板", "截完图，在键盘上点一下就能发。需要允许读取照片${shots.pickAll}",
+            shots.wanted(requireContext()) && !shots.needsPermission(requireContext())) {
+            shots.setWanted(requireContext(), it)
+            if (it) org.fcitx.fcitx5.android.ui.main.PhotoPermissionActivity.ask(requireActivity())
+        }
         val more = ui.fold(this, "更多小习惯", "按键气泡、成对符号、地球键、边框流光等")
         switch("按键气泡", "按下时在手指上方放大显示字母", kb.popupOnKeyPress, more)
         switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols, more)

@@ -111,6 +111,59 @@ public static class RimeConfigService
         WriteFlypyCustomYaml(prefs);
         foreach (var id in RimeSchemaCatalog.OtherDoublePinyin.Where(RimeSchemaCatalog.Installed))
             File.WriteAllText(RimeSchemaCatalog.CustomFile(id), BuildDoublePinyinCustomYaml(prefs), new UTF8Encoding(false));
+        SyncShiftIntoSchemas(prefs, Paths.RimeUserDir);
+    }
+
+    private const string ShiftKeyPath = "ascii_composer/switch_key/";
+
+    /// <summary>方案自己写了 switch_key（自己导入的虎码、音形方案里常见）</summary>
+    private static readonly System.Text.RegularExpressions.Regex OwnSwitchKey = new(
+        @"^ascii_composer:[^\n]*\n(?:[ \t]+[^\n]*\n|[ \t]*#[^\n]*\n|[ \t]*\n)*?[ \t]+switch_key:", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+    /// <summary>
+    /// 方案自带的 Shift 设定会盖过总设置，「单按 Shift 不切换」对它就不起作用。给这些方案的补丁里也写上同样的选择。
+    /// 返回 true 表示有文件改动，需要重新部署。
+    /// </summary>
+    internal static bool SyncShiftIntoSchemas(RimePreferences prefs, string rimeDir)
+    {
+        if (!Directory.Exists(rimeDir)) return false;
+        var changed = false;
+        foreach (var file in Directory.GetFiles(rimeDir, "*.schema.yaml"))
+        {
+            try
+            {
+                if (!OwnSwitchKey.IsMatch(File.ReadAllText(file, Encoding.UTF8).Replace("\r\n", "\n") + "\n")) continue;
+                var custom = Path.Combine(rimeDir, Path.GetFileName(file).Replace(".schema.yaml", ".custom.yaml"));
+                var before = File.Exists(custom) ? File.ReadAllText(custom, Encoding.UTF8) : "";
+                var after = WithShift(before, prefs);
+                if (after == null || after == before) continue;
+                File.WriteAllText(custom, after, new UTF8Encoding(false));
+                changed = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 一个方案写不了不影响其他方案
+            }
+        }
+        return changed;
+    }
+
+    /// <summary>在方案补丁里写上两个 Shift 的设定，其余内容不动；认不出 patch: 时返回 null，不乱改</summary>
+    internal static string? WithShift(string yaml, RimePreferences prefs)
+    {
+        var nl = yaml.Contains("\r\n") ? "\r\n" : "\n";
+        var text = System.Text.RegularExpressions.Regex.Replace(yaml,
+            @"^[ \t]+[""']?" + ShiftKeyPath + @"Shift_[LR][""']?:[^\n]*(?:\n|\z)", "", System.Text.RegularExpressions.RegexOptions.Multiline);
+        var lines = $"  {ShiftKeyPath}Shift_L: {(prefs.ShiftLeftSwitch ? prefs.ShiftComposing : "noop")}{nl}" +
+                    $"  {ShiftKeyPath}Shift_R: {(prefs.ShiftRightSwitch ? prefs.ShiftComposing : "noop")}{nl}";
+        if (string.IsNullOrWhiteSpace(text)) return "patch:" + nl + lines;
+        var m = System.Text.RegularExpressions.Regex.Match(text, @"^patch:[ \t]*(?:#[^\r\n]*)?(?:\r?\n|\z)", System.Text.RegularExpressions.RegexOptions.Multiline);
+        if (!m.Success) return null;
+        // 沿用原来的缩进，不然整个文件会读不出来
+        var indent = System.Text.RegularExpressions.Regex.Match(text[(m.Index + m.Length)..], @"^([ \t]+)[^\s#]", System.Text.RegularExpressions.RegexOptions.Multiline);
+        if (indent.Success) lines = lines.Replace("  " + ShiftKeyPath, indent.Groups[1].Value + ShiftKeyPath);
+        var head = m.Value.EndsWith('\n') ? "" : nl;
+        return text.Insert(m.Index + m.Length, head + lines);
     }
 
     /// <summary>启用或关闭万象语法模型配置（下载完成后自动启用、卸载后自动关闭，避免缺文件时引用悬挂）</summary>
@@ -336,6 +389,8 @@ public static class RimeConfigService
             File.WriteAllText(yaml, txt, new UTF8Encoding(false));
             patched = true;
         }
+        // 新导入的方案、同步下来的设置，都让 Shift 跟总设置一致
+        if (File.Exists(Paths.DefaultCustomYaml)) patched |= SyncShiftIntoSchemas(LoadPreferences(), Paths.RimeUserDir);
         // Lua 内容变了也要重新部署，Rime 才会重新加载脚本
         return patched || luaChanged;
     }
