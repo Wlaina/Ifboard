@@ -906,7 +906,7 @@ object ClipSync {
         if (file != null) markGot(id)
         if (quiet) {
             Timber.i("clip sync: stored %s %dB via %s", mime, body.size, via)
-            setStatus("正在接收 $name 的文件（$via）")
+            setStatus("已收到 $name 的${if (image != null) "图片" else "文件 $file（已存到 下载/Ifboard）"}（$via）")
             return
         }
         main.post {
