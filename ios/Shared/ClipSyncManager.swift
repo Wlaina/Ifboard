@@ -866,8 +866,10 @@ final class ClipSyncManager {
             reached = true
             found += r.receivedClips
         }
-        if let newest = found.filter({ $0.str("file") == nil && !$0.body.isEmpty }).max(by: { $0.long("ts") < $1.long("ts") }) {
-            _ = await applyRemoteClips([newest], via: "手动", defaultPeerName: "电脑", allowWritePasteboard: true)
+        if let newest = found.filter({ ($0.str("file") == nil || $0.str("mime")?.hasPrefix("image/") == true) && $0.long("quiet") != 1 && !$0.body.isEmpty }).max(by: { $0.long("ts") < $1.long("ts") }) {
+            // 和它一起复制的其他图片只进历史
+            let others = found.filter { $0.long("quiet") == 1 }
+            _ = await applyRemoteClips(others + [newest], via: "手动", defaultPeerName: "电脑", allowWritePasteboard: true)
             return Self.received(mime: newest.str("mime") ?? "text/plain", data: newest.body, from: newest.str("name"))
         }
 
@@ -1638,16 +1640,18 @@ final class ClipSyncManager {
             let body = msg.body
             guard !body.isEmpty, body.count <= Self.maxLanItemBytes else { continue }
             guard rememberSeen(id) else { continue }
-            noteClipTs(msg.long("ts"))
+            // 电脑一次复制了好几个文件，这个不是最后一个：收好就行，剪贴板留给最后一个
+            let quiet = msg.long("quiet") == 1
+            if !quiet { noteClipTs(msg.long("ts")) }
 
             let from = msg.str("from")
             if let from, from != deviceId {
                 SharedSettings.shared.clipSyncLastPcClipId = id
             }
-            // 暂跳过文件类型消息（传输文件本阶段占位）
-            if msg.str("file") != nil { continue }
-
             let mime = msg.str("mime") ?? "text/plain"
+            // 在电脑的文件夹里复制的图片带着文件名，和截图一样收下；别的文件走「传输文件」，不进剪贴板
+            if msg.str("file") != nil && !mime.hasPrefix("image/") { continue }
+
             let ts = msg.long("ts") > 0 ? msg.long("ts") : ClipboardStore.nowMs()
             let peerName = msg.str("name") ?? defaultPeerName
             let hash = ClipSyncCrypto.contentHash(mime: mime, data: body)
@@ -1661,8 +1665,10 @@ final class ClipSyncManager {
                 }
             } else if mime.hasPrefix("image/") {
                 ClipboardStore.shared.addImage(data: body, mime: mime, id: id, timestampMs: ts, sourceName: peerName)
-                latestImageToPasteboard = (body, hash)
-                latestTextToPasteboard = nil
+                if !quiet {
+                    latestImageToPasteboard = (body, hash)
+                    latestTextToPasteboard = nil
+                }
                 appliedCount += 1
             } else if let text = String(data: body, encoding: .utf8), !text.isEmpty {
                 ClipboardStore.shared.addText(text, id: id, timestampMs: ts, sourceName: peerName)

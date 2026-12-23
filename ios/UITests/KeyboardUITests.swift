@@ -247,6 +247,7 @@ final class KeyboardUITests: XCTestCase {
 
     func testTranslateSettings() {
         app.launchEnvironment = [:]
+        app.launchArguments = ["-ifboard.onboarding.sync_done", "YES"] // 不要弹首次引导
         app.launch()
         sleep(3)
         shot("主页")
