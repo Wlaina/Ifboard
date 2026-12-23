@@ -511,6 +511,14 @@ enum SettingsSearchCatalog {
             keywords: "密码 数字行 工具栏 mm szh"
         ),
         SearchableSettingItem(
+            id: "translateShowScheme",
+            category: .keys,
+            sectionTitle: "键盘行为",
+            title: "翻译时显示当前方案",
+            subtitle: "翻译框右边写着现在用的是哪家",
+            keywords: "翻译 方案 标签 谷歌 微软 显示 fy fa"
+        ),
+        SearchableSettingItem(
             id: "resetKeyboardOnFocusChange",
             category: .keys,
             sectionTitle: "键盘行为",

@@ -250,6 +250,7 @@ enum SettingDescriptions {
     static let englishDoubleSpacePeriod = "仅英文：连按两下空格自动输入句号和空格"
 
     static let expandToolbarByDefault = "没在打字时，键盘上方一直显示工具栏（翻译、剪贴板、表情等），和 Gboard 一样"
+    static let translateShowScheme = "翻译框右边写着现在用的是哪家，如「谷歌翻译」"
     static let toolbarNumRowOnPassword = "输入密码时在工具栏位置显示一排数字，方便输入数字密码"
     static let resetKeyboardOnFocusChange = "切换到另一个输入框时，自动回到字母键盘（而不是停在符号或表情页）"
     static let popupOnKeyPress = "按下按键时在上方弹出放大的字符气泡"
@@ -301,6 +302,7 @@ final class SharedSettings {
         static let englishDoubleSpacePeriod = "ifboard.kb.gb_double_space_period"
 
         static let expandToolbarByDefault = "ifboard.kb.expand_toolbar_by_default"
+        static let translateShowScheme = "ifboard.translate.show_scheme"
         static let toolbarNumRowOnPassword = "ifboard.kb.toolbar_num_row_on_password"
         static let resetKeyboardOnFocusChange = "ifboard.kb.reset_keyboard_on_focus_change"
         static let popupOnKeyPress = "ifboard.kb.popup_on_key_press"
@@ -746,6 +748,11 @@ final class SharedSettings {
     }
 
     /// 密码框在工具栏位置显示快捷数字行（默认 true）
+    var translateShowScheme: Bool {
+        get { bool(forKey: Key.translateShowScheme, default: true) }
+        set { defaults.set(newValue, forKey: Key.translateShowScheme) }
+    }
+
     var toolbarNumRowOnPassword: Bool {
         get { bool(forKey: Key.toolbarNumRowOnPassword, default: true) }
         set { defaults.set(newValue, forKey: Key.toolbarNumRowOnPassword) }

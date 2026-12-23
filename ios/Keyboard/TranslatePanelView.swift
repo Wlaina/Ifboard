@@ -94,6 +94,7 @@ final class TranslatePanelView: UIView {
     private let clearButton = UIButton(type: .system)
     /// 写着「现在用的是哪家翻译」的小标签
     private let schemeLabel = UILabel()
+    private var schemeWidth: NSLayoutConstraint?
     private var lastUsedMicrosoft: Bool?
     private var inputLabelTrailingToBox: NSLayoutConstraint?
     private var inputLabelTrailingToClear: NSLayoutConstraint?
@@ -192,9 +193,12 @@ final class TranslatePanelView: UIView {
         NSLayoutConstraint.activate([
             schemeLabel.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
             schemeLabel.heightAnchor.constraint(equalToConstant: 22),
-            schemeLabel.widthAnchor.constraint(equalToConstant: 60),
             inputLabel.trailingAnchor.constraint(equalTo: schemeLabel.leadingAnchor, constant: -6),
         ])
+
+        let width = schemeLabel.widthAnchor.constraint(equalToConstant: 60)
+        width.isActive = true
+        schemeWidth = width
 
         let trailToBox = schemeLabel.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -10)
         let trailToClear = schemeLabel.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4)
@@ -688,6 +692,10 @@ final class TranslatePanelView: UIView {
     private func updateInputDisplay() {
         let theme = KeyStyle.theme(isDark)
         let microsoft = lastUsedMicrosoft ?? (Date() < Self.googleRetryAt)
+        // 设置里可以关掉；关掉后不留空位
+        let showScheme = SharedSettings.shared.translateShowScheme
+        schemeLabel.isHidden = !showScheme
+        schemeWidth?.constant = showScheme ? 60 : 0
         schemeLabel.text = !hasFullAccess ? "未联网" : microsoft ? "微软翻译" : "谷歌翻译"
         schemeLabel.accessibilityLabel = "现在用的方案：\(schemeLabel.text ?? "")"
         schemeLabel.textColor = theme.candidateComment

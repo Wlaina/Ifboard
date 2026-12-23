@@ -832,6 +832,13 @@ struct KeysSettingsView: View {
                 .settingAnchor("toolbarNumRowOnPassword", highlightedId: highlightedId)
 
                 SettingToggleRow(
+                    title: "翻译时显示当前方案",
+                    note: SettingDescriptions.translateShowScheme,
+                    isOn: $store.translateShowScheme
+                )
+                .settingAnchor("translateShowScheme", highlightedId: highlightedId)
+
+                SettingToggleRow(
                     title: "切换输入框时重置到字母键盘",
                     note: SettingDescriptions.resetKeyboardOnFocusChange,
                     isOn: $store.resetKeyboardOnFocusChange
