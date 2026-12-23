@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="docs/images/icon-if.png" width="88" height="88" alt="Ifboard 的 If 图标">&nbsp;&nbsp;
+  <img src="docs/images/icon-keyboard.svg" width="88" height="88" alt="Ifboard 的键盘图标">
+</p>
+
 <h1 align="center">Ifboard</h1>
 
 <p align="center">手机和电脑通用的中文输入法。开源，无广告，不上传输入内容。</p>
