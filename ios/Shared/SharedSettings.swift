@@ -1598,6 +1598,7 @@ private enum PolishSettingsKey {
     static let pickerSchemas = "ifboard.rime.picker_schemas"
     static let candidateShowPinyin = "ifboard.kb.candidate_show_pinyin"
     static let keySwipeEnabled = "ifboard.kb.key_swipe_enabled"
+    static let keySwipeRestSilent = "ifboard.kb.key_swipe_rest_silent"
     static let keySwipeActions = "ifboard.kb.key_swipe_actions"
     static let englishLayout = "ifboard.kb.english_layout"
 
@@ -1650,6 +1651,7 @@ private final class PolishHotCacheBox {
         var lastPickerModeRaw: Int = 0
         var clipboardHistoryLimit: Int = 20
         var keySwipeEnabled: Bool = false
+        var keySwipeRestSilent: Bool = false
         var keySwipeActionsRaw: String = ""
         var keySwipeBindings: [Character: KeySwipeBinding] = [:]
         var englishLayout: EnglishLayout = .qwerty
@@ -1727,6 +1729,7 @@ extension SharedSettings {
         }
         next.keySwipeEnabled = (d.object(forKey: PolishSettingsKey.keySwipeEnabled) != nil)
             ? d.bool(forKey: PolishSettingsKey.keySwipeEnabled) : false
+        next.keySwipeRestSilent = d.bool(forKey: PolishSettingsKey.keySwipeRestSilent)
         let rawSwipe = d.string(forKey: PolishSettingsKey.keySwipeActions) ?? ""
         next.keySwipeActionsRaw = rawSwipe
         next.keySwipeBindings = KeySwipeActions.parse(rawSwipe)
@@ -2239,6 +2242,26 @@ extension SharedSettings {
             box.values.keySwipeEnabled = newValue
             box.lock.unlock()
             defaults.set(newValue, forKey: PolishSettingsKey.keySwipeEnabled)
+        }
+    }
+
+    /// 打开下滑动作后，没指定动作的键什么都不做，而不是照旧输入符号（默认关闭）
+    var keySwipeRestSilent: Bool {
+        get {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            let v = box.values.keySwipeRestSilent
+            box.lock.unlock()
+            return v
+        }
+        set {
+            ensurePolishCacheLoaded()
+            let box = PolishHotCacheBox.shared
+            box.lock.lock()
+            box.values.keySwipeRestSilent = newValue
+            box.lock.unlock()
+            defaults.set(newValue, forKey: PolishSettingsKey.keySwipeRestSilent)
         }
     }
 

@@ -92,6 +92,9 @@ final class TranslatePanelView: UIView {
     private let inputBox = UIView()
     private let inputLabel = UILabel()
     private let clearButton = UIButton(type: .system)
+    /// 写着「现在用的是哪家翻译」的小标签
+    private let schemeLabel = UILabel()
+    private var lastUsedMicrosoft: Bool?
     private var inputLabelTrailingToBox: NSLayoutConstraint?
     private var inputLabelTrailingToClear: NSLayoutConstraint?
     private let langRow = UIView()
@@ -179,8 +182,22 @@ final class TranslatePanelView: UIView {
         clearButton.addTarget(self, action: #selector(handleClearTap), for: .touchUpInside)
         inputBox.addSubview(clearButton)
 
-        let trailToBox = inputLabel.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -14)
-        let trailToClear = inputLabel.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4)
+        schemeLabel.font = GboardFont.font(ofSize: 11)
+        schemeLabel.textAlignment = .center
+        schemeLabel.layer.cornerRadius = 11
+        schemeLabel.clipsToBounds = true
+        schemeLabel.translatesAutoresizingMaskIntoConstraints = false
+        schemeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        inputBox.addSubview(schemeLabel)
+        NSLayoutConstraint.activate([
+            schemeLabel.centerYAnchor.constraint(equalTo: inputBox.centerYAnchor),
+            schemeLabel.heightAnchor.constraint(equalToConstant: 22),
+            schemeLabel.widthAnchor.constraint(equalToConstant: 60),
+            inputLabel.trailingAnchor.constraint(equalTo: schemeLabel.leadingAnchor, constant: -6),
+        ])
+
+        let trailToBox = schemeLabel.trailingAnchor.constraint(equalTo: inputBox.trailingAnchor, constant: -10)
+        let trailToClear = schemeLabel.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4)
         inputLabelTrailingToBox = trailToBox
         inputLabelTrailingToClear = trailToClear
 
@@ -274,6 +291,7 @@ final class TranslatePanelView: UIView {
         refreshSettings()
         srcCode = SharedSettings.shared.translateSourceLang
         dstCode = SharedSettings.shared.translateTargetLang
+        lastUsedMicrosoft = nil
         resetBuffer(commitExisting: false)
         refreshLangLabels()
         updateInputDisplay()
@@ -483,6 +501,7 @@ final class TranslatePanelView: UIView {
             send(req, parse: Self.parseGoogleTranslateJSON) { [weak self] text in
                 guard let self else { return }
                 if let text {
+                    self.lastUsedMicrosoft = false
                     self.showTranslation(text, for: query, commitImmediately: commitImmediately)
                 } else {
                     Self.googleRetryAt = Date().addingTimeInterval(Self.googlePause)
@@ -499,6 +518,7 @@ final class TranslatePanelView: UIView {
         send(req, parse: Self.parseMicrosoftTranslateJSON) { [weak self] text in
             guard let self else { return }
             if let text {
+                self.lastUsedMicrosoft = true
                 self.showTranslation(text, for: query, commitImmediately: commitImmediately)
             } else {
                 Self.googleRetryAt = .distantPast // 多半是整个断网了，网一好就该马上能用
@@ -530,6 +550,7 @@ final class TranslatePanelView: UIView {
         lastInsertedTranslation = text
         translatedForSource = query
         statusHint = nil
+        updateInputDisplay()
         delegate?.translatePanel(self, didUpdateTranslationMarkedText: text)
         if commitImmediately {
             lastInsertedTranslation = ""
@@ -553,7 +574,7 @@ final class TranslatePanelView: UIView {
         return req
     }
 
-    /// 微软网页翻译的公开接口，不用密钥，国内一般能连
+    /// 微软网页翻译的公开接口，不用密钥
     private static func microsoftRequest(_ query: String, sl: String, tl: String) -> URLRequest? {
         func code(_ c: String) -> String { c == "zh-CN" ? "zh-Hans" : c == "zh-TW" ? "zh-Hant" : c }
         var comps = URLComponents(string: "https://edge.microsoft.com/translate/translatetext")
@@ -666,6 +687,11 @@ final class TranslatePanelView: UIView {
 
     private func updateInputDisplay() {
         let theme = KeyStyle.theme(isDark)
+        let microsoft = lastUsedMicrosoft ?? (Date() < Self.googleRetryAt)
+        schemeLabel.text = !hasFullAccess ? "未联网" : microsoft ? "微软翻译" : "谷歌翻译"
+        schemeLabel.accessibilityLabel = "现在用的方案：\(schemeLabel.text ?? "")"
+        schemeLabel.textColor = theme.candidateComment
+        schemeLabel.backgroundColor = theme.candidateComment.withAlphaComponent(0.12)
         let combined = sourceBuffer + composingText
         let showClear = !combined.isEmpty
         clearButton.isHidden = !showClear

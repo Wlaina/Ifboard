@@ -81,6 +81,16 @@ struct KeySwipeSettingsView: View {
                 Text("这里的「滑行输入」开关与「按键与手势」里的滑行输入完全同步。滑行输入过程中不会触发按键下滑动作。")
             }
 
+            Section {
+                SettingToggleRow(
+                    title: "没指定动作的键不起作用",
+                    note: "关着时，没指定的键照旧滑出符号",
+                    isOn: $store.keySwipeRestSilent
+                )
+            }
+            .disabled(!store.keySwipeEnabled)
+            .opacity(store.keySwipeEnabled ? 1.0 : 0.45)
+
             Section("快速设置") {
                 Button {
                     store.applyRecommendedKeySwipeBindings()
@@ -131,7 +141,7 @@ struct KeySwipeSettingsView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                if let binding = store.keySwipeBindings[letter] {
+                                if let binding = store.keySwipeBindings[letter], !binding.short.isEmpty {
                                     StatusPillBadge(
                                         text: binding.short,
                                         tint: AppTheme.brandInk,
@@ -177,6 +187,7 @@ struct KeySwipeSettingsView: View {
         if let binding = store.keySwipeBindings[letter] {
             return binding.label
         }
+        if store.keySwipeRestSilent { return "默认：无动作" }
         let sym = KeySwipeActions.defaultSymbols[letter] ?? ""
         return "默认：输入 \(sym)"
     }

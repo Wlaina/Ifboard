@@ -38,6 +38,14 @@ final class KeySwipeActionsTests: XCTestCase {
         )
     }
 
+    func testKeysWithoutActionCanDoNothing() {
+        let map: [Character: KeySwipeBinding] = ["c": .command(.copy)]
+        XCTAssertNil(KeySwipeActions.effectiveBinding(for: "q", enabled: true, bindings: map))
+        XCTAssertEqual(KeySwipeActions.effectiveBinding(for: "q", enabled: true, bindings: map, restSilent: true), .command(.none))
+        XCTAssertEqual(KeySwipeActions.effectiveBinding(for: "c", enabled: true, bindings: map, restSilent: true), .command(.copy))
+        XCTAssertNil(KeySwipeActions.effectiveBinding(for: "q", enabled: false, bindings: map, restSilent: true))
+    }
+
     func testAllCommandsRoundTripIndividually() {
         let letters = Array("abcdefghijklmnopqrstuvwxyz")
         var map: [Character: KeySwipeBinding] = [:]

@@ -72,7 +72,7 @@ struct CategoryDetailRouter: View {
         case .soundHaptic:
             SoundHapticSettingsView(store: store, highlightedId: highlightedId)
         case .clipboard:
-            ClipboardSettingsView(store: store, highlightedId: highlightedId)
+            ClipboardSettingsView(store: store, clipSyncVM: clipSyncVM, onOpenSyncWizard: onOpenSyncWizard, highlightedId: highlightedId)
         case .syncTransfer:
             SyncTransferSettingsView(
                 store: store,
@@ -1202,6 +1202,8 @@ struct SoundHapticSettingsView: View {
 
 struct ClipboardSettingsView: View {
     @ObservedObject var store: SettingsStore
+    @ObservedObject var clipSyncVM: ClipSyncSettingsViewModel
+    let onOpenSyncWizard: () -> Void
     let highlightedId: String?
 
     @State private var showClearClipboardConfirm = false
@@ -1223,6 +1225,20 @@ struct ClipboardSettingsView: View {
             }
 
             if store.clipboardListening {
+                Section {
+                    Toggle("剪贴板同步", isOn: Binding(
+                        get: { clipSyncVM.syncEnabled },
+                        set: { on in
+                            clipSyncVM.setSyncEnabled(on)
+                            // 还没和别的设备连上，光打开没用，直接带去设置
+                            if on && !ClipSyncManager.shared.isPaired { onOpenSyncWizard() }
+                        }
+                    ))
+                    .settingAnchor("clipSyncHere", highlightedId: highlightedId)
+                } footer: {
+                    Text("和电脑、其他手机共用剪贴板。与「同步与传输」里的是同一个开关，同步方式在那边改。")
+                }
+
                 Section("历史与快捷粘贴") {
                     VStack(alignment: .leading, spacing: 4) {
                         Picker("剪贴板历史保留条数", selection: $store.clipboardHistoryLimit) {

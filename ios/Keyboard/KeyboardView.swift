@@ -245,6 +245,12 @@ final class KeyboardView: UIView {
             invalidateStaticKeys()
         }
     }
+    var keySwipeRestSilent: Bool = false {
+        didSet {
+            if oldValue != keySwipeRestSilent && keySwipeEnabled { invalidateStaticKeys() }
+        }
+    }
+
     var keySwipeBindings: [Character: KeySwipeBinding] = [:] {
         didSet {
             guard oldValue != keySwipeBindings else { return }
@@ -306,13 +312,16 @@ final class KeyboardView: UIView {
 
     private func effectiveKeySwipeBinding(for letter: String) -> KeySwipeBinding? {
         guard keySwipeEnabled, let ch = letter.first else { return nil }
-        return KeySwipeActions.effectiveBinding(for: ch, enabled: true, bindings: keySwipeBindings)
+        return KeySwipeActions.effectiveBinding(for: ch, enabled: true, bindings: keySwipeBindings, restSilent: keySwipeRestSilent)
     }
 
     /// 对齐安卓 BaseKeyboard.swipeDirectionOf：即使关掉「滑动输入符号」，设了自定义下滑动作的键仍可向下滑触发
     /// 没有下滑符号的键（滑行布局），整个滑动都归滑行输入
     private func effectiveSwipeDirection(for letter: String, swipe: String) -> SwipeSymbolDirection {
-        if effectiveKeySwipeBinding(for: letter) != nil {
+        let binding = effectiveKeySwipeBinding(for: letter)
+        // 「无动作」：这一滑不归按键管，留给滑行输入
+        if binding == .command(.none) { return .disabled }
+        if binding != nil {
             return swipeSymbolDirection == .disabled ? .down : swipeSymbolDirection
         }
         return swipe.isEmpty ? .disabled : swipeSymbolDirection

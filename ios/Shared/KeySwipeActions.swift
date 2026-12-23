@@ -20,6 +20,8 @@ public enum KeySwipeCommand: String, CaseIterable, Identifiable, Equatable, Hash
     case switchInputMethod = "switch_im"
     case hideKeyboard = "hide"
     case settings = "settings"
+    /// 滑了也不起作用，不输入符号
+    case none = "none"
 
     public var id: String { rawValue }
 
@@ -43,6 +45,7 @@ public enum KeySwipeCommand: String, CaseIterable, Identifiable, Equatable, Hash
         case .switchInputMethod: return "切换"
         case .hideKeyboard: return "收起"
         case .settings: return "设置"
+        case .none: return ""
         }
     }
 
@@ -66,6 +69,7 @@ public enum KeySwipeCommand: String, CaseIterable, Identifiable, Equatable, Hash
         case .switchInputMethod: return "切换下一个输入法"
         case .hideKeyboard: return "收起键盘"
         case .settings: return "打开 Ifboard 设置"
+        case .none: return "无动作"
         }
     }
 }
@@ -178,10 +182,11 @@ public enum KeySwipeActions {
     public static func effectiveBinding(
         for letter: Character,
         enabled: Bool,
-        bindings: [Character: KeySwipeBinding]
+        bindings: [Character: KeySwipeBinding],
+        restSilent: Bool = false
     ) -> KeySwipeBinding? {
         guard enabled, let lower = normalizedAsciiLowercase(letter) else { return nil }
-        return bindings[lower]
+        return bindings[lower] ?? (restSilent ? .command(.none) : nil)
     }
 
     /// Swift 把 `\r\n` 当成一个 Character，按 `\n` 拆分或替换都碰不到它，必须先统一换行

@@ -719,6 +719,14 @@ enum SettingsSearchCatalog {
             keywords: "剪贴板 总开关 开关 历史 记录 复制 jtb zkg ls"
         ),
         SearchableSettingItem(
+            id: "clipSyncHere",
+            category: .clipboard,
+            sectionTitle: "剪贴板同步",
+            title: "剪贴板同步",
+            subtitle: "和电脑、其他手机共用剪贴板",
+            keywords: "剪贴板 同步 开关 电脑 jtb tb"
+        ),
+        SearchableSettingItem(
             id: "clipboardHistoryLimit",
             category: .clipboard,
             sectionTitle: "本地剪贴板",

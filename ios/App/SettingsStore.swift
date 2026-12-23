@@ -40,6 +40,7 @@ final class SettingsStore: ObservableObject {
     @Published var glideLearn: Bool { didSet { settings.glideLearn = glideLearn } }
     @Published var englishLayout: EnglishLayout { didSet { settings.englishLayout = englishLayout } }
     @Published var keySwipeEnabled: Bool { didSet { settings.keySwipeEnabled = keySwipeEnabled } }
+    @Published var keySwipeRestSilent: Bool { didSet { settings.keySwipeRestSilent = keySwipeRestSilent } }
     @Published var keySwipeBindings: [Character: KeySwipeBinding] { didSet { settings.keySwipeBindings = keySwipeBindings } }
     @Published var oneHandedMode: OneHandedMode { didSet { settings.oneHandedMode = oneHandedMode } }
     @Published var touchModelSnapshot: TypoCorrector.TouchModelSnapshot
@@ -227,6 +228,7 @@ final class SettingsStore: ObservableObject {
         glideLearn = settings.glideLearn
         englishLayout = settings.englishLayout
         keySwipeEnabled = settings.keySwipeEnabled
+        keySwipeRestSilent = settings.keySwipeRestSilent
         keySwipeBindings = settings.keySwipeBindings
         oneHandedMode = settings.oneHandedMode
         TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
@@ -320,6 +322,7 @@ final class SettingsStore: ObservableObject {
         glideLearn = settings.glideLearn
         englishLayout = settings.englishLayout
         keySwipeEnabled = settings.keySwipeEnabled
+        keySwipeRestSilent = settings.keySwipeRestSilent
         keySwipeBindings = settings.keySwipeBindings
         oneHandedMode = settings.oneHandedMode
         TypoCorrector.shared.reloadFromStorage(baseDirectory: settings.rimeUserDataDirectory())
@@ -394,6 +397,7 @@ final class SettingsStore: ObservableObject {
 
     func clearAllKeySwipeBindings() {
         keySwipeBindings = [:]
+        keySwipeRestSilent = false
     }
 
     var keySwipeSummaryText: String {

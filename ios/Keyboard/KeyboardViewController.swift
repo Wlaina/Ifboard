@@ -722,6 +722,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.glideTypingTrail = s.glideTypingTrail
         applyActiveKeyboardLayout()
         keyboard.keySwipeEnabled = s.keySwipeEnabled
+        keyboard.keySwipeRestSilent = s.keySwipeRestSilent
         keyboard.keySwipeBindings = s.keySwipeBindings
         keyboard.punctuationPosition = s.punctuationPosition
         keyboard.keyCornerRadiusOverride = s.keyCornerRadiusOverride
@@ -2578,6 +2579,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didTriggerKeySwipe binding: KeySwipeBinding) {
+        if binding == .command(.none) { return }
         glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
@@ -2643,6 +2645,8 @@ final class KeyboardViewController: UIInputViewController,
             if !openHostApp(route: "settings") {
                 candidateBar.showToast("请在 Ifboard 主 App 中打开设置")
             }
+        case .none:
+            break
         }
     }
 
