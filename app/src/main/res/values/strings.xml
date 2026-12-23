@@ -415,6 +415,13 @@
     <string name="ifb_side_pad_off">Off</string>
     <string name="ifb_side_pad_left">On the left</string>
     <string name="ifb_side_pad_right">On the right</string>
+    <string name="ifb_handwriting_pause">Pause before recognizing</string>
+    <string name="ifb_handwriting_pen">Stroke thickness</string>
+    <string name="ifb_handwriting_space">Add spaces between English words</string>
+    <string name="ifb_handwriting_stay">Keep using handwriting</string>
+    <string name="ifb_handwriting_stylus">Write directly in text fields</string>
+    <string name="ifb_handwriting_scribble">Edit text with pen gestures</string>
+    <string name="ifb_handwriting_pen_bar">Show a small toolbar when the keyboard is closed</string>
     <string name="ifb_side_pad_width">Number pad width</string>
     <string name="ifb_side_pad_order">Number order</string>
     <string name="ifb_side_pad_order_phone">1 2 3 on top</string>

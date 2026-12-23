@@ -6,6 +6,7 @@
     android:settingsActivity="org.fcitx.fcitx5.android.ui.main.MainActivity"
     android:supportsInlineSuggestions="true"
     android:supportsSwitchingToNextInputMethod="true"
+    android:supportsStylusHandwriting="true"
     tools:targetApi="30">
     <subtype
         android:icon="@mipmap/ic_launcher"

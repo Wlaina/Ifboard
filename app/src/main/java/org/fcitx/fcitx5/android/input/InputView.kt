@@ -36,6 +36,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
@@ -59,6 +60,7 @@ import org.fcitx.fcitx5.android.input.keyboard.SideInsets
 import org.fcitx.fcitx5.android.input.keyboard.KeyView
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.picker.emojiPicker
 import org.fcitx.fcitx5.android.input.picker.emoticonPicker
 import org.fcitx.fcitx5.android.input.picker.symbolPicker
@@ -71,6 +73,8 @@ import org.mechdancer.dependency.DynamicScope
 import org.mechdancer.dependency.manager.wrapToUniqueComponent
 import org.mechdancer.dependency.plusAssign
 import splitties.dimensions.dp
+import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingPrefs
+import org.fcitx.fcitx5.android.input.handwriting.HandwritingWindow
 import splitties.views.dsl.constraintlayout.above
 import splitties.views.dsl.constraintlayout.below
 import splitties.views.dsl.constraintlayout.bottomOfParent
@@ -270,6 +274,38 @@ class InputView(
         }
     }
     val voiceBar by voiceBarLazy
+
+    /** 手写笔直接在输入框上写字时，候选盖在菜单栏上 */
+    private val inkBarLazy = lazy {
+        org.fcitx.fcitx5.android.input.handwriting.InkBar(themedContext, theme) { service.pickStylusCandidate(it) }.apply {
+            isClickable = true
+            // 一开始就藏着，下面才知道要把菜单栏让出来
+            isVisible = false
+            val bar = this
+            keyboardView.apply {
+                add(bar, lParams(matchParent, currentBarHeightPx()) {
+                    topToTopOf(kawaiiBar.view)
+                    centerHorizontally()
+                })
+            }
+            translationY = kawaiiBar.view.translationY
+        }
+    }
+
+    /** 从手写笔的小工具条点进来 */
+    fun openEmoji() = windowManager.attachWindow(PickerWindow.Key.Emoji)
+
+    fun showInkCandidates(list: List<String>) {
+        if (list.isEmpty() && !inkBarLazy.isInitialized()) return
+        val bar = inkBarLazy.value
+        if (list.isNotEmpty()) bar.show(list)
+        val on = list.isNotEmpty()
+        if (bar.isVisible != on) {
+            bar.isVisible = on
+            kawaiiBar.view.animate().cancel()
+            kawaiiBar.view.alpha = if (on) 0f else 1f
+        }
+    }
 
     /** 长按空格、字母键滑动动作：和点麦克风按钮一样 */
     fun startVoiceInput() = kawaiiBar.startVoice()
@@ -1348,7 +1384,9 @@ class InputView(
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
         keyboardWindow.refreshLayoutSettings()
         if (focusChangeResetKeyboard || !restarting) {
-            windowManager.attachWindow(KeyboardWindow)
+            if (HandwritingPrefs.shouldStay && !capFlags.has(CapabilityFlag.Password)) {
+                if (windowManager.attachedWindow !is HandwritingWindow) windowManager.attachWindow(HandwritingWindow())
+            } else windowManager.attachWindow(KeyboardWindow)
         }
         if (KeyboardResize.requested) {
             KeyboardResize.requested = false

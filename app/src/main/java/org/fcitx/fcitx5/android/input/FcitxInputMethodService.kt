@@ -20,6 +20,7 @@ import android.util.LruCache
 import android.util.Size
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -44,6 +45,10 @@ import androidx.autofill.inline.common.ViewStyle
 import androidx.autofill.inline.v1.InlineSuggestionUi
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
+import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingEngine
+import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingPrefs
+import org.fcitx.fcitx5.android.input.handwriting.PenBar
+import org.fcitx.fcitx5.android.input.handwriting.StylusWriting
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -121,6 +126,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         } else {
             showStatusIcon(StatusIconMapping.fromEntry(fcitx.runImmediately { inputMethodEntryCached }))
         }
+        // 接上实体键盘、或者用手指点了输入框
+        leavePenBar()
         window.window?.let {
             navbarMgr.evaluate(it, isVirtualKeyboard)
         }
@@ -139,6 +146,169 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private fun resetComposingState() {
         composing.clear()
         composingText = FormattedText.Empty
+        inkPlaced = false
+    }
+
+    // ---------------------------------------------------------------- 手写
+
+    /** 输入框里的组字是手写认出来的，不属于输入法引擎 */
+    private var inkPlaced = false
+
+    private fun inkText(text: String) = FormattedText(arrayOf(text), intArrayOf(TextFormatFlag.Underline.flag), text.length)
+
+    /** 手写认出来的字先放进输入框，还可以换 */
+    fun placeInk(text: String) {
+        textInterceptor?.let { it.onComposing(text); return }
+        updateComposingText(inkText(text))
+        inkPlaced = true
+    }
+
+    /** 换掉刚放进去的那段；已经定下来了就返回 false */
+    fun replaceInk(text: String): Boolean {
+        textInterceptor?.let { it.onComposing(text); return true }
+        if (!inkPlaced || composing.isEmpty()) return false
+        updateComposingText(inkText(text))
+        return true
+    }
+
+    /** [text] 是刚放进去的那段 */
+    fun settleInk(text: String) {
+        textInterceptor?.let { it.onCommit(text); return }
+        settleInk()
+    }
+
+    /** 键盘上打到一半，接着去手写：英文字母原样留下，中文取第一个候选，都不弄丢 */
+    fun settleTyping() {
+        val letters = fcitx.runImmediately { inputMethodEntryCached }.uniqueName.startsWith("keyboard-")
+        if (letters && textInterceptor == null && !inkPlaced && !composing.isEmpty()) {
+            resetComposingState()
+            currentInputConnection?.finishComposingText()
+        }
+        postFcitxJob {
+            if (isEmpty()) return@postFcitxJob
+            if (!letters) select(0)
+            if (!isEmpty()) focusOutIn()
+        }
+    }
+
+    private fun settleInk() {
+        if (!inkPlaced) return
+        inkPlaced = false
+        finishComposing()
+    }
+
+    fun charBeforeCursor(): Char? =
+        if (textInterceptor != null) null else currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull()
+
+    private val stylusWriting by lazy {
+        if (HandwritingPrefs.stylusSupported) StylusWriting(this) {
+            if (penBarOn) penBar?.show(it) else inputView?.showInkCandidates(it)
+        } else null
+    }
+
+    fun pickStylusCandidate(i: Int) {
+        if (HandwritingPrefs.stylusSupported) stylusWriting?.pick(i)
+    }
+
+    // ---- 键盘没开时用手写笔写字：只浮一个小工具条
+
+    private var penBar: PenBar? = null
+    private var penBarOn = false
+
+    /** [y] 是正在写的地方在屏幕上的高度 */
+    fun showPenBar(y: Float) {
+        if (!HandwritingPrefs.penBar) return
+        if (!penBarOn) {
+            if (isInputViewShown && inputDeviceMgr.isVirtualKeyboard) return
+            penBarOn = true
+            inputView?.visibility = View.GONE
+        }
+        decorView.getLocationOnScreen(inputViewLocation)
+        ensurePenBar().showNear(y - inputViewLocation[1])
+        evaluateNavbar()
+        if (!isInputViewShown) requestShowSelf(0)
+    }
+
+    private fun ensurePenBar(): PenBar = penBar ?: PenBar(this, ThemeManager.activeTheme, object : PenBar.Actions {
+        override fun pick(i: Int) = pickStylusCandidate(i)
+        override fun backspace() {
+            if (HandwritingPrefs.stylusSupported && stylusWriting?.backspace() == true) return
+            press(FcitxKeyMapping.FcitxKey_BackSpace)
+        }
+        override fun undo() = finishInk { sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true) }
+        override fun enter() = finishInk { press(FcitxKeyMapping.FcitxKey_Return) }
+        override fun emoji() = finishInk {
+            openKeyboard()
+            inputView?.openEmoji()
+        }
+        override fun keyboard() = finishInk { openKeyboard() }
+        override fun moved() = decorView.requestLayout()
+
+        private fun press(sym: Int) = postFcitxJob { sendKey(KeySym(sym), KeyStates.Virtual) }.let { }
+        private fun finishInk(then: () -> Unit) {
+            if (HandwritingPrefs.stylusSupported) stylusWriting?.finishThen(then) else then()
+        }
+    }).also {
+        it.visibility = View.GONE
+        contentView.addView(it, FrameLayout.LayoutParams(-1, -1))
+        penBar = it
+    }
+
+    /** 收起工具条。实体键盘模式下键盘本来就不显示 */
+    private fun leavePenBar(): Boolean {
+        if (!penBarOn) return false
+        penBarOn = false
+        penBar?.show(emptyList())
+        penBar?.visibility = View.GONE
+        inputView?.visibility = if (inputDeviceMgr.isVirtualKeyboard) View.VISIBLE else View.GONE
+        evaluateNavbar()
+        return true
+    }
+
+    /** 从工具条换成完整的键盘 */
+    private fun openKeyboard() {
+        inputDeviceMgr.useVirtualKeyboard()
+        if (!leavePenBar() || !isInputViewShown) return
+        val info = currentInputEditorInfo ?: return
+        startKeyboard(info, false)
+        inputView?.requestApplyInsets()
+        inputView?.playBeam()
+        decorView.requestLayout()
+    }
+
+    private fun evaluateNavbar() = window.window?.let { navbarMgr.evaluate(it, inputDeviceMgr.isVirtualKeyboard, penBarOn) }
+
+    /** 手写笔还归系统管着的时候，笔点在键盘或工具条上：替它点一下 */
+    fun tapSelf(rawX: Float, rawY: Float) {
+        val hit = if (penBarOn) penBar?.covers(rawX, rawY) == true
+        else inputViewStarted && inputView?.dockedBoundsOnScreen()?.contains(rawX.toInt(), rawY.toInt()) == true
+        if (!hit) return
+        decorView.getLocationOnScreen(inputViewLocation)
+        val t = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val e = MotionEvent.obtain(t, t, action, rawX - inputViewLocation[0], rawY - inputViewLocation[1], 0)
+            decorView.dispatchTouchEvent(e)
+            e.recycle()
+        }
+    }
+
+    @RequiresApi(33)
+    override fun onPrepareStylusHandwriting() {
+        if (HandwritingPrefs.stylusSupported) stylusWriting?.prepare()
+    }
+
+    @RequiresApi(33)
+    override fun onStartStylusHandwriting(): Boolean =
+        HandwritingPrefs.stylusSupported && stylusWriting?.start(capabilityFlags.has(CapabilityFlag.Password)) == true
+
+    @RequiresApi(33)
+    override fun onStylusHandwritingMotionEvent(motionEvent: MotionEvent) {
+        if (HandwritingPrefs.stylusSupported) stylusWriting?.motion(motionEvent)
+    }
+
+    @RequiresApi(33)
+    override fun onFinishStylusHandwriting() {
+        if (HandwritingPrefs.stylusSupported) stylusWriting?.finish()
     }
 
     private var cursorUpdateIndex: Int = 0
@@ -171,6 +341,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (inputViewStarted && oldInputView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             newInputView.adoptInlineSuggestions(oldInputView)
         }
+        if (penBarOn) newInputView.visibility = View.GONE
         return newInputView
     }
 
@@ -186,9 +357,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun replaceInputViews(theme: Theme) {
-        navbarMgr.evaluate(window.window!!, inputDeviceMgr.isVirtualKeyboard)
+        navbarMgr.evaluate(window.window!!, inputDeviceMgr.isVirtualKeyboard, penBarOn)
         replaceInputView(theme)
         replaceCandidateView(theme)
+        penBar?.let {
+            contentView.removeView(it)
+            penBar = null
+            if (penBarOn) ensurePenBar().showNear(-1f)
+        }
     }
 
     @Keep
@@ -365,6 +541,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 else commitText(event.data.text, event.data.cursor)
             }
             is FcitxEvent.KeyEvent -> event.data.let event@{
+                settleInk()
                 if (it.states.virtual) {
                     // KeyEvent from virtual keyboard
                     when (it.sym.sym) {
@@ -461,12 +638,21 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             }
             is FcitxEvent.ClientPreeditEvent -> {
                 val interceptor = textInterceptor
+                if (inkPlaced) {
+                    // 引擎自己清空时不能把手写的字带走；真的开始打字了就先定下来
+                    if (event.data.isEmpty()) return
+                    settleInk()
+                }
                 if (interceptor != null) interceptor.onComposing(event.data.toString())
                 // 拼音由下面的 InputPanelEvent 写进输入框，这里总是空的，别把它清掉
                 else if (!event.data.isEmpty() || !inlinePreedit()) updateComposingText(event.data)
             }
             is FcitxEvent.InputPanelEvent -> if (inlinePreedit()) {
                 val p = event.data.preedit
+                if (inkPlaced) {
+                    if (p.isEmpty()) return
+                    settleInk()
+                }
                 updateComposingText(
                     FormattedText(p.strings, IntArray(p.flags.size) { p.flags[it] or TextFormatFlag.Underline.flag }, p.cursor)
                 )
@@ -916,6 +1102,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     fun commitText(text: String, cursor: Int = -1) {
         textInterceptor?.let { it.onCommit(text); return }
+        settleInk()
         val ic = currentInputConnection ?: return
         @Suppress("NAME_SHADOWING")
         val text = applyAutoSpaceAfterPeriod(text, ic) ?: return
@@ -1060,6 +1247,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         // 手机内存吃紧：没在用的语音、翻译引擎先放掉，用到时再加载
         if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) {
             org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.onLowMemory()
+            HandwritingEngine.onLowMemory()
             org.fcitx.fcitx5.android.ifboard.translate.OfflineTranslate.release()
         }
     }
@@ -1096,6 +1284,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        leavePenBar()
         HostAppearance.onWindowVisible(false)
         inputView?.stopBeam()
     }
@@ -1104,12 +1293,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         super.onWindowShown()
         HostAppearance.onWindowVisible(true)
         ExactColorKeeper.check(this)
-        window.window?.let {
-            navbarMgr.evaluate(it, inputDeviceMgr.isVirtualKeyboard)
-        }
+        evaluateNavbar()
         // 键盘重新显示时也确认一次边距（锁屏 / 分屏切换后可能是旧值）
         inputView?.requestApplyInsets()
-        inputView?.playBeam()
+        if (!penBarOn) inputView?.playBeam()
         ClipboardManager.syncFromSystemClipboard()
         // 输入框里正在转换的那一段跟着键盘的主色，不用系统自带的粉色、青色
         highlightColor = ThemeManager.activeTheme.genericActiveBackgroundColor.alpha(0.3f)
@@ -1171,15 +1358,24 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private var inputViewLocation = intArrayOf(0, 0)
 
     fun updateFloatingWindowState() {
-        window.window?.let {
-            navbarMgr.evaluate(it, inputDeviceMgr.isVirtualKeyboard)
-        }
+        evaluateNavbar()
         if (::decorView.isInitialized) {
             decorView.requestLayout()
         }
     }
 
     override fun onComputeInsets(outInsets: Insets) {
+        val bar = penBar
+        if (penBarOn && bar != null) {
+            outInsets.apply {
+                contentTopInsets = decorView.height
+                visibleTopInsets = decorView.height
+                touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+                touchableRegion.setEmpty()
+                bar.collect(touchableRegion)
+            }
+            return
+        }
         if (inputDeviceMgr.isVirtualKeyboard) {
             val view = inputView
             if (view != null && view.isFloating) {
@@ -1248,7 +1444,16 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         return false
     }
 
+    /** 正在手写：从屏幕边上起笔会被小米、vivo 这些系统当成侧滑返回，别把键盘收走 */
+    var holdBack: (() -> Boolean)? = null
+    private var backHeld = false
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown && holdBack?.invoke() == true) {
+            backHeld = true
+            return true
+        }
+        backHeld = false
         // request to show floating CandidatesView when pressing physical keyboard
         if (inputDeviceMgr.evaluateOnKeyDown(event, this)) {
             postFcitxJob {
@@ -1260,6 +1465,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && backHeld) {
+            backHeld = false
+            return true
+        }
         return forwardKeyEvent(event) || super.onKeyUp(keyCode, event)
     }
 
@@ -1269,12 +1478,36 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onViewClicked(focusChanged: Boolean) {
         super.onViewClicked(focusChanged)
         inputDeviceMgr.evaluateOnViewClicked(this)
+        // 安卓 17 起，键盘已经露面时系统不再告诉我们是手指还是笔点的：等一下，没等到笔迹就是手指
+        if (penBarOn) decorView.postDelayed({
+            val now = SystemClock.uptimeMillis()
+            val pen = HandwritingPrefs.stylusSupported && now - (stylusWriting?.lastPen ?: 0) < 700
+            if (penBarOn && !pen && now - toolTypeAt > 400) openKeyboard()
+        }, 150)
     }
+
+    /** 上次系统告诉我们用什么点的 */
+    private var toolTypeAt = 0L
 
     @RequiresApi(34)
     override fun onUpdateEditorToolType(toolType: Int) {
         super.onUpdateEditorToolType(toolType)
+        toolTypeAt = SystemClock.uptimeMillis()
         inputDeviceMgr.evaluateOnUpdateEditorToolType(toolType, this)
+        when (toolType) {
+            // 手指点了输入框，是想要键盘
+            MotionEvent.TOOL_TYPE_FINGER -> if (penBarOn) openKeyboard()
+            // 用笔点的：键盘没开就只出工具条，别挡着写字的地方
+            MotionEvent.TOOL_TYPE_STYLUS -> if (!penBarOn && !isInputViewShown && HandwritingPrefs.penBar &&
+                HandwritingPrefs.stylusSupported &&
+                stylusWriting?.accepts(capabilityFlags.has(CapabilityFlag.Password)) == true
+            ) {
+                penBarOn = true
+                inputView?.visibility = View.GONE
+                ensurePenBar().showNear(-1f)
+                evaluateNavbar()
+            }
+        }
     }
 
     private var firstBindInput = true
@@ -1381,15 +1614,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             focus(true)
         }
         if (inputDeviceMgr.evaluateOnStartInputView(info, this, restarting)) {
-            // because onStartInputView will always be called after onStartInput,
-            // editorInfo and capFlags should be up-to-date
-            inputView?.startInput(info, capabilityFlags, restarting)
-            inputView?.refreshCorners()
-            inputView?.let { v -> v.post { v.refreshBottomInset() } }
-            inputViewStarted = true
-            val navBar = ViewCompat.getRootWindowInsets(decorView)
-                ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-            HostAppearance.onShown(decorView, navBar, resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) { inputView }
+            // 密码不能手写，跳到密码框就给键盘
+            if (penBarOn && capabilityFlags.has(CapabilityFlag.Password)) leavePenBar()
+            if (!penBarOn) startKeyboard(info, restarting)
         } else {
             if (currentInputConnection?.monitorCursorAnchor() != true) {
                 if (!decorLocationUpdated) {
@@ -1401,6 +1628,18 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             }
             showStatusIcon(StatusIconMapping.fromEntry(fcitx.runImmediately { inputMethodEntryCached }))
         }
+    }
+
+    private fun startKeyboard(info: EditorInfo, restarting: Boolean) {
+        // because onStartInputView will always be called after onStartInput,
+        // editorInfo and capFlags should be up-to-date
+        inputView?.startInput(info, capabilityFlags, restarting)
+        inputView?.refreshCorners()
+        inputView?.let { v -> v.post { v.refreshBottomInset() } }
+        inputViewStarted = true
+        val navBar = ViewCompat.getRootWindowInsets(decorView)
+            ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        HostAppearance.onShown(decorView, navBar, resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) { inputView }
     }
 
     override fun onUpdateSelection(
@@ -1703,6 +1942,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         resetComposingState()
         // 收起键盘时必须停止语音识别，否则识别器会自动续听并一直占用麦克风
         inputView?.stopInlineVoice()
+        inputView?.showInkCandidates(emptyList())
+        penBar?.show(emptyList())
         org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onKeyboardHidden()
         org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.onKeyboardHidden()
         postFcitxJob {

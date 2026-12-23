@@ -21,6 +21,7 @@ enum class KeySwipeCommand(val id: String, val short: String, val label: String)
     Clipboard("clipboard", "剪贴", "打开剪贴板"),
     Emoji("emoji", "表情", "打开表情"),
     TextEditing("text_editing", "编辑", "打开文本编辑"),
+    Handwriting("handwriting", "手写", "打开手写"),
     Voice("voice", "语音", "开始语音输入"),
     Translate("translate", "翻译", "打开翻译"),
     OneHanded("one_handed", "单手", "开关单手模式"),

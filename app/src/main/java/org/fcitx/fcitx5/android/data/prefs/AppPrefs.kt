@@ -300,6 +300,19 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         ) {
             sidePad.getValue() != org.fcitx.fcitx5.android.input.keyboard.SidePadPosition.Off
         }
+        // 手写
+        val handwritingPause = int(R.string.ifb_handwriting_pause, "ifb_handwriting_pause", 700, 300, 2000, "ms", 100)
+        val handwritingPen = int(R.string.ifb_handwriting_pen, "ifb_handwriting_pen", 100, 50, 200, "%", 10)
+        val handwritingSpace = switch(R.string.ifb_handwriting_space, "ifb_handwriting_space", true)
+        val handwritingStay = switch(R.string.ifb_handwriting_stay, "ifb_handwriting_stay", true)
+        // 有手写笔的人才用得上，默认关
+        val handwritingStylus = switch(R.string.ifb_handwriting_stylus, "ifb_handwriting_stylus", false)
+        val handwritingScribble = switch(R.string.ifb_handwriting_scribble, "ifb_handwriting_scribble", true) {
+            handwritingStylus.getValue()
+        }
+        val handwritingPenBar = switch(R.string.ifb_handwriting_pen_bar, "ifb_handwriting_pen_bar", true) {
+            handwritingStylus.getValue()
+        }
         val twoFingerSensitivity = enumList(
             R.string.ifb_two_finger_sensitivity, "ifb_two_finger_sensitivity", TwoFingerSensitivity.Standard
         )

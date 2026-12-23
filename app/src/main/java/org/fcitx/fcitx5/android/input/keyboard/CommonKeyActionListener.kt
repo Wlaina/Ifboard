@@ -124,6 +124,9 @@ class CommonKeyActionListener :
             KeySwipeCommand.TextEditing -> onMain {
                 windowManager.attachWindow(org.fcitx.fcitx5.android.input.editing.TextEditingWindow())
             }
+            KeySwipeCommand.Handwriting -> onMain {
+                windowManager.attachWindow(org.fcitx.fcitx5.android.input.handwriting.HandwritingWindow())
+            }
             KeySwipeCommand.Voice -> onMain { inputView.startVoiceInput() }
             KeySwipeCommand.Translate -> onMain { inputView.translatePanel.toggle() }
             KeySwipeCommand.OneHanded -> onMain { org.fcitx.fcitx5.android.input.status.QuickActionComponent.OneHanded.toggle(context) }

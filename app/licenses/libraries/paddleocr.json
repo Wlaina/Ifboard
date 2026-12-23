@@ -1,0 +1,11 @@
+{
+    "uniqueId": "PaddlePaddle/PaddleOCR",
+    "artifactVersion": "PP-OCRv6",
+    "description": "handwriting recognition model, downloaded on request",
+    "name": "PaddlePaddle/PaddleOCR",
+    "website": "https://github.com/PaddlePaddle/PaddleOCR",
+    "tag": "native",
+    "licenses": [
+        "Apache-2.0"
+    ]
+}

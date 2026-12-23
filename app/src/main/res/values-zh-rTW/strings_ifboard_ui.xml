@@ -12,6 +12,7 @@
     <string name="ifb_cat_candidates">候選與表情符號</string>
     <string name="ifb_cat_keys">按鍵與手勢</string>
     <string name="ifb_cat_voice">語音輸入</string>
+    <string name="ifb_cat_handwriting">手寫</string>
     <string name="ifb_cat_translate">翻譯</string>
     <string name="ifb_cat_ai">AI 接口</string>
     <string name="ifb_cat_appearance">外觀</string>

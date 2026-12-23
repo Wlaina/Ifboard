@@ -40,6 +40,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryCommonFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryDictionaryFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryClipboardFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryFeedbackFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryHandwritingFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryKeysFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryLanguagesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryAiFragment
@@ -85,6 +86,9 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data class CategoryVoice(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryHandwriting(val highlightKey: String? = null) : SettingsRoute()
 
     @Serializable
     data class CategoryTranslate(val highlightKey: String? = null) : SettingsRoute()
@@ -321,6 +325,9 @@ sealed class SettingsRoute : Parcelable {
             }
             fragment<CategoryVoiceFragment, CategoryVoice> {
                 label = ctx.getString(R.string.ifb_cat_voice)
+            }
+            fragment<CategoryHandwritingFragment, CategoryHandwriting> {
+                label = ctx.getString(R.string.ifb_cat_handwriting)
             }
             fragment<CategoryTranslateFragment, CategoryTranslate> {
                 label = ctx.getString(R.string.ifb_cat_translate)

@@ -410,6 +410,13 @@
     <string name="ifb_side_pad_off">不显示</string>
     <string name="ifb_side_pad_left">放在左边</string>
     <string name="ifb_side_pad_right">放在右边</string>
+    <string name="ifb_handwriting_pause">停笔多久开始上屏</string>
+    <string name="ifb_handwriting_pen">笔画粗细</string>
+    <string name="ifb_handwriting_space">英文单词之间自动空格</string>
+    <string name="ifb_handwriting_stay">下次弹出键盘还用手写</string>
+    <string name="ifb_handwriting_stylus">手写笔直接写在输入框上</string>
+    <string name="ifb_handwriting_scribble">用笔势改字</string>
+    <string name="ifb_handwriting_pen_bar">键盘没开时显示小工具条</string>
     <string name="ifb_side_pad_width">数字区宽度</string>
     <string name="ifb_side_pad_order">数字排列</string>
     <string name="ifb_side_pad_order_phone">1 2 3 在上</string>

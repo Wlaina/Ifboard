@@ -22,7 +22,7 @@ android {
             cmake {
                 targets(
                     // jni
-                    "native-lib",
+                    "native-lib", "ifbhw",
                     // copy fcitx5 built-in addon libraries
                     "copy-fcitx5-modules",
                     // android specific modules

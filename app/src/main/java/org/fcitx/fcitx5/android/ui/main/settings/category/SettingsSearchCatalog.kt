@@ -59,6 +59,13 @@ enum class SettingsCategory(
         "离线识别与语音按钮",
         "输入"
     ),
+    Handwriting(
+        R.string.ifb_cat_handwriting,
+        "手写",
+        R.drawable.ic_ifb_handwriting,
+        "手写笔、手写面板",
+        "输入"
+    ),
     Translate(
         R.string.ifb_cat_translate,
         "翻译",
@@ -197,6 +204,7 @@ enum class SettingsCategory(
         Dictionary -> SettingsRoute.CategoryDictionary(highlightKey)
         Candidates -> SettingsRoute.CategoryCandidates(highlightKey)
         Voice -> SettingsRoute.CategoryVoice(highlightKey)
+        Handwriting -> SettingsRoute.CategoryHandwriting(highlightKey)
         Translate -> SettingsRoute.CategoryTranslate(highlightKey)
         Ai -> SettingsRoute.CategoryAi(highlightKey)
         Gestures -> SettingsRoute.CategoryGestures(highlightKey)
@@ -377,6 +385,87 @@ object SettingsSearchCatalog {
             subtitle = "无系统语音识别服务时使用的备用语音输入法",
             targetKey = "preferred_voice_input",
             keywords = "语音输入法 首选语音 识别 voice recognizer yy"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_model",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "认字",
+            title = "认字文件",
+            subtitle = "下载后才能手写，认字都在手机上",
+            targetKey = "ifb_handwriting_model",
+            keywords = "手写 手寫 下载 模型 识别 ocr handwriting sx"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_pause",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "写字",
+            title = "停笔多久开始上屏",
+            subtitle = "老是写一半就上屏，就调长一点",
+            targetKey = "ifb_handwriting_pause",
+            keywords = "手写 手寫 速度 停顿 时间 handwriting sx"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_pen",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "写字",
+            title = "笔画粗细",
+            subtitle = "只影响看着多粗",
+            targetKey = "ifb_handwriting_pen",
+            keywords = "手写 手寫 笔迹 粗细 颜色 handwriting sx"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_space",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "写字",
+            title = "英文单词之间自动空格",
+            subtitle = "分几次写英文时补上空格",
+            targetKey = "ifb_handwriting_space",
+            keywords = "手写 手寫 英文 空格 handwriting sx"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_stay",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "手写面板",
+            title = "下次弹出键盘还用手写",
+            subtitle = "点了返回键才回到字母键盘",
+            targetKey = "ifb_handwriting_stay",
+            keywords = "手写 手寫 默认 一直 handwriting sx"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_stylus",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "手写笔",
+            title = "手写笔直接写在输入框上",
+            subtitle = "笔尖碰到输入框就能写",
+            targetKey = "ifb_handwriting_stylus",
+            keywords = "手写 手寫 手写笔 触控笔 stylus pen spen handwriting sx"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_scribble",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "手写笔",
+            title = "用笔势改字",
+            subtitle = "在字上涂掉、画圈选中、画线分开",
+            targetKey = "ifb_handwriting_scribble",
+            keywords = "手写 手寫 涂抹 删除 圈选 插入 换行 手势 手写笔 触控笔 scribble gesture handwriting sx bs"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_pen_bar",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "手写笔",
+            title = "键盘没开时显示小工具条",
+            subtitle = "候选、退格、回车、表情",
+            targetKey = "ifb_handwriting_pen_bar",
+            keywords = "手写 手寫 工具栏 工具条 悬浮 手写笔 触控笔 toolbar stylus sx gjt"
+        ),
+        SearchableSettingItem(
+            id = "handwriting_gestures",
+            category = SettingsCategory.Handwriting,
+            sectionTitle = "手写笔",
+            title = "笔势怎么画",
+            subtitle = "图示和试写框",
+            targetKey = "ifb_handwriting_gestures",
+            keywords = "手写 手寫 手势 教程 帮助 手写笔 触控笔 gesture stylus sx bs"
         ),
         SearchableSettingItem(
             id = "common_offline_voice_model",
@@ -2053,6 +2142,7 @@ object SettingsSearchCatalog {
                 .getBoolean(SyncPlan.PREF_AUTO, true)
         "ifb_webdav_sync_now", "ifb_dict_device_id",
         "ifb_adv_cloud_backup", "ifb_adv_cloud_restore" -> Features.dictSyncAvailable
+        "ifb_handwriting_stylus", "ifb_handwriting_scribble", "ifb_handwriting_pen_bar", "ifb_handwriting_gestures" -> org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingPrefs.stylusSupported
         "ifb_sync_wizard" -> Features.syncEnabled
         "ifb_clip_pairing", SyncPlan.PREF_METHOD, SyncPlan.PREF_BACKUP, Features.PREF_TRANSFER -> syncReady
         else -> true

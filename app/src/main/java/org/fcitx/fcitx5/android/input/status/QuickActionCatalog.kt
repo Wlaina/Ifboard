@@ -10,6 +10,7 @@ import org.fcitx.fcitx5.android.core.Action
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingEngine
 import org.fcitx.fcitx5.android.input.HostAppearance
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type
 
@@ -69,6 +70,7 @@ object QuickActionCatalog {
             )
         }
         add(entry(Type.Resize, "键盘大小", R.drawable.ic_gb_height))
+        if (HandwritingEngine.supported) add(entry(Type.Handwriting, "手写", R.drawable.ic_ifb_handwriting))
         // 地球图标留给「切换输入法」，这里用调节图标，免得两个一样
         add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_tune_24))
         add(entry(Type.Keyboard, context.getString(R.string.virtual_keyboard), R.drawable.ic_baseline_keyboard_24))

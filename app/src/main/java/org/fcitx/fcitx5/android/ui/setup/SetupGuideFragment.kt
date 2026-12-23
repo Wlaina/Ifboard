@@ -635,7 +635,7 @@ class SetupGuideFragment : Fragment() {
         }
         card("从删除键向左滑 / 向上滑", "选中删除 / 清空输入框")
         card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 字母键上滑 / 下滑」里打开")
-        card("点左上角的四格图标", "单手模式、悬浮键盘、传文件等都在里面")
+        card("点左上角的四格图标", "手写、单手模式、悬浮键盘、传文件等都在里面")
         if ((if (tablet) kb.tabletSplitGesture else kb.landscapeSplitGesture).getValue()) card(
             if (tablet) "两根手指在键盘上往两边拉" else "手机横过来，两根手指往两边拉",
             "键盘分成左右两半，拇指更好够；往中间捏就合拢"

@@ -52,6 +52,11 @@ class InputDeviceManager(private val onChange: (Boolean) -> Unit) {
             onChange(value)
         }
 
+    /** 用户点了「打开键盘」 */
+    fun useVirtualKeyboard() {
+        isVirtualKeyboard = true
+    }
+
     fun setInputView(inputView: InputView) {
         this.inputView = inputView
         setupInputViewEvents(this.isVirtualKeyboard)

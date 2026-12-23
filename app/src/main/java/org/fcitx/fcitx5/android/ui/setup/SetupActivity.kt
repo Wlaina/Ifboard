@@ -20,6 +20,7 @@ import android.widget.Button
 import androidx.activity.addCallback
 import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
@@ -50,28 +51,35 @@ class SetupActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         WarmPaperUi.enableEdgeToEdge(this)
         val binding = ActivitySetupBinding.inflate(layoutInflater)
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
-            val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
-            val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            val mandatory = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
-            val navBottom = max(navBars.bottom, mandatory.bottom)
-            // 平板上内容居中限宽，按钮跟着内容的边走
-            val side = GuideColumn.extraSide(this, resources.displayMetrics.widthPixels - navBars.left - navBars.right)
-            binding.viewpager.setPadding(navBars.left, statusBars.top, navBars.right, navBottom)
+        var bars = Insets.NONE
+        fun place() {
+            // 平板上内容居中限宽，按钮跟着内容的边走。宽度用实际的：横屏时系统报的屏幕宽度不算摄像头那一条
+            val width = binding.root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            val side = GuideColumn.extraSide(this, width - bars.left - bars.right)
+            binding.viewpager.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             binding.skipButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                topMargin = statusBars.top
-                rightMargin = navBars.right + side
+                topMargin = bars.top
+                rightMargin = bars.right + side
             }
             binding.prevButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                leftMargin = navBars.left + side
-                bottomMargin = navBottom
+                leftMargin = bars.left + side
+                bottomMargin = bars.bottom
             }
             binding.nextButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                rightMargin = navBars.right + side
-                bottomMargin = navBottom
+                rightMargin = bars.right + side
+                bottomMargin = bars.bottom
             }
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
+            val sys = windowInsets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val mandatory = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
+            bars = Insets.of(sys.left, sys.top, sys.right, max(sys.bottom, mandatory.bottom))
+            place()
             windowInsets
         }
+        binding.root.addOnLayoutChangeListener { v, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) v.post { place() } }
         setContentView(binding.root)
         skipButton = binding.skipButton.apply {
             text = getString(R.string.skip)

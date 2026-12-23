@@ -1,0 +1,11 @@
+{
+    "uniqueId": "microsoft/onnxruntime",
+    "artifactVersion": "1.28.2",
+    "description": "runs the voice and handwriting models",
+    "name": "microsoft/onnxruntime",
+    "website": "https://github.com/microsoft/onnxruntime",
+    "tag": "native",
+    "licenses": [
+        "MIT"
+    ]
+}

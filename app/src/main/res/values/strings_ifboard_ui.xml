@@ -12,6 +12,7 @@
     <string name="ifb_cat_candidates">Candidates &amp; emoji</string>
     <string name="ifb_cat_keys">Keys &amp; correction</string>
     <string name="ifb_cat_voice">Voice input</string>
+    <string name="ifb_cat_handwriting">Handwriting</string>
     <string name="ifb_cat_translate">Translation</string>
     <string name="ifb_cat_ai">AI service</string>
     <string name="ifb_cat_appearance">Theme &amp; colors</string>

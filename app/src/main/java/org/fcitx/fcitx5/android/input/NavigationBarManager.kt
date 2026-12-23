@@ -93,10 +93,11 @@ class NavigationBarManager {
         }
     }
 
-    fun evaluate(window: Window, isVirtualKeyboard: Boolean) {
+    /** @param overlay 只浮着一个小工具条，下面还是应用 */
+    fun evaluate(window: Window, isVirtualKeyboard: Boolean, overlay: Boolean = false) {
         // 允许输入法窗口横屏时延伸到刘海/挖孔区域，保证背景与键位对称覆盖全宽
         window.allowDisplayCutout()
-        if (isVirtualKeyboard && floatingKeyboard) {
+        if (overlay || isVirtualKeyboard && floatingKeyboard) {
             // Floating keyboard does not dock against the navbar: keep it completely transparent
             shouldUpdateNavbarForeground = false
             shouldUpdateNavbarBackground = false

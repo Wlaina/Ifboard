@@ -27,9 +27,9 @@ Ifboard 想做的是：在哪台设备上打字，手感和词都一样；在一
 - **两套词库可选**：默认雾凇拼音，也可以换成词更多的万象词库；可选下载语法模型，让整句更准。
 - **多种语言**：英文有 QWERTY、Colemak、ClearFlow 等布局，另有匈牙利语、德语等近 30 种语言，用哪个就下载哪个（手机）。日语、韩语和越南语 Telex 目前只有安卓版有。
 - **多设备互通**：手机复制，电脑直接粘贴；手机截图和固定的剪贴板条目也会同步。词库、设置和文件也能互传，内容在发出前加密。
-- **隐私**：打字、学词和离线语音都在本机完成。只有你打开的功能才会联网，例如同步、下载词库、翻译和检查更新。
+- **隐私**：打字、学词、离线语音和手写认字都在本机完成。只有你打开的功能才会联网，例如同步、下载词库、翻译和检查更新。
 - **好看也合群**：键盘颜色可以跟着正在用的应用变，主色能自己调；手机横屏时可以左右分开，或在旁边放一块数字键（安卓）。
-- **顺手的小功能**：单手和悬浮键盘、剪贴板历史（保留多久自己定）、内嵌翻译、离线语音、短信验证码一键粘贴、按住空格上下左右移动光标、给字母键设上滑、下滑快捷动作。
+- **顺手的小功能**：单手和悬浮键盘、剪贴板历史（保留多久自己定）、内嵌翻译、离线语音、手写、短信验证码一键粘贴、按住空格上下左右移动光标、给字母键设上滑、下滑快捷动作。
 - **电脑上也一样好用**：Windows 版一个安装包装好输入法和控制中心，`Alt+V` 打开所有设备的剪贴板，快捷键都能自己改，候选栏的选词和翻页按键可以按习惯设置。
 - **一键检查更新**：软件、词库和模型一起查，查完顺便同步一次。
 
@@ -103,6 +103,7 @@ Ifboard 的安卓版最初从 [Fcitx5 for Android（小企鹅输入法）](https
 - [雾凇拼音 rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0，含 `ifboard/data/rime_ice.schema.yaml`）
 - [万象词库 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)、[万象语法模型 rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（不随安装包分发，由应用下载）
 - [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0，离线语音识别引擎）
+- [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv6 小号识别模型（Apache-2.0，手写认字用，不随安装包分发，由应用下载；字表 `handwriting_chars.txt` 取自它的配置）、[ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）
 - [browsermt/bergamot-translator](https://github.com/browsermt/bergamot-translator)（MPL-2.0，离线翻译引擎，用 `ifboard/offline-translate/build.sh` 从官方源码编译）、[Mozilla 翻译模型](https://github.com/mozilla/translations)（MPL-2.0，不随安装包分发，由应用从 Mozilla 服务器下载）
 - 英文词频 `ifboard/data/ifb_en_freq.tsv` 取自 [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/) `en_US_wordlist`（Apache-2.0，见 `ifboard/data/NOTICE.LatinIME`）
 - [Google Sans](https://github.com/googlefonts/googlesans)（SIL OFL 1.1）、[Material Symbols](https://github.com/google/material-design-icons)（Apache-2.0）

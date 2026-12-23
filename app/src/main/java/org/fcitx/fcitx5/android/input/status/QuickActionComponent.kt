@@ -28,6 +28,7 @@ import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.inputView
 import org.fcitx.fcitx5.android.input.editing.TextEditingWindow
+import org.fcitx.fcitx5.android.input.handwriting.HandwritingWindow
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
@@ -186,6 +187,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             Type.Emoji -> windowManager.attachWindow(PickerWindow.Key.Emoji)
             Type.Settings -> AppUtil.launchMain(context)
             Type.TextEditing -> windowManager.attachWindow(TextEditingWindow())
+            Type.Handwriting -> windowManager.attachWindow(HandwritingWindow())
             Type.EditLayout -> windowManager.attachWindow(QuickActionEditWindow())
             Type.OneHanded -> {
                 OneHanded.toggle(context)
