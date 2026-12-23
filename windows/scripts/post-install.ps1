@@ -221,6 +221,13 @@ installation_id: "PC-$safeMachine"
 $deployer = Join-Path $engineDir "IfboardDeployer.exe"
 $server = Join-Path $engineDir "IfboardEngine.exe"
 
+# 先让控制中心把要补的配置补好，下面只编译一次；否则它第一次启动又会编译一遍，那段时间打不出中文
+$control = Join-Path $AppDir "IfboardWin.exe"
+if (Test-Path $control) {
+    $p = Start-Process -FilePath $control -ArgumentList "--prepare" -PassThru
+    if ($p -and -not $p.WaitForExit(60000)) { try { $p.Kill() } catch {} }
+}
+
 if (Test-Path $deployer) {
     Write-Host "[Ifboard Setup] 正在部署输入引擎..."
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -255,7 +262,8 @@ if ($AutoStart) {
     $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
     $exePath = Join-Path $AppDir "IfboardWin.exe"
     if (Test-Path $exePath) {
-        New-Item -Path $runKey -Force | Out-Null
+        # 绝不能对已有的注册表项用 New-Item -Force：会清空整个项，别的软件的开机启动就全没了
+        if (-not (Test-Path $runKey)) { New-Item -Path $runKey | Out-Null }
         Set-ItemProperty -Path $runKey -Name "IfboardDesktopTray" -Value "`"$exePath`" --tray"
     }
 }

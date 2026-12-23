@@ -94,6 +94,12 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
+        if (e.Args.Contains("--prepare"))
+        {
+            PrepareForInstall();
+            Shutdown();
+            return;
+        }
         if (Elevation.RelaunchAsNormalUser(e.Args))
         {
             Shutdown();
@@ -1332,16 +1338,39 @@ public partial class App : System.Windows.Application
         }
     }
 
+    /// <summary>
+    /// 安装程序在编译词库之前调用：把启动时会补的配置先补好，词库只编译一次。
+    /// 不然控制中心第一次启动会再编译一遍，那十来秒里打字全是英文字母
+    /// </summary>
+    private static void PrepareForInstall()
+    {
+        try
+        {
+            var settings = AppSettingsService.Load();
+            if (!ImeIconCustomOk(settings)) WeaselSkinService.WriteWeaselCustomYaml(settings);
+            RimeConfigService.EnsureSelectAllInstalled();
+            WanxiangDictService.Repair();
+        }
+        catch
+        {
+            // 没补上也不影响安装，控制中心启动时会再补
+        }
+    }
+
+    private static bool ImeIconCustomOk(AppSettings settings)
+    {
+        if (!File.Exists(Paths.WeaselCustomYaml)) return false;
+        var text = File.ReadAllText(Paths.WeaselCustomYaml, Encoding.UTF8);
+        return text.Contains($"show_notifications: {(settings.ShowAsciiSwitchTip ? "true" : "false")}", StringComparison.OrdinalIgnoreCase) &&
+               text.Contains("style/display_tray_icon: false", StringComparison.OrdinalIgnoreCase);
+    }
+
     private void EnsureImeIconCustomConfigOnStartup(AppSettings settings)
     {
         try
         {
-            var customExists = File.Exists(Paths.WeaselCustomYaml);
-            var customText = customExists ? File.ReadAllText(Paths.WeaselCustomYaml, Encoding.UTF8) : string.Empty;
             var wantedTip = settings.ShowAsciiSwitchTip ? "true" : "false";
-            var customOk = customExists &&
-                           customText.Contains($"show_notifications: {wantedTip}", StringComparison.OrdinalIgnoreCase) &&
-                           customText.Contains("style/display_tray_icon: false", StringComparison.OrdinalIgnoreCase);
+            var customOk = ImeIconCustomOk(settings);
 
             // 仅检查 custom 不够：若上次部署未完成，build\weasel.yaml 仍是旧值，必须重新 /deploy
             var buildYaml = Path.Combine(Paths.RimeUserDir, "build", "weasel.yaml");

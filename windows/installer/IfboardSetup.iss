@@ -149,7 +149,7 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPo
 Filename: "{code:GetOldWeaselUninstaller}"; Parameters: "/S _?={code:GetOldWeaselDir}"; StatusMsg: "正在移除不再需要的小狼毫输入法..."; Flags: runhidden waituntilterminated; Check: ShouldRemoveOldWeasel; AfterInstall: CleanUpOldWeasel
 ; 上面的步骤可能用管理员权限带起了引擎，普通权限停不掉它：在这里先停掉，稍后由脚本以普通权限启动
 Filename: "taskkill.exe"; Parameters: "/F /IM IfboardEngine.exe /IM IfboardDeployer.exe /IM WeaselServer.exe /IM WeaselDeployer.exe"; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "{code:GetPostInstallParams}"; StatusMsg: "正在部署词库和皮肤..."; Flags: runhidden waituntilterminated runasoriginaluser
+Filename: "powershell.exe"; Parameters: "{code:GetPostInstallParams}"; StatusMsg: "正在准备词库，第一次安装大约要一两分钟，请稍等..."; Flags: runhidden waituntilterminated runasoriginaluser
 ; 剪贴板同步：只放行 Ifboard 控制中心本身的入站连接（TCP 47321 / UDP 47322，内容端到端加密）
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Ifboard Clipboard Sync"""; Flags: runhidden waituntilterminated
 Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""Ifboard Clipboard Sync"" dir=in action=allow program=""{app}\{#MyAppExeName}"" enable=yes profile=any"; Flags: runhidden waituntilterminated

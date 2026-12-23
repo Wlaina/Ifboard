@@ -169,6 +169,8 @@ public class AuditFixTests
 
         Assert.Contains($"#define MyAppVersion \"{Paths.AppVersion}\"", iss);
         Assert.Contains($"distribution_version: {Paths.AppVersion}", post);
+        // 对已有的注册表项用 New-Item -Force 会清空整项：1.6.3 及以前每次安装都把别的软件的开机启动抹掉
+        Assert.DoesNotMatch(@"New-Item[^\r\n]*(\$runKey|HK(CU|LM):)[^\r\n]*-Force", post);
         foreach (var text in new[] { iss, post })
         {
             Assert.Contains(Paths.EngineProcess + ".exe", text);
