@@ -307,11 +307,13 @@ struct TranslateCall {
 
 enum TranslateAPI {
     private static func url(_ base: String, _ query: [(String, String)]) -> URL? {
-        var c = URLComponents(string: base)
-        c?.queryItems = (c?.queryItems ?? []) + query.map { URLQueryItem(name: $0.0, value: $0.1) }
+        guard var c = URLComponents(string: base) else { return nil }
+        let items = (c.queryItems ?? []) + query.map { URLQueryItem(name: $0.0, value: $0.1) }
+        c.queryItems = items
         // URLComponents 不转义加号，有的服务器会把它当成空格
-        c?.percentEncodedQuery = c?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return c?.url
+        let encoded = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        c.percentEncodedQuery = encoded
+        return c.url
     }
 
     private static func request(_ url: URL, timeout: TimeInterval = 12) -> URLRequest {
