@@ -555,6 +555,7 @@ class TextKeyboard(
                     // bypass caps handling: Rime always gets lowercase key presses
                     super.onAction(KeyAction.FcitxKeyAction(it.toString()), KeyActionListener.Source.Keyboard)
                 }
+                GlideUndo.glidedCode(best.code)
             }
             GlideTyping.Mode.English -> {
                 val caps = capsState

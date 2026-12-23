@@ -284,6 +284,7 @@
     <string name="restart_to_apply_settings">应用将重启以应用新设置。继续吗？</string>
     <string name="space_swipe_move_cursor">划动空格键以移动光标</string>
     <string name="glide_typing">滑行输入</string>
+    <string name="ifb_glide_delete_word">退格删掉整个滑行词</string>
     <string name="glide_typing_trail">显示滑行轨迹</string>
     <string name="touch_model_title">触摸习惯（邻键纠错）</string>
     <string name="touch_model_summary_empty">还没有学到。用拼音（全拼或小鹤双拼）打字时，邻键纠错会学习你在每个键上的实际落点，只保存在本机。</string>

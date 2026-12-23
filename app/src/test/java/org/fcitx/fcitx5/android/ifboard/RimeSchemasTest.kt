@@ -122,6 +122,19 @@ class RimeSchemasTest {
     }
 
     @Test
+    fun engineCorrectionWeAddedIsTakenBackOnce() {
+        val dir = tmp.newFolder()
+        val f = java.io.File(dir, "double_pinyin_flypy.custom.yaml")
+        val body = "patch:\n  translator/max_homophones: 8\n  translator/enable_correction: true\n  engine/filters/+: [ x ]\n"
+        f.writeText(body)
+        assertTrue(Bootstrap.dropEngineCorrection(dir))
+        assertEquals("patch:\n  translator/max_homophones: 8\n  engine/filters/+: [ x ]\n", f.readText())
+        f.writeText(body)
+        assertFalse(Bootstrap.dropEngineCorrection(dir)) // 用户自己加回来的
+        assertEquals(body, f.readText())
+    }
+
+    @Test
     fun traditionalSchemaNamesAreShownLikeInSettings() {
         assertEquals("明月拼音（繁体）", RimeSchemas.plainName("朙月拼音"))
         assertEquals("小鹤双拼", RimeSchemas.plainName("小鹤双拼"))

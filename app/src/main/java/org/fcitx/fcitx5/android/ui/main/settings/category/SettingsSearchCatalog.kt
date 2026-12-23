@@ -596,6 +596,15 @@ object SettingsSearchCatalog {
             keywords = "滑行 滑动输入 连词 手势打字 glide swipe typing hx hxsr huaxing"
         ),
         SearchableSettingItem(
+            id = "keys_glide_delete_word",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "滑行输入",
+            title = "退格删掉整个滑行词",
+            subtitle = "滑错了按一次退格就全删掉",
+            targetKey = "ifb_glide_delete_word",
+            keywords = "滑行 退格 删除 撤销 整词 glide delete backspace undo tg sc"
+        ),
+        SearchableSettingItem(
             id = "keys_glide_trail",
             category = SettingsCategory.Gestures,
             sectionTitle = "滑行输入",
@@ -992,6 +1001,15 @@ object SettingsSearchCatalog {
             subtitle = "指定手机处于深色外观时使用的键盘皮肤",
             targetKey = "ifb_look_theme_gallery",
             keywords = "深色 主题 皮肤 暗黑 夜间 dark theme ss pf"
+        ),
+        SearchableSettingItem(
+            id = "look_kb_resize_drag",
+            category = SettingsCategory.Size,
+            sectionTitle = "高度",
+            title = "拖动调整键盘大小",
+            subtitle = "弹出键盘，拖着边改大小",
+            targetKey = "ifb_resize_drag",
+            keywords = "拖动 高度 大小 调整 预览 键盘大小 resize drag height td gd dx"
         ),
         SearchableSettingItem(
             id = "look_kb_height",

@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.transition.Slide
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.daemon.launchOnReady
@@ -153,6 +154,11 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             glideAltWord = null
             bar.clearGlideCandidates()
         }
+        // 退格键每次松手都先来一个「左滑删了 0 个字」，那不算按了别的键
+        val glided = if (it is KeyAction.DeleteSelectionAction && it.totalCnt == 0) null else GlideUndo.take()
+        if (glided != null && it is KeyAction.SymAction && it.sym.sym == FcitxKeyMapping.FcitxKey_BackSpace &&
+            deleteGlided(glided, it, source)
+        ) return@KeyActionListener
         if (englishAssist.beforeKeyAction(it)) return@KeyActionListener
         if (it is KeyAction.GlideWordAction) {
             // Gboard: a glided word gets a space in front when it follows another word
@@ -161,6 +167,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             commonKeyActionListener.listener.onKeyAction(
                 KeyAction.CommitAction(if (space) " ${it.word}" else it.word), source
             )
+            GlideUndo.glidedWord(it.word)
             if (it.alternates.isNotEmpty()) {
                 glideAltWord = it.word
                 bar.showGlideAlternates(it.word, it.alternates) { alt -> replaceGlidedWord(alt) }
@@ -230,8 +237,24 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     // the last English glided word while its alternates are shown in the bar
     private var glideAltWord: String? = null
 
+    /** 滑行后第一下退格：删掉整个滑出来的词。前面自动补的空格留着，接着打正好用得上 */
+    private fun deleteGlided(last: GlideUndo.Last, action: KeyAction, source: KeyActionListener.Source): Boolean {
+        if (!AppPrefs.getInstance().keyboard.glideDeleteWord.getValue()) return false
+        if (last.english) {
+            val ic = service.currentInputConnection ?: return false
+            if (ic.getTextBeforeCursor(last.text.length, 0)?.toString() != last.text) return false
+            return ic.deleteSurroundingText(last.text.length, 0)
+        }
+        val keys = fcitx.runImmediately {
+            GlideUndo.keysToErase(last.text, inputPanelCached.preedit.toString(), clientPreeditCached.toString())
+        }
+        repeat(keys) { commonKeyActionListener.listener.onKeyAction(action, source) }
+        return keys > 0
+    }
+
     private fun replaceGlidedWord(alt: String) {
         val old = glideAltWord ?: return
+        GlideUndo.clear()
         glideAltWord = null
         bar.clearGlideCandidates()
         val ic = service.currentInputConnection ?: return
@@ -377,6 +400,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         }
         switchLayout(targetLayout, remember = false)
         GlideLearner.reset()
+        GlideUndo.clear()
         GlideLearner.allowed = GlideLearner.enabled(context) && WordLearner.allowedFor(info)
         if (glideAltWord != null) {
             glideAltWord = null

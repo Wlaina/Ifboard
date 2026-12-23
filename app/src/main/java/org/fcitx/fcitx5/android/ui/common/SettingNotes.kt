@@ -56,6 +56,7 @@ object SettingNotes {
         "ifb_tablet_split_gap" to "两半键盘之间空出的宽度，占整个键盘的比例",
         "ifb_two_finger_sensitivity" to "打字时老是误触就选「低」，滑了没反应就选「高」",
         "glide_typing" to "手指划过字母连成词，支持全拼、小鹤和英文",
+        "ifb_glide_delete_word" to "滑错了按一次退格就全删掉。关掉就一个字母一个字母地删",
         "glide_typing_trail" to "滑行时显示一条渐隐的线",
         "gb_auto_correct" to "按空格时改正拼错的词，紧接着按退格撤销",
         "gb_auto_capitalize" to "句首自动大写",

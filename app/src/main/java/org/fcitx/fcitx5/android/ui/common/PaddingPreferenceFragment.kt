@@ -148,9 +148,11 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
 
     /** 列表往上滚了多少。第一行已经滚出去就不用再算，反正标题早看不见了 */
     private fun scrolledPx(rv: RecyclerView): Int {
-        val first = rv.getChildAt(0) ?: return 0
-        if (rv.getChildAdapterPosition(first) > 0) return Int.MAX_VALUE / 2
-        return rv.paddingTop - (rv.layoutManager?.getDecoratedTop(first) ?: rv.paddingTop)
+        val lm = rv.layoutManager as? LinearLayoutManager ?: return 0
+        // 按位置找，不能拿第 0 个子视图：有几行正在收起时，那可能是快消失的某一行，标题会跟着跑到屏幕底部
+        val first = lm.findViewByPosition(0)
+            ?: return if (lm.findFirstVisibleItemPosition() > 0) Int.MAX_VALUE / 2 else 0
+        return rv.paddingTop - lm.getDecoratedTop(first)
     }
 
     /** 页面开头的大标题，跟着内容一起滚走 */

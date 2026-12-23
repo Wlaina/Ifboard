@@ -338,6 +338,7 @@
     <string name="ifb_autofill_place_next_to_voice">語音鍵左邊第一個</string>
     <string name="ifb_autofill_place_voice_key">語音鍵</string>
     <string name="glide_typing">滑行輸入</string>
+    <string name="ifb_glide_delete_word">退格刪掉整個滑行詞</string>
     <string name="glide_typing_trail">顯示滑行軌跡</string>
     <string name="touch_model_title">觸控習慣（鄰鍵糾錯）</string>
     <string name="touch_model_summary_empty">還沒有學到。用拼音（全拼或小鶴雙拼）打字時，鄰鍵糾錯會學習你在每個鍵上的實際落點，只保存在本機。</string>

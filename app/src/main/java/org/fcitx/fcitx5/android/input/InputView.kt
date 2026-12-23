@@ -366,6 +366,43 @@ class InputView(
             return dp(value)
         }
 
+    // ---------------------------------------------------------------- 拖动调大小
+
+    private var resizeOverlay: KeyboardResize? = null
+
+    /** 在键盘上显示拖柄，拖着改高度和离底部的距离 */
+    fun startResize() {
+        stopResize()
+        popup.dismissAll()
+        val landscape = isLandscape && !isFloating
+        val base = keyboardHeightPercentBase.getValue()
+        val overlay = KeyboardResize(
+            context, theme,
+            heightPref = if (landscape) keyboardHeightPercentLandscape else keyboardHeightPercent,
+            bottomPref = when {
+                isFloating -> null
+                landscape -> keyboardBottomPaddingLandscape
+                else -> keyboardBottomPadding
+            },
+            heightPx = { base.computeKeyboardHeightPx(context, it, landscape, fullWidth = !isFloating) },
+            maxHeightPx = resources.displayMetrics.heightPixels * (if (isLandscape) 65 else 55) / 100,
+            onDone = ::stopResize
+        )
+        resizeOverlay = overlay
+        keyboardView.addView(overlay, LayoutParams(0, 0).apply {
+            startOfParent()
+            endOfParent()
+            topOfParent()
+            // 不盖到最底下：贴着屏幕边往上拖会被系统当成回桌面
+            bottomToBottom = windowManager.view.id
+        })
+    }
+
+    private fun stopResize() {
+        resizeOverlay?.let { keyboardView.removeView(it) }
+        resizeOverlay = null
+    }
+
     @Keep
     private val onKeyboardSizeChangeListener = ManagedPreferenceProvider.OnChangeListener { key ->
         if (keyboardSizePrefs.any { it.key == key }) {
@@ -1289,6 +1326,12 @@ class InputView(
         keyboardWindow.refreshLayoutSettings()
         if (focusChangeResetKeyboard || !restarting) {
             windowManager.attachWindow(KeyboardWindow)
+        }
+        if (KeyboardResize.requested) {
+            KeyboardResize.requested = false
+            startResize()
+        } else if (!restarting) {
+            stopResize()
         }
     }
 

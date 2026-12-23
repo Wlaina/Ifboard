@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
 import android.widget.Toast
+import androidx.annotation.Keep
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.input.keyboard.GlideLearner
 import org.fcitx.fcitx5.android.input.keyboard.GlideTyping
 import org.fcitx.fcitx5.android.ui.common.showWarm
@@ -32,7 +34,7 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val kb = AppPrefs.getInstance().keyboard
         screen.addSection("滑行输入") {
-            addManaged(kb, "glide_typing", "glide_sensitivity", "glide_typing_trail")
+            addManaged(kb, "glide_typing", "glide_sensitivity", "glide_typing_trail", "ifb_glide_delete_word")
             addPreference(SwitchPreferenceCompat(screen.context).apply {
                 key = GlideLearner.PREF
                 title = "记住滑错的词"
@@ -59,8 +61,21 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
                 navigateWithAnim(SettingsRoute.KeySwipe)
             }
         }
-        // 没开滑行输入时，这两项没有意义
-        listOf(GlideLearner.PREF, "ifb_glide_learn_clear").forEach { screen.findPreference<Preference>(it)?.dependency = "glide_typing" }
+    }
+
+    private val glideTyping = AppPrefs.getInstance().keyboard.glideTyping
+
+    @Keep
+    private val onGlideTypingChange = ManagedPreference.OnChangeListener<Boolean> { _, _ -> refreshGlide() }
+
+    override fun onStart() {
+        super.onStart()
+        glideTyping.registerOnChangeListener(onGlideTypingChange)
+    }
+
+    override fun onStop() {
+        glideTyping.unregisterOnChangeListener(onGlideTypingChange)
+        super.onStop()
     }
 
     override fun onResume() {
@@ -69,6 +84,10 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
     }
 
     private fun refreshGlide() {
+        // 没开滑行输入时，这两项没有意义
+        val on = glideTyping.getValue()
+        findPreference<Preference>(GlideLearner.PREF)?.isEnabled = on
+        clearGlidePref?.isEnabled = on
         val app = context?.applicationContext ?: return
         lifecycleScope.launch {
             val n = withContext(Dispatchers.IO) { GlideTyping.learnedCount(app) }

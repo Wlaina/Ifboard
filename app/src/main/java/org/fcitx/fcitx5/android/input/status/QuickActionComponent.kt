@@ -204,6 +204,10 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             }
             Type.Keyboard -> AppUtil.launchMainToKeyboard(context)
             Type.AppColor -> chooseAppColor(anchor)
+            Type.Resize -> {
+                windowManager.attachWindow(KeyboardWindow)
+                inputView.startResize()
+            }
             Type.ThemeList -> AppUtil.launchMainToThemeList(context)
             Type.FloatingKeyboard -> {
                 val on = !floatingKeyboard.getValue()

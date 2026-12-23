@@ -26,6 +26,7 @@ object Bootstrap {
             if (RimeSchemas.autoPatch(ctx)) {
                 ensureLearnFilter(File(ext, "data/rime"))
                 ensureZhuyinCommits(File(ext, "data/rime"))
+                dropEngineCorrection(File(ext, "data/rime"))
             }
         }
     }
@@ -65,6 +66,33 @@ object Bootstrap {
                     "  \"editor/bindings/Return\": commit_composition\n").toByteArray(), 0L
             )
         }.onFailure { Timber.w(it, "patch bopomofo failed") }.isSuccess
+    }
+
+    private const val CORRECTION_DROPPED = ".ifboard_correction_v2"
+    private const val CORRECTION_LINE = "  translator/enable_correction: true"
+
+    /**
+     * 1.2.5～1.5 给两个方案打开过 Rime 自带的邻键纠错。它不看手指落在哪，准准打出的 ceyi（侧翼）
+     * 也会被常用的「测试」（ceui）顶掉；现在有按落点算的纠错，老用户文件里我们加的那行要收回来。
+     * 那行会跟着设置同步到别的手机，所以不看是不是这台加的；每台设备只收一次，以后用户自己加回去就不再动。
+     */
+    internal fun dropEngineCorrection(rimeDir: File): Boolean {
+        val done = File(rimeDir, CORRECTION_DROPPED)
+        if (done.exists()) return false
+        var changed = false
+        runCatching {
+            for (schema in listOf("rime_ice", "double_pinyin_flypy")) {
+                val f = File(rimeDir, "$schema.custom.yaml")
+                if (!f.isFile) continue
+                val old = f.readText()
+                val updated = old.replace(Regex("(?m)^" + Regex.escape(CORRECTION_LINE) + "[ \\t]*\\r?\\n?"), "")
+                if (updated == old) continue
+                SettingsSync.writeAtomically(f, updated.toByteArray(), System.currentTimeMillis())
+                changed = true
+            }
+            done.writeText("1")
+        }.onFailure { Timber.w(it, "drop engine correction failed") }
+        return changed
     }
 
     private const val LEARN_FILTER = "lua_filter@*ifb_learn"

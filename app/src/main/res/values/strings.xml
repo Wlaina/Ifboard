@@ -289,6 +289,7 @@
     <string name="ifb_candidate_slide_keyboard">在整个键盘上滑</string>
     <string name="space_swipe_move_cursor">Swipe on space key to move cursor</string>
     <string name="glide_typing">Glide typing</string>
+    <string name="ifb_glide_delete_word">Backspace deletes the whole glided word</string>
     <string name="glide_typing_trail">Show glide trail</string>
     <string name="touch_model_title">Touch habit (typo correction)</string>
     <string name="touch_model_summary_empty">Nothing learned yet. While you type Pinyin (full or Xiaohe Shuangpin), typo correction learns where you actually hit each key, on this device only.</string>

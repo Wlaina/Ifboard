@@ -43,6 +43,8 @@ sealed class StatusAreaEntry(
             SwitchInputMethod,
             // 给当前应用单独指定键盘深浅（见 HostAppearance）
             AppColor,
+            // 直接在键盘上拖着调高度
+            Resize,
             // 磁贴页末尾固定的「编辑」格子（不参与排序，也不能放到菜单栏）
             EditLayout
         }

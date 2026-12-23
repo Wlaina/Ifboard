@@ -68,6 +68,7 @@ object QuickActionCatalog {
                 )
             )
         }
+        add(entry(Type.Resize, "键盘大小", R.drawable.ic_gb_height))
         // 地球图标留给「切换输入法」，这里用调节图标，免得两个一样
         add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_tune_24))
         add(entry(Type.Keyboard, context.getString(R.string.virtual_keyboard), R.drawable.ic_baseline_keyboard_24))
