@@ -985,7 +985,7 @@
                             <TextBlock Text="这台电脑" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="导出本地备份" Hint="导出方案、模糊音、皮肤、短语和词频快照为 zip 文件（不包含设备号、密钥、密码、令牌与大模型）。" Keywords="本地备份 导出 zip">
+                                    <theme:SettingRow Title="导出本地备份" Hint="导出方案、模糊音、皮肤、短语、自己的词库和词频，存成 zip 文件（不包含设备号、密钥、密码、令牌与大模型）。" Keywords="本地备份 导出 zip">
                                         <Button x:Name="ExportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="导出到本地…" Click="ExportLocalBackup_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="从本地文件导入" Hint="保留本机设备号与密钥，清空旧同步进度，导入后第一次同步前会先询问以哪边为准。" Keywords="本地恢复 导入 zip">
