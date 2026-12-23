@@ -666,6 +666,9 @@ struct KeysSettingsView: View {
     @ObservedObject var store: SettingsStore
     let highlightedId: String?
 
+    @State private var showClearGlideAlert = false
+    @State private var glideLearnedCount = 0
+
     var body: some View {
         Form {
             Section("按键与手势") {
@@ -778,6 +781,39 @@ struct KeysSettingsView: View {
                 .disabled(!store.glideTyping)
                 .opacity(store.glideTyping ? 1.0 : 0.45)
                 .settingAnchor("glideTypingTrail", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "退格删掉整个滑行词",
+                    note: SettingDescriptions.glideDeleteWord,
+                    isOn: $store.glideDeleteWord
+                )
+                .disabled(!store.glideTyping)
+                .opacity(store.glideTyping ? 1.0 : 0.45)
+                .settingAnchor("glideDeleteWord", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "记住滑错的词",
+                    note: SettingDescriptions.glideLearn,
+                    isOn: $store.glideLearn
+                )
+                .disabled(!store.glideTyping)
+                .opacity(store.glideTyping ? 1.0 : 0.45)
+                .settingAnchor("glideLearn", highlightedId: highlightedId)
+
+                Button("清空滑行学习记录") {
+                    glideLearnedCount = store.glideLearnedCount()
+                    showClearGlideAlert = true
+                }
+                .disabled(!store.glideTyping)
+                .settingAnchor("glideLearnClear", highlightedId: highlightedId)
+                .alert("清空滑行学习记录", isPresented: $showClearGlideAlert) {
+                    if glideLearnedCount > 0 {
+                        Button("清空", role: .destructive) { store.clearGlideLearned() }
+                    }
+                    Button(glideLearnedCount > 0 ? "取消" : "好", role: .cancel) {}
+                } message: {
+                    Text(glideLearnedCount > 0 ? "已经记住 \(glideLearnedCount) 个词的滑法，清空后重新学。" : "还没有学到。滑错时删掉，再打出想要的词，就会记住。")
+                }
             }
 
             Section("键盘行为") {

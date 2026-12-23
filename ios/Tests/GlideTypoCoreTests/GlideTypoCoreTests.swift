@@ -3,7 +3,7 @@ import XCTest
 
 final class GlideTypoCoreTests: XCTestCase {
     // 复用标准 QWERTY 几何（对齐安卓 KeyboardGeometryForTest.qwerty()）
-    private static func makeQwertyGeometry(keyW: Float = 36.0, keyH: Float = 48.0) -> GlideTyping.Geometry {
+    static func makeQwertyGeometry(keyW: Float = 36.0, keyH: Float = 48.0) -> GlideTyping.Geometry {
         var cx = [Float](repeating: 0, count: 26)
         var cy = [Float](repeating: 0, count: 26)
         var present = [Bool](repeating: false, count: 26)
@@ -62,7 +62,7 @@ final class GlideTypoCoreTests: XCTestCase {
     }
 
     // 共享一个仅加载一次的 GlideTyping 实例以加速整套真实词典单测
-    private static let realGlide: GlideTyping = {
+    static let realGlide: GlideTyping = {
         let engine = GlideTyping()
         _ = engine.loadBlocking(mode: .pinyin, sharedDataDir: rimeDataURL)
         _ = engine.loadBlocking(mode: .flypy, sharedDataDir: rimeDataURL)

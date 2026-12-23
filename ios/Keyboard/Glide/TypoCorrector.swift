@@ -108,12 +108,20 @@ public final class TypoCorrector {
     public var promoteMaxDrop: Float = 2.5
     public var promoteMinRatio: Float = 2.0
 
+    /// 打反、漏打、多打各扣多少（对数似然）；同一个键连着多出一下更常见，扣得少
+    private static let swapCost: Float = 4.5
+    private static let missCost: Float = 6.5
+    private static let extraCost: Float = 6.0
+    private static let doubleCost: Float = 3.5
+
     public static let learnRate: Float = 0.06
     public static let maxOffset: Float = 0.32
     public static let maxTaps = 16
 
     public static let touchModelDirName = "_touch_model"
     public static let touchModelFileName = "touch_model.json"
+    private static let declinedFileName = "declined.txt"
+    private static let maxDeclined = 200
 
     // 标准 QWERTY 默认中心点（未拿到动态 Geometry 时兜底）
     private static let defaultGrid: ([Float], [Float]) = {
@@ -143,6 +151,8 @@ public final class TypoCorrector {
     private let ioQueue = DispatchQueue(label: "io.github.wlaina.ifboard.touchmodel.io", qos: .utility)
 
     public let glide: GlideTyping
+    /// 点打出来并上屏的词，也告诉滑行那边
+    public var learner: GlideLearner = .shared
 
     private var _mode: GlideTyping.Mode = .flypy
     private var offX = [Float](repeating: 0, count: 26)
@@ -154,6 +164,10 @@ public final class TypoCorrector {
     private var lastGeometry: GlideTyping.Geometry?
     private var storageFileURL: URL?
     private var hasLoadedFromDisk = false
+    /// 刚才自动顶到首位的纠正：打的什么 → 改成了什么
+    private var promoted: (typed: String, suggestion: Suggestion)?
+    /// 顶上去却没被要的纠正；再遇到就只放在第二位，不再抢首位
+    private var declined: [String] = []
 
     // 反查词典缓存（用于 Rime 候选选中时反查真实编码）与全拼音节前缀缓存
     private var reverseDictId: ObjectIdentifier?
@@ -211,8 +225,12 @@ public final class TypoCorrector {
         lock.unlock()
 
         ioQueue.async { [weak self] in
-            guard let self,
-                  let text = try? String(contentsOf: fileURL, encoding: .utf8),
+            guard let self else { return }
+            let savedDeclined = Self.readDeclined(besides: fileURL)
+            self.lock.lock()
+            if self.storageFileURL == fileURL && self.declined.isEmpty { self.declined = savedDeclined }
+            self.lock.unlock()
+            guard let text = try? String(contentsOf: fileURL, encoding: .utf8),
                   let parsed = Self.parsePayload(text) else {
                 return
             }
@@ -281,9 +299,11 @@ public final class TypoCorrector {
         learnedTotal = 0
         updatedAt = now
         resetAt = now
+        declined.removeAll()
         let payload = currentPayloadLocked()
         let url = storageFileURL
         lock.unlock()
+        persistDeclined([], besides: url)
         persistAsync(payload: payload, to: url)
     }
 
@@ -381,6 +401,9 @@ public final class TypoCorrector {
         let snapshotTaps = taps
         let snapshotMode = _mode
         let snapshotGeom = lastGeometry
+        if snapshotMode == .pinyin || word.count * 2 == taps.count {
+            rememberDeclinedLocked(typed: typedNowLocked(), word: word)
+        }
         if snapshotMode == .pinyin {
             taps.removeAll(keepingCapacity: true)
         } else {
@@ -439,6 +462,7 @@ public final class TypoCorrector {
                 payloadToPersist = self.learnLocked(code: codeToLearn, customTaps: snapshotTaps, geom: snapshotGeom)
             }
             self.lock.unlock()
+            if let codeToLearn { self.learner.onTyped(mode: snapshotMode, code: codeToLearn, word: word) }
             if let (payload, url) = payloadToPersist {
                 self.persistAsync(payload: payload, to: url)
             }
@@ -448,8 +472,13 @@ public final class TypoCorrector {
     /// 选中了 Rime 原生候选：优先反查词典真实编码以兼容 Rime 自带纠错，再退回合法音节直学
     public func onEngineCandidateSelected(word: String) {
         var payloadToPersist: (SyncPayload, URL?)? = nil
+        var typedCode: String?
         lock.lock()
+        let mode = _mode
         if !word.isEmpty && !taps.isEmpty {
+            if _mode == .pinyin || word.count * 2 == taps.count {
+                rememberDeclinedLocked(typed: typedNowLocked(), word: word)
+            }
             if _mode == .pinyin {
                 let dict = glide.dict(for: .pinyin)
                 let matched = findBestMatchingCodeLocked(word: word, len: taps.count, dict: dict)
@@ -465,6 +494,7 @@ public final class TypoCorrector {
                 if let codeToLearn {
                     payloadToPersist = learnLocked(code: codeToLearn)
                 }
+                typedCode = codeToLearn
                 taps.removeAll(keepingCapacity: true)
             } else {
                 let drop = word.count * 2
@@ -475,6 +505,7 @@ public final class TypoCorrector {
                     if let codeToLearn {
                         payloadToPersist = learnLocked(code: codeToLearn)
                     }
+                    typedCode = codeToLearn
                 }
                 if drop >= taps.count {
                     taps.removeAll(keepingCapacity: true)
@@ -484,6 +515,7 @@ public final class TypoCorrector {
             }
         }
         lock.unlock()
+        if let typedCode { learner.onTyped(mode: mode, code: typedCode, word: word) }
         if let (payload, url) = payloadToPersist {
             persistAsync(payload: payload, to: url)
         }
@@ -496,8 +528,18 @@ public final class TypoCorrector {
         if code.count == taps.count {
             payloadToPersist = learnLocked(code: code)
         }
+        let key = Self.declinedKey(_mode, typedNowLocked(), code)
+        if declined.contains(key) {
+            declined.removeAll { $0 == key }
+            persistDeclined(declined, besides: storageFileURL)
+        }
+        promoted = nil
+        let mode = _mode
         taps.removeAll(keepingCapacity: true)
         lock.unlock()
+        if !code.isEmpty, let dict = glide.dict(for: mode), let i = dict.codeToIdx?[code] {
+            learner.onTyped(mode: mode, code: code, word: dict.outputs[i])
+        }
         if let (payload, url) = payloadToPersist {
             persistAsync(payload: payload, to: url)
         }
@@ -531,14 +573,50 @@ public final class TypoCorrector {
     public func suggest(rimeCandidateTexts: [String], geometry g: GlideTyping.Geometry? = nil) -> [Suggestion] {
         // 锁里只拷一份按键快照（微秒级），束搜索本身不持锁：以前整段搜索持锁 15~40 ms，主线程按键 recordTap 会被卡住
         lock.lock()
-        let st = SearchState(taps: taps, geom: g ?? lastGeometry, offX: offX, offY: offY)
         let m = _mode
+        let st = SearchState(taps: taps, geom: g ?? lastGeometry, offX: offX, offY: offY, mode: m, declined: declined)
         lock.unlock()
-        if m == .pinyin {
-            return suggestPinyin(st, rimeCandidateTexts: rimeCandidateTexts)
+        let list = m == .pinyin
+            ? suggestPinyin(st, rimeCandidateTexts: rimeCandidateTexts)
+            : suggestFlypy(st, rimeCandidateTexts: rimeCandidateTexts)
+        lock.lock()
+        if let first = list.first, first.promotePrimary {
+            promoted = (typed: st.typed, suggestion: first)
         } else {
-            return suggestFlypy(st, rimeCandidateTexts: rimeCandidateTexts)
+            promoted = nil
         }
+        lock.unlock()
+        return list
+    }
+
+    // MARK: - 用户否掉的纠正
+
+    private static func declinedKey(_ mode: GlideTyping.Mode, _ typed: String, _ code: String) -> String {
+        "\(mode.rawValue):\(typed)>\(code)"
+    }
+
+    private func rememberDeclinedLocked(typed: String, word: String) {
+        guard let p = promoted else { return }
+        promoted = nil
+        guard p.typed == typed, p.suggestion.word != word else { return }
+        let key = Self.declinedKey(_mode, typed, p.suggestion.code)
+        declined.removeAll { $0 == key }
+        declined.append(key)
+        if declined.count > Self.maxDeclined { declined.removeFirst(declined.count - Self.maxDeclined) }
+        persistDeclined(declined, besides: storageFileURL)
+    }
+
+    private func persistDeclined(_ list: [String], besides url: URL?) {
+        guard let dir = url?.deletingLastPathComponent() else { return }
+        ioQueue.async {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data(list.joined(separator: "\n").utf8).write(to: dir.appendingPathComponent(Self.declinedFileName), options: .atomic)
+        }
+    }
+
+    private static func readDeclined(besides url: URL) -> [String] {
+        let file = url.deletingLastPathComponent().appendingPathComponent(declinedFileName)
+        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
     private struct SearchState {
@@ -546,6 +624,8 @@ public final class TypoCorrector {
         let geom: GlideTyping.Geometry?
         let offX: [Float]
         let offY: [Float]
+        let mode: GlideTyping.Mode
+        let declined: [String]
         var typed: String { String(taps.map { $0.ch }) }
     }
 
@@ -709,6 +789,7 @@ public final class TypoCorrector {
     private func ensureLoadedLocked() {
         guard !hasLoadedFromDisk else { return }
         hasLoadedFromDisk = true
+        if let url = storageFileURL { declined = Self.readDeclined(besides: url) }
         guard let url = storageFileURL,
               let text = try? String(contentsOf: url, encoding: .utf8),
               let parsed = Self.parsePayload(text) else {
@@ -1016,7 +1097,10 @@ public final class TypoCorrector {
             }
             pairs.sort { $0.ll > $1.ll }
             let top = pairs.prefix(Self.maxPairsPerSyllable)
-            if top.isEmpty { return [] }
+            if top.isEmpty {
+                beam = []
+                break
+            }
             var next: [Partial] = []
             next.reserveCapacity(beam.count * top.count)
             for p in beam {
@@ -1027,8 +1111,18 @@ public final class TypoCorrector {
             next.sort { $0.ll > $1.ll }
             beam = Array(next.prefix(Self.flypyBeam))
         }
+        if hasInvalidSyllable {
+            // 相邻两键打反了（ju 打成 uj）：换过来就全是合法音节的才算
+            for i in 0..<(n - 1) where typedBytes[i] != typedBytes[i + 1] {
+                var c = typedBytes
+                c.swapAt(i, i + 1)
+                let ok = (0..<expectedChars).allSatisfy { validSyl.contains(String(decoding: c[(2 * $0)..<(2 * $0 + 2)], as: UTF8.self)) }
+                if ok { beam.append(Partial(code: String(decoding: c, as: UTF8.self), ll: literalLl - Self.swapCost)) }
+            }
+        }
 
         return decideLocked(
+            st,
             rimeCandidateTexts: rimeCandidateTexts,
             promotePrimary: promotePrimary,
             typed: typed,
@@ -1083,7 +1177,10 @@ public final class TypoCorrector {
                     }
                 }
             }
-            if next.isEmpty { return [] }
+            if next.isEmpty {
+                beam = []
+                break
+            }
             next.sort { $0.ll > $1.ll }
             if next.count > Self.pinyinBeam {
                 beam = Array(next.prefix(Self.pinyinBeam))
@@ -1091,8 +1188,11 @@ public final class TypoCorrector {
                 beam = next
             }
         }
+        // 整串切不成拼音：除了按偏，还可能是两个字母打反、漏了一个或多打一个
+        if invalid && n >= 4 { beam += Self.editedCodes(typedBytes, sorted: sorted, literalLl: literalLl) }
 
         return decideLocked(
+            st,
             rimeCandidateTexts: rimeCandidateTexts,
             promotePrimary: promotePrimary,
             typed: typed,
@@ -1101,6 +1201,50 @@ public final class TypoCorrector {
             beam: beam,
             dict: dict
         ) { _ in true }
+    }
+
+    /// 恰好改一处（打反 / 漏一个 / 多一个）后仍是词典编码的串
+    private static func editedCodes(_ typed: [UInt8], sorted: [String], literalLl: Float) -> [Partial] {
+        func text(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self) }
+        let n = typed.count
+        // 先算出前缀最远能走到哪：改动点必须在它之前或正好在那里
+        var reach = 0
+        while reach < n && hasPrefix(sorted, prefix: text(Array(typed[0...reach]))) { reach += 1 }
+        var out: [String: Float] = [:]
+        func add(_ bytes: [UInt8], _ cost: Float) {
+            let code = text(bytes)
+            if isCode(sorted, code) { out[code] = max(out[code] ?? -.greatestFiniteMagnitude, literalLl - cost) }
+        }
+        for i in 0...min(reach, n) {
+            if i < n - 1 && typed[i] != typed[i + 1] {
+                var c = typed
+                c.swapAt(i, i + 1)
+                add(c, swapCost)
+            }
+            if i < n {
+                let twice = (i > 0 && typed[i - 1] == typed[i]) || (i < n - 1 && typed[i + 1] == typed[i])
+                var c = typed
+                c.remove(at: i)
+                add(c, twice ? doubleCost : extraCost)
+            }
+            let head = Array(typed[0..<i])
+            for ch in UInt8(97)...UInt8(122) where hasPrefix(sorted, prefix: text(head + [ch])) {
+                var c = typed
+                c.insert(ch, at: i)
+                add(c, missCost)
+            }
+        }
+        return out.map { Partial(code: $0.key, ll: $0.value) }
+    }
+
+    private static func isCode(_ sorted: [String], _ code: String) -> Bool {
+        var lo = 0
+        var hi = sorted.count
+        while lo < hi {
+            let mid = (lo + hi) >> 1
+            if sorted[mid] < code { lo = mid + 1 } else { hi = mid }
+        }
+        return lo < sorted.count && sorted[lo] == code
     }
 
     private static func hasPrefix(_ sorted: [String], prefix: String) -> Bool {
@@ -1118,6 +1262,7 @@ public final class TypoCorrector {
     }
 
     private func decideLocked(
+        _ st: SearchState,
         rimeCandidateTexts: [String],
         promotePrimary: Bool,
         typed: String,
@@ -1128,6 +1273,7 @@ public final class TypoCorrector {
         wordOk: (String) -> Bool
     ) -> [Suggestion] {
         guard let codeToIdx = dict.codeToIdx else { return [] }
+        let user = dict.user
         var seenWords = Set<String>()
         for text in rimeCandidateTexts.prefix(promotePrimary ? 1 : 3) {
             seenWords.insert(text)
@@ -1135,13 +1281,17 @@ public final class TypoCorrector {
         let literalPrior = literalFreq ?? sentencePrior
         var found: [Suggestion] = []
         found.reserveCapacity(8)
+        // Rime 首选本来就是对的：别用别的词去顶它
+        let topWord = rimeCandidateTexts.first
+        var topScore = -Float.greatestFiniteMagnitude
 
         for item in beam {
             if item.code == typed { continue }
             guard let idx = codeToIdx[item.code] else { continue }
             let word = dict.outputs[idx]
+            let freq = dict.freq[idx] + (user?[idx] ?? 0)
+            if word == topWord { topScore = max(topScore, item.ll - literalLl + Self.freqWeight * (freq - literalPrior)) }
             if !wordOk(word) || seenWords.contains(word) { continue }
-            let freq = dict.freq[idx]
             let spatialDrop = literalLl - item.ll
             let logRatio = -spatialDrop + Self.freqWeight * (freq - literalPrior)
 
@@ -1162,6 +1312,11 @@ public final class TypoCorrector {
         }
 
         if found.isEmpty { return [] }
+        for (i, s) in found.enumerated() where s.promotePrimary {
+            if s.score <= topScore || st.declined.contains(Self.declinedKey(st.mode, typed, s.code)) {
+                found[i] = Suggestion(word: s.word, code: s.code, promotePrimary: false, score: s.score)
+            }
+        }
         found.sort { a, b in
             if a.promotePrimary != b.promotePrimary { return a.promotePrimary && !b.promotePrimary }
             return a.score > b.score

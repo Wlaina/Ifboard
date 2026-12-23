@@ -30,38 +30,41 @@ public final class GlideTyping {
     public final class IdealPath {
         public let keys: [Int]
         public let kpts: [Float]
-        public let soft: [Float]
-        public let us: [Float]
-        public let un: [Float]
         public let iLen: Float
         public let minX: Float
         public let maxX: Float
         public let minY: Float
         public let maxY: Float
+        /// 理想路径中间的拐点（≥ 45°）坐标，键宽为单位；用来和手指实际的拐点对照
+        public let turnX: [Float]
+        public let turnY: [Float]
 
-        public init(
-            keys: [Int],
-            kpts: [Float],
-            soft: [Float],
-            us: [Float],
-            un: [Float],
-            iLen: Float,
-            minX: Float,
-            maxX: Float,
-            minY: Float,
-            maxY: Float
-        ) {
+        init(keys: [Int], kpts: [Float], iLen: Float, minX: Float, maxX: Float, minY: Float, maxY: Float, turnX: [Float], turnY: [Float]) {
             self.keys = keys
             self.kpts = kpts
-            self.soft = soft
-            self.us = us
-            self.un = un
             self.iLen = iLen
             self.minX = minX
             self.maxX = maxX
             self.minY = minY
             self.maxY = maxY
+            self.turnX = turnX
+            self.turnY = turnY
         }
+
+        // 下面三个只有进入第二轮（≤ 120 个候选）才用得到，用到时再算：第一轮要过几千个词，都算都存太费内存
+        public var soft: [Float] {
+            let L = keys.count
+            var s = kpts
+            if L > 2 {
+                for j in 1..<(L - 1) {
+                    s[2 * j] = 0.84 * kpts[2 * j] + 0.08 * (kpts[2 * (j - 1)] + kpts[2 * (j + 1)])
+                    s[2 * j + 1] = 0.84 * kpts[2 * j + 1] + 0.08 * (kpts[2 * (j - 1) + 1] + kpts[2 * (j + 1) + 1])
+                }
+            }
+            return s
+        }
+        public var us: [Float] { GlideTyping.resample(soft, count: keys.count) }
+        public var un: [Float] { GlideTyping.normalize(us, minSide: 1.5) }
     }
 
     /// 键盘字母键中心坐标（index 0..25 = a..z）与典型键宽/键高（单位：pt）
@@ -77,7 +80,7 @@ public final class GlideTyping {
 
         private let cacheLock = NSLock()
         private var cache: [String: IdealPath] = [:]
-        private static let maxCacheEntries = 2400
+        private static let maxCacheEntries = 6000
 
         public init(cx: [Float], cy: [Float], present: [Bool], keyW: Float, keyH: Float) {
             self.cx = cx
@@ -130,6 +133,14 @@ public final class GlideTyping {
         /// 全拼模式下 `codes` 本身按字典序排好序，直接用于前缀二分查找（零额外数组内存）
         public let codesAreSorted: Bool
 
+        private let userLock = NSLock()
+        private var _user: [Float]?
+        /// 个人习惯加分（与 `freq` 同单位，按词 id 对齐）；nil 表示没有
+        public var user: [Float]? {
+            get { userLock.lock(); defer { userLock.unlock() }; return _user }
+            set { userLock.lock(); _user = newValue; userLock.unlock() }
+        }
+
         public init(
             codes: [String],
             outputs: [String],
@@ -162,6 +173,14 @@ public final class GlideTyping {
         public var freqEnglish: Float = 0.60
         public var coarseLimit: Int = 120
         public var coarseFreq: Float = 0.30
+        /// 拐弯次数对不上时每个差一次的扣分（候选多出的拐弯；手指多出的按 0.6 倍）
+        public var turnCount: Float = 1.0
+        /// 拐弯次数一致时，各拐点位置偏差（平方，键为单位）平均值的权重
+        public var turnPos: Float = 2.0
+        /// 不在拐点上的中间键（直线路过的字母）每个的扣分
+        public var free: Float = 0.3
+        /// 按拐点读出的编码（词表里没有时的兜底）的先验：只有词典候选都明显不贴合时才会胜出
+        public var literal: Float = 7.0
 
         public init() {}
     }
@@ -182,7 +201,20 @@ public final class GlideTyping {
 
     private let loaderQueue = DispatchQueue(label: "io.github.wlaina.ifboard.glide.dict", qos: .utility)
 
-    public init() {}
+    /// 滑行学到的个人习惯
+    public let learned = GlideUserStore()
+
+    public init() {
+        learned.glide = self
+    }
+
+    func freqWeight(for mode: Mode) -> Float {
+        switch mode {
+        case .flypy: return weights.freqFlypy
+        case .pinyin: return weights.freqPinyin
+        case .english: return weights.freqEnglish
+        }
+    }
 
     public func dict(for mode: Mode) -> Dict? {
         stateLock.lock()
@@ -253,6 +285,7 @@ public final class GlideTyping {
             self.stateLock.unlock()
 
             if ready {
+                self.learned.apply(mode)
                 for cb in callbacks {
                     cb()
                 }
@@ -286,6 +319,7 @@ public final class GlideTyping {
             return false
         }
         setDict(loaded, for: mode)
+        learned.apply(mode)
         return true
     }
 
@@ -456,7 +490,7 @@ public final class GlideTyping {
         }
     }
 
-    private static func englishCode(_ word: String) -> String {
+    public static func englishCode(_ word: String) -> String {
         var out = ""
         out.reserveCapacity(word.count)
         for ch in word.lowercased() {
@@ -786,7 +820,6 @@ public final class GlideTyping {
         guard let keys = keysOf(code, geometry: g) else { return nil }
         let L = keys.count
         var kpts = [Float](repeating: 0, count: 2 * L)
-        var soft = [Float](repeating: 0, count: 2 * L)
         var minX = Float.greatestFiniteMagnitude
         var maxX = -Float.greatestFiniteMagnitude
         var minY = Float.greatestFiniteMagnitude
@@ -801,31 +834,188 @@ public final class GlideTyping {
             if ky < minY { minY = ky }
             if ky > maxY { maxY = ky }
         }
-        soft[0] = kpts[0]
-        soft[1] = kpts[1]
+        // 理想路径的拐点：和 observedTurnKeys 一样，纵向按键高归一后算夹角
+        var tx: [Float] = []
+        var ty: [Float] = []
         if L > 2 {
             for j in 1..<(L - 1) {
-                soft[2 * j] = 0.84 * kpts[2 * j] + 0.08 * (kpts[2 * (j - 1)] + kpts[2 * (j + 1)])
-                soft[2 * j + 1] = 0.84 * kpts[2 * j + 1] + 0.08 * (kpts[2 * (j - 1) + 1] + kpts[2 * (j + 1) + 1])
+                let ax = kpts[2 * j] - kpts[2 * j - 2]
+                let ay = (kpts[2 * j + 1] - kpts[2 * j - 1]) / g.hRatio
+                let bx = kpts[2 * j + 2] - kpts[2 * j]
+                let by = (kpts[2 * j + 3] - kpts[2 * j + 1]) / g.hRatio
+                if let deg = angle(ax, ay, bx, by), deg >= turnDegrees {
+                    tx.append(kpts[2 * j])
+                    ty.append(kpts[2 * j + 1])
+                }
             }
         }
-        soft[2 * L - 2] = kpts[2 * L - 2]
-        soft[2 * L - 1] = kpts[2 * L - 1]
-        let us = resample(soft, count: L)
-        let un = normalize(us, minSide: 1.5)
-        let iLen = pathLength(kpts, count: L)
         return IdealPath(
             keys: keys,
             kpts: kpts,
-            soft: soft,
-            us: us,
-            un: un,
-            iLen: iLen,
+            iLen: pathLength(kpts, count: L),
             minX: minX,
             maxX: maxX,
             minY: minY,
-            maxY: maxY
+            maxY: maxY,
+            turnX: tx,
+            turnY: ty
         )
+    }
+
+    // MARK: - 拐点（小鹤双拼）
+
+    /// 夹角超过多少度算拐弯（理想路径和手指轨迹用同一个阈值）
+    private static let turnDegrees: Float = 45
+    /// 急转时往回看几个点（每个约 0.36 键宽）
+    private static let overshootPoints = 2
+
+    private static func angle(_ ax: Float, _ ay: Float, _ bx: Float, _ by: Float) -> Float? {
+        let la = dist(ax, ay)
+        let lb = dist(bx, by)
+        guard la >= 1e-4, lb >= 1e-4 else { return nil }
+        let c = min(1, max(-1, (ax * bx + ay * by) / (la * lb)))
+        return acosf(c) * 180 / .pi
+    }
+
+    /// keys：起点 + 各拐点 + 终点的键（去重）；cx/cy：中间各拐点坐标（键宽为单位）；
+    /// before：急转（> 100°，常见于折返）时拐点前约 0.4 / 0.7 键宽处的点 —— 手指折返时会冲过头，想按的键往往在拐点之前
+    struct Turns {
+        let keys: [Int]
+        let cx: [Float]
+        let cy: [Float]
+        let sharp: [Bool]
+        let before: [[(x: Float, y: Float)]]
+    }
+
+    /// 从轨迹（键宽为单位）读出「起点键 + 各个明显拐点的键 + 终点键」
+    static func observedTurnKeys(_ pts: [Float], count n: Int, geometry g: Geometry) -> Turns? {
+        let h = g.hRatio
+        let total = pathLength(pts, count: n)
+        guard total >= 0.9 else { return nil }
+        // 按弧长每 0.12 键宽取一个点
+        let m = min(600, max(8, Int(total / 0.12)))
+        var rs = [Float](repeating: 0, count: 2 * m)
+        rs[0] = pts[0]
+        rs[1] = pts[1]
+        let seg = total / Float(m - 1)
+        var k = 1
+        var acc: Float = 0
+        var px = pts[0]
+        var py = pts[1]
+        var i = 1
+        while i < n && k < m {
+            let qx = pts[2 * i]
+            let qy = pts[2 * i + 1]
+            let d = dist(qx - px, qy - py)
+            if d > 0 && acc + d >= seg {
+                let t = (seg - acc) / d
+                px += t * (qx - px)
+                py += t * (qy - py)
+                rs[2 * k] = px
+                rs[2 * k + 1] = py
+                k += 1
+                acc = 0
+            } else {
+                acc += d
+                px = qx
+                py = qy
+                i += 1
+            }
+        }
+        while k < m {
+            rs[2 * k] = pts[2 * n - 2]
+            rs[2 * k + 1] = pts[2 * n - 1]
+            k += 1
+        }
+        // 每个点前后各约 0.36 键宽的方向夹角
+        let win = 3
+        var angles = [Float](repeating: 0, count: m)
+        for i in win..<(m - win) {
+            angles[i] = angle(
+                rs[2 * i] - rs[2 * (i - win)], (rs[2 * i + 1] - rs[2 * (i - win) + 1]) / h,
+                rs[2 * (i + win)] - rs[2 * i], (rs[2 * (i + win) + 1] - rs[2 * i + 1]) / h
+            ) ?? 0
+        }
+        // 夹角超过阈值的一段里取最大的那个点
+        var corners: [Int] = []
+        i = win
+        while i < m - win {
+            if angles[i] >= turnDegrees {
+                var best = i
+                while i < m - win && angles[i] >= turnDegrees {
+                    if angles[i] > angles[best] { best = i }
+                    i += 1
+                }
+                corners.append(best)
+            } else {
+                i += 1
+            }
+        }
+        if corners.count > 12 { return nil }
+
+        func nearestKey(_ x: Float, _ y: Float) -> Int {
+            var bestK = -1
+            var bestD = Float.greatestFiniteMagnitude
+            for k in 0..<26 where g.present[k] {
+                let dx = g.normCx[k] - x
+                let dy = (g.normCy[k] - y) / h
+                let d = dx * dx + dy * dy
+                if d < bestD { bestD = d; bestK = k }
+            }
+            return bestK
+        }
+        var keys: [Int] = []
+        for j in [0] + corners + [m - 1] {
+            let key = nearestKey(rs[2 * j], rs[2 * j + 1])
+            if key < 0 { return nil }
+            if keys.last != key { keys.append(key) }
+        }
+        if keys.count < 2 { return nil }
+        return Turns(
+            keys: keys,
+            cx: corners.map { rs[2 * $0] },
+            cy: corners.map { rs[2 * $0 + 1] },
+            sharp: corners.map { angles[$0] > 100 },
+            before: corners.map { ci in
+                (0..<overshootPoints).map { q in
+                    let j = max(0, ci - (q + 1) * 3)
+                    return (x: rs[2 * j], y: rs[2 * j + 1])
+                }
+            }
+        )
+    }
+
+    /// 拐弯次数对不上、或拐点位置偏了，扣多少分
+    private static func turnPenalty(_ ideal: IdealPath, _ seen: Turns, _ h: Float, _ w: Weights) -> Float {
+        let diff = Float(ideal.turnX.count - seen.cx.count)
+        var pen = w.turnCount * (diff > 0 ? diff : -0.6 * diff)
+        guard diff == 0, !ideal.turnX.isEmpty else { return pen }
+        var e: Float = 0
+        for t in ideal.turnX.indices {
+            func d2(_ x: Float, _ y: Float) -> Float {
+                let dx = ideal.turnX[t] - x
+                let dy = (ideal.turnY[t] - y) / h
+                return dx * dx + dy * dy
+            }
+            var d = d2(seen.cx[t], seen.cy[t])
+            if seen.sharp[t] {
+                for p in seen.before[t] { d = min(d, d2(p.x, p.y)) }
+            }
+            e += min(d, 4)
+        }
+        pen += w.turnPos * e / Float(ideal.turnX.count)
+        return pen
+    }
+
+    /// 拐点读出的键数是偶数、且每两键都是合法音节时，当作一个编码
+    static func literalFlypyCode(_ turns: Turns?, dict: Dict) -> String? {
+        guard let valid = dict.validSyllables, let keys = turns?.keys, keys.count >= 2, keys.count % 2 == 0 else { return nil }
+        let code = String(decoding: keys.map { UInt8(97 + $0) }, as: UTF8.self)
+        let bytes = Array(code.utf8)
+        for p in stride(from: 0, to: bytes.count, by: 2) where !valid.contains(String(decoding: bytes[p..<(p + 2)], as: UTF8.self)) {
+            return nil
+        }
+        return code
     }
 
     @inline(__always)
@@ -1027,6 +1217,16 @@ public final class GlideTyping {
     /// 从轨迹点序列解码候选词（`xy` 为交替存储的 `[x0, y0, x1, y1, ...]`，`n` 为点数）
     public func decode(xy: [Float], count n: Int, geometry g: Geometry, mode: Mode, limit: Int = 5) -> [Result] {
         guard let dict = dict(for: mode) else { return [] }
+        let main = decode(xy: xy, count: n, geometry: g, mode: mode, dict: dict, limit: limit)
+        guard let extra = learned.extraDict(for: mode) else { return main }
+        let mine = decode(xy: xy, count: n, geometry: g, mode: mode, dict: extra, limit: limit)
+        if mine.isEmpty { return main }
+        let codes = Set(mine.map(\.code))
+        return Array((mine + main.filter { !codes.contains($0.code) }).sorted { $0.score > $1.score }.prefix(limit))
+    }
+
+    func decode(xy: [Float], count n: Int, geometry g: Geometry, mode: Mode, dict: Dict, limit: Int) -> [Result] {
+        let user = dict.user
         guard n >= 2, xy.count >= 2 * n else { return [] }
         let unit = g.keyW
         guard unit > 0 else { return [] }
@@ -1129,7 +1329,7 @@ public final class GlideTyping {
                         - 2.4 * traceCoarse * traceCoarse
                         - 1.8 * endPen
                         - 1.8 * lenRatio * lenRatio
-                        + w.coarseFreq * dict.freq[id]
+                        + w.coarseFreq * (dict.freq[id] + (user?[id] ?? 0))
                     coarseHeap.offer(Coarse(id: id, ideal: ideal, endPen: endPen, coarseScore: score1))
                 }
             }
@@ -1137,19 +1337,20 @@ public final class GlideTyping {
 
         // Pass 2：高精度 Banded DTW + 完整轨迹覆盖度 + 单调键序精排
         var fineHeap = MinHeap<Result>(capacity: max(1, limit)) { $0.score }
-        let freqW: Float
-        switch mode {
-        case .flypy: freqW = w.freqFlypy
-        case .pinyin: freqW = w.freqPinyin
-        case .english: freqW = w.freqEnglish
-        }
+        let freqW = freqWeight(for: mode)
+
+        // 手指实际的拐点：拐了几次、在哪里拐（拐点必须是词里的键）
+        // 只用于小鹤双拼（按真实轨迹校准过）；全拼 / 英文的编码里直线路过的字母很多
+        let turns = mode == .flypy ? Self.observedTurnKeys(pts, count: n, geometry: g) : nil
 
         for c in coarseHeap.items {
             let ideal = c.ideal
             let L = ideal.keys.count
-            let dtwLoc = Self.bandedDtw(gs, ideal.us, &dpCur, &dpNext)
-            let dtwShp = Self.bandedDtw(gn, ideal.un, &dpCur, &dpNext)
-            let traceErr = Self.traceToIdealErr(gs, ideal.soft, L, step: 1)
+            let soft = ideal.soft
+            let us = Self.resample(soft, count: L)
+            let dtwLoc = Self.bandedDtw(gs, us, &dpCur, &dpNext)
+            let dtwShp = Self.bandedDtw(gn, Self.normalize(us, minSide: 1.5), &dpCur, &dpNext)
+            let traceErr = Self.traceToIdealErr(gs, soft, L, step: 1)
             let missAvg = Self.monotonicMiss(ideal.kpts, L, gs, h, 0.45, &dpCur, &dpNext) / Float(max(L - 1, 1))
 
             var chordDev: Float = 0
@@ -1193,19 +1394,52 @@ public final class GlideTyping {
                 repeatPen = 0
             }
 
-            let score = -w.loc * a * a
-                - w.shp * b * b
-                - w.trace * traceErr * traceErr
-                - w.miss * missAvg
-                - w.end * c.endPen
-                - w.len * lenMis * lenMis
-                - chordDev
-                - repeatPen
-                + freqW * dict.freq[c.id]
+            var turnPen: Float = 0
+            if mode == .flypy {
+                if let turns { turnPen = Self.turnPenalty(ideal, turns, h, w) }
+                // 直线路过的中间键越多，越像「碰巧沿路经过」的长词
+                turnPen += w.free * Float(max(0, L - 2 - ideal.turnX.count))
+            }
+
+            var score: Float = -w.loc * a * a - w.shp * b * b - w.trace * traceErr * traceErr
+            score -= w.miss * missAvg + w.end * c.endPen + w.len * lenMis * lenMis
+            score -= chordDev + repeatPen + turnPen
+            score += freqW * (dict.freq[c.id] + (user?[c.id] ?? 0))
 
             fineHeap.offer(Result(code: rawCode, output: dict.outputs[c.id], score: score))
         }
 
-        return fineHeap.items.sorted { $0.score > $1.score }
+        var sorted = fineHeap.items.sorted { $0.score > $1.score }
+
+        // 小鹤双拼：按起点、拐点、终点直接读出一串键（u→f→l→e 读出 ufle）。词典里没有、词典候选又都贴合得不好时，
+        // 交给 Rime 自己组词（ufle → 神了）；输出留空，字由 Rime 给
+        if mode == .flypy, let code = Self.literalFlypyCode(turns, dict: dict),
+           dict.codeToIdx?[code] == nil, !sorted.contains(where: { $0.code == code }),
+           let ideal = Self.buildIdealPath(code, geometry: g) {
+            let L = ideal.keys.count
+            let soft = ideal.soft
+            let us = Self.resample(soft, count: L)
+            let a = Self.bandedDtw(gs, us, &dpCur, &dpNext) / 0.50
+            let b = Self.bandedDtw(gn, Self.normalize(us, minSide: 1.5), &dpCur, &dpNext) / 0.17
+            let traceErr = Self.traceToIdealErr(gs, soft, L, step: 1)
+            let missAvg = Self.monotonicMiss(ideal.kpts, L, gs, h, 0.45, &dpCur, &dpNext) / Float(max(L - 1, 1))
+            let iLen = max(ideal.iLen, 0.5)
+            let lenMis = max(gLen / iLen, iLen / max(gLen, 0.5)) - 1.0
+            let k0 = ideal.keys[0]
+            let k1 = ideal.keys[L - 1]
+            let dsx = g.normCx[k0] - sx0
+            let dsy = (g.normCy[k0] - sy0) / h
+            let dex = g.normCx[k1] - ex0
+            let dey = (g.normCy[k1] - ey0) / h
+            let endPen = dsx * dsx + dsy * dsy + dex * dex + dey * dey
+            var score = -w.loc * a * a - w.shp * b * b - w.trace * traceErr * traceErr
+            score -= w.miss * missAvg + w.end * endPen + w.len * lenMis * lenMis
+            score += freqW * w.literal
+            if sorted.isEmpty || score > sorted[0].score {
+                sorted.insert(Result(code: code, output: "", score: score), at: 0)
+                if sorted.count > limit { sorted.removeLast() }
+            }
+        }
+        return sorted
     }
 }

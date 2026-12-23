@@ -471,6 +471,30 @@ enum SettingsSearchCatalog {
             keywords: "轨迹 拖尾 滑行 trail gj"
         ),
         SearchableSettingItem(
+            id: "glideDeleteWord",
+            category: .keys,
+            sectionTitle: "滑行输入",
+            title: "退格删掉整个滑行词",
+            subtitle: "滑错了按一次退格就全删掉",
+            keywords: "滑行 退格 删除 整词 backspace tg"
+        ),
+        SearchableSettingItem(
+            id: "glideLearn",
+            category: .keys,
+            sectionTitle: "滑行输入",
+            title: "记住滑错的词",
+            subtitle: "删掉改成想要的词，下次同样滑就先出它",
+            keywords: "滑行 学习 记住 纠正 learn xx"
+        ),
+        SearchableSettingItem(
+            id: "glideLearnClear",
+            category: .keys,
+            sectionTitle: "滑行输入",
+            title: "清空滑行学习记录",
+            subtitle: "忘掉学到的滑行习惯，重新开始",
+            keywords: "滑行 清空 重置 学习 qk"
+        ),
+        SearchableSettingItem(
             id: "expandToolbarByDefault",
             category: .keys,
             sectionTitle: "键盘行为",

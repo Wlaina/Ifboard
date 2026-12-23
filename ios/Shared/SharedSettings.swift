@@ -272,6 +272,8 @@ enum SettingDescriptions {
     static let perfLogging = "开启后记录每次按键、候选刷新与词库加载耗时到日志，方便排查卡顿与导出；关闭时零磁盘开销"
     static let glideTyping = "划过字母连词输入（支持全拼、小鹤双拼与英文）"
     static let glideTypingTrail = "滑行时显示渐隐轨迹线"
+    static let glideDeleteWord = "滑错了按一次退格就全删掉。关掉就一个字母一个字母地删"
+    static let glideLearn = "滑出来不对，删掉改成想要的词，下次同样滑就先出它"
     static let oneHandedMode = "在键盘内将键区缩窄至约 82% 靠左或靠右，另一侧提供「换边」与「恢复」按钮（默认关闭）"
 }
 
@@ -329,6 +331,8 @@ final class SharedSettings {
         static let perfLoggingEnabled = "ifboard.perf.logging_enabled"
         static let glideTyping = "ifboard.kb.glide_typing"
         static let glideTypingTrail = "ifboard.kb.glide_typing_trail"
+        static let glideDeleteWord = "ifboard.kb.glide_delete_word"
+        static let glideLearn = "ifboard.kb.glide_learn"
         static let oneHandedMode = "ifboard.kb.one_handed_mode"
         static let oneHandedLastSide = "ifboard.kb.one_handed_last_side"
 
@@ -993,6 +997,18 @@ final class SharedSettings {
             cacheLock.unlock()
             defaults.set(newValue, forKey: Key.glideTyping)
         }
+    }
+
+    /// 滑行后第一下退格删掉整个词（默认开启）
+    var glideDeleteWord: Bool {
+        get { bool(forKey: Key.glideDeleteWord, default: true) }
+        set { defaults.set(newValue, forKey: Key.glideDeleteWord) }
+    }
+
+    /// 记住滑错的词（默认开启）
+    var glideLearn: Bool {
+        get { bool(forKey: Key.glideLearn, default: true) }
+        set { defaults.set(newValue, forKey: Key.glideLearn) }
     }
 
     /// 滑行输入拖尾开关（默认开启，对齐安卓 AppPrefs.keyboard.glideTypingTrail = true；热路径读内存缓存）

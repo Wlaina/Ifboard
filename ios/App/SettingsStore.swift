@@ -36,6 +36,8 @@ final class SettingsStore: ObservableObject {
     @Published var expandKeypressArea: Bool { didSet { settings.expandKeypressArea = expandKeypressArea } }
     @Published var glideTyping: Bool { didSet { settings.glideTyping = glideTyping } }
     @Published var glideTypingTrail: Bool { didSet { settings.glideTypingTrail = glideTypingTrail } }
+    @Published var glideDeleteWord: Bool { didSet { settings.glideDeleteWord = glideDeleteWord } }
+    @Published var glideLearn: Bool { didSet { settings.glideLearn = glideLearn } }
     @Published var englishLayout: EnglishLayout { didSet { settings.englishLayout = englishLayout } }
     @Published var keySwipeEnabled: Bool { didSet { settings.keySwipeEnabled = keySwipeEnabled } }
     @Published var keySwipeBindings: [Character: KeySwipeBinding] { didSet { settings.keySwipeBindings = keySwipeBindings } }
@@ -221,6 +223,8 @@ final class SettingsStore: ObservableObject {
         expandKeypressArea = settings.expandKeypressArea
         glideTyping = settings.glideTyping
         glideTypingTrail = settings.glideTypingTrail
+        glideDeleteWord = settings.glideDeleteWord
+        glideLearn = settings.glideLearn
         englishLayout = settings.englishLayout
         keySwipeEnabled = settings.keySwipeEnabled
         keySwipeBindings = settings.keySwipeBindings
@@ -312,6 +316,8 @@ final class SettingsStore: ObservableObject {
         expandKeypressArea = settings.expandKeypressArea
         glideTyping = settings.glideTyping
         glideTypingTrail = settings.glideTypingTrail
+        glideDeleteWord = settings.glideDeleteWord
+        glideLearn = settings.glideLearn
         englishLayout = settings.englishLayout
         keySwipeEnabled = settings.keySwipeEnabled
         keySwipeBindings = settings.keySwipeBindings
@@ -406,6 +412,17 @@ final class SettingsStore: ObservableObject {
         TypoCorrector.shared.configureStorage(baseDirectory: settings.rimeUserDataDirectory())
         TypoCorrector.shared.resetTouchModel()
         touchModelSnapshot = TypoCorrector.shared.snapshot()
+    }
+
+    /// 滑行学到了多少个词；没有 App Group 时主 App 看不到键盘那边的记录
+    func glideLearnedCount() -> Int {
+        GlideTyping.shared.learned.configureBlocking(baseDirectory: settings.rimeUserDataDirectory())
+        return GlideTyping.shared.learned.learnedCount
+    }
+
+    func clearGlideLearned() {
+        GlideTyping.shared.learned.configureBlocking(baseDirectory: settings.rimeUserDataDirectory())
+        GlideTyping.shared.learned.clear()
     }
 
     var touchModelSummaryText: String {

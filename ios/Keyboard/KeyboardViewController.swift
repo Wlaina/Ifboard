@@ -184,6 +184,10 @@ final class KeyboardViewController: UIInputViewController,
     private var glidePreviewSeq: Int = 0
     private var glideAltWord: String?
     private var isGlidePreviewMarked: Bool = false
+    /// 刚滑出来的词，紧接着按退格就整个删掉
+    private var glideUndo = GlideUndo()
+    /// 英文键盘上一个字母一个字母点出来的词，用来学滑行
+    private var englishTapped = ""
     private var primaryCorrectionWord: String?
     private var primaryCorrectionCode: String?
     private var typoSuggestSeq: Int = 0
@@ -555,6 +559,8 @@ final class KeyboardViewController: UIInputViewController,
         clearEnglishGlideAlternatesIfNeeded()
         GlideAlternates.shared.clear()
         TypoCorrector.shared.clear()
+        resetGlideLearning()
+        GlideTyping.shared.learned.flush()
         primaryCorrectionWord = nil
         primaryCorrectionCode = nil
         pendingKeyEvents.removeAll()
@@ -622,6 +628,7 @@ final class KeyboardViewController: UIInputViewController,
         autoSpaceEngine.reset()
         englishAssist.reset()
         cachedEditorAllowsEnglishSuggestions = englishAssist.editorAllowsCorrection(textDocumentProxy)
+        updateGlideLearningAllowed()
         updateAutoCaps()
         refreshEnglishSuggestions()
         if isTextEditingPanelOpen {
@@ -931,6 +938,59 @@ final class KeyboardViewController: UIInputViewController,
         }
         if SharedSettings.shared.glideTyping {
             GlideTyping.shared.prepare(mode: mode, sharedDataDir: sharedDirURL)
+            GlideTyping.shared.learned.configure(baseDirectory: userDirURL)
+        }
+        resetGlideLearning()
+    }
+
+    // MARK: 从滑错的词里学习
+
+    private func resetGlideLearning() {
+        glideUndo.clear()
+        englishTapped = ""
+        GlideLearner.shared.reset()
+        updateGlideLearningAllowed()
+    }
+
+    /// 密码、网址、邮箱这类输入框里不学
+    private func updateGlideLearningAllowed() {
+        let s = SharedSettings.shared
+        GlideLearner.shared.allowed = s.glideTyping && s.glideLearn && cachedEditorAllowsEnglishSuggestions
+    }
+
+    /// 按了字母以外的键：上一次滑行算是对的；一直点着打出来的英文词也学一下
+    private func glideWordEnded() {
+        glideUndo.clear()
+        GlideLearner.shared.settle()
+        if englishTapped.count >= 2, currentGlideMode == .english {
+            GlideLearner.shared.onTyped(mode: .english, code: GlideTyping.englishCode(englishTapped), word: englishTapped)
+        }
+        englishTapped = ""
+    }
+
+    /// 滑行后第一下退格：删掉整个滑出来的词。英文前面自动补的空格留着，接着打正好用得上
+    private func deleteGlided(_ last: GlideUndo.Last) -> Bool {
+        guard SharedSettings.shared.glideDeleteWord else { return false }
+        switch last {
+        case .code(let code):
+            guard engineReady, isComposingCached else { return false }
+            let keys = GlideUndo.keysToErase(code: code, composing: rime.rawInput() ?? "")
+            guard keys > 0 else { return false }
+            for _ in 0..<keys { _ = rime.processKey(0xff08, mask: 0) }
+            syncRimeState()
+            return true
+        case .word(let word):
+            guard !isComposingCached, !isTranslatePanelOpen,
+                  let before = textDocumentProxy.documentContextBeforeInput, before.hasSuffix(word) else { return false }
+            isUpdatingProxy = true
+            for _ in 0..<word.count { textDocumentProxy.deleteBackward() }
+            isUpdatingProxy = false
+            inputUndoManager.recordDelete(word)
+            autoSpaceEngine.onBackspaceOrCursorMove()
+            englishAssist.onOtherKeyInput()
+            updateAutoCaps()
+            refreshEnglishSuggestions()
+            return true
         }
     }
 
@@ -2316,6 +2376,9 @@ final class KeyboardViewController: UIInputViewController,
     func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?) {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
+        glideUndo.clear()
+        GlideLearner.shared.settle()
+        englishTapped = currentGlideMode == .english && text.count == 1 ? englishTapped + text : ""
         if supportsChineseTypoCorrection {
             if text.count == 1, let ch = text.first, ch >= "a" && ch <= "z" {
                 TypoCorrector.shared.recordTap(ch: ch, rawX: Float(rawPoint.x), rawY: Float(rawPoint.y), geometry: geometry)
@@ -2361,6 +2424,7 @@ final class KeyboardViewController: UIInputViewController,
             var cands: [String] = []
             for r in results {
                 let w = (mode == .english) ? self.applyShiftToEnglishWord(r.output, shift: shiftSnapshot) : r.output
+                if w.isEmpty { continue } // 只有编码、字要等 Rime 给
                 if seen.insert(w).inserted {
                     cands.append(w)
                 }
@@ -2403,6 +2467,10 @@ final class KeyboardViewController: UIInputViewController,
             let results = GlideTyping.shared.decode(xy: xy, count: count, geometry: geometry, mode: mode, limit: 6)
             DispatchQueue.main.async {
                 guard self.currentGlideMode == mode else { return }
+                self.englishTapped = ""
+                if let best = results.first {
+                    GlideLearner.shared.onGlide(mode: mode, xy: xy, count: count, geometry: geometry, best: best.code)
+                }
                 self.commitGlideResults(results, mode: mode, shift: shiftSnapshot)
             }
         }
@@ -2420,6 +2488,7 @@ final class KeyboardViewController: UIInputViewController,
         TypoCorrector.shared.clear()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
+        glideUndo.clear()
         guard let best = results.first else { return }
 
         switch mode {
@@ -2436,6 +2505,7 @@ final class KeyboardViewController: UIInputViewController,
                 _ = rime.processKey(Int32(scalar.value), mask: 0)
             }
             syncRimeState()
+            glideUndo.glided(.code(best.code))
             if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
                 haptic.impactOccurred()
                 haptic.prepare()
@@ -2466,6 +2536,7 @@ final class KeyboardViewController: UIInputViewController,
             }
             englishAssist.onOtherKeyInput()
             insertProcessedText(needLeadingSpace ? " \(word)" : word, allowAutoSpace: false)
+            glideUndo.glided(.word(word))
             if !alts.isEmpty {
                 glideAltWord = word
                 candidateBar.showGlideAlternates(current: word, alternates: alts) { [weak self] picked in
@@ -2483,6 +2554,7 @@ final class KeyboardViewController: UIInputViewController,
     private func replaceGlidedEnglishWord(with alt: String) {
         guard let old = glideAltWord else { return }
         glideAltWord = nil
+        glideUndo.clear()
         candidateBar.clearGlideCandidates()
         let proxy = textDocumentProxy
         guard let before = proxy.documentContextBeforeInput, before.hasSuffix(old) else { return }
@@ -2494,9 +2566,11 @@ final class KeyboardViewController: UIInputViewController,
         inputUndoManager.recordReplace(old: old, new: alt)
         isUpdatingProxy = false
         updateAutoCaps()
+        GlideLearner.shared.onPicked(mode: .english, code: GlideTyping.englishCode(alt), word: alt)
     }
 
     func keyboardView(_ view: KeyboardView, didSwipeSymbol symbol: String) {
+        glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         TypoCorrector.shared.clear()
@@ -2504,6 +2578,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didTriggerKeySwipe binding: KeySwipeBinding) {
+        glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         TypoCorrector.shared.clear()
@@ -2572,6 +2647,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didTapPunctuation raw: String) {
+        glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         TypoCorrector.shared.clear()
@@ -2580,6 +2656,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didSelectPopupText text: String, directCommit: Bool) {
+        glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         TypoCorrector.shared.clear()
@@ -2610,6 +2687,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardView(_ view: KeyboardView, didCommitDirect text: String) {
+        glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         TypoCorrector.shared.clear()
@@ -2645,6 +2723,9 @@ final class KeyboardViewController: UIInputViewController,
     private func performBackspace() {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
+        GlideLearner.shared.onDeleted()
+        if !englishTapped.isEmpty { englishTapped.removeLast() }
+        if let glided = glideUndo.take(), deleteGlided(glided) { return }
         if shouldQueueKeys && !pendingKeyEvents.isEmpty {
             pendingKeyEvents.removeLast()
             TypoCorrector.shared.popLast()
@@ -2688,6 +2769,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func performSpace() {
+        glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         clearEnglishSuggestions()
@@ -2767,6 +2849,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardViewDidTapReturn(_ view: KeyboardView) {
+        glideWordEnded()
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         clearEnglishSuggestions()
@@ -2893,6 +2976,8 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardViewDidBeginBackspaceSwipe(_ view: KeyboardView) {
+        glideUndo.clear()
+        englishTapped = ""
         backspaceDeletedStack.removeAll()
         translateBackspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = engineReady && isComposingCached
@@ -2924,6 +3009,7 @@ final class KeyboardViewController: UIInputViewController,
         isUpdatingProxy = true
         defer { isUpdatingProxy = false }
         if delta < 0 {
+            GlideLearner.shared.onDeleted()
             for _ in 0..<abs(delta) {
                 guard let before = proxy.documentContextBeforeInput, let last = before.last else { break }
                 backspaceDeletedStack.append(String(last))
@@ -2940,6 +3026,7 @@ final class KeyboardViewController: UIInputViewController,
     func keyboardView(_ view: KeyboardView, didEndBackspaceSwipe cancelled: Bool, totalSteps: Int) {
         if backspaceSwipeComposingOnly {
             if !cancelled && totalSteps < 0 && engineReady && isComposingCached {
+                GlideLearner.shared.onDeleted()
                 GlideAlternates.shared.clear()
                 TypoCorrector.shared.clear()
                 rime.clearComposition()
@@ -2976,6 +3063,9 @@ final class KeyboardViewController: UIInputViewController,
             haptic.impactOccurred()
             haptic.prepare()
         }
+        GlideLearner.shared.onDeleted()
+        glideUndo.clear()
+        englishTapped = ""
         backspaceDeletedStack.removeAll()
         translateBackspaceDeletedStack.removeAll()
         backspaceSwipeComposingOnly = false
@@ -4069,6 +4159,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func selectDisplayCandidate(_ item: CandidateDisplayItem) {
+        glideUndo.clear()
         switch item.source {
         case .rime(let index):
             GlideAlternates.shared.clear()
@@ -4077,7 +4168,7 @@ final class KeyboardViewController: UIInputViewController,
             }
             selectCandidate(at: index)
 
-        case .glideAlternate:
+        case .glideAlternate(let code):
             if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
                 haptic.impactOccurred()
                 haptic.prepare()
@@ -4086,6 +4177,9 @@ final class KeyboardViewController: UIInputViewController,
             primaryCorrectionWord = nil
             primaryCorrectionCode = nil
             TypoCorrector.shared.clear()
+            if let mode = currentGlideMode {
+                GlideLearner.shared.onPicked(mode: mode, code: code, word: item.text)
+            }
             commitCustomWordAndResetRime(item.text)
 
         case .typoCorrection(let code):
