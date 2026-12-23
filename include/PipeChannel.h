@@ -169,7 +169,13 @@ class PipeChannel : public PipeChannelBase {
       _WritePipe(pipe, data_sz, pbuff);
     } catch (...) {
       _Reconnect();
-      _WritePipe(_GetPipeHandle(), data_sz, pbuff);
+      try {
+        _WritePipe(*_GetPipeHandle(), data_sz, pbuff);
+      } catch (...) {
+        // 没发出去也要清掉，不然下一次会把旧内容一起带上
+        ClearBufferStream();
+        throw;
+      }
     }
     ClearBufferStream();
   }

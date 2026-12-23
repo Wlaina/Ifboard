@@ -318,6 +318,22 @@ STDMETHODIMP CInlinePreeditEditSession::DoEditSession(TfEditCookie ec) {
 BOOL WeaselTSF::_ShowInlinePreedit(
     com_ptr<ITfContext> pContext,
     const std::shared_ptr<weasel::Context> context) {
+  int cursor = -1;
+  for (const auto& attr : context->preedit.attributes) {
+    if (attr.type == weasel::HIGHLIGHTED) {
+      cursor = attr.range.cursor;
+      break;
+    }
+  }
+  // 松开按键时回应和按下时一样。浏览器这时常常还没消化完上一次修改，
+  // 再写一遍会让它把组字提前结束，首字母就留在文本框里了
+  if (_shownValid && _shownCursor == cursor &&
+      _shownPreedit == context->preedit.str)
+    return TRUE;
+  _shownPreedit = context->preedit.str;
+  _shownCursor = cursor;
+  _shownValid = true;
+  _preeditTick = GetTickCount64();
   com_ptr<CInlinePreeditEditSession> pEditSession;
   pEditSession.Attach(
       new CInlinePreeditEditSession(this, pContext, _pComposition, context));
@@ -392,6 +408,12 @@ BOOL WeaselTSF::_InsertText(com_ptr<ITfContext> pContext,
 void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext) {
   HRESULT hr;
 
+  // 这个键没有送到引擎，缓冲区里是旧回应，不能再用一次
+  if (!_hasResponse)
+    return;
+  _hasResponse = false;
+  _CaptureResponse();
+
   _pEditSessionContext = pContext;
 
   _pEditSessionContext->RequestEditSession(
@@ -415,12 +437,36 @@ STDMETHODIMP WeaselTSF::OnCompositionTerminated(TfEditCookie ecWrite,
   // preedit. Keep Rime's composing state; the next key will create a fresh
   // TSF composition. Only an inactive Rime session should be aborted here.
   if (_status.composing) {
+    if (_inlinePreedit) {
+      if (!_IsHostCatchingUp()) {
+        // 点了别处之类的正常打断：字母留在原处，引擎里那份要清掉，
+        // 不然下一个键会把整串拼音再写一遍
+        _FinalizeComposition();
+        _AbortComposition(false);
+        return S_OK;
+      }
+      // 刚打第一个字母、程序还在准备文本框就打断了：把留下的字母删掉，
+      // 下一个键会连同它重新组字
+      com_ptr<ITfRange> pRange;
+      if (pComposition->GetRange(&pRange) == S_OK)
+        pRange->SetText(ecWrite, 0, L"", 0);
+    }
     _FinalizeComposition();
     return S_OK;
   }
 
   _AbortComposition();
   return S_OK;
+}
+
+// 我们刚改过文本框，而且用户没有在按鼠标：这时冒出来的光标变化、组字中断
+// 是程序自己慢了一拍，不是用户的动作
+bool WeaselTSF::_IsHostCatchingUp() const {
+  static constexpr ULONGLONG kHostSyncMs = 800;
+  if (GetTickCount64() - _preeditTick > kHostSyncMs)
+    return false;
+  return !((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) &
+           0x8000);
 }
 
 void WeaselTSF::_AbortComposition(bool clear) {
@@ -437,10 +483,12 @@ void WeaselTSF::_AbortComposition(bool clear) {
 }
 
 void WeaselTSF::_FinalizeComposition() {
+  _shownValid = false;
   _pComposition = nullptr;
 }
 
 void WeaselTSF::_SetComposition(com_ptr<ITfComposition> pComposition) {
+  _shownValid = false;
   _pComposition = pComposition;
 }
 

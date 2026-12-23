@@ -2,6 +2,7 @@
 
 #include <WeaselIPCData.h>
 #include <WeaselConstants.h>
+#include <atomic>
 #include <thread>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -236,58 +237,74 @@ void WeaselTSF::_Reconnect() {
   }
 }
 
-static unsigned int retry = 0;
-
-bool WeaselTSF::_EnsureServerConnected() {
-  if (!m_client.Echo()) {
-    _Reconnect();
-    retry++;
-    if (retry >= 6) {
-      HANDLE hMutex =
-          CreateMutex(NULL, TRUE, L"IfboardDeployerExclusiveMutex");
-      // 部署中、或安装程序正在换文件时，不要把引擎拉起来（否则新文件会被占用）
-      bool busy = GetLastError() == ERROR_ALREADY_EXISTS || hMutex == NULL;
-      HANDLE hSetup = OpenMutex(SYNCHRONIZE, FALSE, IFBOARD_SETUP_MUTEX);
-      if (hSetup) {
-        CloseHandle(hSetup);
-        busy = true;
-      } else if (GetLastError() == ERROR_ACCESS_DENIED) {
-        busy = true;
-      }
-      const auto count_server_process = []() -> int {
-        int count = 0;
-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == INVALID_HANDLE_VALUE)
-          return 0;
-        PROCESSENTRY32 pe;
-        pe.dwSize = sizeof(pe);
-        if (Process32First(snap, &pe)) {
-          do {
-            if (_wcsicmp(pe.szExeFile, IFBOARD_SERVER_EXE) == 0)
-              count++;
-          } while (Process32Next(snap, &pe));
-        }
-        CloseHandle(snap);
-        return count;
-      };
-      if (!busy && !m_client.Echo() && !count_server_process()) {
-        std::wstring dir = _GetRootDir();
-        std::thread th([dir, this]() {
-          ShellExecuteW(NULL, L"open", (dir + L"\\" IFBOARD_SERVER_EXE).c_str(),
-                        NULL, dir.c_str(), SW_HIDE);
-          // wait 500ms, then reconnect
-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
-          _Reconnect();
-        });
-        th.detach();
-      }
-      if (hMutex) {
-        CloseHandle(hMutex);
-      }
-      retry = 0;
-    }
-    return (m_client.Echo() != 0);
-  } else {
-    return true;
+void WeaselTSF::_LaunchServer() {
+  static std::atomic<ULONGLONG> last_launch{0};
+  const ULONGLONG now = GetTickCount64();
+  if (last_launch && now - last_launch < 3000)
+    return;
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"IfboardDeployerExclusiveMutex");
+  // 部署中、或安装程序正在换文件时，不要把引擎拉起来（否则新文件会被占用）
+  bool busy = GetLastError() == ERROR_ALREADY_EXISTS || hMutex == NULL;
+  HANDLE hSetup = OpenMutex(SYNCHRONIZE, FALSE, IFBOARD_SETUP_MUTEX);
+  if (hSetup) {
+    CloseHandle(hSetup);
+    busy = true;
+  } else if (GetLastError() == ERROR_ACCESS_DENIED) {
+    busy = true;
   }
+  const auto count_server_process = []() -> int {
+    int count = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+      return 0;
+    PROCESSENTRY32 pe;
+    pe.dwSize = sizeof(pe);
+    if (Process32First(snap, &pe)) {
+      do {
+        if (_wcsicmp(pe.szExeFile, IFBOARD_SERVER_EXE) == 0)
+          count++;
+      } while (Process32Next(snap, &pe));
+    }
+    CloseHandle(snap);
+    return count;
+  };
+  if (!busy && !count_server_process()) {
+    last_launch = now;
+    std::thread([dir = _GetRootDir()] {
+      ShellExecuteW(NULL, L"open", (dir + L"\\" IFBOARD_SERVER_EXE).c_str(),
+                    NULL, dir.c_str(), SW_HIDE);
+    }).detach();
+  }
+  if (hMutex)
+    CloseHandle(hMutex);
+}
+
+bool WeaselTSF::_EnsureServerConnected(bool wait) {
+  if (m_client.Echo())
+    return true;
+  _Reconnect();
+  if (m_client.Echo())
+    return true;
+
+  // 引擎不在。原来要漏掉 6 个键才去启动它，现在第一个键就等它回来：
+  // 先等 300 毫秒（多半是正在重启），还没有就启动，总共最多等 1.5 秒。
+  // 等过一次没成功，10 秒内不再等，免得每个键都卡一下
+  static std::atomic<ULONGLONG> last_wait{0};
+  const ULONGLONG start = GetTickCount64();
+  if (!wait || isImmersive() || (last_wait && start - last_wait < 10000)) {
+    _LaunchServer();
+    return false;
+  }
+  last_wait = start;
+  while (GetTickCount64() - start < 1500) {
+    if (GetTickCount64() - start >= 300)
+      _LaunchServer();
+    Sleep(40);
+    _Reconnect();
+    if (m_client.Echo()) {
+      last_wait = 0;
+      return true;
+    }
+  }
+  return false;
 }

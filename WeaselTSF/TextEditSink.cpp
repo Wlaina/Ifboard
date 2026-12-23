@@ -37,8 +37,15 @@ STDMETHODIMP WeaselTSF::OnEndEdit(ITfContext* pContext,
           cFetched == 1) {
         ITfRange* pRangeComposition;
         if (_pComposition->GetRange(&pRangeComposition) == S_OK) {
-          if (!IsRangeCovered(ecReadOnly, tfSelection.range, pRangeComposition))
-            _EndComposition(pContext, true);
+          if (!IsRangeCovered(ecReadOnly, tfSelection.range,
+                              pRangeComposition)) {
+            // 刚点进输入框就打字时，浏览器会补发一次过期的光标位置。
+            // 当成用户挪走光标的话，首字母就变成普通字母留在框里
+            if (_inlinePreedit && _IsHostCatchingUp())
+              _shownValid = false;
+            else
+              _EndComposition(pContext, true);
+          }
           pRangeComposition->Release();
         }
       }

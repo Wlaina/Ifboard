@@ -133,7 +133,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _HandleLangBarMenuSelect(UINT wID);
 
   /* IPC */
-  bool _EnsureServerConnected();
+  // wait：打字时才为真，引擎没起来就稍等一下，免得前几个字母漏成英文
+  bool _EnsureServerConnected(bool wait = false);
 
   /* UI */
   void _UpdateUI(const weasel::Context& ctx, const weasel::Status& status);
@@ -194,6 +195,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   HRESULT _HandleCompartment(REFGUID guidCompartment);
 
   void _Reconnect();
+  void _LaunchServer();
+  void _CaptureResponse();
+  bool _IsHostCatchingUp() const;
   std::wstring _GetRootDir();
 
   bool isImmersive() const {
@@ -244,4 +248,21 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   std::shared_ptr<weasel::Context> _pendingUIContext;
   weasel::Status _pendingUIStatus;
   bool _hasPendingUI = false;
+
+  // 引擎对最近按键的回应。收到时立刻存下来：编辑会话可能晚一步才执行，
+  // 那时通信缓冲区已经被别的请求盖掉了
+  struct {
+    bool pending = false;
+    bool ok = false;
+    std::wstring commit;
+    std::shared_ptr<weasel::Context> context;
+    weasel::Config config;
+  } _response;
+  bool _hasResponse = false;
+  bool _inlinePreedit = false;
+  // 文本框里现在显示的拼音，一样就不重复写
+  std::wstring _shownPreedit;
+  int _shownCursor = -1;
+  bool _shownValid = false;
+  ULONGLONG _preeditTick = 0;
 };

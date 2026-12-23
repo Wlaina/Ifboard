@@ -10,6 +10,7 @@ static int keyCountToSimulate = 0;
 static constexpr ULONGLONG kSameKeyPressMs = 300;
 
 void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
+  _hasResponse = false;
   // when _IsKeyboardDisabled don't eat the key,
   // when keyboard closable and keyboard closed, don't eat the key
   if ((_isToOpenClose && !_IsKeyboardOpen()) || _IsKeyboardDisabled()) {
@@ -18,7 +19,7 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
   }
 
   // if server connection is Not OK, don't eat it.
-  if (!_EnsureServerConnected()) {
+  if (!_EnsureServerConnected(!(lParam & 0x80000000))) {
     *pfEaten = FALSE;
     return;
   }
@@ -45,8 +46,10 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
       else if (ke.keycode == ibus::Down)
         ke.keycode = ibus::Up;
     }
-    if (!keyCountToSimulate)
+    if (!keyCountToSimulate) {
       *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
+      _hasResponse = true;
+    }
     if (ctrl_space && *pfEaten)
       _ctrlSpaceKeyTick = GetTickCount64();
 

@@ -3,15 +3,34 @@
 #include "CandidateList.h"
 #include "ResponseParser.h"
 
-STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
-  // get commit string from server
+void WeaselTSF::_CaptureResponse() {
   std::wstring commit;
   weasel::Config config;
   auto context = std::make_shared<weasel::Context>();
   weasel::ResponseParser parser(&commit, context.get(), &_status, &config,
                                 &_cand->style());
+  const bool ok = m_client.GetResponseData(std::ref(parser));
+  // 上一次的还没来得及写进文本框时，上屏的字要接在一起，拼音只留最新的
+  _response.commit += commit;
+  _response.context = context;
+  _response.config = config;
+  _response.ok = ok || (_response.pending && _response.ok);
+  _response.pending = true;
+}
 
-  bool ok = m_client.GetResponseData(std::ref(parser));
+STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
+  // 前一个编辑会话已经把回应一起处理掉了
+  if (!_response.pending)
+    return S_OK;
+  std::wstring commit = std::move(_response.commit);
+  weasel::Config config = _response.config;
+  auto context = _response.context;
+  const bool ok = _response.ok;
+  _response.commit.clear();
+  _response.context.reset();
+  _response.pending = false;
+  _response.ok = false;
+  _inlinePreedit = !!config.inline_preedit;
 
   _UpdateLanguageBar(_status);
 
