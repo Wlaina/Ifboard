@@ -577,6 +577,9 @@ struct ContentView: View {
         case .keys:
             let glide = store.glideTyping ? "滑行开" : "滑行关"
             return "空格触控板 · 按键手势 · \(glide) · 单手模式"
+        case .translate:
+            let n = TranslateLang.shown(saved: store.translateLangs).count
+            return "\(store.translateSource.displayName) · \(n) 种语言"
         case .tablet:
             let split = store.ipadSplitKeyboardEnabled ? "分体开" : "分体关"
             let cursor = store.ipadTwoFingerCursorEnabled ? "双指光标开" : "双指光标关"

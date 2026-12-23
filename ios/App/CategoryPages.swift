@@ -61,6 +61,8 @@ struct CategoryDetailRouter: View {
             CandidatesSettingsView(store: store, highlightedId: highlightedId)
         case .keys:
             KeysSettingsView(store: store, highlightedId: highlightedId)
+        case .translate:
+            TranslateSettingsView(store: store, highlightedId: highlightedId)
         case .tablet:
             if SharedSettings.isPadDevice {
                 TabletSettingsView(store: store, highlightedId: highlightedId)
@@ -839,13 +841,6 @@ struct KeysSettingsView: View {
                     isOn: $store.toolbarNumRowOnPassword
                 )
                 .settingAnchor("toolbarNumRowOnPassword", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "翻译时显示当前方案",
-                    note: SettingDescriptions.translateShowScheme,
-                    isOn: $store.translateShowScheme
-                )
-                .settingAnchor("translateShowScheme", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "切换输入框时重置到字母键盘",

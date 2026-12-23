@@ -15,8 +15,8 @@ protocol TranslatePanelViewDelegate: AnyObject {
 
 /// 照安卓 `input/inline/InlineTools.kt`（`TranslatePanel`）与 `PopupChoiceMenuUi.kt` 实现的内联实时翻译条：
 /// - 在键盘内部顶端展开（高 72pt，键盘总高不变，按键临时压矮），下方按键与候选栏保持完全可打字；
-/// - 9 种语言（中/英/日/韩/法/德/西/俄/匈），点击语言胶囊轮切，长按弹出竖向语言选择栏并支持不抬指上下滑选或抬手点选，点 `⇄` 互换；
-/// - 拦截键入的原文，350ms 防抖异步请求 Google Translate 公共接口，实时以 `markedText` 写入宿主输入框，回车或关闭时定稿；
+/// - 语言在设置里挑，点击语言胶囊轮切，长按弹出竖向语言选择栏并支持不抬指上下滑选或抬手点选，点 `⇄` 互换；
+/// - 拦截键入的原文，350ms 防抖按设置里选的翻译方式去翻，实时以 `markedText` 写入宿主输入框，回车或关闭时定稿；
 /// - 未开启「允许完全访问」时在输入框内明确提示，绝不崩溃或阻塞主线程。
 final class TranslatePanelView: UIView {
     /// 展开时从键盘内部让出的高度（键盘总高不变，按键临时压矮）：竖屏两行 72pt；
@@ -38,22 +38,10 @@ final class TranslatePanelView: UIView {
     private var regularConstraints: [NSLayoutConstraint] = []
     private var compactConstraints: [NSLayoutConstraint] = []
 
-    struct Lang: Equatable {
-        let code: String
-        let name: String
+    /// 能切换到的语言，在设置里挑
+    private static var languages: [TranslateLang] {
+        TranslateLang.shown(saved: SharedSettings.shared.translateLangs)
     }
-
-    static let languages: [Lang] = [
-        Lang(code: "zh-CN", name: "中文"),
-        Lang(code: "en", name: "英语"),
-        Lang(code: "ja", name: "日语"),
-        Lang(code: "ko", name: "韩语"),
-        Lang(code: "fr", name: "法语"),
-        Lang(code: "de", name: "德语"),
-        Lang(code: "es", name: "西班牙语"),
-        Lang(code: "ru", name: "俄语"),
-        Lang(code: "hu", name: "匈牙利语"),
-    ]
 
     static var languageNames: [String] {
         languages.map(\.name)
@@ -83,7 +71,7 @@ final class TranslatePanelView: UIView {
     private var statusHint: String?
 
     private var debounceTimer: Timer?
-    private var currentTask: URLSessionDataTask?
+    private var currentTask: Task<Void, Never>?
 
     private let backButton = UIButton(type: .system)
     private let srcButton = UIButton(type: .system)
@@ -95,7 +83,8 @@ final class TranslatePanelView: UIView {
     /// 写着「现在用的是哪家翻译」的小标签
     private let schemeLabel = UILabel()
     private var schemeWidth: NSLayoutConstraint?
-    private var lastUsedMicrosoft: Bool?
+    /// 上一句是谁翻的
+    private var lastVia: String?
     private var inputLabelTrailingToBox: NSLayoutConstraint?
     private var inputLabelTrailingToClear: NSLayoutConstraint?
     private let langRow = UIView()
@@ -185,6 +174,8 @@ final class TranslatePanelView: UIView {
 
         schemeLabel.font = GboardFont.font(ofSize: 11)
         schemeLabel.textAlignment = .center
+        schemeLabel.adjustsFontSizeToFitWidth = true
+        schemeLabel.minimumScaleFactor = 0.75
         schemeLabel.layer.cornerRadius = 11
         schemeLabel.clipsToBounds = true
         schemeLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -196,7 +187,7 @@ final class TranslatePanelView: UIView {
             inputLabel.trailingAnchor.constraint(equalTo: schemeLabel.leadingAnchor, constant: -6),
         ])
 
-        let width = schemeLabel.widthAnchor.constraint(equalToConstant: 60)
+        let width = schemeLabel.widthAnchor.constraint(equalToConstant: 74)
         width.isActive = true
         schemeWidth = width
 
@@ -295,7 +286,11 @@ final class TranslatePanelView: UIView {
         refreshSettings()
         srcCode = SharedSettings.shared.translateSourceLang
         dstCode = SharedSettings.shared.translateTargetLang
-        lastUsedMicrosoft = nil
+        lastVia = nil
+        // 设置里去掉了正在用的语言：换成列表里的另一种
+        let codes = Self.languages.map(\.code)
+        if !codes.contains(srcCode), let c = codes.first(where: { $0 != dstCode }) { srcCode = c }
+        if !codes.contains(dstCode), let c = codes.first(where: { $0 != srcCode }) { dstCode = c }
         resetBuffer(commitExisting: false)
         refreshLangLabels()
         updateInputDisplay()
@@ -490,58 +485,27 @@ final class TranslatePanelView: UIView {
         }
         let sl = srcCode
         let tl = dstCode
-        debounceTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+        debounceTimer = Timer.scheduledTimer(withTimeInterval: Translator.shared.pause, repeats: false) { [weak self] _ in
             self?.requestTranslation(query: q, sl: sl, tl: tl, commitImmediately: false)
         }
     }
 
-    /// 谷歌连不上时先歇几分钟，直接用微软，免得每句话都白等
-    private static var googleRetryAt = Date.distantPast
-    private static let googlePause: TimeInterval = 5 * 60
-    private static let googlePatience: TimeInterval = 1.8
-
     private func requestTranslation(query: String, sl: String, tl: String, commitImmediately: Bool) {
-        if Date() >= Self.googleRetryAt, let req = Self.googleRequest(query, sl: sl, tl: tl) {
-            send(req, parse: Self.parseGoogleTranslateJSON) { [weak self] text in
-                guard let self else { return }
-                if let text {
-                    self.lastUsedMicrosoft = false
-                    self.showTranslation(text, for: query, commitImmediately: commitImmediately)
-                } else {
-                    Self.googleRetryAt = Date().addingTimeInterval(Self.googlePause)
-                    self.requestMicrosoft(query, sl: sl, tl: tl, commitImmediately: commitImmediately)
-                }
-            }
-        } else {
-            requestMicrosoft(query, sl: sl, tl: tl, commitImmediately: commitImmediately)
-        }
-    }
-
-    private func requestMicrosoft(_ query: String, sl: String, tl: String, commitImmediately: Bool) {
-        guard stillWanted(query, commitImmediately), let req = Self.microsoftRequest(query, sl: sl, tl: tl) else { return }
-        send(req, parse: Self.parseMicrosoftTranslateJSON) { [weak self] text in
-            guard let self else { return }
-            if let text {
-                self.lastUsedMicrosoft = true
+        currentTask = Task { @MainActor [weak self] in
+            let result = await Translator.shared.run(query, from: sl, to: tl)
+            guard !Task.isCancelled, let self else { return }
+            switch result {
+            case .ok(let text, let via):
+                self.lastVia = via
                 self.showTranslation(text, for: query, commitImmediately: commitImmediately)
-            } else {
-                Self.googleRetryAt = .distantPast // 多半是整个断网了，网一好就该马上能用
+            case .failed(let error):
                 guard self.stillWanted(query, commitImmediately) else { return }
-                self.statusHint = "翻译请求失败，请检查网络"
+                self.statusHint = error.needsSetup ? error.message + "，在 Ifboard 的「翻译」设置里填" : error.message
                 self.updateInputDisplay()
+            case nil:
+                break
             }
         }
-    }
-
-    /// 完成回调在主线程；被新的输入取消时不回调
-    private func send(_ req: URLRequest, parse: @escaping (Data) -> String?, done: @escaping (String?) -> Void) {
-        let task = URLSession.shared.dataTask(with: req) { data, _, error in
-            if (error as NSError?)?.code == NSURLErrorCancelled { return }
-            let text = data.flatMap(parse)
-            DispatchQueue.main.async { done(text) }
-        }
-        currentTask = task
-        task.resume()
     }
 
     /// 等结果的时候又接着打了字，旧的那句就不要了
@@ -561,58 +525,6 @@ final class TranslatePanelView: UIView {
             translatedForSource = ""
             delegate?.translatePanelDidCommitTranslation(self)
         }
-    }
-
-    private static func googleRequest(_ query: String, sl: String, tl: String) -> URLRequest? {
-        var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
-        comps?.queryItems = [
-            URLQueryItem(name: "client", value: "gtx"),
-            URLQueryItem(name: "dt", value: "t"),
-            URLQueryItem(name: "sl", value: sl),
-            URLQueryItem(name: "tl", value: tl),
-            URLQueryItem(name: "q", value: query),
-        ]
-        guard let url = comps?.url else { return nil }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: googlePatience)
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        return req
-    }
-
-    /// 微软网页翻译的公开接口，不用密钥
-    private static func microsoftRequest(_ query: String, sl: String, tl: String) -> URLRequest? {
-        func code(_ c: String) -> String { c == "zh-CN" ? "zh-Hans" : c == "zh-TW" ? "zh-Hant" : c }
-        var comps = URLComponents(string: "https://edge.microsoft.com/translate/translatetext")
-        comps?.queryItems = [
-            URLQueryItem(name: "from", value: code(sl)),
-            URLQueryItem(name: "to", value: code(tl)),
-            URLQueryItem(name: "isEnterpriseClient", value: "false"),
-        ]
-        guard let url = comps?.url, let body = try? JSONSerialization.data(withJSONObject: [query]) else { return nil }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
-        req.httpMethod = "POST"
-        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = body
-        return req
-    }
-
-    static func parseMicrosoftTranslateJSON(_ data: Data) -> String? {
-        let root = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
-        let text = (root?.first?["translations"] as? [[String: Any]])?.first?["text"] as? String
-        return text?.isEmpty == false ? text : nil
-    }
-
-    static func parseGoogleTranslateJSON(_ data: Data) -> String? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
-              let segments = root.first as? [Any] else {
-            return nil
-        }
-        var out = ""
-        for seg in segments {
-            if let arr = seg as? [Any], let piece = arr.first as? String {
-                out.append(piece)
-            }
-        }
-        return out.isEmpty ? nil : out
     }
 
     // MARK: 按钮动作与主题
@@ -674,7 +586,7 @@ final class TranslatePanelView: UIView {
     }
 
     private func langName(_ code: String) -> String {
-        Self.languages.first(where: { $0.code == code })?.name ?? code
+        TranslateLang.all.first(where: { $0.code == code })?.name ?? code
     }
 
     private func refreshLangLabels() {
@@ -691,12 +603,11 @@ final class TranslatePanelView: UIView {
 
     private func updateInputDisplay() {
         let theme = KeyStyle.theme(isDark)
-        let microsoft = lastUsedMicrosoft ?? (Date() < Self.googleRetryAt)
         // 设置里可以关掉；关掉后不留空位
         let showScheme = SharedSettings.shared.translateShowScheme
         schemeLabel.isHidden = !showScheme
-        schemeWidth?.constant = showScheme ? 60 : 0
-        schemeLabel.text = !hasFullAccess ? "未联网" : microsoft ? "微软翻译" : "谷歌翻译"
+        schemeWidth?.constant = showScheme ? 74 : 0
+        schemeLabel.text = hasFullAccess ? (lastVia ?? Translator.shared.plan) : "未联网"
         schemeLabel.accessibilityLabel = "现在用的方案：\(schemeLabel.text ?? "")"
         schemeLabel.textColor = theme.candidateComment
         schemeLabel.backgroundColor = theme.candidateComment.withAlphaComponent(0.12)

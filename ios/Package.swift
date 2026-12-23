@@ -33,6 +33,7 @@ let package = Package(
                 "FileTransferManager.swift",
                 "FeatureAvailability.swift",
                 "SettingsBridge.swift",
+                "Translator.swift",
             ],
             sources: [
                 "AutoPair.swift",
@@ -62,6 +63,7 @@ let package = Package(
                 "SyncConfig.swift",
                 "SyncInvite.swift",
                 "T9Syllables.swift",
+                "Translate.swift",
                 "WordLearner.swift",
             ]
         ),

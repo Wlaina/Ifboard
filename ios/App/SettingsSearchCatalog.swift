@@ -6,6 +6,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     case dictionary
     case candidates
     case keys
+    case translate
     case tablet
     case appearance
     case soundHaptic
@@ -30,6 +31,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .dictionary: return "词库与联想"
         case .candidates: return "候选与表情"
         case .keys: return "按键与手势"
+        case .translate: return "翻译"
         case .tablet: return "平板"
         case .appearance: return "外观"
         case .soundHaptic: return "声音与振动"
@@ -46,6 +48,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .dictionary: return "book.closed"
         case .candidates: return "list.bullet.rectangle"
         case .keys: return "keyboard"
+        case .translate: return "character.bubble"
         case .tablet: return "ipad"
         case .appearance: return "paintpalette"
         case .soundHaptic: return "speaker.wave.2"
@@ -62,6 +65,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .dictionary: return "学到的词、个人补全词条、模糊音、邻键纠错与短语。"
         case .candidates: return "候选网格、双拼显示、Emoji 表情与默认肤色。"
         case .keys: return "空格触控板、按键下滑、滑行输入与单手模式。"
+        case .translate: return "翻译方式、翻译栏里的语言、自己的翻译接口。"
         case .tablet: return "双指移动光标、左右分体键盘、分体宽度与双指手势灵敏度。"
         case .appearance: return "主题配色、键盘高度、圆角与动效。"
         case .soundHaptic: return "按键振动、强度、松手回弹与按键音。"
@@ -543,9 +547,25 @@ enum SettingsSearchCatalog {
             keywords: "密码 数字行 工具栏 mm szh"
         ),
         SearchableSettingItem(
+            id: "translateSource",
+            category: .translate,
+            sectionTitle: "用什么翻译",
+            title: "翻译方式",
+            subtitle: "谷歌、微软、Yandex、MyMemory 或自己的接口",
+            keywords: "翻译 谷歌 微软 DeepL 百度 AI 接口 密钥 模型 大模型 DeepSeek OpenAI fy"
+        ),
+        SearchableSettingItem(
+            id: "translateLangs",
+            category: .translate,
+            sectionTitle: "用什么翻译",
+            title: "翻译栏里的语言",
+            subtitle: "挑翻译栏里要出现的语言",
+            keywords: "翻译 语言 日语 韩语 法语 德语 fy yy"
+        ),
+        SearchableSettingItem(
             id: "translateShowScheme",
-            category: .keys,
-            sectionTitle: "键盘行为",
+            category: .translate,
+            sectionTitle: "用什么翻译",
             title: "翻译时显示当前方案",
             subtitle: "翻译框右边写着现在用的是哪家",
             keywords: "翻译 方案 标签 谷歌 微软 显示 fy fa"

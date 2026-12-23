@@ -758,6 +758,60 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: PolishSettingsKey.lastNumberPad) }
     }
 
+    /// 翻译方式
+    var translateSource: TranslateSource {
+        get { defaults.string(forKey: PolishSettingsKey.translateSource).flatMap(TranslateSource.init(rawValue:)) ?? .auto }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.translateSource) }
+    }
+
+    /// 自己的接口用哪一家
+    var translateService: TranslateService {
+        get { defaults.string(forKey: PolishSettingsKey.translateService).flatMap(TranslateService.init(rawValue:)) ?? .ai }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.translateService) }
+    }
+
+    /// 翻译栏里的语言，逗号隔开；空着用默认的
+    var translateLangs: String {
+        get { defaults.string(forKey: PolishSettingsKey.translateLangs) ?? "" }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.translateLangs) }
+    }
+
+    /// AI 接口地址（密钥在钥匙串里）
+    var aiUrl: String {
+        get { defaults.string(forKey: PolishSettingsKey.aiUrl) ?? "" }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.aiUrl) }
+    }
+
+    /// AI 模型名
+    var aiModel: String {
+        get { defaults.string(forKey: PolishSettingsKey.aiModel) ?? "" }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.aiModel) }
+    }
+
+    /// AI 翻译的风格要求
+    var translateAiStyle: String {
+        get { defaults.string(forKey: PolishSettingsKey.translateAiStyle) ?? "" }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.translateAiStyle) }
+    }
+
+    /// DeepLX 地址；空着用官方接口
+    var translateDeepLUrl: String {
+        get { defaults.string(forKey: PolishSettingsKey.translateDeepLUrl) ?? "" }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.translateDeepLUrl) }
+    }
+
+    /// Azure 区域
+    var translateAzureRegion: String {
+        get { defaults.string(forKey: PolishSettingsKey.translateAzureRegion) ?? "" }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.translateAzureRegion) }
+    }
+
+    /// 百度翻译 APP ID
+    var translateBaiduId: String {
+        get { defaults.string(forKey: PolishSettingsKey.translateBaiduId) ?? "" }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.translateBaiduId) }
+    }
+
     /// 记住中/英状态（默认中文 false）
     var isAsciiMode: Bool {
         get { bool(forKey: Key.asciiMode, default: false) }
@@ -1745,6 +1799,15 @@ private enum PolishSettingsKey {
     static let lastDoublePinyinSchema = "ifboard.rime.last_double_pinyin_schema"
     static let pickerSchemas = "ifboard.rime.picker_schemas"
     static let candidateShowPinyin = "ifboard.kb.candidate_show_pinyin"
+    static let translateBaiduId = "ifboard.translate.baidu_id"
+    static let translateAzureRegion = "ifboard.translate.azure_region"
+    static let translateDeepLUrl = "ifboard.translate.deepl_url"
+    static let translateAiStyle = "ifboard.translate.ai_style"
+    static let aiModel = "ifboard.translate.ai_model"
+    static let aiUrl = "ifboard.translate.ai_url"
+    static let translateLangs = "ifboard.translate.langs"
+    static let translateService = "ifboard.translate.service"
+    static let translateSource = "ifboard.translate.source"
     static let lastNumberPad = "ifboard.kb.last_number_pad"
     static let rememberNumberPad = "ifboard.kb.remember_number_pad"
     static let panelBackRight = "ifboard.kb.panel_back_right"

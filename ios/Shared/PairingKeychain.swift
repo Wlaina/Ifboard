@@ -15,6 +15,10 @@ final class PairingKeychain {
         case pairingSecret = "pairing_secret_v3"
         case webDavPassword = "webdav_password"
         case oneDriveRefreshToken = "onedrive_refresh_token"
+        case aiKey = "ai_key"
+        case translateDeepL = "translate_deepl"
+        case translateAzure = "translate_azure"
+        case translateBaidu = "translate_baidu"
     }
 
     private init() {}
