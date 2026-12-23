@@ -9,8 +9,8 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "1.6.2"
-    CURRENT_PROJECT_VERSION: "21"
+    MARKETING_VERSION: "1.7.0"
+    CURRENT_PROJECT_VERSION: "22"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     DEVELOPMENT_TEAM: ""
@@ -97,7 +97,7 @@ targets:
         INFOPLIST_FILE: ShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: ShareExtension/IfboardShare.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
-  # 控制中心里的「同步 / 上传 / 下载剪贴板」。只有 iOS 18 起会加载，旧系统直接忽略它
+  # 控制中心里的「同步剪贴板」。只有 iOS 18 起会加载，旧系统直接忽略它
   IfboardControls:
     type: app-extension
     platform: iOS

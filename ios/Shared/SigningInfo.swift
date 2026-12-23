@@ -16,13 +16,24 @@ enum SigningInfo {
         return groups
     }()
 
-    /// 实际使用的 App Group：描述文件里有默认组名就用默认的；否则优先选以默认组名开头的（如追加了团队 ID），再退回第一个
+    /// 实际使用的 App Group，App 和各个扩展必须选出同一个
     static let resolvedAppGroupID: String = {
-        let groups = profileAppGroups
-        if groups.isEmpty || groups.contains(defaultAppGroupID) { return defaultAppGroupID }
-        if let similar = groups.first(where: { $0.hasPrefix(defaultAppGroupID) }) { return similar }
-        return groups[0]
+        pickAppGroup(profileGroups: profileAppGroups, teamID: profileTeamID) {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        }
     }()
+
+    /// 描述文件里有默认组名就用默认的；否则优先选以默认组名开头的（如追加了团队 ID），再退回第一个。
+    /// 描述文件没写时，试一试默认组名和「默认组名.团队 ID」哪个真的拿得到目录
+    static func pickAppGroup(profileGroups: [String], teamID: String?, hasContainer: (String) -> Bool) -> String {
+        if profileGroups.contains(defaultAppGroupID) { return defaultAppGroupID }
+        if let similar = profileGroups.first(where: { $0.hasPrefix(defaultAppGroupID) }) { return similar }
+        if let first = profileGroups.first { return first }
+        if !hasContainer(defaultAppGroupID), let teamID, hasContainer("\(defaultAppGroupID).\(teamID)") {
+            return "\(defaultAppGroupID).\(teamID)"
+        }
+        return defaultAppGroupID
+    }
 
     static var profileTeamID: String? {
         (profilePlist?["TeamIdentifier"] as? [String])?.first
@@ -42,8 +53,13 @@ enum SigningInfo {
 
     /// `embedded.mobileprovision` 是 CMS 签名包着的 XML plist，直接截取 `<?xml … </plist>` 解析即可
     private static let profilePlist: [String: Any]? = {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
+        // 有的自签工具只在主 App 里放描述文件：扩展（Ifboard.app/PlugIns/X.appex）里没有时去主 App 里找
+        var places = [Bundle.main.bundleURL.appendingPathComponent("embedded.mobileprovision")]
+        if Bundle.main.bundlePath.hasSuffix(".appex") {
+            places.append(Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("embedded.mobileprovision"))
+        }
+        guard let data = places.lazy.compactMap({ try? Data(contentsOf: $0) }).first,
               let start = data.range(of: Data("<?xml".utf8)),
               let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex) else {
             return nil

@@ -213,7 +213,9 @@ final class KeyboardViewController: UIInputViewController,
         translatePanel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(translatePanel)
 
-        backdropHost.backgroundColor = .clear
+        // 键盘扩展里完全透明的地方收不到触摸：剪贴板、表情这些面板的空白处会滑不动，按键缝隙也点不到。
+        // 铺一层看不出来的底色就行
+        backdropHost.backgroundColor = UIColor(white: 1, alpha: 0.01)
         backdropHost.isOpaque = false
         backdropHost.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(backdropHost)

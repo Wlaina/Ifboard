@@ -195,7 +195,7 @@ struct ControlCenterGuide: View {
             return [
                 "从屏幕右上角下滑打开控制中心，按住空白处",
                 "点最下面的「添加控制」，搜索 Ifboard",
-                "选「同步剪贴板」「上传剪贴板」或「下载剪贴板」",
+                "选「同步剪贴板」",
             ]
         } else if #available(iOS 16.0, *) {
             return [
@@ -222,7 +222,7 @@ struct ControlCenterGuide: View {
                 }
             }
             if #available(iOS 16.0, *) {
-                Text("按住桌面上的 Ifboard 图标也有这三个。")
+                Text("按住桌面上的 Ifboard 图标也有「同步剪贴板」。")
                     .font(.footnote)
                     .foregroundStyle(Color.secondary)
             }

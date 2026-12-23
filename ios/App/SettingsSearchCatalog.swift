@@ -797,8 +797,8 @@ enum SettingsSearchCatalog {
             category: .syncTransfer,
             sectionTitle: "主同步与备用同步",
             title: "控制中心同步按钮",
-            subtitle: "在控制中心放「同步 / 上传 / 下载剪贴板」，自动同步没触发时点一下",
-            keywords: "控制中心 按钮 快捷指令 上传 下载 手动同步 剪贴板 轻点背面 kzzx an"
+            subtitle: "在控制中心放一个「同步剪贴板」，自动同步没触发时点一下",
+            keywords: "控制中心 按钮 快捷指令 手动同步 剪贴板 轻点背面 kzzx an"
         ),
         SearchableSettingItem(
             id: "featureTransferEnabled",

@@ -33,7 +33,6 @@ let package = Package(
                 "FileTransferManager.swift",
                 "FeatureAvailability.swift",
                 "SettingsBridge.swift",
-                "SigningInfo.swift",
             ],
             sources: [
                 "BackupManager.swift",
@@ -57,6 +56,7 @@ let package = Package(
                 "RimeInstallation.swift",
                 "RimeSchemaVariant.swift",
                 "RimeSettingsSync.swift",
+                "SigningInfo.swift",
                 "SyncConfig.swift",
                 "SyncInvite.swift",
                 "WordLearner.swift",

@@ -141,7 +141,7 @@ public final class ClipboardStore {
 
     public static func defaultStorageDirectory() -> URL {
         let fm = FileManager.default
-        if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.io.github.wlaina.ifboard") {
+        if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: SigningInfo.resolvedAppGroupID) {
             let dir = groupURL
                 .appendingPathComponent("Library", isDirectory: true)
                 .appendingPathComponent("Application Support", isDirectory: true)

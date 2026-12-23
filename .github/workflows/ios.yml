@@ -78,7 +78,7 @@ jobs:
           test -f "$CONTROLS_APPEX/IfboardControls"
           # 没有这份清单，系统在控制中心和快捷指令里就找不到这些动作
           for d in "$APP" "$CONTROLS_APPEX"; do
-            grep -q UploadClipboardIntent -r "$d/Metadata.appintents" || { echo "App Intents metadata missing: $d" >&2; exit 1; }
+            grep -q SyncClipboardIntent -r "$d/Metadata.appintents" || { echo "App Intents metadata missing: $d" >&2; exit 1; }
           done
           echo "=== iOS 15 compatibility ==="
           for bin in "$APP/Ifboard" "$APPEX/IfboardKeyboard" "$SHARE_APPEX/IfboardShare"; do
