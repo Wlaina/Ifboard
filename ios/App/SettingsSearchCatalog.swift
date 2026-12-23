@@ -181,8 +181,8 @@ enum SettingsSearchCatalog {
             category: .inputSchema,
             sectionTitle: "中文输入方案",
             title: "默认中文方案",
-            subtitle: "全拼（雾凇拼音）及小鹤、自然码、微软、搜狗、智能 ABC、紫光、拼音加加双拼",
-            keywords: "全拼 双拼 小鹤 自然码 微软 搜狗 智能abc 紫光 拼音加加 雾凇 拼音方案 schema qp sp xhsp zrm wr sg abc zg pyjj ws"
+            subtitle: "全拼、九键、14 / 18 键、双拼、五笔、仓颉、笔画、注音、粤语拼音",
+            keywords: "全拼 双拼 小鹤 自然码 微软 搜狗 智能abc 紫光 拼音加加 雾凇 九键 九宫格 14键 18键 五笔 仓颉 速成 笔画 注音 粤语 墨奇 音形 明月 拼音方案 schema qp sp xhsp zrm wr sg abc zg pyjj ws"
         ),
         SearchableSettingItem(
             id: "pickerSchemas",

@@ -64,6 +64,14 @@ public enum RimeSchemaVariant {
         baseJiajia,
     ]
 
+    /// 几个字母合在一个键上的全拼：只有模糊音变体，没有 `_exp`
+    public static let mergedKeyBases = ["t9", "ifb_pinyin_14", "ifb_pinyin_18"]
+
+    /// 没有变体的方案（不按拼音音节分键，或词库自成一套）
+    public static let plainSchemas = [
+        "luna_pinyin", "stroke", "ifb_moqi_xh", "wubi86", "wubi_pinyin", "cangjie5", "quick5", "bopomofo", "jyut6ping3",
+    ]
+
     private static let doublePinyinBaseSet: Set<String> = Set(allDoublePinyinBases)
 
     /// 首次冷启动默认首选变体（与默认全拼 + en/eng + in/ing 一致，避免首次启动加载两套方案）
@@ -76,12 +84,13 @@ public enum RimeSchemaVariant {
         flypyShowRawCode: Bool
     ) -> String {
         let base = normalizedBaseSchemaId(fromVariant: baseSchemaId)
+        if plainSchemas.contains(base) { return base }
         let suffix = fuzzy.variantSuffix
         if doublePinyinBaseSet.contains(base) {
             let prefix = flypyShowRawCode ? base : "\(base)_exp"
             return prefix + suffix
         }
-        return baseRimeIce + suffix
+        return base + suffix
     }
 
     /// 将任意预编译变体 ID 还原为逻辑方案 ID（供状态面板与设置页展示，方案名始终不变）。
@@ -104,8 +113,8 @@ public enum RimeSchemaVariant {
         if core.hasSuffix("_exp") {
             core = String(core.dropLast(4))
         }
-        // 3. 精确匹配已知双拼方案 ID；其余归为全拼 `rime_ice`
-        if doublePinyinBaseSet.contains(core) {
+        // 3. 精确匹配已知方案 ID；其余归为全拼 `rime_ice`
+        if doublePinyinBaseSet.contains(core) || mergedKeyBases.contains(core) || plainSchemas.contains(core) {
             return core
         }
         return baseRimeIce
@@ -116,7 +125,7 @@ public enum RimeSchemaVariant {
         doublePinyinBaseSet.contains(normalizedBaseSchemaId(fromVariant: schemaId))
     }
 
-    /// 列出全部 120 个预编译 schema ID（8 全拼 + 7 种双拼 × 16 变体）
+    /// 列出全部预编译 schema ID（8 全拼 + 7 种双拼 × 16 变体 + 3 种合键 × 8 + 没有变体的方案）
     public static var allPrecompiledSchemaIds: [String] {
         var ids: [String] = []
         let combos: [FuzzyPinyinOptions] = [
@@ -140,7 +149,12 @@ public enum RimeSchemaVariant {
                 ids.append(resolveSchemaId(baseSchemaId: base, fuzzy: opt, flypyShowRawCode: false))
             }
         }
-        return ids
+        for base in mergedKeyBases {
+            for opt in combos {
+                ids.append(resolveSchemaId(baseSchemaId: base, fuzzy: opt, flypyShowRawCode: true))
+            }
+        }
+        return ids + plainSchemas
     }
 }
 

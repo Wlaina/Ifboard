@@ -59,6 +59,7 @@ let package = Package(
                 "SigningInfo.swift",
                 "SyncConfig.swift",
                 "SyncInvite.swift",
+                "T9Syllables.swift",
                 "WordLearner.swift",
             ]
         ),

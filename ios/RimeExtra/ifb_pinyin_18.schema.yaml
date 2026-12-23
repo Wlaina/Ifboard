@@ -1,0 +1,36 @@
+# Rime schema
+# encoding: utf-8
+#
+# Ifboard: 18 键全拼（Q WE RT Y U IO P / A SD FG H JK L / Z XC V BN M）
+# 共用 rime_ice 词库与用户词库，学过的词与 26 键全拼通用。
+
+__include: rime_ice.schema.yaml:/
+
+schema:
+  schema_id: ifb_pinyin_18
+  name: 18键拼音
+  version: "1.0"
+  author:
+    - Ifboard
+  description: |
+    18 键全拼布局（Q WE RT Y U IO P / A SD FG H JK L / Z XC V BN M），兼顾大键帽与低重码，共用 rime_ice 词库
+
+translator:
+  dictionary: rime_ice
+  packs: [ifb_user]
+  prism: ifb_pinyin_18
+  spelling_hints: 8
+  comment_format: []
+
+speller:
+  alphabet: qwryuipasfhjlzxvbmQWRYUIPASFHJLZXVBM'
+  initials: qwryuipasfhjlzxvbmQWRYUIPASFHJLZXVBM
+  delimiter: " '"
+  algebra:
+    - erase/^xx$/
+    - derive/^([jqxy])u$/$1v/
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
+    # 同键字母映射到该键代表字母：
+    # Q->q WE->w RT->r Y->y U->u IO->i P->p / A->a SD->s FG->f H->h JK->j L->l / Z->z XC->x V->v BN->b M->m
+    - xlit/etodgkcn/wrisjfxb/

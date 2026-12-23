@@ -42,6 +42,11 @@ enum InputModeChoice: Equatable {
 enum KeyKind: Equatable {
     /// 字母层字母键：点按输入字母（经 Rime/英文），下滑输入 swipe 符号或自定义下滑动作，长按弹候选
     case letter(String, swipe: String)
+    /// 键帽和编码不是同一个字的键（九键 / 14 键 / 注音 / 仓颉 / 笔画）：点按把 key 交给 Rime，key 为空时直接上屏键帽；
+    /// 下滑直接上屏 swipe（为空则不响应）
+    case code(String, key: String, swipe: String)
+    /// 九键右列「重输」：清掉没上屏的编码
+    case reset
     /// 字母层底行标点键（, 或 .）：点按经 Rime，逗号长按弹功能菜单，句号长按弹 8×2 符号面板
     case punct(String, isComma: Bool)
     /// 符号层 / 数字层 / 滑行布局边角直接上屏字符键（对齐安卓 GbSymKey / NumPadKey）
@@ -74,6 +79,8 @@ struct Key {
     var frame: CGRect = .zero
     /// 仅第 1 行数字副标显示右上角提示（对齐安卓 AltTextKeyView 的 TopRight 逻辑）
     var cornerHint: String? = nil
+    /// 键面下方的小字：五笔键名、笔画名
+    var note: String? = nil
     var variant: KeyVariant = .normal
     /// 对齐安卓 KeyView.isPill：Return 与 ?123 / ABC / 返回 为药丸形状
     var isPill: Bool = false
@@ -139,6 +146,37 @@ enum KeyboardPresets {
         ("!", "!"), ("×", "×"), ("÷", "÷"),
     ]
 
+    /// 大千注音键位：键帽与引擎收到的键一一对应
+    static let zhuyinRows: [(caps: String, keys: String)] = [
+        ("ㄅㄉˇˋㄓˊ˙ㄚㄞㄢ", "1234567890"),
+        ("ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣ", "qwertyuiop"),
+        ("ㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤ", "asdfghjkl;"),
+        ("ㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ", "zxcvbnm,./"),
+    ]
+    /// 注音键滑出来的内容，没列的就是键本身
+    static let zhuyinSwipes = [";": "：", ",": "……", ".": "！", "/": "？"]
+
+    static let cangjieRoots: [String: String] = Dictionary(uniqueKeysWithValues: zip(
+        "abcdefghijklmnopqrstuvwxyz".map(String.init),
+        "日月金木水火土竹戈十大中一弓人心手口尸廿山女田難卜重".map(String.init)
+    ))
+
+    /// 86 版五笔键名字；z 是拼音反查，没有键名
+    static let wubiNames: [String: String] = Dictionary(uniqueKeysWithValues: zip(
+        "qwertyuiopasdfghjklxcvbnm".map(String.init),
+        "金人月白禾言立水火之工木大土王目日口田纟又女子已山".map(String.init)
+    ))
+
+    /// 键帽不是字母的键长按出来的内容（都直接上屏）
+    static func codeLongPressItems(cap: String, key: String, swipe: String) -> [String] {
+        if key.isEmpty { return ["。", "，", "、", "；", "？", "！", "「", "」"] }
+        guard !swipe.isEmpty else { return [] }
+        guard swipe.count == 1, let ch = swipe.first, ch.isASCII, ch.isLetter else { return [swipe] }
+        // 仓颉第一行还带数字；注音自己有一整行数字键
+        let digit = cangjieRoots[key] == cap ? topRowDigits[key].map { [$0] } ?? [] : []
+        return digit + [swipe, swipe.uppercased()]
+    }
+
     /// 键面/气泡标点显示：对齐安卓 Rime 输入法（PunctuationComponent.enabled == false），
     /// 句号键/逗号键与下滑符号预览在中文模式下同样保持半角符号 `.` `,` 等，
     /// 实际输出全角/半角标点由 Rime 的 `ascii_punct` / `full_shape` 开关控制。
@@ -154,6 +192,7 @@ enum KeyboardLayout {
         let kind: KeyKind
         let weight: CGFloat
         var cornerHint: String? = nil
+        var note: String? = nil
         var variant: KeyVariant = .normal
         var isPill: Bool = false
         var textSize: CGFloat? = nil
@@ -182,6 +221,7 @@ enum KeyboardLayout {
     /// 计算给定宽度和顶部起点下的全部按键 frame
     static func keys(
         for layer: Layer,
+        board: LetterBoard = .full,
         width: CGFloat,
         top: CGFloat,
         showGlobe: Bool,
@@ -193,9 +233,10 @@ enum KeyboardLayout {
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
+        let isBoardLayer = (layer == .letters && board != .full)
         let isSplit = (splitGapRatio > 0.01) && (width >= minimumWidthForSplit)
-        if isSplit {
-            return splitKeys(
+        if isSplit && !(isBoardLayer && !board.hasAllLetters) {
+            let keys = splitKeys(
                 for: layer,
                 width: width,
                 top: top,
@@ -206,8 +247,11 @@ enum KeyboardLayout {
                 splitGapRatio: splitGapRatio,
                 metrics: metrics
             )
+            return isBoardLayer ? keys.map(withWubiName) : keys
         }
-        let isNumbers = (layer == .numbers)
+        // 九键和数字层用同一套格子（左侧都有跨 3 行的竖条）
+        let isNumbers = (layer == .numbers || (isBoardLayer && board == .t9))
+        let isZhuyin = isBoardLayer && board == .zhuyin
         let isFiveRowGlide = (layer == .letters && customLetterRows == nil && letterLayout.isFiveRowGlideLayout)
         let isFourRowLetters = (layer == .letters && customLetterRows?.count == 4)
         let rowHeight: CGFloat
@@ -215,7 +259,7 @@ enum KeyboardLayout {
         if isNumbers {
             rowHeight = metrics.numberRowHeight
             rowGap = metrics.numberRowGap
-        } else if isFourRowLetters {
+        } else if isFourRowLetters || isZhuyin {
             // 4 字母行外语布局（如匈牙利语）严格保持键盘总高度不变，在 keyAreaTotalHeight 内均分 5 行
             rowGap = min(metrics.rowGap, metrics.isLandscape ? 4.0 : 5.0)
             rowHeight = max(1, (metrics.keyAreaTotalHeight - 4 * rowGap) / 5.0)
@@ -246,6 +290,7 @@ enum KeyboardLayout {
                         kind: spec.kind,
                         frame: CGRect(x: x, y: rowY, width: keyW, height: rowHeight),
                         cornerHint: spec.cornerHint,
+                        note: spec.note,
                         variant: spec.variant,
                         isPill: spec.isPill,
                         textSize: spec.textSize
@@ -253,6 +298,136 @@ enum KeyboardLayout {
                 )
                 x += slotW
             }
+        }
+
+        /// 语言 / 地球键：两个都有时各占一格
+        func modeKeys(weight: CGFloat) -> [Spec] {
+            var list: [Spec] = []
+            if showGlobe { list.append(Spec(kind: .globe, weight: weight, variant: .altForeground)) }
+            if showLangSwitchKey { list.append(Spec(kind: .langSwitch, weight: weight, variant: .altForeground)) }
+            return list
+        }
+
+        /// 底行：leading + 语言键 + 空格（占满剩下的宽度）+ trailing
+        func placeBottomRow(leading: [Spec], modeWeight: CGFloat = 0.10, trailing: [Spec], row: Int) {
+            let modes = modeKeys(weight: modeWeight)
+            let used = (leading + modes + trailing).reduce(CGFloat(0)) { $0 + $1.weight }
+            placeRow(leading + modes + [Spec(kind: .space, weight: 1 - used, textSize: 13)] + trailing, row: row, startWeight: 0)
+        }
+
+        func symbolsKey(_ weight: CGFloat) -> Spec {
+            Spec(kind: .layer(.symbols1, label: "?123"), weight: weight, variant: .alternative, isPill: true, textSize: 19.5)
+        }
+        func returnKey(_ weight: CGFloat) -> Spec {
+            Spec(kind: .ret, weight: weight, variant: .accent, isPill: true)
+        }
+        func standardBottomRow(_ row: Int) {
+            placeBottomRow(
+                leading: [symbolsKey(0.15), Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .alternative, textSize: 26)],
+                trailing: [Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26), returnKey(0.15)],
+                row: row
+            )
+        }
+
+        if isBoardLayer && !board.hasAllLetters {
+            switch board {
+            case .t9:
+                let w: CGFloat = 0.70 / 3.0
+                func digit(_ d: String, _ letters: String) -> Spec {
+                    Spec(kind: .code(letters, key: d, swipe: ""), weight: w, cornerHint: d, textSize: 20)
+                }
+                let split = Spec(kind: .code("分词", key: "'", swipe: ""), weight: w, cornerHint: "1", textSize: 18)
+                placeRow([split, digit("2", "ABC"), digit("3", "DEF"),
+                          Spec(kind: .backspace, weight: 0.15, variant: .alternative)], row: 0, startWeight: 0.15)
+                placeRow([digit("4", "GHI"), digit("5", "JKL"), digit("6", "MNO"),
+                          Spec(kind: .reset, weight: 0.15, variant: .alternative, textSize: 17)], row: 1, startWeight: 0.15)
+                placeRow([digit("7", "PQRS"), digit("8", "TUV"), digit("9", "WXYZ"),
+                          returnKey(0.15)], row: 2, startWeight: 0.15)
+                placeBottomRow(
+                    leading: [symbolsKey(0.15)],
+                    modeWeight: 0.70 / 6,
+                    trailing: [Spec(kind: .punct(",", isComma: true), weight: 0.70 / 6, variant: .altForeground, textSize: 26),
+                               Spec(kind: .punct(".", isComma: false), weight: 0.15, variant: .alternative, textSize: 26)],
+                    row: 3
+                )
+
+            case .pinyin14, .pinyin18:
+                // 发给引擎的是每个键的第一个字母（方案里把同键的字母都映射到它）
+                let is14 = board == .pinyin14
+                let rows = is14
+                    ? [["QW", "ER", "TY", "UI", "OP"], ["AS", "DF", "GH", "JK", "L"], ["ZX", "CV", "BN", "M"]]
+                    : [["Q", "WE", "RT", "Y", "U", "IO", "P"], ["A", "SD", "FG", "H", "JK", "L"], ["Z", "XC", "V", "BN", "M"]]
+                func merged(_ label: String, _ weight: CGFloat) -> Spec {
+                    let first = String(label.prefix(1)).lowercased()
+                    return Spec(kind: .code(label, key: first, swipe: ""), weight: weight, textSize: label.count > 1 ? 19 : 22)
+                }
+                placeRow(rows[0].map { merged($0, 1 / CGFloat(rows[0].count)) }, row: 0)
+                placeRow(rows[1].map { merged($0, 1 / CGFloat(rows[1].count)) }, row: 1)
+                let side: CGFloat = is14 ? 0.14 : 0.13
+                let mid = (1 - 2 * side) / CGFloat(rows[2].count)
+                placeRow([Spec(kind: .shift, weight: side, variant: .alternative)]
+                    + rows[2].map { merged($0, mid) }
+                    + [Spec(kind: .backspace, weight: side, variant: .alternative)], row: 2)
+                standardBottomRow(3)
+
+            case .zhuyin:
+                func sign(_ cap: String, _ key: String, _ swipe: String) -> Spec {
+                    // 声调符号本身很小，放大才看得清
+                    Spec(kind: .code(cap, key: key, swipe: swipe), weight: 0.10, textSize: "ˇˋˊ˙".contains(cap) ? 30 : 21)
+                }
+                for (row, item) in KeyboardPresets.zhuyinRows.enumerated() {
+                    let caps = Array(item.caps), keys = Array(item.keys)
+                    placeRow(caps.indices.map { i in
+                        let key = String(keys[i])
+                        return sign(String(caps[i]), key, KeyboardPresets.zhuyinSwipes[key] ?? key)
+                    }, row: row)
+                }
+                placeBottomRow(
+                    leading: [symbolsKey(0.15),
+                              Spec(kind: .code("，", key: "", swipe: "。"), weight: 0.10, cornerHint: "。", variant: .alternative, textSize: 20)],
+                    trailing: [sign("ㄦ", "-", "-"),
+                               Spec(kind: .backspace, weight: 0.12, variant: .alternative),
+                               returnKey(0.15)],
+                    row: 4
+                )
+
+            case .cangjie:
+                func roots(_ letters: String, weight: CGFloat = 0.10) -> [Spec] {
+                    letters.map { ch in
+                        let key = String(ch)
+                        return Spec(kind: .code(KeyboardPresets.cangjieRoots[key] ?? key, key: key, swipe: key),
+                                    weight: weight, cornerHint: key, textSize: 20)
+                    }
+                }
+                placeRow(roots("qwertyuiop"), row: 0)
+                placeRow(roots("asdfghjkl"), row: 1)
+                placeRow([Spec(kind: .shift, weight: 0.15, variant: .alternative)]
+                    + roots("zxcvbnm")
+                    + [Spec(kind: .backspace, weight: 0.15, variant: .alternative)], row: 2)
+                standardBottomRow(3)
+
+            default:
+                // 笔画
+                let side: CGFloat = 0.16
+                let mid = (1 - side * 2) / 3
+                func stroke(_ cap: String, _ name: String, _ key: String) -> Spec {
+                    Spec(kind: .code(cap, key: key, swipe: ""), weight: mid, note: name, textSize: 24)
+                }
+                func mark(_ text: String, _ weight: CGFloat) -> Spec {
+                    Spec(kind: .commit(text), weight: weight, variant: weight == mid ? .normal : .alternative, textSize: 20)
+                }
+                placeRow([mark("，", side), stroke("一", "横", "h"), stroke("丨", "竖", "s"), stroke("丿", "撇", "p"),
+                          Spec(kind: .backspace, weight: side, variant: .alternative)], row: 0)
+                placeRow([mark("。", side), stroke("丶", "点、捺", "n"), stroke("乛", "折", "z"), mark("、", mid), mark("；", side)], row: 1)
+                placeRow([mark("？", side), mark("“", mid), mark("”", mid), mark("……", mid), mark("！", side)], row: 2)
+                placeBottomRow(
+                    leading: [symbolsKey(side)],
+                    trailing: [Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .altForeground, textSize: 26),
+                               returnKey(side)],
+                    row: 3
+                )
+            }
+            return out
         }
 
         switch layer {
@@ -492,7 +667,15 @@ enum KeyboardLayout {
             ], row: 3, startWeight: 0)
         }
 
-        return out
+        // 走到这里的非全键盘只有五笔：字母照旧（混打拼音也要用），下面加上键名字
+        return isBoardLayer ? out.map(withWubiName) : out
+    }
+
+    private static func withWubiName(_ key: Key) -> Key {
+        guard case .letter(let ch, _) = key.kind else { return key }
+        var k = key
+        k.note = KeyboardPresets.wubiNames[ch.lowercased()]
+        return k
     }
 
     /// 数字层左侧跨 3 行符号滚动条的 frame（严格对齐数字层第 1~3 行外缘与紧凑间距）
@@ -565,6 +748,7 @@ enum KeyboardLayout {
                         kind: spec.kind,
                         frame: CGRect(x: x, y: rowY, width: keyW, height: rowHeight),
                         cornerHint: spec.cornerHint,
+                        note: spec.note,
                         variant: spec.variant,
                         isPill: spec.isPill,
                         textSize: spec.textSize

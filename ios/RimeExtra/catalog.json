@@ -1,0 +1,317 @@
+{
+  "schemas": [
+    {
+      "id": "wubi86",
+      "name": "五笔 86",
+      "category": "shape",
+      "note": "经典 86 版五笔字型，重码少、盲打快，适合熟悉五笔字根的用户（支持 z 键拼音反查）",
+      "license": "LGPL-3.0 / Apache-2.0",
+      "version": "3c3ae842",
+      "touchOnly": false,
+      "platforms": [
+        "android",
+        "windows",
+        "ios"
+      ],
+      "files": [
+        {
+          "path": "wubi86.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-wubi@3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.schema.yaml",
+          "sha256": "cdb5aac1a9aa071552d5fdffdfe5a6618b429b19358b8b1e003130e835d5a166",
+          "size": 1542
+        },
+        {
+          "path": "wubi86.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-wubi@3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml",
+          "sha256": "f833d86b72341fe82e069a425b6625f29ef85f1bc0f34f6fb7975fe514888b5a",
+          "size": 2289545
+        },
+        {
+          "path": "pinyin_simp.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-pinyin-simp/615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-pinyin-simp@615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.schema.yaml",
+          "sha256": "726772190a325ae4bf236915e7d62a23fedd8cf1da8a74370a20f87196c67775",
+          "size": 1917
+        },
+        {
+          "path": "pinyin_simp.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-pinyin-simp/615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-pinyin-simp@615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.dict.yaml",
+          "sha256": "e341598343a0f0f2035bb1aafc34a7f3bb7887deeecb3f60796262aaa2983e6b",
+          "size": 1266216
+        }
+      ]
+    },
+    {
+      "id": "wubi_pinyin",
+      "name": "五笔·拼音",
+      "category": "shape",
+      "note": "五笔 86 与拼音混打，忘拆字时直接打拼音，适合五笔过渡或日常混打用户",
+      "license": "LGPL-3.0 / Apache-2.0",
+      "version": "3c3ae842",
+      "touchOnly": false,
+      "platforms": [
+        "android",
+        "windows",
+        "ios"
+      ],
+      "files": [
+        {
+          "path": "wubi_pinyin.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi_pinyin.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-wubi@3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi_pinyin.schema.yaml",
+          "sha256": "29c8cffc57bb1e1179272b99d9323726de09e5331e748fb4a02d46d1213eabe8",
+          "size": 1607
+        },
+        {
+          "path": "wubi86.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-wubi@3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml",
+          "sha256": "f833d86b72341fe82e069a425b6625f29ef85f1bc0f34f6fb7975fe514888b5a",
+          "size": 2289545
+        },
+        {
+          "path": "pinyin_simp.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-pinyin-simp/615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-pinyin-simp@615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.schema.yaml",
+          "sha256": "726772190a325ae4bf236915e7d62a23fedd8cf1da8a74370a20f87196c67775",
+          "size": 1917
+        },
+        {
+          "path": "pinyin_simp.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-pinyin-simp/615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-pinyin-simp@615f87326eb3a03bc529c1e0c63b2f6bd30fa456/pinyin_simp.dict.yaml",
+          "sha256": "e341598343a0f0f2035bb1aafc34a7f3bb7887deeecb3f60796262aaa2983e6b",
+          "size": 1266216
+        }
+      ]
+    },
+    {
+      "id": "cangjie5",
+      "name": "仓颉五代",
+      "category": "shape",
+      "note": "繁体字形输入主流方案，适合习惯港澳台仓颉拆字的用户",
+      "license": "LGPL-3.0",
+      "version": "09f8650c",
+      "touchOnly": false,
+      "platforms": [
+        "android",
+        "windows",
+        "ios"
+      ],
+      "files": [
+        {
+          "path": "cangjie5.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cangjie/09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cangjie@09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.schema.yaml",
+          "sha256": "93b3e81787447b9002885b38fb4024d36e4135741e9e765bd847268efb81aac1",
+          "size": 2453
+        },
+        {
+          "path": "cangjie5.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cangjie/09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cangjie@09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.dict.yaml",
+          "sha256": "1514afcfb56dc347db596a6602c8dfefee798fa504e35d10eaa1e11536648d3a",
+          "size": 984
+        },
+        {
+          "path": "cangjie5.base.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cangjie/09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.base.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cangjie@09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.base.dict.yaml",
+          "sha256": "0b7a801720bbf04cea06c55577c159e2e67b9bbb763bf00026a8520497772799",
+          "size": 219115
+        },
+        {
+          "path": "cangjie5.stem.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cangjie/09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.stem.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cangjie@09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.stem.dict.yaml",
+          "sha256": "a15208351dbc33d5ade8d16ece75907ef2a7310e3962f4e54003dab9bbd49b8a",
+          "size": 13399
+        },
+        {
+          "path": "cangjie5.extended.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cangjie/09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.extended.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cangjie@09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.extended.dict.yaml",
+          "sha256": "a6a0b06427c599d9fa7fc1e02a618bf234eb1dc9fc9b6b92f3292fc02213b3cd",
+          "size": 564497
+        }
+      ]
+    },
+    {
+      "id": "quick5",
+      "name": "速成",
+      "category": "shape",
+      "note": "只取仓颉首尾两码，上手门槛低，适合习惯香港速成输入法的用户",
+      "license": "LGPL-3.0",
+      "version": "b398117c",
+      "touchOnly": false,
+      "platforms": [
+        "android",
+        "windows",
+        "ios"
+      ],
+      "files": [
+        {
+          "path": "quick5.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-quick/b398117c9bd6c844a3ba9eda19a5ce97308e7d75/quick5.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-quick@b398117c9bd6c844a3ba9eda19a5ce97308e7d75/quick5.schema.yaml",
+          "sha256": "f890706cde4776e2fdc800cf1d7ba40f24a33d33ae814fd03564dc5f773b82ed",
+          "size": 2467
+        },
+        {
+          "path": "quick5.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-quick/b398117c9bd6c844a3ba9eda19a5ce97308e7d75/quick5.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-quick@b398117c9bd6c844a3ba9eda19a5ce97308e7d75/quick5.dict.yaml",
+          "sha256": "47dee37657c75afce60b3c65e650dbcbd4df39e4a7aecba7153ab56649632cd0",
+          "size": 210
+        },
+        {
+          "path": "quick5.supplement.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-quick/b398117c9bd6c844a3ba9eda19a5ce97308e7d75/quick5.supplement.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-quick@b398117c9bd6c844a3ba9eda19a5ce97308e7d75/quick5.supplement.dict.yaml",
+          "sha256": "c7e38622084f4be1c64a240f64e41ec5571da22563e60ea14028945e3f76a4b7",
+          "size": 63512
+        },
+        {
+          "path": "cangjie5.base.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cangjie/09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.base.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cangjie@09f8650c378229eeeb720f8e4a00eccb36175382/cangjie5.base.dict.yaml",
+          "sha256": "0b7a801720bbf04cea06c55577c159e2e67b9bbb763bf00026a8520497772799",
+          "size": 219115
+        }
+      ]
+    },
+    {
+      "id": "bopomofo",
+      "name": "注音",
+      "category": "bopomofo",
+      "note": "大千式注音符号输入，适合习惯台湾注音的用户",
+      "license": "LGPL-3.0",
+      "version": "03edcf12",
+      "touchOnly": false,
+      "platforms": [
+        "android",
+        "windows",
+        "ios"
+      ],
+      "files": [
+        {
+          "path": "bopomofo.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-bopomofo/03edcf12bc5bcabf79a876eefc849943e8323eda/bopomofo.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-bopomofo@03edcf12bc5bcabf79a876eefc849943e8323eda/bopomofo.schema.yaml",
+          "sha256": "21301f17f799c4779516d69bb9d80a343c1cc36f06cdcb8607860c80394bb8cc",
+          "size": 6190
+        },
+        {
+          "path": "zhuyin.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-bopomofo/03edcf12bc5bcabf79a876eefc849943e8323eda/zhuyin.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-bopomofo@03edcf12bc5bcabf79a876eefc849943e8323eda/zhuyin.yaml",
+          "sha256": "77931ab77952fdb2535f8addebc0918453e0220a50ca176380971203f14c48be",
+          "size": 1132
+        },
+        {
+          "path": "terra_pinyin.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-terra-pinyin/9883eb491ee51be286767c48999a47b6749fdba6/terra_pinyin.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-terra-pinyin@9883eb491ee51be286767c48999a47b6749fdba6/terra_pinyin.dict.yaml",
+          "sha256": "2f881a239e09a61e5993e79257655f98f81c3789dc8aeea5f33477f710345b27",
+          "size": 1799483
+        }
+      ]
+    },
+    {
+      "id": "jyut6ping3",
+      "name": "粤语拼音",
+      "category": "bopomofo",
+      "note": "香港语言学学会粤拼（Jyutping），适合打粤语白话与香港常用词的用户",
+      "license": "CC-BY-4.0",
+      "version": "259f0e48",
+      "touchOnly": false,
+      "platforms": [
+        "android",
+        "windows",
+        "ios"
+      ],
+      "files": [
+        {
+          "path": "jyut6ping3.schema.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.schema.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.schema.yaml",
+          "sha256": "cd872bd8cc69ee9ee8b585080d5d1d99602cf44470eaf69efc2bcff63fe488b5",
+          "size": 6734
+        },
+        {
+          "path": "jyut6ping3.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.dict.yaml",
+          "sha256": "cfc8cda8175206bdada5fc9fc7f4fb492e59b7b9a3536a9b6c099a3f8ee03bbe",
+          "size": 344
+        },
+        {
+          "path": "jyut6ping3.chars.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.chars.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.chars.dict.yaml",
+          "sha256": "9b053a594c80eae76545bcdd83239884a49b1ba48b89ca0ab9e8daac79f33013",
+          "size": 345329
+        },
+        {
+          "path": "jyut6ping3.words.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.words.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.words.dict.yaml",
+          "sha256": "54d174ad2bb997e4a678b7b076b84e4dc5914481b32467cdea3b43e88b7d5474",
+          "size": 2630257
+        },
+        {
+          "path": "jyut6ping3.phrase.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.phrase.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.phrase.dict.yaml",
+          "sha256": "3071d1ca43d6861aefcaa14e1b72780b21537b4e58b86ffce27ae0577c94e2ed",
+          "size": 4958423
+        },
+        {
+          "path": "jyut6ping3.lettered.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.lettered.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.lettered.dict.yaml",
+          "sha256": "61ba23bb0e5f6add9f9f4a2f8efa539c351dc4f086a3134283cf83688040d839",
+          "size": 23565
+        },
+        {
+          "path": "jyut6ping3.maps.dict.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.maps.dict.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/jyut6ping3.maps.dict.yaml",
+          "sha256": "a28716c771d6adaccbb599268a92ddace085bbd6edea18e61f2af63b1a2e5c87",
+          "size": 51820
+        },
+        {
+          "path": "essay-cantonese.txt",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/essay-cantonese.txt",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/essay-cantonese.txt",
+          "sha256": "d08836175f598219f43c2f2f9e12e12711212dbefe08d57b2eddb7a9d9f22a5d",
+          "size": 3416812
+        },
+        {
+          "path": "symbols_cantonese.yaml",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/symbols_cantonese.yaml",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/symbols_cantonese.yaml",
+          "sha256": "06957788ef0a20859ad38aff7fc823670094907436a3851daea939e3ec5df766",
+          "size": 18590
+        },
+        {
+          "path": "opencc/t2hkf.json",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/opencc/t2hkf.json",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/opencc/t2hkf.json",
+          "sha256": "a894e19a876b7aa285d563d5d4937eed4fcf24df9c837b3fe03d8cb2e5a23e48",
+          "size": 321
+        },
+        {
+          "path": "opencc/HKVariantsFull.txt",
+          "url": "https://raw.githubusercontent.com/rime/rime-cantonese/259f0e48bba840c3a2e0d117539e96937f3d89bc/opencc/HKVariantsFull.txt",
+          "mirror": "https://cdn.jsdelivr.net/gh/rime/rime-cantonese@259f0e48bba840c3a2e0d117539e96937f3d89bc/opencc/HKVariantsFull.txt",
+          "sha256": "145b561c68a697d5f2197da0c091caf4a0e9457f0a4c56cdf2ae7ad4b8ff8cc2",
+          "size": 784
+        }
+      ]
+    }
+  ]
+}

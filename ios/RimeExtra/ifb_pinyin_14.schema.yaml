@@ -1,0 +1,36 @@
+# Rime schema
+# encoding: utf-8
+#
+# Ifboard: 14 键全拼（QW ER TY UI OP / AS DF GH JK L / ZX CV BN M）
+# 共用 rime_ice 词库与用户词库，学过的词与 26 键全拼通用。
+
+__include: rime_ice.schema.yaml:/
+
+schema:
+  schema_id: ifb_pinyin_14
+  name: 14键拼音
+  version: "1.0"
+  author:
+    - Ifboard
+  description: |
+    14 键全拼布局（QW ER TY UI OP / AS DF GH JK L / ZX CV BN M），按键更大更不易误触，共用 rime_ice 词库
+
+translator:
+  dictionary: rime_ice
+  packs: [ifb_user]
+  prism: ifb_pinyin_14
+  spelling_hints: 8
+  comment_format: []
+
+speller:
+  alphabet: qetuoadgjlzcbmQETUOADGJLZCBM'
+  initials: qetuoadgjlzcbmQETUOADGJLZCBM
+  delimiter: " '"
+  algebra:
+    - erase/^xx$/
+    - derive/^([jqxy])u$/$1v/
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
+    # 同键字母映射到该键代表字母：
+    # QW->q ER->e TY->t UI->u OP->o / AS->a DF->d GH->g JK->j L->l / ZX->z CV->c BN->b M->m
+    - xlit/wryipsfhkxvn/qetuoadgjzcb/

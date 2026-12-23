@@ -80,4 +80,37 @@ final class KeyboardUITests: XCTestCase {
         type(" ")
         expect("你好", "全拼")
     }
+
+    /// 每种字母键盘：键在不在、能不能打出字，并留一张截图
+    private func board(_ schema: String, _ keys: [String], want: String, line: UInt = #line) {
+        open("ifboard.rime.schema_id=\(schema)")
+        shot("\(schema)-空")
+        for k in keys { tap(k) }
+        usleep(800_000)
+        shot("\(schema)-输入中")
+        if text != want { tap("空格") }
+        expect(want, schema, line: line)
+    }
+
+    func testT9() {
+        board("t9", ["6，MNO", "4，GHI", "4，GHI", "2，ABC", "6，MNO"], want: "你好")
+        // 左列点选音节：94664 → zhong
+        tap("9，WXYZ", "4，GHI", "6，MNO", "6，MNO", "4，GHI")
+        usleep(600_000)
+        tap("zhong")
+        usleep(600_000)
+        shot("t9-选了音节")
+        tap("重输")
+        expect("你好", "重输应该清掉编码")
+    }
+
+    func testPinyin14() { board("ifb_pinyin_14", ["BN", "UI", "GH", "AS", "OP"], want: "你好") }
+    func testPinyin18() { board("ifb_pinyin_18", ["BN", "IO", "H", "A", "IO"], want: "你好") }
+    func testZhuyin() { board("bopomofo", ["ㄋ", "ㄧ", "ˇ", "ㄏ", "ㄠ", "ˇ"], want: "你好") }
+    func testCangjie() { board("cangjie5", ["日", "月"], want: "明") }
+    func testWubi() { board("wubi86", ["w", "q", "v", "b"], want: "你好") }
+    func testStroke() { board("stroke", ["横"], want: "一") }
+    func testJyutping() { board("jyut6ping3", ["n", "e", "i", "h", "o", "u"], want: "你好") }
+    func testMoqi() { board("ifb_moqi_xh", ["n", "i", "h", "c"], want: "你好") }
+    func testLuna() { board("luna_pinyin", ["n", "i", "h", "a", "o"], want: "你好") }
 }

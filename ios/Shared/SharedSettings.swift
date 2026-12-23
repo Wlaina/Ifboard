@@ -3,9 +3,34 @@ import Foundation
 import UIKit
 #endif
 
-/// 雾凇拼音支持的输入方案（默认全拼）
+/// 方案分组（与安卓「输入方案」页一致）
+enum RimeSchemaCategory: String, CaseIterable, Identifiable {
+    case pinyin = "拼音"
+    case doublePinyin = "双拼"
+    case shape = "形码与笔画"
+    case dialect = "注音与方言"
+
+    var id: String { rawValue }
+    var schemas: [RimeSchema] { RimeSchema.allCases.filter { $0.category == self } }
+}
+
+/// 方案对应的字母键盘
+enum LetterBoard: Equatable {
+    case full, t9, pinyin14, pinyin18, stroke, zhuyin, cangjie, wubi
+
+    /// 几个字母合在一个键上：编码不是拼音本身，要借候选的拼音显示
+    var mergesLetters: Bool { self == .t9 || self == .pinyin14 || self == .pinyin18 }
+    /// 26 个字母各有一个键（分体键盘、滑行只认这种）
+    var hasAllLetters: Bool { self == .full || self == .wubi }
+}
+
+/// 中文输入方案（默认全拼）
 enum RimeSchema: String, CaseIterable, Identifiable {
     case rimeIce = "rime_ice"
+    case t9
+    case pinyin14 = "ifb_pinyin_14"
+    case pinyin18 = "ifb_pinyin_18"
+    case lunaPinyin = "luna_pinyin"
     case doublePinyinFlypy = "double_pinyin_flypy"
     case doublePinyin = "double_pinyin"
     case doublePinyinMspy = "double_pinyin_mspy"
@@ -13,52 +38,78 @@ enum RimeSchema: String, CaseIterable, Identifiable {
     case doublePinyinAbc = "double_pinyin_abc"
     case doublePinyinZiguang = "double_pinyin_ziguang"
     case doublePinyinJiajia = "double_pinyin_jiajia"
+    case moqi = "ifb_moqi_xh"
+    case wubi86
+    case wubiPinyin = "wubi_pinyin"
+    case cangjie5
+    case quick5
+    case stroke
+    case bopomofo
+    case jyutping = "jyut6ping3"
 
     var id: String { rawValue }
 
-    /// 是否为双拼方案
-    var isDoublePinyin: Bool {
-        self != .rimeIce
+    var category: RimeSchemaCategory {
+        switch self {
+        case .rimeIce, .t9, .pinyin14, .pinyin18, .lunaPinyin: return .pinyin
+        case .moqi, .wubi86, .wubiPinyin, .cangjie5, .quick5, .stroke: return .shape
+        case .bopomofo, .jyutping: return .dialect
+        default: return .doublePinyin
+        }
     }
+
+    var board: LetterBoard {
+        switch self {
+        case .t9: return .t9
+        case .pinyin14: return .pinyin14
+        case .pinyin18: return .pinyin18
+        case .stroke: return .stroke
+        case .bopomofo: return .zhuyin
+        case .cangjie5, .quick5: return .cangjie
+        case .wubi86, .wubiPinyin: return .wubi
+        default: return .full
+        }
+    }
+
+    /// 是否为双拼方案
+    var isDoublePinyin: Bool { category == .doublePinyin }
 
     /// 是否支持中文滑行输入与邻键纠错（目前仅全拼和小鹤双拼有对应滑行/纠错字典）
     var supportsChineseGlideAndTypo: Bool {
         self == .rimeIce || self == .doublePinyinFlypy
     }
 
+    /// 本来就出繁体字的方案：转简体要打开的那个引擎开关；其他方案为 nil
+    var simplifyOption: String? {
+        switch self {
+        case .lunaPinyin, .bopomofo: return "zh_hans"
+        case .cangjie5, .quick5, .jyutping: return "simplification"
+        default: return nil
+        }
+    }
+
     /// 方案的 `speller/alphabet` 是否包含分号 `;`（微软 / 搜狗 / 紫光双拼均用 `;` 作为 `ing` 韵母键）
     var usesSemicolonInAlphabet: Bool {
-        switch self {
-        case .doublePinyinMspy, .doublePinyinSogou, .doublePinyinZiguang:
-            return true
-        case .rimeIce, .doublePinyinFlypy, .doublePinyin, .doublePinyinAbc, .doublePinyinJiajia:
-            return false
-        }
+        self == .doublePinyinMspy || self == .doublePinyinSogou || self == .doublePinyinZiguang
     }
 
     var displayName: String {
         switch self {
         case .rimeIce: return "全拼（雾凇拼音）"
-        case .doublePinyinFlypy: return "小鹤双拼"
-        case .doublePinyin: return "自然码双拼"
-        case .doublePinyinMspy: return "微软双拼"
-        case .doublePinyinSogou: return "搜狗双拼"
         case .doublePinyinAbc: return "智能 ABC 双拼"
-        case .doublePinyinZiguang: return "紫光双拼"
-        case .doublePinyinJiajia: return "拼音加加双拼"
+        case .lunaPinyin: return "明月拼音（繁体）"
+        default: return statusLabel
         }
     }
 
     var shortName: String {
         switch self {
         case .rimeIce: return "全拼"
-        case .doublePinyinFlypy: return "小鹤双拼"
+        case .lunaPinyin: return "明月拼音"
         case .doublePinyin: return "自然码"
-        case .doublePinyinMspy: return "微软双拼"
-        case .doublePinyinSogou: return "搜狗双拼"
         case .doublePinyinAbc: return "智能ABC"
-        case .doublePinyinZiguang: return "紫光双拼"
         case .doublePinyinJiajia: return "拼音加加"
+        default: return statusLabel
         }
     }
 
@@ -66,6 +117,10 @@ enum RimeSchema: String, CaseIterable, Identifiable {
     var statusLabel: String {
         switch self {
         case .rimeIce: return "雾凇拼音"
+        case .t9: return "中文九键"
+        case .pinyin14: return "14 键拼音"
+        case .pinyin18: return "18 键拼音"
+        case .lunaPinyin: return "明月拼音"
         case .doublePinyinFlypy: return "小鹤双拼"
         case .doublePinyin: return "自然码双拼"
         case .doublePinyinMspy: return "微软双拼"
@@ -73,18 +128,38 @@ enum RimeSchema: String, CaseIterable, Identifiable {
         case .doublePinyinAbc: return "智能 ABC 双拼"
         case .doublePinyinZiguang: return "紫光双拼"
         case .doublePinyinJiajia: return "拼音加加双拼"
+        case .moqi: return "墨奇音形"
+        case .wubi86: return "五笔 86"
+        case .wubiPinyin: return "五笔拼音"
+        case .cangjie5: return "仓颉五代"
+        case .quick5: return "速成"
+        case .stroke: return "五笔画"
+        case .bopomofo: return "注音"
+        case .jyutping: return "粤语拼音"
         }
     }
 
     /// 设置页简要说明
     var note: String {
         switch self {
-        case .rimeIce: return "全拼，支持中文滑行输入与邻键纠错"
-        case .doublePinyinFlypy: return "双拼，支持中文滑行输入与邻键纠错"
+        case .rimeIce: return "标准 26 键全拼，推荐大多数人使用；可以滑行输入，按错邻键会纠正"
+        case .t9: return "九宫格大键，单手打字顺手；左边一列可以点选拼音"
+        case .pinyin14: return "两个字母一个键，键更大、不容易按错"
+        case .pinyin18: return "键比 26 键宽，重码比 14 键少"
+        case .lunaPinyin: return "直接打繁体字的全拼"
+        case .doublePinyinFlypy: return "用的人最多的双拼；可以滑行输入，按错邻键会纠正"
         case .doublePinyinMspy, .doublePinyinSogou, .doublePinyinZiguang:
-            return "双拼（含分号键：字母键盘下滑 L 键或长按 L 键输入 ;）"
+            return "分号也是一个编码键：下滑或长按 L 键打出 ;"
         case .doublePinyin, .doublePinyinAbc, .doublePinyinJiajia:
             return "双拼"
+        case .moqi: return "小鹤双拼加形码，打满四码自动上屏"
+        case .wubi86: return "86 版五笔，先按 z 可以用拼音查编码"
+        case .wubiPinyin: return "五笔和拼音混着打，候选后面提示五笔编码"
+        case .cangjie5: return "按字形拆字，默认出繁体"
+        case .quick5: return "只打仓颉的首码和尾码，默认出繁体"
+        case .stroke: return "按横、竖、撇、点、折的笔顺打字，不会拼音也能用"
+        case .bopomofo: return "大千键位，默认出繁体"
+        case .jyutping: return "用粤语拼音打字，默认出繁体"
         }
     }
 
@@ -241,7 +316,7 @@ enum SettingDescriptions {
     static let autoSpaceAfterPeriod = "输入半角句点「.」或逗号「,」后自动补一个空格；数字中的小数点和千分位（如 3.14、1,000）、e.g. 这类单字母缩写不受影响；邮箱、账号、密码、网址类输入框，以及正在输入邮箱或网址（含 @ / :）、单行框里还没有空格的内容（如 john.doe、example.com）都不会加；紧接着再按空格不会出现两个空格"
     static let asciiPunct = "中文模式下输入标点时直接输出英文半角符号（如 . , ? ! ( )），对应状态面板里的「¥ → $」开关"
     static let fullShape = "切换全角与半角字符及标点输出，对应状态面板里的「半角 → 全角」开关"
-    static let traditionalization = "中文输入时通过 OpenCC 实时将简体候选转换为繁体，对应状态面板里的「简 → 繁」开关"
+    static let traditionalization = "拼音、双拼默认出简体，打开后候选转成繁体；明月拼音、仓颉、速成、注音、粤语默认就是繁体，关掉后转成简体。键盘菜单里也能切换。"
     static let emoji = "打字时在候选词里附带对应的 Emoji 表情，对应状态面板里的「😄 → 💀」开关"
     static let searchSingleChar = "部件拆字辅码查词时优先显示单字，对应状态面板里的「正常 → 单字」开关"
 
@@ -658,6 +733,19 @@ final class SharedSettings {
     var rimeFullShape: Bool {
         get { bool(forKey: Key.fullShape, default: false) }
         set { defaults.set(newValue, forKey: Key.fullShape) }
+    }
+
+    /// 这个方案现在出繁体吗。注音、仓颉这类本来就出繁体的方案单独记，不受拼音「简体转繁体」影响
+    func outputsTraditional(_ schema: RimeSchema) -> Bool {
+        schema.simplifyOption == nil ? rimeTraditionalization : !bool(forKey: "ifboard.rime.simplify_native", default: false)
+    }
+
+    func setOutputsTraditional(_ on: Bool, for schema: RimeSchema) {
+        if schema.simplifyOption == nil {
+            rimeTraditionalization = on
+        } else {
+            defaults.set(!on, forKey: "ifboard.rime.simplify_native")
+        }
     }
 
     /// 简繁切换：false = 简体（简 → 繁），true = 繁体（繁 → 简）；默认 false

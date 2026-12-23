@@ -1,0 +1,84 @@
+# Rime schema
+# encoding: utf-8
+# 小鹤双拼 + 墨奇辅助码，四码唯一自动上屏、第五码顶屏。
+# 由 gaboolic/rime-shuangpin-fuzhuma 的 moqi_single_xh 精简而来（MIT），去掉了对其他方案和 OpenCC 配置的依赖。
+
+schema:
+  schema_id: ifb_moqi_xh
+  name: 墨奇音形
+  version: "1"
+  author:
+    - gaboolic
+  description: |
+    小鹤双拼加墨奇形码，四码自动上屏。形码为开源的墨奇码，与小鹤音形的鹤形不同。
+
+switches:
+  - name: ascii_mode
+    states: [ 中, Ａ ]
+  - name: ascii_punct
+    states: [ ¥, $ ]
+  - name: traditionalization
+    states: [ 简, 繁 ]
+  - name: full_shape
+    states: [ 半角, 全角 ]
+
+engine:
+  processors:
+    - ascii_composer
+    - recognizer
+    - lua_processor@*sbxlm.popping
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - punct_segmentor
+    - fallback_segmentor
+  translators:
+    - punct_translator
+    - table_translator
+  filters:
+    - simplifier@traditionalize
+    - uniquifier
+
+speller:
+  # e 开头的是多字词（五码），其余满四码后再按键就把首选顶上屏
+  popping:
+    - { accept: "[a-z]", match: "^[a-df-zA-DF-Z]\\w{3}$" }
+  alphabet: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA
+  delimiter: " '"
+  max_code_length: 5
+  auto_select: true
+  auto_select_pattern: ^[a-df-zA-DF-Z]\w{3}|^e\w{4}
+  auto_select_unique_candidate: true
+  auto_clear: max_length
+
+translator:
+  dictionary: ifb_moqi
+  db_class: tabledb
+  enable_completion: true
+  enable_charset_filter: false
+  enable_sentence: false
+  enable_user_dict: false
+
+traditionalize:
+  option_name: traditionalization
+  opencc_config: s2t.json
+  tips: none
+
+punctuator:
+  import_preset: default
+
+key_binder:
+  import_preset: default
+
+recognizer:
+  import_preset: default
+
+menu:
+  page_size: 5

@@ -1,0 +1,110 @@
+# Rime schema
+# encoding: utf-8
+#
+# 来源：iDvel/rime-ice (https://github.com/iDvel/rime-ice)
+# 固定版本 commit: a324536f15d62f0f46315c4ee93f58d01d294342 (GPL-3.0)
+# 适配说明：移除仅 Hamster 存在的非标准 t9_processor，保留完整九宫格拼写规则与 rime_ice 词库共用。
+
+__include: rime_ice.schema.yaml:/
+
+schema:
+  schema_id: t9
+  name: 中文九键
+  version: "3.0.0"
+  author:
+    - Dvel
+    - morse.hsiao
+  description: |
+    雾凇拼音 - 九键（T9 九宫格），与全拼共用 rime_ice 词库与学过的词
+  dependencies:
+    - melt_eng
+
+engine:
+  processors:
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - punct_segmentor
+    - fallback_segmentor
+  translators:
+    - punct_translator
+    - script_translator
+    - lua_translator@*date_translator
+    - table_translator@custom_phrase
+    - lua_translator@*calc_translator
+    - lua_translator@*force_gc
+  filters:
+    - simplifier@emoji
+    - simplifier@traditionalize
+    - uniquifier
+
+calculator:
+  prefix: =
+  show_prefix: true
+
+recognizer:
+  import_preset: default
+  patterns:
+    calculator: "^=.+"
+
+translator:
+  dictionary: rime_ice
+  packs: [ifb_user]
+  prism: t9
+  spelling_hints: 100
+  comment_format: []
+
+custom_phrase:
+  dictionary: ""
+  user_dict: custom_phrase_t9
+  db_class: stabledb
+  enable_completion: false
+  enable_sentence: false
+  initial_quality: 99
+
+punctuator:
+  half_shape:
+    "1": [1, "@", ".", "/", ":", "_", "-", "#"]
+    "@": [1, "@", ！, ：, 、, ……, ～]
+    "#": [0, "#", "$", "%", "^", "&", "*", "(", ")"]
+
+# 输入时按 1 可以分词
+key_binder:
+  bindings:
+    - { when: has_menu, accept: 1, send: apostrophe }
+
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA9876543210=
+  initials: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA9876543210=
+  delimiter: " '"
+  algebra:
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
+    - derive/^([nl])ve$/$1ue/
+    - derive/^([jqxy])u/$1v/
+    - derive/un$/uen/
+    - derive/ui$/uei/
+    - derive/iu$/iou/
+    - derive/([aeiou])ng$/$1gn/
+    - derive/([dtngkhrzcs])o(u|ng)$/$1o/
+    - derive/ong$/on/
+    - derive/ao$/oa/
+    - derive/([iu])a(o|ng?)$/a$1$2/
+    # 九宫格数字映射（使用 derive 以同时支持 2-9 数字与左侧点击锁定精确拼音音节）
+    - derive/[abc]/2/
+    - derive/[def]/3/
+    - derive/[hgi]/4/
+    - derive/[jkl]/5/
+    - derive/[omn]/6/
+    - derive/[pqrs]/7/
+    - derive/[tuv]/8/
+    - derive/[wxyz]/9/

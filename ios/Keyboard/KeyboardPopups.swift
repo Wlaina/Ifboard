@@ -1251,6 +1251,40 @@ final class NumberStripView: UIView {
     private let clipContainer = UIView()
     private let scrollView = UIScrollView()
     private var buttons: [StripSymbolButton] = []
+    private var items: [(display: String, commit: String)] = []
+    private var titleFont = KeyStyle.numberStripFont
+
+    /// 换一批内容（数字层的运算符号、九键的标点或可选音节），内容没变就什么也不做
+    func setItems(_ newItems: [(display: String, commit: String)], fontSize: CGFloat? = nil) {
+        let font = fontSize.map { GboardFont.font(ofSize: $0) } ?? KeyStyle.numberStripFont
+        guard font != titleFont || items.map(\.display) != newItems.map(\.display) else { return }
+        items = newItems
+        titleFont = font
+        while buttons.count < items.count {
+            let btn = StripSymbolButton()
+            btn.tag = buttons.count
+            btn.titleLabel?.adjustsFontSizeToFitWidth = true
+            btn.titleLabel?.minimumScaleFactor = 0.72
+            btn.contentVerticalAlignment = .center
+            btn.contentHorizontalAlignment = .center
+            btn.addTarget(self, action: #selector(handleTouchDown), for: .touchDown)
+            btn.addTarget(self, action: #selector(handleTap(_:)), for: .touchUpInside)
+            scrollView.addSubview(btn)
+            buttons.append(btn)
+        }
+        for (index, btn) in buttons.enumerated() {
+            btn.isHidden = index >= items.count
+            // 音节每打一下就换，不要系统按钮换字时的淡入淡出
+            if index < items.count {
+                UIView.performWithoutAnimation {
+                    btn.setTitle(items[index].display, for: .normal)
+                    btn.layoutIfNeeded()
+                }
+            }
+        }
+        applyTheme()
+        resetScroll()
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1273,22 +1307,7 @@ final class NumberStripView: UIView {
         )
         clipContainer.addSubview(scrollView)
 
-        for (index, item) in KeyboardPresets.numberStripItems.enumerated() {
-            let btn = StripSymbolButton()
-            btn.tag = index
-            btn.setTitle(item.display, for: .normal)
-            btn.titleLabel?.font = KeyStyle.numberStripFont
-            btn.titleLabel?.adjustsFontSizeToFitWidth = true
-            btn.titleLabel?.minimumScaleFactor = 0.72
-            btn.contentVerticalAlignment = .center
-            btn.contentHorizontalAlignment = .center
-            btn.addTarget(self, action: #selector(handleTouchDown), for: .touchDown)
-            btn.addTarget(self, action: #selector(handleTap(_:)), for: .touchUpInside)
-            scrollView.addSubview(btn)
-            buttons.append(btn)
-        }
-
-        applyTheme()
+        setItems(KeyboardPresets.numberStripItems)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1320,7 +1339,7 @@ final class NumberStripView: UIView {
         for (index, btn) in buttons.enumerated() {
             btn.frame = CGRect(x: 0, y: CGFloat(index) * cellH, width: bounds.width, height: cellH)
         }
-        scrollView.contentSize = CGSize(width: bounds.width, height: CGFloat(buttons.count) * cellH)
+        scrollView.contentSize = CGSize(width: bounds.width, height: CGFloat(items.count) * cellH)
     }
 
     func resetScroll() {
@@ -1335,7 +1354,7 @@ final class NumberStripView: UIView {
         let theme = KeyStyle.theme(isDark)
         clipContainer.backgroundColor = theme.altKeyBackground
         for btn in buttons {
-            btn.titleLabel?.font = KeyStyle.numberStripFont
+            btn.titleLabel?.font = titleFont
             btn.setTitleColor(theme.altKeyText, for: .normal)
             btn.highlightFill = theme.keyPressHighlight
         }
@@ -1349,8 +1368,8 @@ final class NumberStripView: UIView {
 
     @objc private func handleTap(_ sender: UIButton) {
         let idx = sender.tag
-        guard idx >= 0, idx < KeyboardPresets.numberStripItems.count else { return }
-        onSelectSymbol?(KeyboardPresets.numberStripItems[idx].commit)
+        guard idx >= 0, idx < items.count else { return }
+        onSelectSymbol?(items[idx].commit)
     }
 }
 

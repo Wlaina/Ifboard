@@ -92,6 +92,10 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 STAGING_DIR="${WORK_DIR}/staging"
 mkdir -p "$STAGING_DIR"
 cp -R "${IOS_DIR}/RimeData/." "$STAGING_DIR/"
+# 九键 / 14 / 18 键、笔画、墨奇音形、明月拼音：与安卓同一份；五笔、仓颉、速成、注音按目录里的校验值下载
+cp -R "${IOS_DIR}/RimeExtra/." "$STAGING_DIR/"
+rm -f "${STAGING_DIR}/catalog.json"
+python3 "${SCRIPT_DIR}/fetch-rime-catalog.py" "${IOS_DIR}/RimeExtra/catalog.json" "${CACHE_DIR}/catalog" "$STAGING_DIR"
 
 # Merge OpenCC traditionalization files (s2t.json, STCharacters.ocd2, STPhrases.ocd2, etc.)
 # without overwriting rime-ice's emoji.json / emoji.txt.
@@ -107,163 +111,7 @@ done
 find "$STAGING_DIR" -name '*.gram' -delete
 
 echo "=== 4a. Generate fuzzy-pinyin & raw/expanded double-pinyin schema variants ==="
-python3 - "$STAGING_DIR" <<'PYEOF'
-import os
-import re
-import sys
-
-staging = sys.argv[1]
-
-DOUBLE_PINYIN_BASES = [
-    "double_pinyin_flypy",
-    "double_pinyin",
-    "double_pinyin_mspy",
-    "double_pinyin_sogou",
-    "double_pinyin_abc",
-    "double_pinyin_ziguang",
-    "double_pinyin_jiajia",
-]
-
-def read_text(name):
-    with open(os.path.join(staging, name), "r", encoding="utf-8") as f:
-        return f.read().replace("\r\n", "\n")
-
-def write_text(name, content):
-    with open(os.path.join(staging, name), "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-
-def fuzzy_rules(zh, en, inn):
-    rules = []
-    if zh:
-        rules.append("    - derive/^([zcs])h/$1/")
-        rules.append("    - derive/^([zcs])([^h])/$1h$2/")
-    if en:
-        rules.append("    - derive/eng$/en/")
-        rules.append("    - derive/en$/eng/")
-    if inn:
-        rules.append("    - derive/ing$/in/")
-        rules.append("    - derive/in$/ing/")
-    return rules
-
-def replace_double_pinyin_preedit_to_raw(text, base_id):
-    pattern = re.compile(
-        r"(  preedit_format:[^\n]*\n)(?:    - [^\n]*\n)+",
-        re.MULTILINE,
-    )
-    replacement = (
-        "  preedit_format:\n"
-        "    - xform/(?<=[A-Z])\\s(?=[A-Z])//\n"
-    )
-    new_text, count = pattern.subn(lambda _: replacement, text, count=1)
-    if count != 1:
-        raise RuntimeError(f"Expected 1 preedit_format block in {base_id}, matched {count}")
-    return new_text
-
-def patch_rime_ice(base_text, schema_id, rules):
-    target_id = "  schema_id: rime_ice\n"
-    if target_id not in base_text:
-        raise RuntimeError("Missing 'schema_id: rime_ice' in rime_ice.schema.yaml")
-    text = base_text.replace(target_id, f"  schema_id: {schema_id}\n", 1)
-    # Explicitly set prism so each fuzzy variant compiles its own tiny .prism.bin
-    # while still sharing rime_ice.table.bin and rime_ice.userdb.
-    marker = "  dictionary: rime_ice"
-    idx = text.find(marker)
-    if idx < 0:
-        raise RuntimeError("Missing 'dictionary: rime_ice' in rime_ice.schema.yaml")
-    line_end = text.find("\n", idx)
-    text = text[:line_end + 1] + f"  prism: {schema_id}\n" + text[line_end + 1:]
-    if rules:
-        if not text.endswith("\n"):
-            text += "\n"
-        text += "    # Generated fuzzy pinyin rules\n" + "\n".join(rules) + "\n"
-    return text
-
-def patch_double_pinyin(base_text, base_id, schema_id, prism_name, raw_preedit, rules):
-    target_id = f"  schema_id: {base_id}\n"
-    if target_id not in base_text:
-        raise RuntimeError(f"Missing 'schema_id: {base_id}' in {base_id}.schema.yaml")
-    text = base_text.replace(target_id, f"  schema_id: {schema_id}\n", 1)
-    text, prism_cnt = re.subn(
-        rf"^  prism:\s*{re.escape(base_id)}(?=\s|$).*$",
-        f"  prism: {prism_name}",
-        text,
-        count=1,
-        flags=re.MULTILINE,
-    )
-    if prism_cnt != 1:
-        raise RuntimeError(f"Expected 1 prism line for {base_id}, matched {prism_cnt}")
-    if raw_preedit:
-        text = replace_double_pinyin_preedit_to_raw(text, base_id)
-    if rules:
-        anchor = "    - erase/^xx$/\n"
-        if anchor not in text:
-            raise RuntimeError(f"Missing '- erase/^xx$/' in {base_id}.schema.yaml")
-        text = text.replace(anchor, anchor + "\n".join(rules) + "\n", 1)
-    return text
-
-rime_ice_base = read_text("rime_ice.schema.yaml")
-default_yaml = read_text("default.yaml")
-
-combos = [
-    (0, 0, 0),
-    (0, 0, 1),
-    (0, 1, 0),
-    (0, 1, 1),
-    (1, 0, 0),
-    (1, 0, 1),
-    (1, 1, 0),
-    (1, 1, 1),
-]
-
-all_schema_ids = []
-
-# 1. rime_ice variants (8 total)
-for zh, en, inn in combos:
-    suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
-    sid = f"rime_ice{suffix}"
-    all_schema_ids.append(sid)
-    if suffix:
-        write_text(f"{sid}.schema.yaml", patch_rime_ice(rime_ice_base, sid, fuzzy_rules(zh, en, inn)))
-
-# 2. All double-pinyin schemas: each generates 8 raw preedit + 8 expanded preedit variants
-#    (16 per schema, sharing 8 .prism.bin files and the single rime_ice.table.bin + rime_ice.userdb)
-for base_id in DOUBLE_PINYIN_BASES:
-    dp_base = read_text(f"{base_id}.schema.yaml")
-    # 2a. raw preedit variants (default base_id itself is patched to raw)
-    for zh, en, inn in combos:
-        suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
-        prism = f"{base_id}{suffix}"
-        all_schema_ids.append(prism)
-        write_text(
-            f"{prism}.schema.yaml",
-            patch_double_pinyin(dp_base, base_id, prism, prism, raw_preedit=True, rules=fuzzy_rules(zh, en, inn)),
-        )
-    # 2b. expanded full-pinyin preedit variants (share identical .prism.bin!)
-    for zh, en, inn in combos:
-        suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
-        prism = f"{base_id}{suffix}"
-        sid = f"{base_id}_exp{suffix}"
-        all_schema_ids.append(sid)
-        write_text(
-            f"{sid}.schema.yaml",
-            patch_double_pinyin(dp_base, base_id, sid, prism, raw_preedit=False, rules=fuzzy_rules(zh, en, inn)),
-        )
-
-# Put default cold-start variant (rime_ice_f011: en/eng + in/ing ON, zh/z OFF) first in schema_list
-# so first-ever cold boot only loads 1 schema instead of loading rime_ice then switching.
-ordered_ids = ["rime_ice_f011"] + [s for s in all_schema_ids if s != "rime_ice_f011"]
-schema_list_block = "schema_list:\n" + "".join(f"  - schema: {s}\n" for s in ordered_ids)
-new_default, cnt = re.subn(
-    r"schema_list:\n(?:  (?:#[^\n]*|- schema:[^\n]*)\n)+",
-    schema_list_block,
-    default_yaml,
-    count=1,
-)
-if cnt != 1:
-    raise RuntimeError(f"Failed to update schema_list in default.yaml (matched {cnt})")
-write_text("default.yaml", new_default)
-print(f"Generated {len(ordered_ids)} schema entries in staging/default.yaml")
-PYEOF
+python3 "${SCRIPT_DIR}/gen-rime-variants.py" "$STAGING_DIR"
 
 mkdir -p "${STAGING_DIR}/build"
 DYLD_LIBRARY_PATH="${DEPLOYER_LIB_DIR}:${DYLD_LIBRARY_PATH:-}" \

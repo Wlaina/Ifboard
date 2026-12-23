@@ -1254,7 +1254,7 @@ final class KeyboardViewController: UIInputViewController,
             transferAvailable: FeatureAvailability.transferAvailable,
             clipSyncAvailable: FeatureAvailability.clipSyncAvailable,
             dictSyncAvailable: FeatureAvailability.dictSyncAvailable,
-            traditionalization: s.rimeTraditionalization,
+            traditionalization: s.outputsTraditional(s.selectedSchema),
             fullShape: s.rimeFullShape,
             emoji: s.rimeEmoji,
             asciiPunct: s.rimeAsciiPunct,
@@ -1271,14 +1271,19 @@ final class KeyboardViewController: UIInputViewController,
     private static var loadedReloadToken: Int?
 
     private static func optionMap(_ o: RimeOptionsSignature) -> [String: NSNumber] {
-        [
+        var map: [String: NSNumber] = [
             "ascii_mode": NSNumber(value: o.asciiMode),
             "ascii_punct": NSNumber(value: o.asciiPunct),
             "full_shape": NSNumber(value: o.fullShape),
-            "traditionalization": NSNumber(value: o.traditionalization),
+            "traditionalization": NSNumber(value: o.traditionalization && o.schema.simplifyOption == nil),
             "emoji": NSNumber(value: o.emoji),
             "search_single_char": NSNumber(value: o.searchSingleChar),
         ]
+        // 注音、仓颉这类本来就出繁体，要简体时打开它们自己的开关
+        if let simplify = o.schema.simplifyOption {
+            map[simplify] = NSNumber(value: !o.traditionalization)
+        }
+        return map
     }
 
     /// 让引擎就绪并套上当前方案与开关：启动、重载词库、切换方案全在后台队列做，主线程绝不等引擎的锁。
@@ -1374,7 +1379,7 @@ final class KeyboardViewController: UIInputViewController,
             asciiMode: isAsciiMode,
             asciiPunct: s.rimeAsciiPunct,
             fullShape: s.rimeFullShape,
-            traditionalization: s.rimeTraditionalization,
+            traditionalization: s.outputsTraditional(s.selectedSchema),
             emoji: s.rimeEmoji,
             searchSingleChar: s.rimeSearchSingleChar
         )
@@ -1658,7 +1663,15 @@ final class KeyboardViewController: UIInputViewController,
         let composing = snapshot.isComposing
         isComposingCached = composing
         GlideAlternates.shared.composing = composing
-        let preedit = composing ? snapshot.preedit : nil
+        let board = keyboard.board
+        let preedit = composing
+            ? (board.mergesLetters
+                ? MergedKeyPreedit.display(preedit: snapshot.preedit, comment: snapshot.candidates.first?.comment)
+                : snapshot.preedit)
+            : nil
+        if board == .t9 {
+            keyboard.syllables = composing ? T9Syllables.match(T9Syllables.pendingDigits(in: rime.rawInput() ?? "")) : []
+        }
 
         if isTranslatePanelOpen {
             translatePanel.onComposingText(preedit ?? "")
@@ -2390,6 +2403,36 @@ final class KeyboardViewController: UIInputViewController,
             TypoCorrector.shared.clear()
         }
         sendCharacterThroughRime(text, resetSingleShift: true)
+    }
+
+    func keyboardView(_ view: KeyboardView, didTapCode key: String) {
+        GlideAlternates.shared.clear()
+        TypoCorrector.shared.clear()
+        glideUndo.clear()
+        // 九键的「分词」只在有编码时有用；空着的时候按下去不该打出一个引号
+        if key == "'" && !isComposingCached && pendingKeyEvents.isEmpty { return }
+        sendCharacterThroughRime(key, resetSingleShift: true)
+    }
+
+    func keyboardViewDidTapReset(_ view: KeyboardView) {
+        guard engineReady && isComposingCached else { return }
+        rime.clearComposition()
+        syncRimeState()
+    }
+
+    /// 退掉还没锁定的数字，换成选中的音节，后面的数字原样接回去
+    func keyboardView(_ view: KeyboardView, didPickSyllable syllable: String) {
+        guard engineReady && isComposingCached else { return }
+        let digits = T9Syllables.pendingDigits(in: rime.rawInput() ?? "")
+        guard !digits.isEmpty, syllable.count <= digits.count else { return }
+        let rest = String(digits.dropFirst(syllable.count))
+        for _ in digits {
+            _ = rime.processKey(0xff08, mask: 0) // XK_BackSpace
+        }
+        for scalar in (rest.isEmpty ? syllable : syllable + "'" + rest).unicodeScalars {
+            _ = rime.processKey(Int32(scalar.value), mask: 0)
+        }
+        syncRimeState()
     }
 
     private func applyShiftToEnglishWord(_ word: String, shift: ShiftState) -> String {
@@ -3719,10 +3762,14 @@ final class KeyboardViewController: UIInputViewController,
             }
 
         case .traditionalization:
-            let on = !s.rimeTraditionalization
-            s.rimeTraditionalization = on
+            let on = !s.outputsTraditional(activeSchema)
+            s.setOutputsTraditional(on, for: activeSchema)
             if engineReady {
-                rime.setOption("traditionalization", value: on)
+                if let simplify = activeSchema.simplifyOption {
+                    rime.setOption(simplify, value: !on)
+                } else {
+                    rime.setOption("traditionalization", value: on)
+                }
                 lastSyncedRimeOptions = currentDesiredRimeOptions()
             }
             refreshStatusPanelItems()

@@ -71,7 +71,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private let schemaCardView = ShadowCardView(cornerRadius: 18)
     private let schemaScrollView = UIScrollView()
     private let schemaStackView = UIStackView()
-    private var schemaDoublePinyinExpanded = false
+    private var expandedSchemaCategory: RimeSchemaCategory?
 
     // 词库同步状态与手动触发弹层（无 App Group 时可在键盘内查看上次同步时间与结果）
     private let dictSyncDimView = UIControl()
@@ -552,7 +552,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     func presentSchemaPicker() {
         dismissThemePicker()
         dismissDictSyncOverlay()
-        schemaDoublePinyinExpanded = currentSchema.isDoublePinyin
+        expandedSchemaCategory = currentSchema.category
         rebuildSchemaPickerButtons()
         schemaScrollView.setContentOffset(.zero, animated: false)
 
@@ -595,37 +595,34 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             return btn
         }
 
-        // 1. 全拼分组
-        let fullHeader = UILabel()
-        fullHeader.text = "全拼"
-        fullHeader.font = GboardFont.font(ofSize: 11, weight: .semibold)
-        fullHeader.textColor = theme.candidateComment
-        schemaStackView.addArrangedSubview(fullHeader)
-        schemaStackView.addArrangedSubview(makeSchemaButton(.rimeIce))
-
-        // 2. 双拼折叠分组（含小鹤双拼等全部 7 种双拼）
-        let dpSchemas = RimeSchema.allCases.filter(\.isDoublePinyin)
-        let toggleBtn = UIButton(type: .system)
-        let arrow = schemaDoublePinyinExpanded ? "▾" : "▸"
-        let activeTag = currentSchema.isDoublePinyin ? " · \(currentSchema.shortName)" : ""
-        toggleBtn.setTitle("\(arrow) 双拼（\(dpSchemas.count) 种\(activeTag)）", for: .normal)
-        toggleBtn.titleLabel?.font = GboardFont.font(ofSize: 13, weight: .semibold)
-        toggleBtn.setTitleColor(theme.keyText, for: .normal)
-        toggleBtn.backgroundColor = theme.surfaceContainerHigh.withAlphaComponent(0.75)
-        toggleBtn.layer.cornerRadius = 10
-        toggleBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        toggleBtn.addTarget(self, action: #selector(handleToggleDoublePinyinGroup), for: .touchUpInside)
-        schemaStackView.addArrangedSubview(toggleBtn)
-
-        if schemaDoublePinyinExpanded {
-            for schema in dpSchemas {
-                schemaStackView.addArrangedSubview(makeSchemaButton(schema))
+        for schema in RimeSchemaCategory.pinyin.schemas {
+            schemaStackView.addArrangedSubview(makeSchemaButton(schema))
+        }
+        // 其余分组折叠，点标题展开；正在用的方案所在的组默认展开
+        for (index, category) in RimeSchemaCategory.allCases.enumerated() where category != .pinyin {
+            let expanded = expandedSchemaCategory == category
+            let active = currentSchema.category == category ? " · \(currentSchema.shortName)" : ""
+            let toggleBtn = UIButton(type: .system)
+            toggleBtn.setTitle("\(expanded ? "▾" : "▸") \(category.rawValue)（\(category.schemas.count) 种\(active)）", for: .normal)
+            toggleBtn.titleLabel?.font = GboardFont.font(ofSize: 13, weight: .semibold)
+            toggleBtn.setTitleColor(theme.keyText, for: .normal)
+            toggleBtn.backgroundColor = theme.surfaceContainerHigh.withAlphaComponent(0.75)
+            toggleBtn.layer.cornerRadius = 10
+            toggleBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            toggleBtn.tag = index
+            toggleBtn.addTarget(self, action: #selector(handleToggleSchemaGroup(_:)), for: .touchUpInside)
+            schemaStackView.addArrangedSubview(toggleBtn)
+            if expanded {
+                for schema in category.schemas {
+                    schemaStackView.addArrangedSubview(makeSchemaButton(schema))
+                }
             }
         }
     }
 
-    @objc private func handleToggleDoublePinyinGroup() {
-        schemaDoublePinyinExpanded.toggle()
+    @objc private func handleToggleSchemaGroup(_ sender: UIButton) {
+        let category = RimeSchemaCategory.allCases[sender.tag]
+        expandedSchemaCategory = expandedSchemaCategory == category ? nil : category
         rebuildSchemaPickerButtons()
     }
 

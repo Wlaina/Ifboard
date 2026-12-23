@@ -103,9 +103,30 @@ struct InputSchemaSettingsView: View {
 
     @State private var sample = ""
     @State private var samplePassword = ""
-    @State private var doublePinyinExpanded = SharedSettings.shared.selectedSchema.isDoublePinyin
+    @State private var expandedCategories: Set<RimeSchemaCategory> = [SharedSettings.shared.selectedSchema.category]
     @State private var pickerSchemasExpanded = false
-    @State private var yinxingExpanded = false
+
+    private func schemaRow(_ item: RimeSchema) -> some View {
+        Button {
+            store.schema = item
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.displayName)
+                        .foregroundStyle(Color.primary)
+                    Text(item.note)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                Spacer()
+                if store.schema == item {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(AppTheme.brand)
+                }
+            }
+        }
+    }
 
     private var enabledLayoutsSummary: String {
         let names = store.enabledKeyboardLayouts.compactMap { KeyboardCatalog.findLayout($0)?.spaceLabel }
@@ -161,63 +182,30 @@ struct InputSchemaSettingsView: View {
             }
 
             Section {
-                // 1. 全拼分组
-                Button {
-                    store.schema = .rimeIce
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("全拼 · \(RimeSchema.rimeIce.displayName)")
-                                .foregroundStyle(Color.primary)
-                            Text(RimeSchema.rimeIce.note)
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                        Spacer()
-                        if store.schema == .rimeIce {
-                            Image(systemName: "checkmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(AppTheme.brand)
-                        }
+                ForEach(RimeSchemaCategory.pinyin.schemas) { item in
+                    if item == .rimeIce {
+                        schemaRow(item).settingAnchor("schema", highlightedId: highlightedId)
+                    } else {
+                        schemaRow(item).warmCardRow()
                     }
                 }
-                .settingAnchor("schema", highlightedId: highlightedId)
-
-                // 2. 双拼折叠分组（小鹤双拼在内的全部 7 种双拼均收进此组）
-                DisclosureGroup(isExpanded: $doublePinyinExpanded) {
-                    ForEach(RimeSchema.allCases.filter(\.isDoublePinyin)) { item in
-                        Button {
-                            store.schema = item
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.displayName)
-                                        .foregroundStyle(Color.primary)
-                                    Text(item.note)
-                                        .font(.caption)
-                                        .foregroundStyle(Color.secondary)
-                                }
-                                Spacer()
-                                if store.schema == item {
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(AppTheme.brand)
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack {
-                        Text("双拼（7 种方案，含小鹤）")
-                        Spacer()
-                        if store.schema.isDoublePinyin {
-                            Text(store.schema.shortName)
+                ForEach(RimeSchemaCategory.allCases.filter { $0 != .pinyin }) { category in
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { expandedCategories.contains(category) },
+                        set: { if $0 { expandedCategories.insert(category) } else { expandedCategories.remove(category) } }
+                    )) {
+                        ForEach(category.schemas) { schemaRow($0) }
+                    } label: {
+                        HStack {
+                            Text(category.rawValue)
+                            Spacer()
+                            Text(store.schema.category == category ? store.schema.shortName : "\(category.schemas.count) 种")
                                 .font(.caption)
-                                .foregroundStyle(AppTheme.brandInk)
+                                .foregroundStyle(store.schema.category == category ? AppTheme.brandInk : Color.secondary)
                         }
                     }
+                    .warmCardRow()
                 }
-                .warmCardRow()
 
                 // 长按中/英键（iPad 是地球键旁的中/英键）或空格键时弹出的方案（对应安卓「启用的方案」）
                 DisclosureGroup(isExpanded: $pickerSchemasExpanded) {
@@ -254,23 +242,6 @@ struct InputSchemaSettingsView: View {
                 }
                 .settingAnchor("pickerSchemas", highlightedId: highlightedId)
 
-                // 3. 音形折叠分组（如实说明 iOS 端受包体与键盘扩展内存限制暂未随包内置）
-                DisclosureGroup(isExpanded: $yinxingExpanded) {
-                    Text("iOS 键盘扩展内存受限且词库需随安装包预编译，当前版本暂未随包内置音形方案，也暂未加入九键 / 14 键 / 18 键变体。")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } label: {
-                    HStack {
-                        Text("音形")
-                        Spacer()
-                        Text("暂未内置")
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                    }
-                }
-                .warmCardRow()
-
                 SettingToggleRow(
                     title: "中文输入默认用英文标点",
                     note: SettingDescriptions.asciiPunct,
@@ -286,7 +257,7 @@ struct InputSchemaSettingsView: View {
                 .settingAnchor("rimeFullShape", highlightedId: highlightedId)
 
                 SettingToggleRow(
-                    title: "简体转繁体",
+                    title: "输出繁体字",
                     note: SettingDescriptions.traditionalization,
                     isOn: $store.rimeTraditionalization
                 )
@@ -1960,7 +1931,7 @@ struct AboutSettingsView: View {
                         Text("版本 \(shortVersion)（Build \(buildVersion)）")
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(Color.secondary)
-                        Text("支持全拼、多种双拼、滑行输入与跨设备加密同步。")
+                        Text("支持拼音、双拼、九键、五笔、注音等方案，滑行输入，跨设备加密同步。")
                             .font(.caption)
                             .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2000,6 +1971,8 @@ struct AboutSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("输入引擎：Rime / librime（BSD-3-Clause）")
                     Text("词库与方案：雾凇拼音 rime-ice（全拼、多种双拼与英文混输）")
+                    Text("五笔、仓颉、速成、注音、笔画、明月拼音：Rime 官方方案（LGPL-3.0）")
+                    Text("粤语拼音：rime-cantonese（CC BY 4.0）；墨奇音形：墨奇码")
                     Text("动态配色：Material Color Utilities HCT 色板算法")
                 }
                 .font(.caption)

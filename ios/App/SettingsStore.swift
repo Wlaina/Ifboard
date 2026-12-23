@@ -5,7 +5,14 @@ import UIKit
 final class SettingsStore: ObservableObject {
     private let settings = SharedSettings.shared
 
-    @Published var schema: RimeSchema { didSet { settings.selectedSchema = schema } }
+    @Published var schema: RimeSchema {
+        didSet {
+            settings.selectedSchema = schema
+            // 注音、仓颉这类本来就出繁体，开关状态和拼音分开记
+            let traditional = settings.outputsTraditional(schema)
+            if rimeTraditionalization != traditional { rimeTraditionalization = traditional }
+        }
+    }
     /// 长按中/英键、空格键时可选的方案（至少一个）
     @Published var pickerSchemas: [RimeSchema] { didSet { settings.pickerSchemas = pickerSchemas } }
     @Published var flypyShowRawCode: Bool { didSet { settings.flypyShowRawCode = flypyShowRawCode } }
@@ -14,7 +21,7 @@ final class SettingsStore: ObservableObject {
     @Published var fuzzyInIng: Bool { didSet { settings.fuzzyInIng = fuzzyInIng } }
     @Published var rimeAsciiPunct: Bool { didSet { settings.rimeAsciiPunct = rimeAsciiPunct } }
     @Published var rimeFullShape: Bool { didSet { settings.rimeFullShape = rimeFullShape } }
-    @Published var rimeTraditionalization: Bool { didSet { settings.rimeTraditionalization = rimeTraditionalization } }
+    @Published var rimeTraditionalization: Bool { didSet { settings.setOutputsTraditional(rimeTraditionalization, for: schema) } }
     @Published var rimeEmoji: Bool { didSet { settings.rimeEmoji = rimeEmoji } }
     @Published var rimeSearchSingleChar: Bool { didSet { settings.rimeSearchSingleChar = rimeSearchSingleChar } }
 
@@ -203,7 +210,7 @@ final class SettingsStore: ObservableObject {
         fuzzyInIng = settings.fuzzyInIng
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
-        rimeTraditionalization = settings.rimeTraditionalization
+        rimeTraditionalization = settings.outputsTraditional(settings.selectedSchema)
         rimeEmoji = settings.rimeEmoji
         rimeSearchSingleChar = settings.rimeSearchSingleChar
 
@@ -298,7 +305,7 @@ final class SettingsStore: ObservableObject {
         fuzzyInIng = settings.fuzzyInIng
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
-        rimeTraditionalization = settings.rimeTraditionalization
+        rimeTraditionalization = settings.outputsTraditional(settings.selectedSchema)
         rimeEmoji = settings.rimeEmoji
         rimeSearchSingleChar = settings.rimeSearchSingleChar
 

@@ -18,11 +18,14 @@ final class RimeSchemaVariantTests: XCTestCase {
         XCTAssertEqual(FuzzyPinyinOptions.none.shortSummary, "关")
     }
 
-    func testResolveAll120SchemaVariantsAndNormalizeBackWithoutPrefixCollision() {
+    func testResolveAllSchemaVariantsAndNormalizeBackWithoutPrefixCollision() {
         let all = RimeSchemaVariant.allPrecompiledSchemaIds
-        // 8 全拼 + 7 种双拼 × 16（8 原始 + 8 展开）= 120
-        XCTAssertEqual(all.count, 120)
-        XCTAssertEqual(Set(all).count, 120)
+        // 8 全拼 + 7 种双拼 × 16（8 原始 + 8 展开）+ 3 种合键 × 8 + 9 种没有变体的 = 153
+        XCTAssertEqual(all.count, 153)
+        XCTAssertEqual(Set(all).count, 153)
+        XCTAssertEqual(RimeSchemaVariant.resolveSchemaId(baseSchemaId: "t9", fuzzy: .default, flypyShowRawCode: false), "t9_f011")
+        XCTAssertEqual(RimeSchemaVariant.resolveSchemaId(baseSchemaId: "ifb_pinyin_14", fuzzy: .none, flypyShowRawCode: false), "ifb_pinyin_14")
+        XCTAssertEqual(RimeSchemaVariant.resolveSchemaId(baseSchemaId: "wubi86", fuzzy: .default, flypyShowRawCode: false), "wubi86")
 
         // 默认冷启动首选变体（全拼 + en/eng + in/ing）
         XCTAssertEqual(
@@ -76,8 +79,9 @@ final class RimeSchemaVariantTests: XCTestCase {
         XCTAssertEqual(RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: "double_pinyin_f999"), "rime_ice")
         XCTAssertFalse(RimeSchemaVariant.isDoublePinyin("rime_ice_f011"))
 
-        // 全部 120 个预编译 ID 都能还原到合法的基础方案，再解析回去仍落在 120 个集合内
-        let validBases = Set([RimeSchemaVariant.baseRimeIce] + RimeSchemaVariant.allDoublePinyinBases)
+        // 全部预编译 ID 都能还原到合法的基础方案，再解析回去仍落在集合内
+        let validBases = Set([RimeSchemaVariant.baseRimeIce] + RimeSchemaVariant.allDoublePinyinBases
+            + RimeSchemaVariant.mergedKeyBases + RimeSchemaVariant.plainSchemas)
         let allSet = Set(all)
         for sid in all {
             let base = RimeSchemaVariant.normalizedBaseSchemaId(fromVariant: sid)
