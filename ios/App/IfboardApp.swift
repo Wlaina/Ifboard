@@ -11,16 +11,36 @@ struct IfboardApp: App {
         if #unavailable(iOS 16.0) {
             UITableView.appearance().backgroundColor = .clear
         }
+        #if DEBUG
+        DebugTyping.applySettings()
+        #endif
     }
 
     var body: some Scene {
         WindowGroup {
             // 界面统一显示简体中文，不跟系统语言变（与安卓、Windows 1.6.0 一致）；
             // 系统控件的文字由 Info.plist 的 CFBundleLocalizations = zh-Hans 决定
-            ContentView()
-                .overlay(ManualClipSyncCard(model: ManualClipSync.shared))
+            root
                 .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
         }
+    }
+
+    @ViewBuilder
+    private var root: some View {
+        #if DEBUG
+        if let kind = DebugTyping.kind {
+            DebugTypingView(kind: kind)
+        } else {
+            mainView
+        }
+        #else
+        mainView
+        #endif
+    }
+
+    private var mainView: some View {
+        ContentView()
+            .overlay(ManualClipSyncCard(model: ManualClipSync.shared))
     }
 }
 

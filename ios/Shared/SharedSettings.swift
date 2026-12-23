@@ -507,6 +507,11 @@ final class SharedSettings {
         return d
     }
 
+    #if DEBUG
+    /// 云端自动测试改设置用
+    func debugSet(_ key: String, _ value: Any) { defaults.set(value, forKey: key) }
+    #endif
+
     /// 键盘几何诊断记录（键盘写、主 App 读；有 App Group 时走共享容器，没有时经 SettingsBridge 钥匙串同步）
     static let keyboardLayoutDiagnosticsKey = "ifboard.diag.layout"
     var keyboardLayoutDiagnostics: [String] {

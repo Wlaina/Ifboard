@@ -111,3 +111,30 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.controls
         INFOPLIST_FILE: Controls/Info.plist
         APPLICATION_EXTENSION_API_ONLY: YES
+  # 云端自动点按键盘：只在模拟器里跑，不进安装包
+  KeyboardUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Ifboard
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.wlaina.ifboard.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Ifboard
+schemes:
+  Ifboard:
+    build:
+      targets:
+        Ifboard: all
+  KeyboardUITests:
+    build:
+      targets:
+        Ifboard: all
+        KeyboardUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - KeyboardUITests

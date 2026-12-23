@@ -1,0 +1,72 @@
+#if DEBUG
+import SwiftUI
+import UIKit
+
+/// 只给云端自动测试用：干净的输入框，弹出键盘后由测试点按键、读内容。正式版不编译这个文件。
+/// - IFB_TYPING：输入框类型，text / password / url / search
+/// - IFB_SET：先改好的设置，写成 `键=值`，用 | 隔开；true/false 当开关，整数当数字，其余当文字
+enum DebugTyping {
+    static let kind = ProcessInfo.processInfo.environment["IFB_TYPING"]
+
+    static func applySettings() {
+        guard kind != nil else { return }
+        for pair in (ProcessInfo.processInfo.environment["IFB_SET"] ?? "").split(separator: "|") {
+            guard let eq = pair.firstIndex(of: "=") else { continue }
+            let key = String(pair[..<eq]), raw = String(pair[pair.index(after: eq)...])
+            let value: Any
+            switch raw {
+            case "true": value = true
+            case "false": value = false
+            default: value = Int(raw) ?? raw
+            }
+            SharedSettings.shared.debugSet(key, value)
+        }
+        SharedSettings.shared.reloadHotCache()
+        SharedSettings.shared.reloadPolishHotCache()
+    }
+}
+
+struct DebugTypingView: View {
+    let kind: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(SharedSettings.shared.isAppGroupAvailable ? "group ok" : "group missing")
+                .font(.caption2)
+            Field(kind: kind)
+                .frame(height: 130)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray))
+                .padding(.horizontal, 12)
+            Spacer()
+        }
+        .padding(.top, 8)
+    }
+
+    private struct Field: UIViewRepresentable {
+        let kind: String
+
+        func makeUIView(context: Context) -> UIView {
+            let focus: UIView
+            if kind == "text" {
+                let v = UITextView()
+                v.font = .systemFont(ofSize: 20)
+                v.autocorrectionType = .no
+                focus = v
+            } else {
+                let v = UITextField()
+                v.font = .systemFont(ofSize: 20)
+                v.autocorrectionType = .no
+                v.isSecureTextEntry = kind == "password"
+                if kind == "url" { v.keyboardType = .URL }
+                if kind == "search" { v.returnKeyType = .search }
+                focus = v
+            }
+            focus.accessibilityIdentifier = "typing"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { focus.becomeFirstResponder() }
+            return focus
+        }
+
+        func updateUIView(_ uiView: UIView, context: Context) {}
+    }
+}
+#endif

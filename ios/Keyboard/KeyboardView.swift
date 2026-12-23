@@ -716,7 +716,53 @@ final class KeyboardView: UIView {
 
     private func invalidateStaticKeys() {
         staticKeysDirty = true
+        accessibilityKeys = nil
         renderStaticKeysIfNeeded()
+    }
+
+    // MARK: 旁白
+
+    /// 键面是整张画出来的，旁白（VoiceOver）看不见单个键，要自己报名字。系统来问时才生成
+    private var accessibilityKeys: [Any]?
+
+    override var accessibilityElements: [Any]? {
+        get {
+            if let list = accessibilityKeys { return list }
+            var list: [Any] = keys.compactMap { key in
+                if key.kind == .globe { return nil }
+                let e = UIAccessibilityElement(accessibilityContainer: self)
+                e.accessibilityFrameInContainerSpace = key.frame
+                e.accessibilityLabel = spokenName(key.kind)
+                e.accessibilityTraits = .keyboardKey
+                return e
+            }
+            if !globeControl.isHidden { list.append(globeControl) }
+            if !numberStrip.isHidden { list.append(numberStrip) }
+            accessibilityKeys = list
+            return list
+        }
+        set {}
+    }
+
+    private func spokenName(_ kind: KeyKind) -> String {
+        switch kind {
+        case .letter(let ch, _): return displayLetter(ch)
+        case .punct(let s, _), .commit(let s): return s
+        case .shift: return shift == .off ? "大写" : shift == .once ? "大写，已打开" : "大写，已锁定"
+        case .backspace: return "退格"
+        case .layer(let target, let label, _):
+            switch target {
+            case .letters: return "返回字母键盘"
+            case .numbers: return "数字键盘"
+            default: return label == "=\\<" ? "更多符号" : "符号"
+            }
+        case .langSwitch: return isAsciiMode ? "切换到中文" : "切换到英文"
+        case .globe: return "切换键盘"
+        case .space, .miniSpace: return "空格"
+        case .ret:
+            if case .text(let t) = delegate?.returnKeyLabel ?? .icon(.keyboardReturn) { return t }
+            return "回车"
+        }
     }
 
     private func renderStaticKeysIfNeeded() {
