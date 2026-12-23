@@ -12,6 +12,8 @@
     <string name="ifb_cat_candidates">Candidates &amp; emoji</string>
     <string name="ifb_cat_keys">Keys &amp; correction</string>
     <string name="ifb_cat_voice">Voice input</string>
+    <string name="ifb_cat_translate">Translation</string>
+    <string name="ifb_cat_ai">AI service</string>
     <string name="ifb_cat_appearance">Theme &amp; colors</string>
     <string name="ifb_keyboard_skin">Keyboard skin</string>
     <string name="ifb_cat_feedback">Sound &amp; vibration</string>
@@ -88,4 +90,15 @@
     <string name="ifb_tile_sync">Sync clipboard</string>
     <string name="ifb_tile_busy">Working…</string>
     <string name="ifb_tile_settings">Control Center button</string>
+    <string name="ifb_haptic_style">Vibration feel</string>
+    <string name="ifb_haptic_soft">Soft</string>
+    <string name="ifb_haptic_crisp">Crisp</string>
+    <string name="ifb_haptic_solid">Solid</string>
+    <string name="ifb_haptic_custom">Custom</string>
+    <string name="ifb_haptic_strength">Vibration strength</string>
+    <string name="ifb_candidate_bar_scroll">Drag the candidate bar</string>
+    <string name="ifb_candidate_pull">Swipe down on candidates</string>
+    <string name="ifb_candidate_pull_expand">Show all candidates</string>
+    <string name="ifb_candidate_pull_hide">Hide keyboard</string>
+    <string name="ifb_candidate_pull_off">Do nothing</string>
 </resources>

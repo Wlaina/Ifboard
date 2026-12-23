@@ -1,0 +1,11 @@
+{
+    "uniqueId": "mozilla/firefox-translations-models",
+    "artifactVersion": "2026",
+    "description": "translation models trained by Mozilla for Firefox, downloaded on request",
+    "name": "mozilla/translations",
+    "website": "https://github.com/mozilla/translations",
+    "tag": "native",
+    "licenses": [
+        "MPL-2.0"
+    ]
+}

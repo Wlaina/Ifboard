@@ -12,6 +12,8 @@
     <string name="ifb_cat_candidates">候選與表情符號</string>
     <string name="ifb_cat_keys">按鍵與手勢</string>
     <string name="ifb_cat_voice">語音輸入</string>
+    <string name="ifb_cat_translate">翻譯</string>
+    <string name="ifb_cat_ai">AI 接口</string>
     <string name="ifb_cat_appearance">外觀</string>
     <string name="ifb_keyboard_skin">鍵盤外觀</string>
     <string name="ifb_cat_feedback">聲音與震動</string>
@@ -81,4 +83,15 @@
     <string name="ifb_tile_sync">同步剪貼簿</string>
     <string name="ifb_tile_busy">正在處理…</string>
     <string name="ifb_tile_settings">控制中心按鈕</string>
+    <string name="ifb_haptic_style">震動手感</string>
+    <string name="ifb_haptic_soft">輕柔</string>
+    <string name="ifb_haptic_crisp">清脆</string>
+    <string name="ifb_haptic_solid">厚實</string>
+    <string name="ifb_haptic_custom">自訂時長和力度</string>
+    <string name="ifb_haptic_strength">震動強度</string>
+    <string name="ifb_candidate_bar_scroll">左右拖動候選欄</string>
+    <string name="ifb_candidate_pull">候選欄下滑</string>
+    <string name="ifb_candidate_pull_expand">展開候選詞</string>
+    <string name="ifb_candidate_pull_hide">收起鍵盤</string>
+    <string name="ifb_candidate_pull_off">關閉</string>
 </resources>

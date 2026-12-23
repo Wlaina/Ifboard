@@ -59,6 +59,20 @@ enum class SettingsCategory(
         "离线识别与语音按钮",
         "输入"
     ),
+    Translate(
+        R.string.ifb_cat_translate,
+        "翻译",
+        R.drawable.ic_gb_g_translate,
+        "离线语言包、自己的翻译接口",
+        "输入"
+    ),
+    Ai(
+        R.string.ifb_cat_ai,
+        "AI 接口",
+        R.drawable.ic_ifb_cat_ai,
+        "可选，翻译和语音可以用它",
+        "输入"
+    ),
     Gestures(
         R.string.ifb_cat_gestures,
         "滑行与手势",
@@ -183,6 +197,8 @@ enum class SettingsCategory(
         Dictionary -> SettingsRoute.CategoryDictionary(highlightKey)
         Candidates -> SettingsRoute.CategoryCandidates(highlightKey)
         Voice -> SettingsRoute.CategoryVoice(highlightKey)
+        Translate -> SettingsRoute.CategoryTranslate(highlightKey)
+        Ai -> SettingsRoute.CategoryAi(highlightKey)
         Gestures -> SettingsRoute.CategoryGestures(highlightKey)
         Keys -> SettingsRoute.CategoryKeys(highlightKey)
         Feedback -> SettingsRoute.CategoryFeedback(highlightKey)
@@ -232,7 +248,7 @@ data class SearchableSettingItem(
 object SettingsSearchCatalog {
 
     val quickSuggestions: List<String> = listOf(
-        "模糊音", "皮肤", "滑行", "剪贴板", "传输文件", "语法模型", "振动", "日志"
+        "模糊音", "皮肤", "滑行", "翻译", "剪贴板", "传输文件", "语法模型", "振动", "日志"
     )
 
     val allItems: List<SearchableSettingItem> = listOf(
@@ -291,9 +307,54 @@ object SettingsSearchCatalog {
             keywords = "短信 验证码 自动复制 otp sms yzm dx"
         ),
         SearchableSettingItem(
+            id = "translate_source",
+            category = SettingsCategory.Translate,
+            sectionTitle = "用什么翻译",
+            title = "翻译方式",
+            subtitle = "自动、谷歌、离线，或自己的接口",
+            targetKey = "ifb_translate_source",
+            keywords = "翻译 谷歌 国内 连不上 google translate fy"
+        ),
+        SearchableSettingItem(
+            id = "translate_langs",
+            category = SettingsCategory.Translate,
+            sectionTitle = "用什么翻译",
+            title = "翻译栏里的语言",
+            subtitle = "挑出常用的几种",
+            targetKey = "ifb_translate_langs",
+            keywords = "翻译 语言 日语 韩语 language fy yy"
+        ),
+        SearchableSettingItem(
+            id = "translate_offline",
+            category = SettingsCategory.Translate,
+            sectionTitle = "离线语言包",
+            title = "离线翻译",
+            subtitle = "下载后没有网络也能翻译，文字不离开手机",
+            targetKey = "ifb_translate_pack_zh",
+            keywords = "离线翻译 语言包 模型 下载 offline translate lxfy fy"
+        ),
+        SearchableSettingItem(
+            id = "translate_custom",
+            category = SettingsCategory.Translate,
+            sectionTitle = "自己的接口",
+            title = "用哪个接口",
+            subtitle = "AI、DeepL、微软、百度",
+            targetKey = "ifb_translate_service",
+            keywords = "自定义接口 deepl deeplx 微软 azure 百度 api zdyjk"
+        ),
+        SearchableSettingItem(
+            id = "ai_endpoint",
+            category = SettingsCategory.Ai,
+            sectionTitle = "AI 接口",
+            title = "AI 接口地址和密钥",
+            subtitle = "DeepSeek、通义、智谱、OpenAI 等",
+            targetKey = "ifb_ai_service",
+            keywords = "ai 大模型 接口 密钥 deepseek openai chatgpt claude 通义 智谱 kimi 硅基流动 api key"
+        ),
+        SearchableSettingItem(
             id = "common_voice_btn",
             category = SettingsCategory.Voice,
-            sectionTitle = "语音输入",
+            sectionTitle = "语音按钮",
             title = "显示语音输入按钮",
             subtitle = "在工具栏最右侧显示麦克风，点击即可语音输入",
             targetKey = "show_voice_input_button",
@@ -302,7 +363,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "common_preferred_voice",
             category = SettingsCategory.Voice,
-            sectionTitle = "语音输入",
+            sectionTitle = "语音按钮",
             title = "首选语音输入法",
             subtitle = "无系统语音识别服务时使用的备用语音输入法",
             targetKey = "preferred_voice_input",
@@ -311,29 +372,47 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "common_offline_voice_model",
             category = SettingsCategory.Voice,
-            sectionTitle = "语音输入",
-            title = "中英离线语音模型",
-            subtitle = "下载或查看 sherpa-onnx 本地流式离线语音识别模型",
+            sectionTitle = "离线识别",
+            title = "离线语音",
+            subtitle = "不联网也能说话打字，中英文混着说也行",
             targetKey = "ifb_offline_voice_status",
             keywords = "离线语音 模型 下载 sherpa onnx asr voice lxyy yy"
         ),
         SearchableSettingItem(
             id = "common_offline_voice_pref",
             category = SettingsCategory.Voice,
-            sectionTitle = "语音输入",
+            sectionTitle = "离线识别",
             title = "语音输入优先用离线识别",
-            subtitle = "已下载模型时完全在本地识别语音，不联网不上传声音",
+            subtitle = "关掉后改用手机系统的识别",
             targetKey = OfflineVoiceModel.PREF_ENABLED,
             keywords = "离线语音 优先离线 本地识别 offline voice lxyy"
         ),
         SearchableSettingItem(
-            id = "common_offline_voice_delete",
+            id = "voice_precise",
             category = SettingsCategory.Voice,
-            sectionTitle = "语音输入",
-            title = "删除离线语音模型",
-            subtitle = "释放本地空间并改回系统语音识别",
-            targetKey = "ifb_offline_voice_delete",
-            keywords = "删除 卸载 离线语音 模型 清理 delete voice sc lxyy"
+            sectionTitle = "离线识别",
+            title = "精准识别",
+            subtitle = "每说完一句，整句再听一遍改准",
+            targetKey = "ifb_voice_precise_status",
+            keywords = "精准 准确率 识别不准 语音 中英混说 模型 下载 precise accuracy jzsb yy"
+        ),
+        SearchableSettingItem(
+            id = "voice_hotwords",
+            category = SettingsCategory.Voice,
+            sectionTitle = "离线识别",
+            title = "认识你常用的词",
+            subtitle = "打字时学到的人名、术语，说话时也更容易认对",
+            targetKey = "ifb_voice_hotwords",
+            keywords = "热词 人名 术语 语音 学习 常用词 hotwords rc yy"
+        ),
+        SearchableSettingItem(
+            id = "voice_ai",
+            category = SettingsCategory.Voice,
+            sectionTitle = "AI（可以不用）",
+            title = "让 AI 改准",
+            subtitle = "说完一句后，用自己的 AI 接口改错字或听录音",
+            targetKey = "ifb_voice_ai",
+            keywords = "AI 语音 改错 润色 云端 识别 whisper sensevoice yy"
         ),
         SearchableSettingItem(
             id = "common_bg_start",
@@ -416,6 +495,42 @@ object SettingsSearchCatalog {
             subtitle = "自定义点击地球键时的切换动作",
             targetKey = "lang_switch_key_behavior",
             keywords = "中英文 地球键 切换键 行为 下一个输入法 language behavior qhj"
+        ),
+        SearchableSettingItem(
+            id = "keys_glide_learn",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "滑行输入",
+            title = "记住滑错的词",
+            subtitle = "滑错后改成想要的词，下次先出它",
+            targetKey = "ifb_glide_learn",
+            keywords = "滑行 学习 记住 纠正 个人习惯 glide learn hx xx"
+        ),
+        SearchableSettingItem(
+            id = "keys_glide_learn_clear",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "滑行输入",
+            title = "清空滑行学习记录",
+            subtitle = "不影响点按打字学到的词",
+            targetKey = "ifb_glide_learn_clear",
+            keywords = "滑行 学习 清空 重置 删除 glide clear reset qk"
+        ),
+        SearchableSettingItem(
+            id = "keys_candidate_bar_scroll",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "候选词",
+            title = "左右拖动候选栏",
+            subtitle = "在候选词那一行左右拖，看后面的词",
+            targetKey = "ifb_candidate_bar_scroll",
+            keywords = "候选词 滑动 滚动 拖动 左右 候选栏 更多 candidate scroll hxc"
+        ),
+        SearchableSettingItem(
+            id = "keys_candidate_pull",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "候选词",
+            title = "候选栏下滑",
+            subtitle = "展开候选词列表，或收起键盘",
+            targetKey = "ifb_candidate_pull",
+            keywords = "候选词 下滑 下拉 展开 列表 收起键盘 iphone candidate expand pull xl"
         ),
         SearchableSettingItem(
             id = "keys_candidate_slide",
@@ -614,6 +729,24 @@ object SettingsSearchCatalog {
             subtitle = "按下按键时提供触感振动，支持跟随系统或自定义",
             targetKey = "haptic_on_keypress",
             keywords = "震动 振动 触感 马达 反馈 haptic vibrate zd cg zhendong"
+        ),
+        SearchableSettingItem(
+            id = "keys_haptic_style",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "振动",
+            title = "振动手感",
+            subtitle = "轻柔、清脆、厚实，或自己定时长和力度",
+            targetKey = "ifb_haptic_style",
+            keywords = "震动 振动 手感 太强 太重 轻 清脆 马达 触感 haptic zdsg shougan"
+        ),
+        SearchableSettingItem(
+            id = "keys_haptic_strength",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "振动",
+            title = "振动强度",
+            subtitle = "拖动时会振一下，按手感调",
+            targetKey = "ifb_haptic_strength",
+            keywords = "震动 振动 强度 力度 太强 太弱 轻重 haptic strength zdqd"
         ),
         SearchableSettingItem(
             id = "keys_haptic_up",
@@ -1578,9 +1711,18 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Dictionary,
             sectionTitle = "中文词库",
             title = "拼音词库",
-            subtitle = "导入搜狗细胞词库、文本词库，全拼和双拼都能用",
+            subtitle = "导入搜狗细胞词库、文本词库、.ini 自定义短语，全拼和双拼都能用",
             targetKey = "ifb_dict_pinyin_dict",
             keywords = "拼音词典 词库 细胞词库 搜狗 导入 scel dict pycd ck"
+        ),
+        SearchableSettingItem(
+            id = "dict_code_place",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "中文词库",
+            title = "自带编码的字词",
+            subtitle = "导入的音形、五笔码表里的字排在第几位",
+            targetKey = "ifb_dict_code_place",
+            keywords = "音形 小鹤音形 五笔 码表 四码 单字 辅助码 自定义短语 ini 位置 第二位 mabiao yinxing"
         ),
         SearchableSettingItem(
             id = "dict_table_im",

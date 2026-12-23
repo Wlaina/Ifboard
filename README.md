@@ -103,6 +103,7 @@ Ifboard 的安卓版最初从 [Fcitx5 for Android（小企鹅输入法）](https
 - [雾凇拼音 rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0，含 `ifboard/data/rime_ice.schema.yaml`）
 - [万象词库 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)、[万象语法模型 rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（不随安装包分发，由应用下载）
 - [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0，离线语音识别引擎）
+- [browsermt/bergamot-translator](https://github.com/browsermt/bergamot-translator)（MPL-2.0，离线翻译引擎，用 `ifboard/offline-translate/build.sh` 从官方源码编译）、[Mozilla 翻译模型](https://github.com/mozilla/translations)（MPL-2.0，不随安装包分发，由应用从 Mozilla 服务器下载）
 - 英文词频 `ifboard/data/ifb_en_freq.tsv` 取自 [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/) `en_US_wordlist`（Apache-2.0，见 `ifboard/data/NOTICE.LatinIME`）
 - [Google Sans](https://github.com/googlefonts/googlesans)（SIL OFL 1.1）、[Material Symbols](https://github.com/google/material-design-icons)（Apache-2.0）
 - 本项目与 Google、Gboard 无关联；文中提及仅用于描述交互与尺寸参照标准。

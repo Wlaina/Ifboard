@@ -4,7 +4,6 @@
 package org.fcitx.fcitx5.android.ifboard
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,19 +25,37 @@ class UserDictTextTest {
     }
 
     @Test
-    fun shapeCodesAreNotPinyin() {
+    fun shapeCodesKeepTheirCode() {
         val got = ArrayList<UserDictText.Entry>()
-        val r = t.convert(sequenceOf("你 nirx", "好 hcnz", "西 xifk"), got::add)
-        assertTrue(r.notPinyin)
+        val codes = ArrayList<UserDictText.Coded>()
+        val r = t.convert(sequenceOf("你 nirx", "好\thcnz\t20", "xifk 西 先", "你 ni'xx'y"), codes::add, got::add)
         assertTrue(got.isEmpty())
+        assertEquals(4, r.codes)
+        assertEquals(1, r.bad)
+        assertEquals(listOf("nirx你", "hcnz好", "xifk西", "xifk先"), codes.map { it.code + it.text })
+        assertEquals(20.0, codes[1].weight, 0.0)
+    }
+
+    /** 小黑盒用户的「小鹤音形单字.ini」（UTF-16）和搜狗的写法 */
+    @Test
+    fun customPhraseFiles() {
+        val text = "[小鹤音形单字]\r\naaod=1,腌\r\naao=1,腌\r\nni=2,你\r\nyx,1=me@example.com\r\n; 注释\r\nsj=1,#\$datetime\r\n"
+        val bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + text.toByteArray(Charsets.UTF_16LE)
+        val codes = ArrayList<UserDictText.Coded>()
+        val words = ArrayList<UserDictText.Entry>()
+        t.convert(UserDictText.decode(bytes).lineSequence(), codes::add, words::add)
+        assertEquals(listOf("aaod/1/腌", "aao/1/腌", "ni/2/你", "yx/1/me@example.com"), codes.map { "${it.code}/${it.position}/${it.text}" })
+        assertTrue(words.toString(), words.isEmpty())
+        assertEquals("#\tauto\naao\t1\t腌\naaod\t1\t腌\nni\t2\t你\nyx\t1\tme@example.com\n", UserDictText.codeTable(codes, "auto"))
+        codes.forEach { assertEquals(it, UserDictText.parseCodeLine(UserDictText.codeLine(it))) }
     }
 
     @Test
     fun yamlHeaderIsSkipped() {
         val got = ArrayList<UserDictText.Entry>()
-        val r = t.convert(sequenceOf("# 说明", "---", "name: 你好", "...", "你好\tni hao\t1", "abc 1"), got::add)
+        val r = t.convert(sequenceOf("# 说明", "---", "name: 你好", "...", "你好\tni hao\t1", "abc 1"), sink = got::add)
         assertEquals(1, r.words)
-        assertFalse(r.notPinyin)
+        assertEquals(0, r.codes)
         assertEquals("你好", got.single().word)
     }
 

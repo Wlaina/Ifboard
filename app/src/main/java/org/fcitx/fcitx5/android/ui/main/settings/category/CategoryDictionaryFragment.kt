@@ -12,6 +12,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,7 @@ import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.RimeIceDict
 import org.fcitx.fcitx5.android.ifboard.UpdateCenterActivity
 import org.fcitx.fcitx5.android.ifboard.UpdateUi
+import org.fcitx.fcitx5.android.ifboard.UserDicts
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
@@ -61,10 +63,27 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_dict_pinyin_dict",
                 titleRes = R.string.pinyin_dict,
-                summary = "导入搜狗 .scel、.txt、.yaml 等词库，全拼和双拼都能用"
+                summary = "导入搜狗 .scel、.txt、.yaml、.ini 等词库，全拼和双拼都能用"
             ) {
                 navigateWithAnim(SettingsRoute.PinyinDict(""))
             }
+
+            addPreference(ListPreference(ctx).apply {
+                key = UserDicts.PREF_PLACE
+                title = "自带编码的字词"
+                dialogTitle = title
+                entries = arrayOf("按词库写的位置", "总在最前", "从第二位起")
+                entryValues = arrayOf("auto", "first", "second")
+                setDefaultValue("auto")
+                isIconSpaceReserved = false
+                summaryProvider = Preference.SummaryProvider<ListPreference> { "音形、五笔等码表里的字排在哪：${it.entry}" }
+                setOnPreferenceChangeListener { p, v ->
+                    // 等存好了再重写
+                    p.preferenceManager.sharedPreferences?.edit()?.putString(key, v as String)?.apply()
+                    UserDicts.placeChanged(p.context)
+                    true
+                }
+            })
 
             rimeIcePref = addKeyedPreference(
                 key = "ifb_dict_rime_ice_update",

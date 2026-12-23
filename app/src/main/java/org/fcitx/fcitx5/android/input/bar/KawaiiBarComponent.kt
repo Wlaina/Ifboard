@@ -62,6 +62,7 @@ import org.fcitx.fcitx5.android.input.bar.ui.TitleUi
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
+import org.fcitx.fcitx5.android.input.candidates.horizontal.CandidatePullAction
 import org.fcitx.fcitx5.android.input.candidates.expanded.window.FlexboxExpandedCandidateWindow
 import org.fcitx.fcitx5.android.input.candidates.expanded.window.GridExpandedCandidateWindow
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
@@ -323,9 +324,27 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         service.requestHideSelf(0)
     }
 
-    private val swipeDownExpandCallback = CustomGestureView.OnGestureListener { _, e ->
-        if (e.type == CustomGestureView.GestureType.Up && e.totalY > 0) {
-            service.requestHideSelf(0)
+    private val candidatePull by prefs.keyboard.candidatePull
+
+    /** 候选面板是不是展开着 */
+    val candidatesExpanded get() = expandButtonStateMachine.currentState == ClickToDetachWindow
+
+    /** 候选栏上往下（[down]）或往上滑，现在有没有事可做 */
+    fun canPullCandidates(down: Boolean): Boolean = when {
+        !down -> candidatePull == CandidatePullAction.Expand && candidatesExpanded
+        candidatePull == CandidatePullAction.Expand -> expandButtonStateMachine.currentState == ClickToAttachWindow
+        else -> candidatePull == CandidatePullAction.HideKeyboard
+    }
+
+    fun onCandidatesPulled(down: Boolean) {
+        if (down && candidatePull == CandidatePullAction.HideKeyboard) service.requestHideSelf(0)
+        else candidateUi.expandButton.performClick()
+    }
+
+    // 箭头上下滑和候选栏上下滑一样
+    private val swipeExpandButtonCallback = CustomGestureView.OnGestureListener { _, e ->
+        if (e.type == CustomGestureView.GestureType.Up && e.totalY != 0 && canPullCandidates(e.totalY > 0)) {
+            onCandidatesPulled(e.totalY > 0)
             true
         } else false
     }
@@ -596,7 +615,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             expandButton.apply {
                 swipeEnabled = true
                 swipeThresholdY = dp(HEIGHT.toFloat())
-                onGestureListener = swipeDownExpandCallback
+                onGestureListener = swipeExpandButtonCallback
             }
         }
     }
@@ -641,6 +660,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     // set expand candidate button to create expand candidate
     private fun setExpandButtonToAttach() {
         candidateUi.expandButton.setOnClickListener {
+            // 面板从第一排后面接着，栏里拖过的要回到开头
+            horizontalCandidate.resetScroll()
             windowManager.attachWindow(
                 when (expandedCandidateStyle) {
                     ExpandedCandidateStyle.Grid -> GridExpandedCandidateWindow()

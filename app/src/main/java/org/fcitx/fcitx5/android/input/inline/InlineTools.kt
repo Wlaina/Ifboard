@@ -37,23 +37,21 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.OneShotPreDrawListener
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.ifboard.translate.Translate
+import org.fcitx.fcitx5.android.ifboard.translate.TranslateLangs
+import org.fcitx.fcitx5.android.ifboard.translate.TranslateResult
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.keyboard.GboardFont
 import org.fcitx.fcitx5.android.input.popup.PopupAction
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
-import org.json.JSONArray
+import org.fcitx.fcitx5.android.utils.AppUtil
 import timber.log.Timber
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 
 /** Redirects text produced by the keyboard away from the editor (used by inline translation). */
 interface TextInterceptor {
@@ -86,13 +84,8 @@ class TranslatePanel(
     private val scope: CoroutineScope
 ) : TextInterceptor {
 
-    private data class Lang(val code: String, val name: String)
-
-    private val langs = listOf(
-        Lang("zh-CN", "中文"), Lang("en", "英语"), Lang("ja", "日语"), Lang("ko", "韩语"),
-        Lang("fr", "法语"), Lang("de", "德语"), Lang("es", "西班牙语"), Lang("ru", "俄语"),
-        Lang("hu", "匈牙利语")
-    )
+    /** 能切换到的语言；正在用的即使没被选进常用也留着 */
+    private var langs = TranslateLangs.shown(ctx)
 
     private val prefs = ctx.getSharedPreferences("ifboard_translate", Context.MODE_PRIVATE)
     private var src = prefs.getString("src", "zh-CN")!!
@@ -105,6 +98,9 @@ class TranslatePanel(
     /** lastInserted 对应的原文，用于判断译文是否已是最新 */
     private var translatedFor = ""
     private var job: Job? = null
+    /** 按了回车、还在等译文的上一句；它写完之前不动编辑框 */
+    private var finishing: Job? = null
+    private var lastOffline = false
 
     var active = false
         private set
@@ -112,7 +108,7 @@ class TranslatePanel(
     var onActiveChanged: ((Boolean) -> Unit)? = null
     var popupListener: PopupActionListener? = null
 
-    private fun name(code: String) = langs.firstOrNull { it.code == code }?.name ?: code
+    private fun name(code: String) = TranslateLangs.name(code)
 
     private val srcButton = TextView(ctx)
     private val dstButton = TextView(ctx)
@@ -142,6 +138,33 @@ class TranslatePanel(
         setPadding(ctx.dpi(16), 0, ctx.dpi(16), 0)
     }
 
+    /** 输入框右端的小字：用的是不是离线翻译，或者为什么没翻出来 */
+    private val status = TextView(ctx).apply {
+        textSize = 12f
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
+        setTextColor(theme.candidateCommentColor)
+        setPadding(ctx.dpi(8), 0, ctx.dpi(16), 0)
+        maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.62f).toInt()
+        visibility = View.GONE
+        addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+            val pad = if (visibility == View.VISIBLE) r - l else ctx.dpi(16)
+            if (input.paddingRight != pad) input.post { input.setPadding(ctx.dpi(16), 0, pad, 0) }
+        }
+    }
+
+    private fun showStatus(text: String?, settings: Boolean = false) {
+        status.text = text.orEmpty()
+        status.setTextColor(if (settings) theme.genericActiveBackgroundColor else theme.candidateCommentColor)
+        status.visibility = if (text == null) View.GONE else View.VISIBLE
+        if (text == null) input.setPadding(ctx.dpi(16), 0, ctx.dpi(16), 0)
+        status.setOnClickListener(if (settings) View.OnClickListener { openSettings() } else null)
+        status.isClickable = settings
+    }
+
+    private fun openSettings() = AppUtil.launchMainToTranslate(ctx)
+
     private fun iconButton(icon: Int, desc: String, onClick: () -> Unit) = ImageView(ctx).apply {
         setImageResource(icon)
         imageTintList = ColorStateList.valueOf(theme.keyTextColor)
@@ -167,10 +190,14 @@ class TranslatePanel(
                 LinearLayout.LayoutParams(ctx.dpi(44), ctx.dpi(36)))
             addView(styleLangButton(dstButton), LinearLayout.LayoutParams(-2, ctx.dpi(32)))
             addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(View(ctx), LinearLayout.LayoutParams(ctx.dpi(40), 1))
+            addView(iconButton(R.drawable.ic_gb_settings, "翻译设置") { openSettings() },
+                LinearLayout.LayoutParams(ctx.dpi(40), ctx.dpi(36)))
         }
         addView(langRow, LinearLayout.LayoutParams(-1, ctx.dpi(38)))
-        addView(input, LinearLayout.LayoutParams(-1, ctx.dpi(42)).apply { topMargin = ctx.dpi(4) })
+        addView(FrameLayout(ctx).apply {
+            addView(input, FrameLayout.LayoutParams(-1, -1))
+            addView(status, FrameLayout.LayoutParams(-2, -1, Gravity.END))
+        }, LinearLayout.LayoutParams(-1, ctx.dpi(42)).apply { topMargin = ctx.dpi(4) })
     }
 
     init {
@@ -270,10 +297,13 @@ class TranslatePanel(
         active = on
         if (on) {
             buffer.clear(); composing = ""; lastInserted = ""; translatedFor = ""
+            langs = TranslateLangs.shown(ctx)
+            showStatus(null)
             service.textInterceptor = this
         } else {
             if (service.textInterceptor === this) service.textInterceptor = null
             job?.cancel()
+            finishing?.cancel()
             // 关闭翻译时保留已经出现在编辑框里的译文
             commitOutput()
             buffer.clear(); composing = ""
@@ -353,6 +383,7 @@ class TranslatePanel(
             // 原文已空但编辑框里还留着未定稿译文（例如网络返回晚了）：先把它删掉
             if (lastInserted.isNotEmpty()) {
                 job?.cancel()
+                finishing?.cancel()
                 write("")
                 return true
             }
@@ -373,13 +404,32 @@ class TranslatePanel(
         if (q == translatedFor) {
             commitOutput()
         } else {
-            job = scope.launch {
-                val out = withContext(Dispatchers.IO) { translate(q, src, dst) }
-                if (out != null) write(out, q)
-                commitOutput()
+            val before = finishing
+            finishing = scope.launch {
+                before?.join()
+                if (request(q)) commitOutput()
+                else {
+                    // 没翻出来：原文放回去，不让用户白打
+                    buffer.insert(0, q)
+                    updateInput()
+                }
             }
         }
         return true
+    }
+
+    /** 翻一句并写进编辑框；翻不出来时在输入框右端说明原因 */
+    private suspend fun request(q: String): Boolean = when (val r = Translate.run(ctx, q, src, dst)) {
+        is TranslateResult.Ok -> {
+            lastOffline = r.offline
+            showStatus(if (r.offline) "离线" else null)
+            write(r.text, q)
+            true
+        }
+        is TranslateResult.Failed -> {
+            showStatus(r.message, r.settings)
+            false
+        }
     }
 
     override fun onEditorSelectionChanged(selStart: Int, selEnd: Int, composingStart: Int, composingEnd: Int) {
@@ -396,14 +446,19 @@ class TranslatePanel(
         job?.cancel()
         val q = buffer.toString()
         if (q.isBlank()) {
-            // 原文删空：立即移除编辑框里的译文，不等防抖
-            write("")
+            // 原文删空：立即移除编辑框里的译文，不等防抖（上一句还在等译文时先不动）
+            if (finishing?.isActive != true) {
+                write("")
+                showStatus(null)
+            }
             return
         }
+        val before = finishing?.takeIf { it.isActive }
         job = scope.launch {
-            delay(350)
-            val out = withContext(Dispatchers.IO) { translate(q, src, dst) } ?: return@launch
-            write(out, q)
+            before?.join()
+            // 离线翻译不费流量，停手后更快出结果
+            delay(if (lastOffline) 180 else 350)
+            request(q)
         }
     }
 
@@ -419,25 +474,6 @@ class TranslatePanel(
     private fun commitOutput() {
         if (lastInserted.isNotEmpty()) service.currentInputConnection?.finishComposingText()
         lastInserted = ""; translatedFor = ""
-    }
-
-    companion object {
-        /** Google Translate public endpoint, the same service Gboard uses */
-        fun translate(q: String, sl: String, tl: String): String? = runCatching {
-            val url = URL(
-                "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t" +
-                        "&sl=${URLEncoder.encode(sl, "UTF-8")}&tl=${URLEncoder.encode(tl, "UTF-8")}" +
-                        "&q=${URLEncoder.encode(q, "UTF-8")}"
-            )
-            val conn = url.openConnection() as HttpURLConnection
-            conn.connectTimeout = 6000
-            conn.readTimeout = 8000
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-            conn.inputStream.bufferedReader().use { r ->
-                val arr = JSONArray(r.readText()).getJSONArray(0)
-                buildString { for (i in 0 until arr.length()) append(arr.getJSONArray(i).optString(0)) }
-            }
-        }.onFailure { Timber.w(it, "translate failed") }.getOrNull()
     }
 }
 
@@ -465,6 +501,8 @@ class VoiceBar(
     private var currentLang = ""
     /** 本次听写走本机离线识别（sherpa-onnx），不经系统识别服务和网络 */
     private var offlineMode = false
+    /** 点了停止，正在把最后一句识别完 */
+    private var finishing = false
 
     private val offlineListener = object : org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.Listener {
         override fun onReady() {
@@ -490,19 +528,30 @@ class VoiceBar(
 
         override fun onFinal(text: String) {
             if (!active) return
+            handler.removeCallbacks(refiningHint)
             lastPartial = ""
             val ic = service.currentInputConnection
             val prefix = segPrefix ?: org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr
                 .separator(ic?.getTextBeforeCursor(1, 0), text)
             segPrefix = null
             ic?.commitText(prefix + text, 1)
-            status.text = "正在听取…（离线）"
+            if (!finishing) status.text = "正在听取…（离线）"
         }
 
         override fun onLevel(level: Float) = pulseTo(level)
 
+        /** 大多一眨眼就改好了，等得久才说一声 */
+        private val refiningHint = Runnable { status.text = "正在改准…" }
+
+        override fun onRefining() {
+            handler.postDelayed(refiningHint, 500)
+        }
+
+        override fun onFinished() = stop()
+
         override fun onError(message: String) {
             if (!active) return
+            handler.removeCallbacks(refiningHint)
             Timber.w("IfboardVoice offline: %s", message)
             org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.stop()
             offlineMode = false
@@ -593,7 +642,7 @@ class VoiceBar(
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         val p = ctx.dpi(6); setPadding(p, p, p, p)
         contentDescription = "停止语音输入"
-        setOnClickListener { stop() }
+        setOnClickListener { finish() }
     }
 
     private val back = ImageView(ctx).apply {
@@ -601,7 +650,7 @@ class VoiceBar(
         imageTintList = ColorStateList.valueOf(theme.keyTextColor)
         scaleType = ImageView.ScaleType.CENTER
         contentDescription = "关闭语音输入"
-        setOnClickListener { stop() }
+        setOnClickListener { finish() }
     }
 
     val root: View = FrameLayout(ctx).apply {
@@ -991,9 +1040,20 @@ class VoiceBar(
         }
     }
 
+    /** 用户点了停止：离线识别会先把最后一句改准再收起；再点一次就立刻收起 */
+    private fun finish() {
+        if (!offlineMode || !listening || finishing) return stop()
+        finishing = true
+        status.text = "正在收尾…"
+        pulse.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
+        org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.finish()
+        handler.postDelayed({ stop() }, FinishTimeoutMs)
+    }
+
     fun stop() {
         if (!active) return
         active = false
+        finishing = false
         handler.removeCallbacksAndMessages(null)
         status.setOnClickListener(null)
         status.isClickable = false
@@ -1017,6 +1077,8 @@ class VoiceBar(
 
     companion object {
         private const val MicSize = 30
+        /** 最后一句最多等这么久：模型刚开始加载或 AI 接口很慢时用得上 */
+        private const val FinishTimeoutMs = 20_000L
         private const val UseSegmentedSession = false
         /** 分段会话最长持续时间，到时自动续开下一段 */
         // Google 语音服务按 Integer 读取该值（传 Long 会被当成 0 并忽略分段会话）

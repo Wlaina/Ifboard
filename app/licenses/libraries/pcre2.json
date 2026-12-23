@@ -1,0 +1,11 @@
+{
+    "uniqueId": "PCRE2Project/pcre2",
+    "artifactVersion": "10.39",
+    "description": "Perl-compatible regular expressions",
+    "name": "PCRE2Project/pcre2",
+    "website": "https://github.com/PCRE2Project/pcre2",
+    "tag": "native",
+    "licenses": [
+        "BSD-3-Clause"
+    ]
+}

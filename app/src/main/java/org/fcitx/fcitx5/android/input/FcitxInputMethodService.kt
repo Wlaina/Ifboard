@@ -1040,6 +1040,15 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private lateinit var lastKnownConfig: Configuration
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // 手机内存吃紧：没在用的语音、翻译引擎先放掉，用到时再加载
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) {
+            org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.onLowMemory()
+            org.fcitx.fcitx5.android.ifboard.translate.OfflineTranslate.release()
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         postFcitxJob { reset() }
         /**

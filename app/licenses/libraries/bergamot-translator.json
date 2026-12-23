@@ -1,0 +1,11 @@
+{
+    "uniqueId": "browsermt/bergamot-translator",
+    "artifactVersion": "9271618",
+    "description": "neural machine translation on the device, with marian-dev and ruy",
+    "name": "browsermt/bergamot-translator",
+    "website": "https://github.com/browsermt/bergamot-translator",
+    "tag": "native",
+    "licenses": [
+        "MPL-2.0"
+    ]
+}

@@ -10,9 +10,11 @@ object SettingNotes {
     val notes: Map<String, String> = mapOf(
         // ---- 虚拟键盘 · 反馈
         "haptic_on_keypress" to "按下按键时轻轻振动",
+        "ifb_haptic_style" to "轻柔、清脆、厚实用的是手机马达自带的短促触感；嫌系统的太重就换一种",
+        "ifb_haptic_strength" to "拖动时会振一下，按手感调",
         "haptic_on_keyup" to "松开手指时再振一下",
         "haptic_on_repeat" to "连续删除、移动光标时每一步都振",
-        "button_vibration_press_milliseconds" to "越大越明显，一般用「系统默认」",
+        "button_vibration_press_milliseconds" to "越大越明显，手感选「自定义」时才用",
         "button_vibration_long_press_milliseconds" to "长按按键时的振动持续时间",
         "button_vibration_press_amplitude" to "振动力度（需要手机支持调节力度）",
         "button_vibration_long_press_amplitude" to "长按时的振动力度",
@@ -36,6 +38,8 @@ object SettingNotes {
         "keyboard_long_press_delay" to "按住多久算长按。太短容易误触",
         "space_long_press_behavior" to "选「移动光标」后，按住空格再滑动就能移动光标；选「语音输入」后，按住就开始听",
         "space_swipe_move_cursor" to "没在打字时，在空格上左右划动",
+        "ifb_candidate_bar_scroll" to "手指按在候选词那一行左右拖，看后面的词",
+        "ifb_candidate_pull" to "在候选词那一行往下滑；展开后往上滑收回去",
         "ifb_candidate_slide" to "打字时按住往右滑，候选词跟着往后选，松手上屏；滑回起点左边就不选。整个键盘：开着滑行输入时，字母上仍是滑行",
         "key_swipe_distance" to "容易误触选「长」，觉得费力选「短」",
         "ifb_smart_target" to "点在两个键中间时，按前面的字母猜是哪个键",

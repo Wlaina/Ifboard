@@ -5,13 +5,19 @@
 
 package org.fcitx.fcitx5.android.input.candidates.horizontal
 
+import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.RectShape
+import android.view.MotionEvent
+import android.view.View
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.core.FormattedText
@@ -28,6 +34,7 @@ import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.CandidateWord
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.daemon.launchOnReady
+import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.BooleanKey.ExpandedCandidatesEmpty
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.TransitionEvent.ExpandedCandidatesUpdated
@@ -102,7 +109,7 @@ class HorizontalCandidateComponent :
                         val glideMode = GlideAlternates.mode
                         GlideAlternates.current.firstOrNull { it.word == word }?.let { alt ->
                             // 滑行猜错被改选：记住，下次同样的手势更偏向这个词
-                            if (glideMode != null) GlideTyping.recordChoice(context, glideMode, alt.code)
+                            if (glideMode != null) org.fcitx.fcitx5.android.input.keyboard.GlideLearner.onPicked(glideMode, alt.code, alt.word)
                         }
                         GlideAlternates.clear()
                         primaryCorrectionWord = null
@@ -161,7 +168,51 @@ class HorizontalCandidateComponent :
                 // 滑动选词翻过去的那几排只是临时的，展开面板仍从第一排之后接着
                 if (first == 0) refreshExpanded(count)
             }
+
+            // 展开面板开着时后面的候选都在面板里
+            override fun scrollable() = barScroll && !bar.candidatesExpanded &&
+                (shown < adapter.candidates.size || hasMore())
+
+            override fun onNearEnd() = loadMore()
         }
+    }
+
+    // ---------------------------------------------------------------- 左右拖着看更多
+
+    private val barScroll by AppPrefs.getInstance().keyboard.candidateBarScroll
+    /** 引擎的候选已经取到第几个 */
+    private var fetched = 0
+    private var exhausted = false
+    private var loading: Job? = null
+
+    private fun hasMore(): Boolean {
+        val data = lastEngineData ?: return false
+        return !exhausted && data.candidates.isNotEmpty() && (data.total < 0 || fetched < data.total)
+    }
+
+    private fun loadMore() {
+        if (loading?.isActive == true || !hasMore()) return
+        val data = lastEngineData
+        val from = fetched
+        loading = service.lifecycleScope.launch {
+            val more = fcitx.runOnReady { getCandidates(from, MORE) }
+            // 取的时候又打了字：这批已经不对了
+            if (lastEngineData !== data || fetched != from) return@launch
+            val have = adapter.candidates.mapTo(HashSet()) { it.text }
+            val words = ArrayList<CandidateWord>(more.size)
+            val idx = ArrayList<Int>(more.size)
+            more.forEachIndexed { i, c -> if (have.add(c.text)) { words.add(c); idx.add(from + i) } }
+            fetched = from + more.size
+            if (more.size < MORE) exhausted = true
+            // 序号要和显示的位置一一对应
+            engineIdx = IntArray(adapter.candidates.size) { engineIdx.getOrElse(it) { i -> i } } + idx
+            adapter.append(words)
+        }
+    }
+
+    fun resetScroll() {
+        view.stopScroll()
+        layoutManager.resetScroll()
     }
 
     private val dividerDrawable by lazy {
@@ -200,7 +251,41 @@ class HorizontalCandidateComponent :
                 local.cancel()
                 super.onDetachedFromWindow()
             }
+
+            // 上下滑：展开候选、收起面板（像 iPhone 的键盘那样）
+            private val pull = CandidatePull(dp(10f), dp(22f))
+
+            private fun track(e: MotionEvent) {
+                pull.handle(e, bar::canPullCandidates) {
+                    InputFeedbacks.hapticFeedback(this)
+                    bar.onCandidatesPulled(it)
+                }
+                // 刚按住惯性滚动时，列表已经当成左右拖了：改成下滑后要让它停下
+                if (pull.active && scrollState != SCROLL_STATE_IDLE) stopScroll()
+            }
+
+            private var lastDx = 0
+
+            override fun onScrolled(dx: Int, dy: Int) {
+                lastDx = dx
+            }
+
+            override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+                // 惯性滚动快停了：这一下当成停稳后按的，点选和下滑都照常；还滚得快时，点一下只是停住
+                if (e.actionMasked == MotionEvent.ACTION_DOWN && scrollState == SCROLL_STATE_SETTLING &&
+                    kotlin.math.abs(lastDx) < dp(2f)
+                ) stopScroll()
+                track(e)
+                return pull.active || super.onInterceptTouchEvent(e)
+            }
+
+            @SuppressLint("ClickableViewAccessibility")
+            override fun onTouchEvent(e: MotionEvent): Boolean {
+                track(e)
+                return pull.active || super.onTouchEvent(e)
+            }
         }.apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
             id = R.id.candidate_view
             itemAnimator = null
             setHasFixedSize(true)
@@ -233,6 +318,8 @@ class HorizontalCandidateComponent :
         override fun available() = view.isAttachedToWindow && adapter.candidates.isNotEmpty()
 
         override fun highlight(index: Int): Int {
+            // 刚才拖到后面去了：从头开始选
+            if (layoutManager.scrolled) resetScroll()
             val at = index.coerceAtMost(adapter.candidates.size - 1)
             if (at >= 0) {
                 if (at >= layoutManager.first + layoutManager.shown && layoutManager.shown > 0) {
@@ -442,10 +529,19 @@ class HorizontalCandidateComponent :
     private fun show(candidates: Array<CandidateWord>, total: Int) {
         // 候选换了，滑到一半的位置不再作数
         if (adapter.pickedIndex >= 0 || layoutManager.first != 0) slider.cancel()
+        resetScroll()
+        loading?.cancel()
+        fetched = lastEngineData?.candidates?.size ?: 0
+        exhausted = false
         adapter.updateCandidates(candidates, total)
         // 没有候选时不会走到布局
         if (candidates.isEmpty()) {
             refreshExpanded(0)
         }
+    }
+
+    companion object {
+        /** 往后拖时每次取多少个 */
+        private const val MORE = 48
     }
 }

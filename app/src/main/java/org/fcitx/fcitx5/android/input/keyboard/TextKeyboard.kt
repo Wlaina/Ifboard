@@ -377,6 +377,9 @@ class TextKeyboard(
     /** 英文：这次连着打的字母。只看按键，不去读输入框里的内容 */
     private val englishTyped = StringBuilder()
 
+    /** 同上，保留大小写，给滑行学新词用 */
+    private val englishCased = StringBuilder()
+
     /** 英文整词纠错要用的落点：在空格清空 [englishTyped] 之前单独留一份 */
     private fun trackEnglishTap(action: KeyAction, source: KeyActionListener.Source) {
         when {
@@ -399,20 +402,42 @@ class TextKeyboard(
 
     private fun trackEnglish(action: KeyAction, source: KeyActionListener.Source) {
         trackEnglishTap(action, source)
+        trackGlide(action)
         when {
             action is KeyAction.FcitxKeyAction && action.act.length == 1 && action.act[0].lowercaseChar() in 'a'..'z' -> {
                 val c = action.act[0].lowercaseChar()
                 englishTyped.append(c)
+                englishCased.append(action.act)
                 guessMemory.typed(c, lastTapHit)
             }
             action is KeyAction.SymAction && action.sym == KeySym(FcitxKeyMapping.FcitxKey_BackSpace) -> {
                 if (englishTyped.isNotEmpty()) englishTyped.setLength(englishTyped.length - 1)
+                if (englishCased.isNotEmpty()) englishCased.setLength(englishCased.length - 1)
                 guessMemory.erased()
             }
             action is KeyAction.CapsAction -> {}
             else -> {
                 englishTyped.setLength(0)
+                englishCased.setLength(0)
                 guessMemory.reset()
+            }
+        }
+    }
+
+    /** 告诉 [GlideLearner]：刚滑出来的词被删了、被接受了，还是改用点打了 */
+    private fun trackGlide(action: KeyAction) {
+        when {
+            action is KeyAction.SymAction && action.sym == KeySym(FcitxKeyMapping.FcitxKey_BackSpace) ||
+                action is KeyAction.DeleteSelectionAction && action.totalCnt < 0 || action is KeyAction.DeleteAllAction ->
+                GlideLearner.onDeleted()
+            action is KeyAction.CapsAction || action is KeyAction.DeleteSelectionAction || action is KeyAction.MoveSelectionAction -> {}
+            action is KeyAction.FcitxKeyAction && action.act.length == 1 && action.act[0].lowercaseChar() in 'a'..'z' ->
+                GlideLearner.settle()
+            else -> {
+                GlideLearner.settle()
+                if (KeyboardCatalog.isEnglish(imeName) && englishTyped.length >= 2 && glideMode != null) {
+                    GlideLearner.onTyped(GlideTyping.Mode.English, englishTyped.toString(), englishCased.toString())
+                }
             }
         }
     }
@@ -513,6 +538,10 @@ class TextKeyboard(
         }
         if (latinDict == null) GlideTrace.record(context, mode, xy, n, geometry, results)
         val best = results.firstOrNull() ?: return
+        GlideLearner.onGlide(
+            if (latinDict != null) null
+            else GlideLearner.Gesture(mode, xy.copyOf(2 * n), n, geometry, best.code, android.os.SystemClock.elapsedRealtime())
+        )
         when (mode) {
             GlideTyping.Mode.Pinyin, GlideTyping.Mode.Flypy -> {
                 // runner-ups are merged into Rime's candidates once it has the best code
@@ -640,6 +669,7 @@ class TextKeyboard(
     override fun onAttach() {
         triggerLegacyMigrationOnce(context)
         englishTyped.setLength(0)
+        englishCased.setLength(0)
         prepareGlide()
         capsState = CapsState.None
         updateCapsButtonIcon()

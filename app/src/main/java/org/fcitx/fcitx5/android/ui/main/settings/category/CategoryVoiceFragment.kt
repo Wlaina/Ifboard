@@ -6,150 +6,224 @@ package org.fcitx.fcitx5.android.ui.main.settings.category
 
 import android.os.Bundle
 import android.view.View
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceGroup
+import androidx.preference.PreferenceManager
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ifboard.ai.AiEndpoint
+import org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr
 import org.fcitx.fcitx5.android.ifboard.voice.OfflineVoiceModel
+import org.fcitx.fcitx5.android.ifboard.voice.PreciseVoiceModel
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceAi
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceHotwords
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceModel
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
+import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
 class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyboard) {
 
     private val args by lazyRoute<SettingsRoute.CategoryVoice>()
 
-    private var voiceStatusPref: Preference? = null
-    private var voiceDeletePref: Preference? = null
+    private var basePref: Preference? = null
+    private var precisePref: Preference? = null
+    private var enabledPref: Preference? = null
+    private var preciseSwitch: Preference? = null
+    private var hotwordsPref: Preference? = null
+    private var aiCategory: PreferenceCategory? = null
+    private var aiPref: Preference? = null
+    private var aiSetupPref: Preference? = null
+    private var aiModelPref: Preference? = null
+
+    private val sp get() = PreferenceManager.getDefaultSharedPreferences(requireContext())
 
     override fun highlightTargetKey(): String? = args.highlightKey
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
-        val ctx = screen.context
-
-        screen.addSection("语音输入") {
-            addManaged(
-                AppPrefs.getInstance().keyboard,
-                "show_voice_input_button",
-                "preferred_voice_input"
-            )
-            voiceStatusPref = addKeyedPreference(
-                key = "ifb_offline_voice_status",
-                title = "中英离线语音模型"
-            ) { onVoiceStatusClick() }
-            addPreference(SwitchPreferenceCompat(ctx).apply {
-                key = OfflineVoiceModel.PREF_ENABLED
-                title = "语音输入优先用离线识别"
-                summary = "在手机上识别，不联网，边说边出字"
-                isIconSpaceReserved = false
-                isSingleLineTitle = false
-                setDefaultValue(true)
-            })
-            voiceDeletePref = addKeyedPreference(
-                key = "ifb_offline_voice_delete",
-                title = "删除离线语音模型",
-                summary = "释放空间，语音输入改回系统识别服务"
-            ) {
-                AlertDialog.Builder(ctx)
-                    .setTitle("删除离线语音模型？")
-                    .setMessage("删除后需要重新下载才能离线识别。")
-                    .setPositiveButton("删除") { _, _ ->
-                        OfflineVoiceModel.delete(ctx)
-                        disk = false to 0L
-                        renderVoice(OfflineVoiceModel.state.value)
-                    }
-                    .setNegativeButton("取消", null)
-                    .create()
-                    .showWarm(destructive = true)
-            }
+        screen.addSection("语音按钮") {
+            addManaged(AppPrefs.getInstance().keyboard, "show_voice_input_button", "preferred_voice_input")
         }
-
-        renderVoice(OfflineVoiceModel.state.value)
+        screen.addSection("离线识别") {
+            basePref = addKeyedPreference("ifb_offline_voice_status", "离线语音") {
+                onModel(OfflineVoiceModel, "删除后，语音输入改用手机系统的识别，多数需要联网。")
+            }
+            enabledPref = addSwitch(
+                OfflineVoiceModel.PREF_ENABLED, "语音输入优先用离线识别", "关掉后改用手机系统的识别"
+            )
+            precisePref = addKeyedPreference("ifb_voice_precise_status", "精准识别") {
+                onModel(PreciseVoiceModel, "删除后，只留下边说边出的文字，不再整句改准。")
+            }
+            preciseSwitch = addSwitch(VoiceRefiner.PREF_PRECISE, "说完一句再改准一遍", "关掉更省电") { reload() }
+            hotwordsPref = addSwitch(
+                VoiceHotwords.PREF, "认识你常用的词", "打字时学到的人名、术语，说话时也更容易认对。只在手机上用"
+            ) { reload() }
+        }
+        aiCategory = screen.addSection("AI（可以不用）") {
+            aiPref = addKeyedPreference(VoiceAi.PREF, "让 AI 改准") { chooseAi() }
+            aiSetupPref = addKeyedPreference("ifb_voice_ai_setup", "AI 接口") { navigateWithAnim(SettingsRoute.CategoryAi()) }
+            aiModelPref = addKeyedPreference(VoiceAi.PREF_MODEL, "听录音用的模型") { editModel() }
+        }
+        render()
     }
+
+    private fun PreferenceGroup.addSwitch(key: String, title: String, summary: String, onChange: () -> Unit = {}) =
+        SwitchPreferenceCompat(context).apply {
+            this.key = key
+            this.title = title
+            this.summary = summary
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            setDefaultValue(true)
+            setOnPreferenceChangeListener { _, _ -> onChange(); true }
+        }.also { addPreference(it) }
+
+    /** 下次说话时按新设置重新加载 */
+    private fun reload() = OfflineAsr.releaseAsync()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                OfflineVoiceModel.state.collect {
+                combine(OfflineVoiceModel.state, PreciseVoiceModel.state) { a, b -> a to b }.collect { (a, b) ->
                     // 下载完、失败或删掉后，磁盘上的东西变了
-                    if (it !is OfflineVoiceModel.State.Downloading && it !is OfflineVoiceModel.State.Unpacking) refreshDisk()
-                    renderVoice(it)
+                    if (!working(a) || !working(b)) refreshDisk()
+                    render()
                 }
             }
         }
     }
 
-    /** 模型装没装、占多大：在后台读好再显示，下载进度刷新时不去扫目录 */
-    private var disk: Pair<Boolean, Long>? = null
-    private var diskJob: kotlinx.coroutines.Job? = null
+    private fun working(s: VoiceModel.State) = s is VoiceModel.State.Downloading || s is VoiceModel.State.Unpacking
+
+    /** 模型装没装、占多大：在后台读好再显示 */
+    private var disk: Map<VoiceModel, Long>? = null
+    private var diskJob: Job? = null
 
     private fun refreshDisk() {
+        if (diskJob?.isActive == true) return
         val app = context?.applicationContext ?: return
-        diskJob?.cancel()
         diskJob = lifecycleScope.launch {
             disk = withContext(Dispatchers.IO) {
-                val ok = OfflineVoiceModel.installed(app)
-                ok to (if (ok) OfflineVoiceModel.sizeOnDisk(app) else 0L)
+                listOf(OfflineVoiceModel, PreciseVoiceModel).filter { it.installed(app) }.associateWith { it.sizeOnDisk(app) }
             }
-            renderVoice(OfflineVoiceModel.state.value)
+            render()
         }
     }
 
     override fun onResume() {
         super.onResume()
         refreshDisk()
+        VoiceRefiner.resetAi()
+        render()
     }
 
-    private fun renderVoice(state: OfflineVoiceModel.State) {
-        val d = disk
-        val installed = d?.first == true
-        voiceStatusPref?.summary = when (state) {
-            is OfflineVoiceModel.State.Downloading ->
-                "正在下载 ${OfflineVoiceModel.mb(state.done)} / ${OfflineVoiceModel.mb(state.total)}（${state.done * 100 / state.total.coerceAtLeast(1)}%），点按可取消"
-            is OfflineVoiceModel.State.Unpacking -> "正在校验并解压…"
-            is OfflineVoiceModel.State.Failed -> "下载失败：${state.message}。点按重试（会接着上次的进度）"
-            else -> if (d == null) {
-                "正在读取…"
-            } else if (installed) {
-                "已安装（${OfflineVoiceModel.mb(d.second)}，sherpa-onnx 中英混合流式模型）"
-            } else {
-                "未下载。点按下载（约 ${OfflineVoiceModel.mb(OfflineVoiceModel.SIZE)}，建议连接 Wi-Fi）"
+    private fun modelSummary(m: VoiceModel, intro: String): String = when (val s = m.state.value) {
+        is VoiceModel.State.Downloading ->
+            "正在下载 ${m.mb(s.done)} / ${m.mb(s.total)}（${s.done * 100 / s.total.coerceAtLeast(1)}%），点按可取消"
+        is VoiceModel.State.Unpacking -> "正在解压…"
+        is VoiceModel.State.Failed -> "下载失败：${s.message}。点按重试（会接着上次的进度）"
+        else -> disk.let { d ->
+            when {
+                d == null -> "正在读取…"
+                m in d -> "$intro\n已下载（${m.mb(d.getValue(m))}），点按可删除"
+                else -> "$intro\n未下载，点按下载（${m.mb(m.SIZE)}）"
             }
         }
-        voiceDeletePref?.isEnabled = installed && !OfflineVoiceModel.busy
     }
 
-    private fun onVoiceStatusClick() {
+    private fun render() {
+        val ctx = context ?: return
+        val base = disk?.containsKey(OfflineVoiceModel) == true
+        val precise = disk?.containsKey(PreciseVoiceModel) == true
+        basePref?.summary = modelSummary(OfflineVoiceModel, "中英文混着说也行，边说边出字，声音不离开手机")
+        precisePref?.summary = modelSummary(PreciseVoiceModel, "每说完一句，整句再听一遍改准。中英混说时差别最明显")
+        enabledPref?.isVisible = base
+        precisePref?.isVisible = base || precise || PreciseVoiceModel.busy
+        preciseSwitch?.isVisible = base && precise
+        hotwordsPref?.isVisible = base && precise
+        // AI 是接在离线识别后面的，没有离线识别就用不上
+        aiCategory?.isVisible = base
+        val ai = VoiceAi.of(ctx)
+        aiPref?.summary = "${ai.title}：${ai.summary}"
+        aiSetupPref?.isVisible = ai != VoiceAi.Off
+        val url = AiEndpoint.url(ctx)
+        aiSetupPref?.summary = when {
+            url.isEmpty() || (ai == VoiceAi.Fix && !AiEndpoint.ready(ctx)) -> "还没设置，点这里去设置"
+            else -> AiEndpoint.displayName(url)
+        }
+        aiModelPref?.isVisible = ai == VoiceAi.Cloud && url.isNotEmpty()
+        aiModelPref?.summary = VoiceAi.model(ctx).ifEmpty { "还没填，点这里填" }
+    }
+
+    private fun onModel(m: VoiceModel, deleteNote: String) {
         val ctx = requireContext()
         when {
-            OfflineVoiceModel.busy -> AlertDialog.Builder(ctx)
+            m.busy -> AlertDialog.Builder(ctx)
                 .setTitle("取消下载？")
                 .setMessage("已下载的部分会保留，下次接着下载。")
-                .setPositiveButton("取消下载") { _, _ -> OfflineVoiceModel.cancel() }
-                .setNegativeButton("继续下载", null)
-                .create()
-                .showWarm(destructive = true)
-            disk?.first ?: OfflineVoiceModel.installed(ctx) ->
-                Toast.makeText(ctx, "离线语音模型已安装", Toast.LENGTH_SHORT).show()
+                .setPositiveButton("取消下载") { _, _ -> m.cancel() }
+                .setNegativeButton("继续下载", null).create().showWarm(destructive = true)
+            m.installed(ctx) -> AlertDialog.Builder(ctx)
+                .setTitle("删除${m.label}模型？")
+                .setMessage("$deleteNote 需要时可以重新下载。")
+                .setPositiveButton("删除") { _, _ ->
+                    m.delete(ctx)
+                    disk = disk.orEmpty() - m
+                    render()
+                }
+                .setNegativeButton("取消", null).create().showWarm(destructive = true)
             else -> AlertDialog.Builder(ctx)
-                .setTitle("下载离线语音模型")
-                .setMessage(
-                    "k2-fsa/sherpa-onnx 官方发布的中英混合流式识别模型（带标点），约 ${OfflineVoiceModel.mb(OfflineVoiceModel.SIZE)}，" +
-                        "下载后会校验 SHA-256 再解压。\n\n识别完全在手机上进行，声音不会上传。建议连接 Wi-Fi 后下载。"
-                )
-                .setPositiveButton("下载") { _, _ -> OfflineVoiceModel.start(ctx) }
-                .setNegativeButton("以后再说", null)
-                .create()
-                .showWarm()
+                .setTitle("下载${m.label}模型？")
+                .setMessage("约 ${m.mb(m.SIZE)}，建议连 Wi-Fi 下载。来自 sherpa-onnx 官方发布页，下载后会核对文件。识别全在手机上完成，声音不会上传。")
+                .setPositiveButton("下载") { _, _ -> m.start(ctx) }
+                .setNegativeButton("以后再说", null).create().showWarm()
+        }
+    }
+
+    private fun chooseAi() {
+        val all = VoiceAi.entries
+        AlertDialog.Builder(requireContext())
+            .setTitle("让 AI 改准")
+            .setSingleChoiceItems(all.map { "${it.title}\n${it.summary}" }.toTypedArray(), all.indexOf(VoiceAi.of(requireContext()))) { d, i ->
+                d.dismiss()
+                sp.edit().putString(VoiceAi.PREF, all[i].key).apply()
+                VoiceRefiner.resetAi()
+                render()
+                if (all[i] == VoiceAi.Cloud && AiEndpoint.url(requireContext()).isNotEmpty() && VoiceAi.model(requireContext()).isEmpty()) editModel()
+            }
+            .setNegativeButton("取消", null).create().showWarm()
+    }
+
+    private fun editModel() {
+        val ctx = requireContext()
+        val url = AiEndpoint.url(ctx)
+        formDialog(
+            ctx, "听录音用的模型", "填${AiEndpoint.displayName(url)}的语音识别模型名，照网站上写的填。只会聊天的模型听不了录音"
+        ) { ui, box ->
+            val e = ui.edit(box, "模型名", VoiceAi.model(ctx).ifEmpty { VoiceAi.suggestedModel(url) })
+            val save = save@{
+                val name = e.text.toString().trim()
+                if (name.any { it.isWhitespace() }) return@save "模型名里不能有空格"
+                sp.edit().putString(VoiceAi.PREF_MODEL, name).apply()
+                VoiceRefiner.resetAi()
+                render()
+                null
+            }
+            save
         }
     }
 }

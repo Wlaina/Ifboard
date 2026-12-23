@@ -30,11 +30,11 @@ class PrivacyFragment : PaddingPreferenceFragment() {
                 )
                 addPreference(
                     title = "键盘内置翻译与语音输入",
-                    summary = "打开翻译栏输入需翻译文本时才会把待译短句发送给翻译接口；语音输入直接调用系统已授权的语音识别服务（Android SpeechRecognizer），本应用不额外留存录音。"
+                    summary = "只有打开翻译栏打字时，那句话才会发给您选的翻译服务；用离线语言包时文字不离开手机。语音输入用离线模型时声音不离开手机，否则交给系统的语音识别服务。本应用不留存录音。AI 接口默认不用，填了自己的接口才会连。"
                 )
                 addPreference(
-                    title = "版本检查与语法模型下载",
-                    summary = "仅用于向 GitHub 检查 Ifboard 新版本以及下载 / 校验开源的万象语法模型（SHA-256 校验），不包含任何设备跟踪标识符。"
+                    title = "版本检查与模型下载",
+                    summary = "向 GitHub 检查新版本、下载语法模型和语音模型，向 Mozilla 的服务器下载翻译语言包。下载后都会核对校验值，不带任何设备标识。"
                 )
             }
             addCategory("开源透明与许可") {

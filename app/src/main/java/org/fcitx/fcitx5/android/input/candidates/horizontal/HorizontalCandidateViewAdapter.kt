@@ -40,6 +40,14 @@ open class HorizontalCandidateViewAdapter(val theme: Theme) :
         if (!same) notifyDataSetChanged()
     }
 
+    /** 往后拖时接上更多候选 */
+    fun append(more: List<CandidateWord>) {
+        if (more.isEmpty()) return
+        val at = candidates.size
+        candidates += more
+        notifyItemRangeInserted(at, more.size)
+    }
+
     /** 滑动选词停在第几个；-1 表示没有 */
     var pickedIndex = -1
 

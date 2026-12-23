@@ -12,6 +12,7 @@ import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
+import org.fcitx.fcitx5.android.ifboard.SecretStore
 import org.fcitx.fcitx5.android.utils.Const
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.errorRuntime
@@ -75,6 +76,9 @@ object UserDataManager {
     private val externalDir = appContext.getExternalFilesDir(null)!!
     private val recentlyUsedDir = appContext.filesDir.resolve(RecentlyUsed.DIR_NAME)
 
+    /** 接口密钥用这台手机的钥匙加密，带到别处也解不开：不导出，恢复时也不动它 */
+    private const val SECRETS = "${SecretStore.FILE}.xml"
+
     private val mainPrefs get() = File(sharedPrefsDir, "${appContext.packageName}_preferences.xml")
 
     /** 导入之前自动存的一份，后悔了可以换回去 */
@@ -85,7 +89,7 @@ object UserDataManager {
     fun export(dest: OutputStream, timestamp: Long = System.currentTimeMillis(), cloud: Boolean = false) = runCatching {
         ZipOutputStream(dest.buffered()).use { zipStream ->
             // shared_prefs
-            writeFileTree(sharedPrefsDir, "shared_prefs", zipStream) { it == mainPrefs.name }
+            writeFileTree(sharedPrefsDir, "shared_prefs", zipStream) { it == mainPrefs.name || it == SECRETS }
             if (mainPrefs.isFile) {
                 zipStream.putNextEntry(ZipEntry("shared_prefs/${mainPrefs.name}"))
                 zipStream.write(PrefsBackup.withoutPrivate(mainPrefs.readBytes()))
@@ -170,6 +174,7 @@ object UserDataManager {
                 if (externalDir.usableSpace < need || dataBasesDir.usableSpace < need) {
                     error("手机剩余空间不足，需要约 ${need / 1024 / 1024} MB")
                 }
+                File(tempDir, "shared_prefs/$SECRETS").delete()
                 onReplace()
                 val databases = File(tempDir, "databases")
                 if (File(databases, "clbdb").isFile) {

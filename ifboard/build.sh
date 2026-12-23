@@ -15,6 +15,7 @@ fi
 unset _JAVA_OPTIONS JAVA_TOOL_OPTIONS
 export BUILD_VERSION_NAME="${IFB_VERSION:-1.6.0}"
 bash ifboard/fetch-sherpa-onnx.sh
+bash ifboard/offline-translate/build.sh
 ./gradlew --no-daemon --console=plain :plugin:rime:assembleRelease :plugin:anthy:assembleRelease
 bash ifboard/stage-data.sh
 ./gradlew --no-daemon --console=plain :app:assembleRelease "$@"

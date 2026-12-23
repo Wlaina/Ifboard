@@ -50,6 +50,7 @@ import org.fcitx.fcitx5.android.ifboard.UpdateUi
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.voice.OfflineVoiceModel
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceModel
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
@@ -472,14 +473,14 @@ class SetupGuideFragment : Fragment() {
             }
             renderLinks()
         }
-        fun renderVoice(s: OfflineVoiceModel.State) {
+        fun renderVoice(s: VoiceModel.State) {
             voice.select(OfflineVoiceModel.installed(app))
             voice.note.text = when {
-                s is OfflineVoiceModel.State.Downloading ->
+                s is VoiceModel.State.Downloading ->
                     "正在下载 ${OfflineVoiceModel.mb(s.done)} / ${OfflineVoiceModel.mb(s.total)}，可以先继续下一步"
-                s is OfflineVoiceModel.State.Unpacking -> "正在解压…"
-                OfflineVoiceModel.installed(app) -> "已就绪"
-                s is OfflineVoiceModel.State.Failed -> "下载失败：${s.message}。点按重试"
+                s is VoiceModel.State.Unpacking -> "正在解压…"
+                OfflineVoiceModel.installed(app) -> "已就绪。想认得更准，再到设置 →「语音输入」里装「精准识别」"
+                s is VoiceModel.State.Failed -> "下载失败：${s.message}。点按重试"
                 else -> "没有网络也能说话打字，录音不离开手机，自动加标点。" +
                     "不装也能用语音按钮，只是要靠手机系统的识别，多数需要联网。" +
                     "点按下载（${OfflineVoiceModel.mb(OfflineVoiceModel.SIZE)}）"

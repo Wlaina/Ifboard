@@ -11,6 +11,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.InputFeedbacks.HapticStyle
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
@@ -98,6 +99,20 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             false
         ) { hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled }
         val hapticOnRepeat = switch(R.string.haptic_on_repeat, "haptic_on_repeat", false)
+        val hapticStyle = enumList(
+            R.string.ifb_haptic_style,
+            "ifb_haptic_style",
+            // 以前自己调过时长的，接着用那套
+            if (sharedPreferences.getInt("button_vibration_press_milliseconds", 0) != 0 ||
+                sharedPreferences.getInt("button_vibration_long_press_milliseconds", 0) != 0
+            ) HapticStyle.Custom else HapticStyle.System
+        ) { hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled }
+        val hapticStrength = int(
+            R.string.ifb_haptic_strength, "ifb_haptic_strength", 50, 5, 100, "%", 5
+        ) {
+            hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled &&
+                hapticStyle.getValue() != HapticStyle.System && hapticStyle.getValue() != HapticStyle.Custom
+        }
 
         val buttonPressVibrationMilliseconds: ManagedPreference.PInt
         val buttonLongPressVibrationMilliseconds: ManagedPreference.PInt
@@ -115,7 +130,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 100,
                 "ms",
                 defaultLabel = R.string.system_default
-            ) { hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled }
+            ) { hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled && hapticStyle.getValue() == HapticStyle.Custom }
             buttonPressVibrationMilliseconds = primary
             buttonLongPressVibrationMilliseconds = secondary
         }
@@ -136,7 +151,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 255,
                 defaultLabel = R.string.system_default
             ) {
-                (hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled)
+                (hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled) && hapticStyle.getValue() == HapticStyle.Custom
                         // hide this if using default duration
                         && (buttonPressVibrationMilliseconds.getValue() != 0 || buttonLongPressVibrationMilliseconds.getValue() != 0)
                         && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appContext.vibrator.hasAmplitudeControl())
@@ -240,6 +255,12 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val candidateSlide = enumList(
             R.string.ifb_candidate_slide, "ifb_candidate_slide",
             org.fcitx.fcitx5.android.input.keyboard.CandidateSlideArea.Space
+        )
+        val candidateBarScroll = switch(R.string.ifb_candidate_bar_scroll, "ifb_candidate_bar_scroll", true)
+        /** 候选栏上往下滑 */
+        val candidatePull = enumList(
+            R.string.ifb_candidate_pull, "ifb_candidate_pull",
+            org.fcitx.fcitx5.android.input.candidates.horizontal.CandidatePullAction.Expand
         )
         // Gboard style glide typing on the letter keyboard
         val swipeDistance = enumList(R.string.ifb_swipe_distance, "key_swipe_distance", SwipeDistance.Standard)

@@ -248,13 +248,33 @@ object GlideTyping {
     // ---------------------------------------------------------------- 个人习惯
     // 滑行猜错、你点了另一个候选时，记下那个编码；下次同样的手势就更偏向它（Gboard 式个人适应）。
 
-    /** 每点选一次加的先验（freq 是对数词频，常见词约 12~15，相邻候选常差 1~2） */
-    private const val USER_STEP = 2.5f
-    private const val USER_MAX = 7.5f
+    /**
+     * 每教一次至少加的先验（freq 是对数词频，常见词约 12~15，相邻候选常差 1~2）。
+     * 加得多，路径相近的另一个词就滑不出来了：试过几档，0.6 时两个词合起来认对的最多，再教一次会继续加
+     */
+    private const val USER_STEP = 0.6f
+    private const val USER_MAX = 10f
+    /** 教一次后要比原来的结果高出多少 */
+    private const val USER_LEAD = 0.6f
+    /** 平时点打的词：每次加一点，封顶低得多 */
+    private const val TYPED_STEP = 0.25f
+    private const val TYPED_MAX = 2f
     private const val USER_FILE = "glide_user.txt"
+    private const val WORDS_FILE = "glide_words.txt"
+    private const val MAX_BOOST = 4000
+    private const val MAX_WORDS = 1500
+    /** 词典里没有的词，点打过几次才加进来 */
+    private const val WORD_MIN_COUNT = 3
+
+    private class UserWord(var word: String, var count: Int)
+
     private val userBoost = HashMap<Mode, HashMap<String, Float>>()
+    private val userWords = HashMap<Mode, LinkedHashMap<String, UserWord>>()
+    /** 用户自己的词单独一份小词表，和主词表一起解码 */
+    @Volatile private var extraDicts: Map<Mode, Dict> = emptyMap()
     @Volatile private var userDir: File? = null
     @Volatile private var userLoaded = false
+    private var unsaved = 0
 
     private fun ensureUserLoaded(context: Context) {
         if (userLoaded) return
@@ -271,47 +291,191 @@ object GlideTyping {
                     val v = p[2].toFloatOrNull() ?: return@forEachLine
                     userBoost.getOrPut(m) { HashMap() }[p[1]] = v.coerceIn(0f, USER_MAX)
                 }
+                val w = File(dir, WORDS_FILE)
+                if (w.exists()) w.forEachLine { line ->
+                    val p = line.split('\t')
+                    if (p.size != 4) return@forEachLine
+                    val m = runCatching { Mode.valueOf(p[0]) }.getOrNull() ?: return@forEachLine
+                    userWords.getOrPut(m) { LinkedHashMap() }[p[1]] = UserWord(p[2], p[3].toIntOrNull() ?: return@forEachLine)
+                }
             }.onFailure { Timber.w(it, "glide user file") }
+            rebuildExtraLocked()
             userLoaded = true
         }
     }
 
-    private fun applyUser(mode: Mode) {
-        val d = dictFor(mode) ?: return
-        val map = synchronized(userBoost) { userBoost[mode]?.toMap() }
-        if (map.isNullOrEmpty()) { d.user = null; return }
-        val arr = FloatArray(d.codes.size)
-        var any = false
-        val idx = d.codeToIdx
-        if (idx != null) {
-            for ((code, v) in map) idx[code]?.let { arr[it] = v; any = true }
-        } else {
-            for (i in d.codes.indices) map[d.codes[i]]?.let { arr[i] = it; any = true }
-        }
-        d.user = if (any) arr else null
+    private fun rebuildExtraLocked() {
+        extraDicts = userWords.mapNotNull { (m, words) ->
+            val list = words.entries.filter { it.value.count >= WORD_MIN_COUNT }
+            if (list.isEmpty()) null else m to buildDict(
+                Array(list.size) { list[it].key }, Array(list.size) { list[it].value.word },
+                FloatArray(list.size) { 10.5f + 0.35f * min(list[it].value.count, 8) }
+            )
+        }.toMap()
     }
 
-    /** 用户在滑行之后改选了 [code]（同一手势的另一个候选）：以后更偏向它 */
-    fun recordChoice(context: Context, mode: Mode, code: String) {
-        if (code.isEmpty()) return
+    private fun applyUser(mode: Mode) {
+        val map = synchronized(userBoost) { userBoost[mode]?.toMap() }
+        for (d in listOfNotNull(dictFor(mode), extraDicts[mode])) {
+            if (map.isNullOrEmpty()) { d.user = null; continue }
+            val arr = FloatArray(d.codes.size)
+            var any = false
+            val idx = d.codeToIdx
+            if (idx != null) {
+                for ((code, v) in map) idx[code]?.let { arr[it] = v; any = true }
+            } else {
+                for (i in d.codes.indices) map[d.codes[i]]?.let { arr[i] = it; any = true }
+            }
+            d.user = if (any) arr else null
+        }
+    }
+
+    private fun saveUser() {
+        val dir = userDir ?: return
+        val boosts = StringBuilder()
+        val words = StringBuilder()
+        synchronized(userBoost) {
+            unsaved = 0
+            for ((m, map) in userBoost) {
+                // 记太多时先忘掉影响最小的
+                if (map.size > MAX_BOOST) map.entries.sortedBy { it.value }.take(map.size - MAX_BOOST).forEach { map.remove(it.key) }
+                for ((c, v) in map) boosts.append(m.name).append('\t').append(c).append('\t').append(v).append('\n')
+            }
+            for ((m, map) in userWords) {
+                if (map.size > MAX_WORDS) map.entries.sortedBy { it.value.count }.take(map.size - MAX_WORDS).map { it.key }.forEach { map.remove(it) }
+                for ((c, w) in map) words.append(m.name).append('\t').append(c).append('\t').append(w.word).append('\t').append(w.count).append('\n')
+            }
+        }
+        runCatching {
+            for ((name, text) in listOf(USER_FILE to boosts, WORDS_FILE to words)) {
+                val tmp = File(dir, "$name.tmp")
+                tmp.writeText(text.toString())
+                tmp.renameTo(File(dir, name))
+            }
+        }.onFailure { Timber.w(it, "glide user save") }
+    }
+
+    /** 学到了多少：给设置页看 */
+    fun learnedCount(context: Context): Int {
+        ensureUserLoaded(context)
+        return synchronized(userBoost) {
+            userBoost.values.sumOf { m -> m.count { it.value > 0f } } + userWords.values.sumOf { m -> m.count { it.value.count >= WORD_MIN_COUNT } }
+        }
+    }
+
+    fun clearLearned(context: Context) {
         ensureUserLoaded(context)
         synchronized(userBoost) {
-            val m = userBoost.getOrPut(mode) { HashMap() }
-            m[code] = ((m[code] ?: 0f) + USER_STEP).coerceAtMost(USER_MAX)
+            userBoost.clear()
+            userWords.clear()
+            rebuildExtraLocked()
         }
         executor.execute {
-            applyUser(mode)
-            val dir = userDir ?: return@execute
-            runCatching {
-                val sb = StringBuilder()
-                synchronized(userBoost) {
-                    for ((m, map) in userBoost) for ((c, v) in map) sb.append(m.name).append('\t').append(c).append('\t').append(v).append('\n')
-                }
-                val tmp = File(dir, "$USER_FILE.tmp")
-                tmp.writeText(sb.toString())
-                tmp.renameTo(File(dir, USER_FILE))
-            }.onFailure { Timber.w(it, "glide user save") }
+            Mode.entries.forEach { applyUser(it) }
+            saveUser()
         }
+    }
+
+    /** 只看路径，不看词频：[code] 和这条手势有多像。对不上返回 null */
+    internal fun pathScore(g: GlideLearner.Gesture, code: String): Float? {
+        if (code.length < 2 || code.any { it !in 'a'..'z' }) return null
+        val one = buildDict(arrayOf(code), arrayOf(code), floatArrayOf(0f), validSyllables = NO_SYLLABLES)
+        return decodeWithDict(g.xy, g.n, g.geometry, one, g.mode, 1).firstOrNull()?.score
+    }
+
+    private val NO_SYLLABLES = HashSet<String>()
+
+    /** 路径分比当时给出的词差这么多以内，才相信用户想滑的是它 */
+    internal const val FIT_GAP = 6f
+    internal const val FIT_FLOOR = -14f
+
+    internal val learnSink = object : GlideLearner.Sink {
+        override fun fits(g: GlideLearner.Gesture, code: String): Boolean {
+            val s = pathScore(g, code) ?: return false
+            val best = pathScore(g, g.best) ?: 0f
+            return s >= FIT_FLOOR && s >= best - FIT_GAP
+        }
+
+        /** 加到下次同样的手势能排第一为止 */
+        override fun missed(g: GlideLearner.Gesture, code: String, word: String) = executor.execute {
+            userDir ?: return@execute
+            learnMissed(g, code, word)
+            applyUser(g.mode)
+            saveUser()
+        }
+
+        override fun typed(mode: Mode, code: String, word: String) = executor.execute {
+            userDir ?: return@execute
+            if (dictFor(mode) == null) return@execute
+            if (noteTyped(mode, code, word)) {
+                applyUser(mode)
+                saveUser()
+            }
+        }
+    }
+
+    internal fun learnMissed(g: GlideLearner.Gesture, code: String, word: String) {
+        val mode = g.mode
+        val known = dictFor(mode)?.let { d -> d.codeToIdx?.containsKey(code) ?: d.codes.contains(code) } == true
+        if (!known && word.isNotEmpty()) synchronized(userBoost) {
+            val e = userWords.getOrPut(mode) { LinkedHashMap() }.getOrPut(code) { UserWord(word, 0) }
+            e.word = word
+            e.count = max(e.count + 1, WORD_MIN_COUNT)
+            rebuildExtraLocked()
+        }
+        val w = when (mode) { Mode.Flypy -> w.freqFlypy; Mode.Pinyin -> w.freqPinyin; Mode.English -> w.freqEnglish }
+        val now = decode(g.xy, g.n, g.geometry, mode, 12)
+        val top = now.firstOrNull { it.code != code }
+        val mine = now.firstOrNull { it.code == code }?.score ?: ((pathScore(g, code) ?: return) + w * 8f)
+        val need = if (top == null) 0f else (top.score - mine) / w + USER_LEAD
+        synchronized(userBoost) {
+            val m = userBoost.getOrPut(mode) { HashMap() }
+            m[code] = ((m[code] ?: 0f) + max(USER_STEP, need)).coerceAtMost(USER_MAX)
+        }
+    }
+
+    /** 点打出来的词。返回真表示攒够了，该让它生效并存盘 */
+    internal fun noteTyped(mode: Mode, code: String, word: String): Boolean {
+        val d = dictFor(mode) ?: return false
+        val known = d.codeToIdx?.containsKey(code) ?: englishCodes(d).contains(code)
+        return synchronized(userBoost) {
+            if (known) {
+                val m = userBoost.getOrPut(mode) { HashMap() }
+                val v = m[code] ?: 0f
+                if (v < TYPED_MAX) m[code] = min(v + TYPED_STEP, TYPED_MAX)
+            } else {
+                val fine = if (mode == Mode.English) code.length in 3..16 else word.length in 2..4 && word.all { it in '\u4e00'..'\u9fff' }
+                if (!fine) return false
+                val e = userWords.getOrPut(mode) { LinkedHashMap() }.getOrPut(code) { UserWord(word, 0) }
+                e.word = word
+                e.count++
+                if (e.count == WORD_MIN_COUNT) rebuildExtraLocked()
+            }
+            ++unsaved >= SAVE_EVERY
+        }
+    }
+
+    private const val SAVE_EVERY = 12
+    private var englishSet: Pair<Dict, HashSet<String>>? = null
+
+    private fun englishCodes(d: Dict): HashSet<String> {
+        englishSet?.let { if (it.first === d) return it.second }
+        return d.codes.toHashSet().also { englishSet = d to it }
+    }
+
+    internal fun resetLearnedForTest() = synchronized(userBoost) {
+        userBoost.clear(); userWords.clear(); extraDicts = emptyMap()
+        Mode.entries.forEach { dictFor(it)?.user = null }
+    }
+
+    internal fun applyUserForTest(mode: Mode) {
+        synchronized(userBoost) { rebuildExtraLocked() }
+        applyUser(mode)
+    }
+
+    /** 键盘收起时把还没写的存下来 */
+    fun flushLearned() {
+        if (unsaved > 0) executor.execute { Mode.entries.forEach { applyUser(it) }; saveUser() }
     }
 
     /** load [mode]'s word list synchronously; [open] maps a path inside rime-data to its stream (also used by tests) */
@@ -795,7 +959,12 @@ object GlideTyping {
             Mode.Flypy -> flypyDict
             Mode.English -> english
         } ?: return emptyList()
-        return decodeWithDict(xy, n, g, dict, mode, limit)
+        val main = decodeWithDict(xy, n, g, dict, mode, limit)
+        val extra = extraDicts[mode] ?: return main
+        val mine = decodeWithDict(xy, n, g, extra, mode, limit)
+        if (mine.isEmpty()) return main
+        // 同一个编码留有字的那个（「按拐点读出的编码」没有字）
+        return (mine + main.filter { m -> mine.none { it.code == m.code } }).sortedByDescending { it.score }.take(limit)
     }
 
     /** 多语言拉丁词典滑行解码（复用到 a..z 折叠编码，输出带变音的原词） */

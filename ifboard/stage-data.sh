@@ -66,6 +66,11 @@ cp ifboard/data/schemas/*.schema.yaml $R/
 for f in $R/*.schema.yaml; do
   grep -q '^  packs: \[ifb_user\]' "$f" || sed -i '/^translator:/,/^[a-z_]*:$/ s/^  dictionary: rime_ice\b.*$/&\n  packs: [ifb_user]/' "$f"
 done
+# 导入的词库里自带编码的字词（ifb_codes.lua）：全拼和双拼都带上；九键、14/18 键打出来的不是原编码，用不上
+for f in $R/rime_ice.schema.yaml $R/double_pinyin*.schema.yaml; do
+  grep -q 'lua_filter@\*ifb_codes' "$f" || sed -i '0,/^    - simplifier@emoji/s//    - lua_filter@*ifb_codes\n    - simplifier@emoji/' "$f"
+  grep -q 'lua_filter@\*ifb_codes' "$f" || { echo "ifb_codes not added to $f" >&2; exit 1; }
+done
 # 墨奇音形（小鹤双拼 + 开源形码，四码上屏）
 mkdir -p $R/lua/sbxlm
 cp ifboard/data/schemas/moqi/*.yaml $R/

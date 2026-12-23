@@ -242,7 +242,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         ic.commitText(alt, 1)
         ic.endBatchEdit()
         // 滑行猜错被改选：记住，下次同样的手势更偏向这个词
-        GlideTyping.recordChoice(context, GlideTyping.Mode.English, GlideTyping.englishCode(alt))
+        GlideLearner.onPicked(GlideTyping.Mode.English, GlideTyping.englishCode(alt), alt)
     }
 
     private val popupActionListener: PopupActionListener by lazy {
@@ -376,6 +376,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             else -> TextKeyboard.Name
         }
         switchLayout(targetLayout, remember = false)
+        GlideLearner.reset()
+        GlideLearner.allowed = GlideLearner.enabled(context) && WordLearner.allowedFor(info)
         if (glideAltWord != null) {
             glideAltWord = null
             bar.clearGlideCandidates()
@@ -493,6 +495,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     override fun onDetached() {
+        GlideTyping.flushLearned()
         autoCapsHandler.removeCallbacks(autoCapsRunnable)
         autoCapsHandler.removeCallbacks(tokenRunnable)
         tokenShown = null

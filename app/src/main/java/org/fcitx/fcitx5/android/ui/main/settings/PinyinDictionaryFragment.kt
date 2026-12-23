@@ -153,7 +153,7 @@ class PinyinDictionaryFragment : Fragment(), OnItemChangedListener<PinyinDiction
         lifecycleScope.launch {
             val id = IMPORT_ID++
             val fileName = cr.queryFileName(uri) ?: return@launch
-            if (PinyinDictionary.Type.fromFileName(fileName) == null && !PinyinDictManager.isYaml(fileName)) {
+            if (!PinyinDictManager.isSupported(fileName)) {
                 ctx.importErrorDialog(R.string.invalid_dict)
                 return@launch
             }
@@ -226,6 +226,7 @@ class PinyinDictionaryFragment : Fragment(), OnItemChangedListener<PinyinDiction
 
     override fun onItemRemoved(idx: Int, item: PinyinDictionary) {
         item as LibIMEDictionary
+        UserDicts.codesOf(item).delete()
         item.file.delete()
         dustman.remove(item.name)
     }

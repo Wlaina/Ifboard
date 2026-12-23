@@ -16,6 +16,8 @@ import android.content.Context
 import org.fcitx.fcitx5.android.core.CandidateWord
 import timber.log.Timber
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 object TypoCorrector {
 
@@ -117,6 +119,8 @@ object TypoCorrector {
         loadOffsets(p.getString(PREFS_KEY, null))
         learnedTotal = p.getInt(PREFS_SAMPLES, 0)
         resetAt = p.getLong(PREFS_RESET_AT, 0L)
+        declined.clear()
+        p.getString(PREFS_DECLINED, null)?.split(',')?.filterTo(declined) { it.isNotEmpty() }
         updatedAt = p.getLong(PREFS_UPDATED_AT, if (learnedTotal > 0) 1L else 0L)
         return p
     }
@@ -143,6 +147,7 @@ object TypoCorrector {
     fun resetTouchModel(context: Context) {
         resetOffsets()
         learnedTotal = 0
+        declined.clear()
         val now = System.currentTimeMillis()
         updatedAt = now
         resetAt = now
@@ -150,6 +155,7 @@ object TypoCorrector {
         runCatching {
             p.edit()
                 .remove(PREFS_KEY)
+                .remove(PREFS_DECLINED)
                 .putInt(PREFS_SAMPLES, 0)
                 .putLong(PREFS_UPDATED_AT, now)
                 .putLong(PREFS_RESET_AT, now)
@@ -218,6 +224,29 @@ object TypoCorrector {
         taps.clear()
     }
 
+    // ------------------------------------------------------------------ 用户否掉的纠正
+
+    /** 刚才自动顶到首位的纠正：打的什么 → 改成了什么 */
+    private var promoted: Pair<String, Suggestion>? = null
+
+    /** 顶上去却没被要的纠正；再遇到就只放在第二位，不再抢首位 */
+    private val declined = LinkedHashSet<String>()
+    private const val PREFS_DECLINED = "declined_v1"
+    private const val MAX_DECLINED = 200
+
+    private fun declinedKey(typed: String, code: String) = "${mode.name}:$typed>$code"
+
+    private fun rememberDeclined(typed: String, word: String) {
+        val (t, s) = promoted ?: return
+        promoted = null
+        if (t != typed || s.word == word) return
+        val key = declinedKey(t, s.code)
+        declined.remove(key)
+        declined.add(key)
+        while (declined.size > MAX_DECLINED) declined.remove(declined.first())
+        prefs?.edit()?.putString(PREFS_DECLINED, declined.joinToString(","))?.apply()
+    }
+
     /** 选中了 Rime 自己的候选：优先反查词典真实编码以兼容 Rime 自带纠错，再退回合法音节直学 */
     @Synchronized
     fun onEngineCandidateSelected(word: String) {
@@ -227,7 +256,11 @@ object TypoCorrector {
             val matched = findBestMatchingCode(word, taps.size, dict)
             val typed = typedNow()
             val codeToLearn = matched ?: typed.takeIf { pinyinSyllableCount(it) == word.length }
-            if (codeToLearn != null) learn(codeToLearn)
+            rememberDeclined(typed, word)
+            if (codeToLearn != null) {
+                learn(codeToLearn)
+                GlideLearner.onTyped(mode, codeToLearn, word)
+            }
             taps.clear()
             return
         }
@@ -236,7 +269,11 @@ object TypoCorrector {
             val dict = GlideTyping.flypyDict
             val matched = findBestMatchingCode(word, drop, dict)
             val codeToLearn = matched ?: typedPrefixIfValidFlypy(drop)
-            if (codeToLearn != null) learn(codeToLearn)
+            if (drop == taps.size) rememberDeclined(typedNow(), word)
+            if (codeToLearn != null) {
+                learn(codeToLearn)
+                GlideLearner.onTyped(mode, codeToLearn, word)
+            }
         }
         if (drop >= taps.size) {
             taps.clear()
@@ -249,6 +286,10 @@ object TypoCorrector {
     @Synchronized
     fun onCorrectionSelected(code: String) {
         if (code.length == taps.size) learn(code)
+        if (code.isNotEmpty()) {
+            declined.remove(declinedKey(typedNow(), code))
+            GlideTyping.dictFor(mode)?.let { d -> d.codeToIdx?.get(code)?.let { GlideLearner.onTyped(mode, code, d.outputs[it]) } }
+        }
         taps.clear()
     }
 
@@ -608,7 +649,10 @@ object TypoCorrector {
      */
     @Synchronized
     fun suggest(rimeCandidates: Array<CandidateWord>, g: GlideTyping.Geometry? = null): List<Suggestion> =
-        if (mode == GlideTyping.Mode.Pinyin) suggestPinyin(rimeCandidates, g) else suggestFlypy(rimeCandidates, g)
+        // 正好是导入词库里的编码（小鹤音形的 aaod）：不是打错的拼音
+        (if (org.fcitx.fcitx5.android.ifboard.UserDicts.isUserCode(typedNow())) emptyList()
+        else if (mode == GlideTyping.Mode.Pinyin) suggestPinyin(rimeCandidates, g) else suggestFlypy(rimeCandidates, g))
+            .also { list -> promoted = list.firstOrNull()?.takeIf { it.promotePrimary }?.let { typedNow() to it } }
 
     private fun suggestFlypy(rimeCandidates: Array<CandidateWord>, g: GlideTyping.Geometry?): List<Suggestion> {
         val dict = GlideTyping.flypyDict ?: return emptyList()
@@ -657,16 +701,30 @@ object TypoCorrector {
             }
             pairs.sortByDescending { it.ll }
             val top = pairs.take(MAX_PAIRS_PER_SYLLABLE)
-            if (top.isEmpty()) return emptyList()
+            if (top.isEmpty()) {
+                beam = emptyList()
+                break
+            }
             val next = ArrayList<Partial>(beam.size * top.size)
             for (p in beam) for (q in top) next.add(Partial(p.code + q.code, p.ll + q.ll))
             next.sortByDescending { it.ll }
             beam = next.take(400)
         }
 
+        val all = beam.mapTo(ArrayList(beam.size + n)) { it.code to it.ll }
+        if (hasInvalidSyllable) {
+            // 相邻两键打反了（ju 打成 uj）：换过来就全是合法音节的才算
+            for (i in 0 until n - 1) {
+                if (typed[i] == typed[i + 1]) continue
+                val c = typed.toCharArray()
+                c[i] = typed[i + 1]; c[i + 1] = typed[i]
+                val code = String(c)
+                if ((0 until expectedChars).all { code.substring(2 * it, 2 * it + 2) in validSyl }) all.add(code to literalLl - SWAP_COST)
+            }
+        }
         return decide(
             rimeCandidates, promotePrimary, typed, literalLl, literalFreq,
-            beam.map { it.code to it.ll }, dict, hitCode
+            all, dict, hitCode
         ) { word -> word.length == expectedChars }
     }
 
@@ -701,6 +759,8 @@ object TypoCorrector {
         val literalFreq = codeToIdx[typed]?.let { dict.freq[it] }
 
         val cands = Array(n) { keyCandidates(taps[it], geom) }
+        // 整串切不成拼音：除了按偏，还可能是两个字母打反、漏了一个或多打一个
+        val edited = if (invalid && n >= 4) editedCodes(typed, cands, sorted, literalLl) else emptyList()
         var beam = listOf(Partial("", 0f))
         for (i in 0 until n) {
             val next = ArrayList<Partial>(beam.size * 4)
@@ -708,15 +768,51 @@ object TypoCorrector {
                 val code = p.code + ('a' + kc.k)
                 if (hasPrefix(sorted, code)) next.add(Partial(code, p.ll + kc.ll))
             }
-            if (next.isEmpty()) return emptyList()
+            if (next.isEmpty()) {
+                beam = emptyList()
+                break
+            }
             next.sortByDescending { it.ll }
             beam = if (next.size > PINYIN_BEAM) next.subList(0, PINYIN_BEAM) else next
         }
         return decide(
             rimeCandidates, promotePrimary, typed, literalLl, literalFreq,
-            beam.map { it.code to it.ll }, dict, hitCode
+            beam.map { it.code to it.ll } + edited, dict, hitCode
         ) { true }
     }
+
+    /** 打反、漏打、多打各扣多少（对数似然）；同一个键连着多出一下更常见，扣得少 */
+    internal var SWAP_COST = 4.5f
+    internal var MISS_COST = 6.5f
+    internal var EXTRA_COST = 6.0f
+    internal var DOUBLE_COST = 3.5f
+
+    /** 恰好改一处（打反 / 漏一个 / 多一个）后仍是词典编码的串；其余字母照手指按到的算 */
+    private fun editedCodes(typed: String, cands: Array<List<KeyCand>>, sorted: Array<String>, literalLl: Float): List<Pair<String, Float>> {
+        val n = typed.length
+        // 先算出前缀最远能走到哪：改动点必须在它之前或正好在那里
+        var reach = 0
+        while (reach < n && hasPrefix(sorted, typed.substring(0, reach + 1))) reach++
+        val out = HashMap<String, Float>()
+        fun add(code: String, cost: Float) {
+            if (isCode(sorted, code)) out[code] = max(out[code] ?: -Float.MAX_VALUE, literalLl - cost)
+        }
+        for (i in 0..min(reach, n)) {
+            if (i < n - 1 && typed[i] != typed[i + 1]) {
+                add(typed.substring(0, i) + typed[i + 1] + typed[i] + typed.substring(i + 2), SWAP_COST)
+            }
+            if (i < n) {
+                val twice = i > 0 && typed[i - 1] == typed[i] || i < n - 1 && typed[i + 1] == typed[i]
+                add(typed.removeRange(i, i + 1), if (twice) DOUBLE_COST else EXTRA_COST)
+            }
+            val head = typed.substring(0, i)
+            val tail = typed.substring(i)
+            for (c in 'a'..'z') if (hasPrefix(sorted, head + c)) add(head + c + tail, MISS_COST)
+        }
+        return out.map { it.key to it.value }
+    }
+
+    private fun isCode(sorted: Array<String>, code: String) = sorted.binarySearch(code) >= 0
 
     private const val PINYIN_BEAM = 300
 
@@ -751,12 +847,16 @@ object TypoCorrector {
         // 原串不是词典词条时，Rime 多半是在拿单字拼句子：给它一个中等偏低的先验
         val literalPrior = literalFreq ?: SENTENCE_PRIOR
         val found = ArrayList<Suggestion>(8)
+        // Rime 首选本来就是对的（它自己也会纠一部分错）：别用别的词去顶它
+        val topWord = rimeCandidates.firstOrNull()?.text
+        var topScore = -Float.MAX_VALUE
         for ((code, ll) in beam) {
             if (code == typed) continue
             val idx = codeToIdx[code] ?: continue
             val word = dict.outputs[idx]
+            if (word == topWord) topScore = max(topScore, ll - literalLl + FREQ_WEIGHT * (dict.prior(idx) - literalPrior))
             if (!wordOk(word) || word in seenWords) continue
-            val freq = dict.freq[idx]
+            val freq = dict.prior(idx)
             val spatialDrop = literalLl - ll // 通常 >= 0；越小说明触点越像这个词
             // ln [P(纠错词 | 触点) / P(原串 | 触点)]
             val logRatio = -spatialDrop + FREQ_WEIGHT * (freq - literalPrior)
@@ -778,6 +878,12 @@ object TypoCorrector {
         }
 
         if (found.isEmpty()) return emptyList()
+        for (i in found.indices) {
+            val s = found[i]
+            if (s.promotePrimary && (s.score <= topScore || declinedKey(typed, s.code) in declined)) {
+                found[i] = s.copy(promotePrimary = false)
+            }
+        }
         // 置顶的在前，其余按后验比排序
         found.sortWith(compareByDescending<Suggestion> { it.promotePrimary }.thenByDescending { it.score })
         val maxOut = if (found[0].promotePrimary) 4 else 2

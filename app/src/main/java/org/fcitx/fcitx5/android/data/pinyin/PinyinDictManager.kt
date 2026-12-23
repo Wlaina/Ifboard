@@ -58,15 +58,24 @@ object PinyinDictManager {
         YAML.firstOrNull { fileName.endsWith(it, ignoreCase = true) }?.let { fileName.dropLast(it.length) }
             ?: fileName.substringBeforeLast('.')
 
-    fun isYaml(fileName: String) = YAML.any { fileName.endsWith(it, ignoreCase = true) }
+    private fun isText(fileName: String) =
+        (YAML + listOf(".txt", ".ini")).any { fileName.endsWith(it, ignoreCase = true) }
+
+    /** 能导入的文件：搜狗 .scel、libime .dict，和各种文本词库 */
+    fun isSupported(fileName: String) = PinyinDictionary.Type.fromFileName(fileName) != null || isText(fileName)
 
     /** 文本词库各家写法不同，先整理成引擎认的格式 */
     private fun importText(source: File, name: String): LibIMEDictionary {
         val dir = File(appContext.cacheDir, "dict-import").apply { mkdirs() }
         val text = File(dir, "$name.txt")
         try {
-            UserDicts.normalize(source, text)
-            return importFromFile(text).getOrThrow()
+            val codes = File(dir, "$name.${UserDicts.CODES_EXT}")
+            UserDicts.normalize(source, text, codes)
+            return importFromFile(text).getOrThrow().also {
+                val target = UserDicts.codesOf(it)
+                target.delete()
+                if (codes.isFile) codes.copyTo(target)
+            }
         } finally {
             dir.deleteRecursively()
         }
@@ -93,7 +102,7 @@ object PinyinDictManager {
             stream.copyTo(it)
         }
         return try {
-            if (isYaml(name) || name.endsWith(".txt")) runCatching { importText(tempFile, nameOf(name)) }
+            if (isText(name)) runCatching { importText(tempFile, nameOf(name)) }
             else importFromFile(tempFile)
         } finally {
             tempFile.delete()

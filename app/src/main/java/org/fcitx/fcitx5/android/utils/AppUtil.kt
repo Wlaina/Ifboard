@@ -41,6 +41,9 @@ object AppUtil {
         })
     }
 
+    fun launchMainToTranslate(context: Context) =
+        launchMainToDest(context, SettingsRoute.CategoryTranslate())
+
     fun launchMainToKeyboard(context: Context) =
         launchMainToDest(context, SettingsRoute.VirtualKeyboard)
 
