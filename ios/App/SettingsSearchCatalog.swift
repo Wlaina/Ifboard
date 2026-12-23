@@ -626,6 +626,22 @@ enum SettingsSearchCatalog {
             subtitle: "将键区缩窄靠左或靠右，方便单手打字",
             keywords: "单手 靠左 靠右 缩窄 onehanded ds dsms"
         ),
+        SearchableSettingItem(
+            id: "landscapeSplit",
+            category: .keys,
+            sectionTitle: "键盘行为",
+            title: "iPhone 横屏时左右分开",
+            subtitle: "横过来时按键分到两边",
+            keywords: "横屏 分体 分开 拇指 hp ft"
+        ),
+        SearchableSettingItem(
+            id: "landscapeSplitGap",
+            category: .keys,
+            sectionTitle: "键盘行为",
+            title: "横屏时中间空多宽",
+            subtitle: "横屏分开时中间的宽度",
+            keywords: "横屏 分体 宽度 hp"
+        ),
 
         // MARK: 4b. 平板（仅 iPad 可搜索与显示）
         SearchableSettingItem(
@@ -717,6 +733,30 @@ enum SettingsSearchCatalog {
             title: "按键圆角大小",
             subtitle: "调节普通按键圆角大小",
             keywords: "圆角 半径 药丸 方形 radius yj"
+        ),
+        SearchableSettingItem(
+            id: "letterScalePercent",
+            category: .appearance,
+            sectionTitle: "按键样式与尺寸",
+            title: "字母大小",
+            subtitle: "按键上的字母画多大（70%~130%）",
+            keywords: "字母 字体 大小 放大 缩小 zmdx"
+        ),
+        SearchableSettingItem(
+            id: "keyPillShape",
+            category: .appearance,
+            sectionTitle: "按键样式与尺寸",
+            title: "回车和 ?123 画成胶囊",
+            subtitle: "关掉就和别的键一样的圆角",
+            keywords: "胶囊 药丸 回车 形状 圆角 jn"
+        ),
+        SearchableSettingItem(
+            id: "keyboardSidePadding",
+            category: .appearance,
+            sectionTitle: "按键样式与尺寸",
+            title: "键盘两侧留白",
+            subtitle: "把按键往中间收一点",
+            keywords: "留白 边距 两侧 曲面 误触 lb"
         ),
         SearchableSettingItem(
             id: "keyBorder",

@@ -250,9 +250,29 @@ final class KeyboardView: UIView {
     private var isPadDevice: Bool {
         traitCollection.userInterfaceIdiom == .pad
     }
-    /// 浮动小键盘（宽度 < 480pt）或 iPhone 上始终为 0，按手机连续布局显示
+    /// iPhone 横屏时按键分到两边，中间空出宽度的百分之几；0 为不分开
+    var landscapeSplitGapPercent: Int = 0 {
+        didSet {
+            guard oldValue != landscapeSplitGapPercent, !isPadDevice, layoutMetrics.isLandscape else { return }
+            relayout()
+        }
+    }
+    /// 字母画多大（百分比）
+    var letterScalePercent: Int = 100 {
+        didSet { if oldValue != letterScalePercent { invalidateStaticKeys() } }
+    }
+    /// 回车和 ?123 画成两头圆的胶囊
+    var keyPillShape: Bool = true {
+        didSet { if oldValue != keyPillShape { invalidateStaticKeys() } }
+    }
+
+    /// 浮动小键盘（宽度 < 480pt）和竖着的 iPhone 上为 0，按手机连续布局显示
     private var effectiveSplitGapRatio: CGFloat {
-        guard isPadDevice, ipadSplitKeyboardEnabled, bounds.width >= KeyboardLayout.minimumWidthForSplit else {
+        guard bounds.width >= KeyboardLayout.minimumWidthForSplit else { return 0 }
+        if !isPadDevice {
+            return layoutMetrics.isLandscape && landscapeSplitGapPercent > 0 ? CGFloat(landscapeSplitGapPercent) / 100 : 0
+        }
+        guard ipadSplitKeyboardEnabled else {
             return 0
         }
         return CGFloat(min(38, max(16, ipadSplitGapPercent))) / 100.0
@@ -1278,9 +1298,10 @@ final class KeyboardView: UIView {
     }
 
     private func baseCornerRadius(for key: Key) -> CGFloat {
-        if key.isPill {
+        if key.isPill && keyPillShape {
             return key.frame.height / 2
         }
+        if keyCornerRadiusOverride < 0 { return 0 } // 方角
         if keyCornerRadiusOverride > 0 {
             return min(CGFloat(keyCornerRadiusOverride), key.frame.height / 2)
         }
@@ -1383,6 +1404,7 @@ final class KeyboardView: UIView {
             if scaled { ctx?.restoreGState() }
         }
 
+        let letterScale = CGFloat(letterScalePercent) / 100
         switch key.kind {
         case .letter(let ch, _):
             let text = drawnLetter(ch)
@@ -1392,9 +1414,10 @@ final class KeyboardView: UIView {
             if r.height < 40 {
                 let compactRatio = max(0.74, min(1.0, r.height / 42.0))
                 let sz = (isUpper ? min(baseLetterSize - 2.5, 21.5) : baseLetterSize) * compactRatio
-                font = GboardFont.font(ofSize: sz)
+                font = GboardFont.font(ofSize: sz * letterScale)
             } else {
-                font = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
+                let normal = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
+                font = letterScalePercent == 100 ? normal : GboardFont.font(ofSize: normal.pointSize * letterScale)
             }
             // 五笔键名写在字母下面，字母让出一点位置
             let noteLift: CGFloat = key.note == nil ? 0 : -min(5, r.height * 0.11)
@@ -1437,7 +1460,7 @@ final class KeyboardView: UIView {
 
         case .code(let cap, _, _):
             let compact = r.height < 40 ? max(0.74, r.height / 42) : 1
-            let font = GboardFont.font(ofSize: (key.textSize ?? 20) * compact)
+            let font = GboardFont.font(ofSize: (key.textSize ?? 20) * compact * letterScale)
             var yOff: CGFloat = 0
             if let note = key.note {
                 drawNote(note, in: r, color: theme.candidateComment)

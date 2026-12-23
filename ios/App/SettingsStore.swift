@@ -140,6 +140,11 @@ final class SettingsStore: ObservableObject {
     @Published var defaultEmojiSkinTone: EmojiSkinTone { didSet { settings.defaultEmojiSkinTone = defaultEmojiSkinTone } }
     @Published var hideUnsupportedEmojis: Bool { didSet { settings.hideUnsupportedEmojis = hideUnsupportedEmojis } }
     @Published var candidateShowPinyin: Bool { didSet { settings.candidateShowPinyin = candidateShowPinyin } }
+    @Published var landscapeSplitGap: Int { didSet { settings.landscapeSplitGap = landscapeSplitGap } }
+    @Published var landscapeSplit: Bool { didSet { settings.landscapeSplit = landscapeSplit } }
+    @Published var keyboardSidePadding: Int { didSet { settings.keyboardSidePadding = keyboardSidePadding } }
+    @Published var keyPillShape: Bool { didSet { settings.keyPillShape = keyPillShape } }
+    @Published var letterScalePercent: Int { didSet { settings.letterScalePercent = letterScalePercent } }
     @Published var hapticStyle: HapticStyle { didSet { settings.hapticStyle = hapticStyle } }
     @Published var smartTarget: SmartTargetLevel { didSet { settings.smartTarget = smartTarget } }
     @Published var translateBaiduId: String { didSet { settings.translateBaiduId = translateBaiduId } }
@@ -295,6 +300,11 @@ final class SettingsStore: ObservableObject {
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
         hideUnsupportedEmojis = settings.hideUnsupportedEmojis
         candidateShowPinyin = settings.candidateShowPinyin
+        landscapeSplitGap = settings.landscapeSplitGap
+        landscapeSplit = settings.landscapeSplit
+        keyboardSidePadding = settings.keyboardSidePadding
+        keyPillShape = settings.keyPillShape
+        letterScalePercent = settings.letterScalePercent
         hapticStyle = settings.hapticStyle
         smartTarget = settings.smartTarget
         translateBaiduId = settings.translateBaiduId
@@ -407,6 +417,11 @@ final class SettingsStore: ObservableObject {
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
         hideUnsupportedEmojis = settings.hideUnsupportedEmojis
         candidateShowPinyin = settings.candidateShowPinyin
+        landscapeSplitGap = settings.landscapeSplitGap
+        landscapeSplit = settings.landscapeSplit
+        keyboardSidePadding = settings.keyboardSidePadding
+        keyPillShape = settings.keyPillShape
+        letterScalePercent = settings.letterScalePercent
         hapticStyle = settings.hapticStyle
         smartTarget = settings.smartTarget
         translateBaiduId = settings.translateBaiduId

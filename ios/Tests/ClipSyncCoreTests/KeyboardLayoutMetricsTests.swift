@@ -139,4 +139,13 @@ final class KeyboardLayoutMetricsTests: XCTestCase {
             }
         }
     }
+
+    func testSidePaddingOnlyMovesTheSides() {
+        let base = KeyboardLayoutMetrics.metrics(isLandscape: false)
+        let padded = KeyboardLayoutMetrics.metrics(isLandscape: false, sidePadding: 12)
+        XCTAssertEqual(padded.sideInset, base.sideInset + 12)
+        XCTAssertEqual(padded.numberSideInset, base.numberSideInset + 12)
+        XCTAssertEqual(padded.totalHeight, base.totalHeight)
+        XCTAssertEqual(KeyboardLayoutMetrics.metrics(isLandscape: false, sidePadding: 999).sideInset, base.sideInset + 40)
+    }
 }

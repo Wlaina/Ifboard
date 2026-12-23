@@ -900,6 +900,35 @@ struct KeysSettingsView: View {
                         .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("oneHandedMode", highlightedId: highlightedId)
+
+                if !SharedSettings.isPadDevice {
+                    SettingToggleRow(
+                        title: "iPhone 横屏时左右分开",
+                        note: SettingDescriptions.landscapeSplit,
+                        isOn: $store.landscapeSplit
+                    )
+                    .settingAnchor("landscapeSplit", highlightedId: highlightedId)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("中间空多宽")
+                            Spacer()
+                            Text("\(store.landscapeSplitGap)%")
+                                .foregroundStyle(Color.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(
+                            value: Binding(get: { Double(store.landscapeSplitGap) }, set: { store.landscapeSplitGap = Int($0.rounded()) }),
+                            in: 16...38, step: 2
+                        )
+                        Text(SettingDescriptions.landscapeSplitGap)
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .disabled(!store.landscapeSplit)
+                    .opacity(store.landscapeSplit ? 1.0 : 0.45)
+                    .settingAnchor("landscapeSplitGap", highlightedId: highlightedId)
+                }
             }
         }
         .warmFormStyle()
@@ -1119,6 +1148,7 @@ struct AppearanceSettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("按键圆角大小", selection: $store.keyCornerRadiusOverride) {
                         Text("自动（6~7pt）").tag(0)
+                        Text("方角").tag(-1)
                         Text("4 pt（偏方）").tag(4)
                         Text("6 pt（紧凑）").tag(6)
                         Text("8 pt（圆润）").tag(8)
@@ -1130,6 +1160,49 @@ struct AppearanceSettingsView: View {
                         .foregroundStyle(Color.secondary)
                 }
                 .settingAnchor("keyCornerRadiusOverride", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("字母大小")
+                        Spacer()
+                        Text("\(store.letterScalePercent)%")
+                            .foregroundStyle(Color.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(
+                        value: Binding(get: { Double(store.letterScalePercent) }, set: { store.letterScalePercent = Int($0.rounded()) }),
+                        in: 70...130, step: 5
+                    )
+                    Text(SettingDescriptions.letterScalePercent)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                .settingAnchor("letterScalePercent", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "回车和 ?123 画成胶囊",
+                    note: SettingDescriptions.keyPillShape,
+                    isOn: $store.keyPillShape
+                )
+                .settingAnchor("keyPillShape", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("键盘两侧留白")
+                        Spacer()
+                        Text("\(store.keyboardSidePadding) pt")
+                            .foregroundStyle(Color.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(
+                        value: Binding(get: { Double(store.keyboardSidePadding) }, set: { store.keyboardSidePadding = Int($0.rounded()) }),
+                        in: 0...40, step: 2
+                    )
+                    Text(SettingDescriptions.keyboardSidePadding)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                .settingAnchor("keyboardSidePadding", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "按键边框",

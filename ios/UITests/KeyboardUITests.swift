@@ -113,4 +113,152 @@ final class KeyboardUITests: XCTestCase {
     func testJyutping() { board("jyut6ping3", ["n", "e", "i", "h", "o", "u"], want: "你好") }
     func testMoqi() { board("ifb_moqi_xh", ["n", "i", "h", "c"], want: "你好") }
     func testLuna() { board("luna_pinyin", ["n", "i", "h", "a", "o"], want: "你好") }
+
+    // MARK: 手势和自动补全
+
+    /// 从一个键按住滑到旁边（点数），再松手
+    private func drag(_ name: String, dx: CGFloat, dy: CGFloat = 0) {
+        let a = key(name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        a.press(forDuration: 0.03, thenDragTo: a.withOffset(CGVector(dx: dx, dy: dy)))
+    }
+
+    /// 在键上按偏一点；0.5 是正中，超过 1 就按到旁边的键上了
+    private func tap(_ name: String, at x: CGFloat) {
+        key(name).coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+    }
+
+    func testSlideOnSpacePicksCandidate() {
+        open("ifboard.kb.candidate_slide=space")
+        type("nihao")
+        usleep(800_000)
+        drag("空格", dx: 60)
+        usleep(500_000)
+        shot("空格右滑")
+        XCTAssertFalse(text.isEmpty, "松手要上屏")
+        XCTAssertNotEqual(text, "你好", "滑到后面的词就不该是第一个")
+        XCTAssertNil(text.range(of: "[a-z]", options: .regularExpression), "上屏的是词不是字母：\(text)")
+    }
+
+    func testAutoPair() {
+        open("ifboard.kb.auto_pair=true")
+        tap("符号", "(")
+        expect("()", "补上右括号")
+        tap("返回字母键盘")
+        usleep(300_000)
+        type("nihao ")
+        expect("(你好)", "光标在中间")
+        tap("符号", ")")
+        expect("(你好)", "右括号已经有了，跳过去")
+        tap("(")
+        expect("(你好)()", "再补一对")
+        tap("退格")
+        expect("(你好)", "空的一对一起删")
+    }
+
+    /// 打了 nih，手指落在 a 和 s 之间偏 s 的地方：想打的是 a
+    func testSmartTarget() {
+        for (level, want) in [("standard", true), ("off", false)] {
+            open("ifboard.kb.smart_target=\(level)")
+            type("n")
+            sleep(2) // 第一次要在后台算接续概率
+            tap("退格")
+            type("nih")
+            tap("a", at: 1.13)
+            type("o")
+            usleep(800_000)
+            shot("盲打纠正-\(level)")
+            type(" ")
+            usleep(500_000)
+            if want { XCTAssertEqual(text, "你好", "应该猜成 a") }
+        }
+    }
+
+    func testBackspaceTrustsTheFinger() {
+        open("ifboard.kb.smart_target=strong")
+        tap("切换到英文")
+        type("th")
+        sleep(2)
+        tap("退格")
+        type("h")
+        let before = text
+        tap("e", at: 1.13)
+        usleep(300_000)
+        let guessed = text
+        tap("退格")
+        tap("e", at: 1.13)
+        usleep(300_000)
+        XCTAssertTrue(guessed.hasPrefix(before))
+        XCTAssertTrue(text.hasSuffix("r"), "退格重打要照手指按到的来：\(guessed) → \(text)")
+    }
+
+    // MARK: 外观
+
+    func testLooks() {
+        open("ifboard.theme.key_corner_radius=-1|ifboard.theme.key_pill=false|ifboard.kb.letter_scale=130|ifboard.kb.side_padding=20")
+        shot("方角-大字母-留白")
+        type("nihao ")
+        expect("你好", "改了外观也要能打字")
+        tap("数字键盘")
+        usleep(400_000)
+        shot("方角-数字")
+    }
+
+    func testLandscapeSplit() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        sleep(1)
+        open("ifboard.kb.landscape_split=true")
+        shot("横屏分开")
+        XCTAssertGreaterThan(key("y").frame.minX - key("t").frame.maxX, 80, "中间要空出来")
+        type("nihao ")
+        expect("你好", "横屏分开打字")
+        open()
+        shot("横屏")
+        XCTAssertLessThan(key("y").frame.minX - key("t").frame.maxX, 30, "默认不分开")
+    }
+
+    // MARK: 翻译
+
+    func testTranslate() throws {
+        open("ifboard.kb.expand_toolbar_by_default=true|ifboard.translate.langs=zh-CN,en,it")
+        tap("翻译")
+        usleep(600_000)
+        type("nihao ")
+        for _ in 0..<16 where !text.lowercased().contains("hello") { usleep(500_000) }
+        shot("翻译")
+        let label = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '现在用的方案'")).firstMatch
+        XCTAssertTrue(label.exists)
+        // 云端机器偶尔连不上外网，这时应该写着原因，而不是什么都没有
+        if !text.lowercased().contains("hello") { throw XCTSkip("没翻出来：\(text)，\(label.exists ? label.label : "")") }
+        XCTAssertTrue(label.label.contains("谷歌") || label.label.contains("微软"), label.label)
+    }
+
+    func testCustomApiNotSetUp() {
+        open("ifboard.kb.expand_toolbar_by_default=true|ifboard.translate.source=custom|ifboard.translate.service=deepl")
+        tap("翻译")
+        usleep(600_000)
+        type("nihao ")
+        sleep(2)
+        shot("翻译-没设置")
+        XCTAssertFalse(text.contains("还没设置"), "提示不能写进输入框")
+    }
+
+    // MARK: 设置页
+
+    func testTranslateSettings() {
+        app.launchEnvironment = [:]
+        app.launch()
+        sleep(3)
+        shot("主页")
+        let row = app.staticTexts["翻译"].firstMatch
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        guard row.isHittable else { shot("没找到翻译"); return XCTFail("设置里没有「翻译」") }
+        row.tap()
+        usleep(900_000)
+        shot("设置-翻译")
+        app.staticTexts["翻译栏里的语言"].firstMatch.tap()
+        usleep(900_000)
+        shot("设置-语言")
+        XCTAssertTrue(app.staticTexts["匈牙利语"].exists)
+    }
 }

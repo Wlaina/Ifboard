@@ -348,7 +348,8 @@ final class KeyboardViewController: UIInputViewController,
         let initialMetrics = KeyboardLayoutMetrics.metrics(
             isLandscape: initialForm.landscape,
             heightScalePercent: sessionHeightScalePercent,
-            isPad: initialForm.pad
+            isPad: initialForm.pad,
+            sidePadding: SharedSettings.shared.keyboardSidePadding
         )
         lastAppliedMetrics = initialMetrics
         keyboard.layoutMetrics = initialMetrics
@@ -736,6 +737,9 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.keySwipeBindings = s.keySwipeBindings
         keyboard.punctuationPosition = s.punctuationPosition
         keyboard.keyCornerRadiusOverride = s.keyCornerRadiusOverride
+        keyboard.keyPillShape = s.keyPillShape
+        keyboard.letterScalePercent = s.letterScalePercent
+        keyboard.landscapeSplitGapPercent = s.landscapeSplit ? s.landscapeSplitGap : 0
         keyboard.keyBorder = s.keyBorder
         keyboard.keyBorderStroke = s.keyBorderStroke
         keyboard.keyRippleEffect = s.keyRippleEffect
@@ -806,7 +810,8 @@ final class KeyboardViewController: UIInputViewController,
             isLandscape: form.landscape,
             heightScalePercent: scalePct,
             reservedTop: isTranslatePanelOpen ? TranslatePanelView.height(compact: landscape) : 0,
-            isPad: form.pad
+            isPad: form.pad,
+            sidePadding: s.keyboardSidePadding
         )
         if lastAppliedMetrics != metrics {
             lastAppliedMetrics = metrics

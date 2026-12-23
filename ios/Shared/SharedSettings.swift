@@ -864,6 +864,36 @@ final class SharedSettings {
         set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.hapticStyle) }
     }
 
+    /// 字母大小
+    var letterScalePercent: Int {
+        get { min(130, max(70, defaults.object(forKey: PolishSettingsKey.letterScalePercent) as? Int ?? 100)) }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.letterScalePercent) }
+    }
+
+    /// 回车和 ?123 画成胶囊
+    var keyPillShape: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.keyPillShape) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.keyPillShape) }
+    }
+
+    /// 键盘两侧留白
+    var keyboardSidePadding: Int {
+        get { min(40, max(0, defaults.object(forKey: PolishSettingsKey.keyboardSidePadding) as? Int ?? 0)) }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.keyboardSidePadding) }
+    }
+
+    /// iPhone 横屏时左右分开
+    var landscapeSplit: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.landscapeSplit) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.landscapeSplit) }
+    }
+
+    /// 横屏时中间空多宽
+    var landscapeSplitGap: Int {
+        get { min(38, max(16, defaults.object(forKey: PolishSettingsKey.landscapeSplitGap) as? Int ?? 30)) }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.landscapeSplitGap) }
+    }
+
     /// 记住中/英状态（默认中文 false）
     var isAsciiMode: Bool {
         get { bool(forKey: Key.asciiMode, default: false) }
@@ -1804,6 +1834,11 @@ extension SettingDescriptions {
     static let rememberNumberPad = "上次用九宫格数字，下次按 ?123 就直接打开它"
     static let smartTarget = "点在两个键中间时，按前面的字母猜是哪个键；猜错了退格重打就不再猜。全拼、小鹤双拼和英文可用"
     static let hapticStyle = "选一种按键振动的手感，选的时候会振一下"
+    static let letterScalePercent = "按键上的字母画多大，按键本身不变"
+    static let keyPillShape = "两头是圆的；关掉就和别的键一样的圆角"
+    static let keyboardSidePadding = "屏幕边缘不好按时，把按键往中间收一点"
+    static let landscapeSplit = "手机横过来时，按键分到两边，拇指更好够；分开时不能滑行输入"
+    static let landscapeSplitGap = "占键盘宽度的比例"
     static let hideUnsupportedEmojis = "自动过滤当前 iOS 系统字体无法单字形渲染的新版 Emoji，避免出现豆腐块或分裂符号"
     static let expandedCandidateGridSpan = "展开多行候选词网格时每行基础列数（对齐安卓默认竖屏 6 列、横屏 8 列；长词自动跨列）"
     static let keyBorder = "按键显示成独立的圆角块（Gboard 样式）。关闭后字母与符号按键隐藏独立底色"
@@ -1853,6 +1888,11 @@ private enum PolishSettingsKey {
     static let lastDoublePinyinSchema = "ifboard.rime.last_double_pinyin_schema"
     static let pickerSchemas = "ifboard.rime.picker_schemas"
     static let candidateShowPinyin = "ifboard.kb.candidate_show_pinyin"
+    static let landscapeSplitGap = "ifboard.kb.landscape_split_gap"
+    static let landscapeSplit = "ifboard.kb.landscape_split"
+    static let keyboardSidePadding = "ifboard.kb.side_padding"
+    static let keyPillShape = "ifboard.theme.key_pill"
+    static let letterScalePercent = "ifboard.kb.letter_scale"
     static let hapticStyle = "ifboard.kb.haptic_style"
     static let smartTarget = "ifboard.kb.smart_target"
     static let translateBaiduId = "ifboard.translate.baidu_id"
@@ -1976,7 +2016,7 @@ extension SharedSettings {
             next.punctuationPosition = pos
         }
         if d.object(forKey: PolishSettingsKey.keyCornerRadiusOverride) != nil {
-            next.keyCornerRadiusOverride = min(22, max(0, d.integer(forKey: PolishSettingsKey.keyCornerRadiusOverride)))
+            next.keyCornerRadiusOverride = min(22, max(-1, d.integer(forKey: PolishSettingsKey.keyCornerRadiusOverride)))
         }
         if d.object(forKey: PolishSettingsKey.keyboardHeightScalePercent) != nil {
             next.keyboardHeightScalePercent = min(115, max(85, d.integer(forKey: PolishSettingsKey.keyboardHeightScalePercent)))
@@ -2292,7 +2332,7 @@ extension SharedSettings {
             return v
         }
         set {
-            let clamped = min(22, max(0, newValue))
+            let clamped = min(22, max(-1, newValue))
             ensurePolishCacheLoaded()
             let box = PolishHotCacheBox.shared
             box.lock.lock()
