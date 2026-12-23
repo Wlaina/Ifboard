@@ -311,9 +311,9 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Translate,
             sectionTitle = "用什么翻译",
             title = "翻译方式",
-            subtitle = "自动、谷歌、离线，或自己的接口",
+            subtitle = "自动、谷歌、微软、离线，或自己的接口",
             targetKey = "ifb_translate_source",
-            keywords = "翻译 谷歌 国内 连不上 google translate fy"
+            keywords = "翻译 谷歌 微软 必应 国内 连不上 google bing translate fy"
         ),
         SearchableSettingItem(
             id = "translate_langs",

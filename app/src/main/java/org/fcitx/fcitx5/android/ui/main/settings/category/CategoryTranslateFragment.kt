@@ -27,6 +27,7 @@ import org.fcitx.fcitx5.android.ifboard.translate.Translate
 import org.fcitx.fcitx5.android.ifboard.translate.TranslateLangs
 import org.fcitx.fcitx5.android.ifboard.translate.TranslateService
 import org.fcitx.fcitx5.android.ifboard.translate.TranslateSource
+import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
@@ -175,7 +176,7 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
         val all = TranslateSource.entries.filter { it != TranslateSource.Offline || OfflineTranslator.supported }
         AlertDialog.Builder(requireContext())
             .setTitle("翻译方式")
-            .setSingleChoiceItems(all.map { "${it.label}\n${it.note}" }.toTypedArray(), all.indexOf(Translate.source(requireContext()))) { d, i ->
+            .setSingleChoiceItems(all.map { WarmPaperUi.choice(requireContext(), it.label, it.note) }.toTypedArray(), all.indexOf(Translate.source(requireContext()))) { d, i ->
                 d.dismiss()
                 sp.edit().putString(TranslateSource.PREF, all[i].key).apply()
                 render()
@@ -233,7 +234,7 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
         val all = TranslateService.entries
         AlertDialog.Builder(requireContext())
             .setTitle("用哪个接口")
-            .setSingleChoiceItems(all.map { "${it.label}\n${it.note}" }.toTypedArray(), all.indexOf(Translate.service(requireContext()))) { d, i ->
+            .setSingleChoiceItems(all.map { WarmPaperUi.choice(requireContext(), it.label, it.note) }.toTypedArray(), all.indexOf(Translate.service(requireContext()))) { d, i ->
                 d.dismiss()
                 sp.edit().putString(TranslateService.PREF, all[i].key).apply()
                 testPref?.summary = "翻一句话，看能不能用"

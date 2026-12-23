@@ -30,6 +30,7 @@ import org.fcitx.fcitx5.android.ifboard.voice.VoiceAi
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceHotwords
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceModel
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner
+import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
@@ -198,7 +199,7 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
         val all = VoiceAi.entries
         AlertDialog.Builder(requireContext())
             .setTitle("让 AI 改准")
-            .setSingleChoiceItems(all.map { "${it.title}\n${it.summary}" }.toTypedArray(), all.indexOf(VoiceAi.of(requireContext()))) { d, i ->
+            .setSingleChoiceItems(all.map { WarmPaperUi.choice(requireContext(), it.title, it.summary) }.toTypedArray(), all.indexOf(VoiceAi.of(requireContext()))) { d, i ->
                 d.dismiss()
                 sp.edit().putString(VoiceAi.PREF, all[i].key).apply()
                 VoiceRefiner.resetAi()

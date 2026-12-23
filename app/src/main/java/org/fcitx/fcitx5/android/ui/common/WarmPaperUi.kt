@@ -19,10 +19,15 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -30,6 +35,7 @@ import android.view.Window
 import android.view.animation.DecelerateInterpolator
 import android.widget.CompoundButton
 import android.widget.ImageButton
+import android.widget.ListView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -526,7 +532,25 @@ object WarmPaperUi {
             { which -> dialog.getButton(which) },
             destructive
         )
+        spaceChoices(dialog.listView)
         return dialog
+    }
+
+    /** 选项列表里的一项：名字，下面一行小一号的说明 */
+    fun choice(context: Context, title: String, note: String): CharSequence = SpannableStringBuilder(title).apply {
+        append('\n')
+        val from = length
+        append(note)
+        setSpan(RelativeSizeSpan(0.82f), from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(ForegroundColorSpan(palette(context).muted), from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    /** 带说明的选项之间留点空，不然分不清哪句说明是谁的 */
+    private fun spaceChoices(list: ListView?) {
+        if (list?.adapter?.takeIf { it.count > 0 }?.getItem(0) !is Spanned) return
+        list!!.divider = ColorDrawable(Color.TRANSPARENT)
+        list.dividerHeight = dp(list.context, 14f)
+        list.selector = ColorDrawable(Color.TRANSPARENT)
     }
 
     fun styleAlertDialog(

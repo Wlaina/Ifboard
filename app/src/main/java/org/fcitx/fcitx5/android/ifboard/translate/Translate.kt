@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 翻译用哪条路：谷歌在线、手机上的离线模型，或用户自己的接口。
+ * Ifboard: 翻译用哪条路：谷歌、微软在线，手机上的离线模型，或用户自己的接口。
  */
 package org.fcitx.fcitx5.android.ifboard.translate
 
@@ -9,7 +9,6 @@ import androidx.preference.PreferenceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -92,8 +91,9 @@ object TranslateLangs {
 }
 
 enum class TranslateSource(val key: String, val label: String, val note: String) {
-    Auto("auto", "自动", "能连上谷歌就用谷歌，连不上就用离线语言包"),
+    Auto("auto", "自动", "先用谷歌，连不上就用微软，都不行再用离线语言包"),
     Google("google", "只用谷歌在线", "国内网络一般连不上"),
+    Bing("bing", "只用微软在线", "不用申请，国内一般能连"),
     Offline("offline", "只用离线", "文字不离开手机，需要先下载语言包"),
     Custom("custom", "自己的接口", "用自己申请的 AI、DeepL、微软或百度接口");
 
@@ -143,19 +143,25 @@ object Translate {
             .build()
     }
 
-    /** 自动模式下谷歌连不上时，过一阵再试，免得每句话都白等几秒 */
+    /**
+     * 后面还有别的办法时用这个，慢了就换下一个。
+     * 必须用 callTimeout：被墙时是「一直连不上」，协程的超时打断不了正在建立的连接
+     */
+    private val quick: OkHttpClient by lazy { http.newBuilder().callTimeout(1_800, TimeUnit.MILLISECONDS).build() }
+
+    /** 自动模式下连不上的那家，过一阵再试，免得每句话都白等几秒 */
     @Volatile
     private var googleRetryAt = 0L
-    private const val GOOGLE_PAUSE_MS = 5 * 60_000L
-
-    /** 有离线包时只给谷歌这么久，慢了就先用离线的 */
-    private const val GOOGLE_PATIENCE_MS = 1_800L
+    @Volatile
+    private var bingRetryAt = 0L
+    private const val PAUSE_MS = 5 * 60_000L
 
     suspend fun run(ctx: Context, text: String, from: String, to: String): TranslateResult {
         val a = TranslateLangs.offline(from)
         val b = TranslateLangs.offline(to)
         return when (source(ctx)) {
             TranslateSource.Google -> attempt("连不上谷歌翻译") { google(text, from, to) }
+            TranslateSource.Bing -> attempt("连不上微软翻译") { bing(text, from, to) }
             TranslateSource.Offline -> offline(ctx, text, a, b) ?: needPack(ctx, a, b)
             TranslateSource.Custom -> attempt("接口没有连上") { custom(ctx, text, from, to) }
             TranslateSource.Auto -> auto(ctx, text, from, to)
@@ -167,14 +173,23 @@ object Translate {
         val b = TranslateLangs.offline(to)
         val steps = if (OfflineTranslator.supported) OfflineTranslate.route(ctx, a, b) else null
         if (System.currentTimeMillis() >= googleRetryAt) {
-            val r = if (steps == null) attempt("") { google(text, from, to) }
-            else withTimeoutOrNull(GOOGLE_PATIENCE_MS) { attempt("") { google(text, from, to) } }
+            val r = attempt("") { google(text, from, to, quick) }
             if (r is TranslateResult.Ok) return r
-            googleRetryAt = System.currentTimeMillis() + if (steps == null) 0 else GOOGLE_PAUSE_MS
+            googleRetryAt = System.currentTimeMillis() + PAUSE_MS
         }
-        if (steps != null) return offline(ctx, text, a, b) ?: needPack(ctx, a, b)
-        return if (OfflineTranslator.supported) TranslateResult.Failed("连不上谷歌，点这里下载离线翻译", true)
-        else TranslateResult.Failed("连不上谷歌，点这里换别的接口", true)
+        if (steps == null) {
+            // 没有离线语言包：微软是最后的办法，不催它
+            val r = attempt("") { bing(text, from, to) }
+            if (r is TranslateResult.Ok) return r
+            googleRetryAt = 0 // 多半是整个断网了，网一好就该马上能用
+            return TranslateResult.Failed(if (OfflineTranslator.supported) "没连上网，点这里下载离线翻译" else "没连上翻译，检查一下网络", OfflineTranslator.supported)
+        }
+        if (System.currentTimeMillis() >= bingRetryAt) {
+            val r = attempt("") { bing(text, from, to, quick) }
+            if (r is TranslateResult.Ok) return r
+            bingRetryAt = System.currentTimeMillis() + PAUSE_MS
+        }
+        return offline(ctx, text, a, b) ?: needPack(ctx, a, b)
     }
 
     private suspend fun offline(ctx: Context, text: String, a: String, b: String): TranslateResult? {
@@ -215,18 +230,33 @@ object Translate {
     // ---------------------------------------------------------------- 各个接口
 
     /** 谷歌网页翻译的公开接口 */
-    private fun google(text: String, from: String, to: String): String {
+    private fun google(text: String, from: String, to: String, client: OkHttpClient = http): String {
         val url = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t".toHttpUrl().newBuilder()
             .addQueryParameter("sl", from).addQueryParameter("tl", to).build()
         // 文字放在请求正文里，长句不受网址长度限制
         val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0")
             .post(FormBody.Builder().add("q", text).build()).build()
-        return IfboardSync.executeFriendly(http, req).use { r ->
+        return IfboardSync.executeFriendly(client, req).use { r ->
             if (!r.isSuccessful) throw ServiceError(if (r.code == 429) "谷歌说请求太多，歇一会儿再试" else "谷歌翻译出错（${r.code}）")
             val arr = JSONArray(r.body?.string().orEmpty()).getJSONArray(0)
             buildString { for (i in 0 until arr.length()) append(arr.getJSONArray(i).optString(0)) }
         }
     }
+
+    /** 微软网页翻译的公开接口，不用密钥 */
+    private fun bing(text: String, from: String, to: String, client: OkHttpClient = http): String {
+        val url = "https://edge.microsoft.com/translate/translatetext?isEnterpriseClient=false".toHttpUrl().newBuilder()
+            .addQueryParameter("from", azureCode(from)).addQueryParameter("to", azureCode(to)).build()
+        val req = Request.Builder().url(url)
+            .post(JSONArray().put(text).toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        return IfboardSync.executeFriendly(client, req).use { r ->
+            if (!r.isSuccessful) throw ServiceError(if (r.code == 429) "微软说请求太多，歇一会儿再试" else "微软翻译出错（${r.code}）")
+            microsoftText(r.body?.string().orEmpty())
+        }
+    }
+
+    internal fun microsoftText(json: String): String =
+        JSONArray(json).getJSONObject(0).getJSONArray("translations").getJSONObject(0).getString("text")
 
     /** 用用户自己的接口翻一句；没设置好时抛出说明。需要在后台线程调用 */
     fun custom(ctx: Context, text: String, from: String, to: String): String = when (service(ctx)) {
@@ -288,7 +318,7 @@ object Translate {
             if (r.code == 401) throw ServiceError("微软翻译的密钥或区域不对")
             if (r.code == 403 || r.code == 429) throw ServiceError("微软翻译的额度用完了，或请求太多")
             if (!r.isSuccessful) throw ServiceError("微软翻译出错（${r.code}）")
-            JSONArray(r.body?.string().orEmpty()).getJSONObject(0).getJSONArray("translations").getJSONObject(0).getString("text")
+            microsoftText(r.body?.string().orEmpty())
         }
     }
 
