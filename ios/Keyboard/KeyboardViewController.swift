@@ -121,6 +121,7 @@ final class KeyboardViewController: UIInputViewController,
     private var lastShiftTap = Date.distantPast
     private var shiftStateBeforeLastTap: ShiftState = .off
     private lazy var haptic = UIImpactFeedbackGenerator(style: .light)
+    private var appliedHapticStyle = HapticStyle.light
     private lazy var selectionHaptic = UISelectionFeedbackGenerator()
 
     private let rime = RimeBridge.sharedInstance()
@@ -663,6 +664,7 @@ final class KeyboardViewController: UIInputViewController,
         hasRequestedSupplementaryLexicon = false
         keyboard.clearGlideGeometryCache()
         GlideTyping.shared.evictInactiveDictionaries(keeping: currentGlideMode)
+        SmartTarget.releaseCache()
         LanguageDictManager.shared.releaseExcept(nil)
         ClipboardPanelView.purgeThumbnailCache()
         if !isGridExpanded && loadedCandidates.count > Self.initialCandidateBatch {
@@ -717,6 +719,11 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.spaceSwipeMoveCursor = s.spaceSwipeMoveCursor
         keyboard.candidateSlideArea = s.candidateSlideArea
         keyboard.rememberNumberPad = s.rememberNumberPad
+        keyboard.smartTargetLevel = s.smartTarget
+        if appliedHapticStyle != s.hapticStyle {
+            appliedHapticStyle = s.hapticStyle
+            haptic = UIImpactFeedbackGenerator(style: s.hapticStyle.impact)
+        }
         keyboard.spaceLongPressBehavior = s.spaceLongPressBehavior
         keyboard.showLangSwitchKey = s.showLangSwitchKey
         keyboard.expandKeypressArea = s.expandKeypressArea
@@ -2440,7 +2447,7 @@ final class KeyboardViewController: UIInputViewController,
         }
     }
 
-    func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?) {
+    func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?, hit: Character?) {
         GlideAlternates.shared.clear()
         clearEnglishGlideAlternatesIfNeeded()
         glideUndo.clear()
@@ -2448,7 +2455,7 @@ final class KeyboardViewController: UIInputViewController,
         englishTapped = currentGlideMode == .english && text.count == 1 ? englishTapped + text : ""
         if supportsChineseTypoCorrection {
             if text.count == 1, let ch = text.first, ch >= "a" && ch <= "z" {
-                TypoCorrector.shared.recordTap(ch: ch, rawX: Float(rawPoint.x), rawY: Float(rawPoint.y), geometry: geometry)
+                TypoCorrector.shared.recordTap(ch: ch, rawX: Float(rawPoint.x), rawY: Float(rawPoint.y), geometry: geometry, hit: hit)
             } else {
                 TypoCorrector.shared.clear()
             }
@@ -2796,6 +2803,15 @@ final class KeyboardViewController: UIInputViewController,
         insertProcessedText(text, allowAutoSpace: true, typed: true)
         updateAutoCaps()
         refreshEnglishSuggestions()
+    }
+
+    func keyboardViewSmartTargetContext(_ view: KeyboardView) -> (mode: GlideTyping.Mode, typed: String)? {
+        guard let mode = currentGlideMode, view.shift != .locked, textDocumentProxy.isSecureTextEntry != true else { return nil }
+        switch textDocumentProxy.keyboardType ?? .default {
+        case .URL, .emailAddress: return nil // 网址、邮箱里按什么就是什么
+        default: break
+        }
+        return (mode, mode == .english ? englishTapped.lowercased() : TypoCorrector.shared.typedString())
     }
 
     func keyboardViewCanSlideCandidates(_ view: KeyboardView) -> Bool {

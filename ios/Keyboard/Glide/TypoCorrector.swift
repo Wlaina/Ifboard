@@ -12,9 +12,12 @@ public final class TypoCorrector {
         public let ch: Character
         public let gx: Float
         public let gy: Float
+        /// 手指实际按到的字母；和 `ch` 不同说明是盲打纠正猜的
+        public let hit: Character
 
-        public init(ch: Character, gx: Float, gy: Float) {
+        public init(ch: Character, gx: Float, gy: Float, hit: Character? = nil) {
             self.ch = ch
+            self.hit = hit ?? ch
             self.gx = gx
             self.gy = gy
         }
@@ -96,6 +99,8 @@ public final class TypoCorrector {
 
     public static let sigmaX: Float = 0.30
     public static let sigmaY: Float = 0.27
+    /// 原串里有猜出来的字母时，整词要比原串可能多少才顶到首位
+    private static let guessedMinRatio: Float = 0
     private static let maxTapDrop: Float = 4.0
     public static let freqWeight: Float = 0.55
     private static let maxPairsPerSyllable = 8
@@ -334,9 +339,19 @@ public final class TypoCorrector {
         return s
     }
 
+    /// 像素坐标下的落点似然，含学到的个人偏移；给按下瞬间的选键用
+    func tapScore(x: Float, y: Float, key k: Int, geometry g: GlideTyping.Geometry) -> Float {
+        lock.lock()
+        let ox = offX[k], oy = offY[k]
+        lock.unlock()
+        let dx = ((x - g.cx[k]) / g.keyW - ox) / Self.sigmaX
+        let dy = ((y - g.cy[k]) / g.keyH - oy) / Self.sigmaY
+        return -0.5 * (dx * dx + dy * dy)
+    }
+
     // MARK: - 触点记录与回删信号
 
-    public func recordTap(ch: Character, rawX: Float, rawY: Float, geometry g: GlideTyping.Geometry?) {
+    public func recordTap(ch: Character, rawX: Float, rawY: Float, geometry g: GlideTyping.Geometry?, hit: Character? = nil) {
         guard let lower = ch.lowercased().first,
               let ascii = lower.asciiValue, ascii >= 97 && ascii <= 122 else {
             return
@@ -361,7 +376,7 @@ public final class TypoCorrector {
             gx = cx + offX[ki]
             gy = cy + offY[ki]
         }
-        taps.append(Tap(ch: lower, gx: gx, gy: gy))
+        taps.append(Tap(ch: lower, gx: gx, gy: gy, hit: hit))
     }
 
     /// 退格信号：移除最后一个触点，保持与当前 Rime 组字对齐
@@ -627,6 +642,8 @@ public final class TypoCorrector {
         let mode: GlideTyping.Mode
         let declined: [String]
         var typed: String { String(taps.map { $0.ch }) }
+        /// 有字母是猜的时，手指实际按到的那一串；没有猜过是 nil
+        var hitCode: String? { taps.contains { $0.hit != $0.ch } ? String(taps.map { $0.hit }) : nil }
     }
 
     /// 全拼串切分音节数；切不开返回 -1；`allowPartialLast` 时末段为合法音节真前缀返回 0
@@ -1068,7 +1085,8 @@ public final class TypoCorrector {
             }
         }
         // 单字(2 键)仅当音节本身非法时才纠错
-        if n == 2 && !hasInvalidSyllable { return [] }
+        let hitCode = st.hitCode
+        if n == 2 && !hasInvalidSyllable && hitCode == nil { return [] }
 
         let expectedChars = n / 2
         let topText = rimeCandidateTexts.first ?? ""
@@ -1129,7 +1147,8 @@ public final class TypoCorrector {
             literalLl: literalLl,
             literalFreq: literalFreq,
             beam: beam,
-            dict: dict
+            dict: dict,
+            hitCode: hitCode
         ) { $0.count == expectedChars }
     }
 
@@ -1150,7 +1169,8 @@ public final class TypoCorrector {
         // 还在打最后一个音节中途：不打扰
         if complete < 0 && !invalid { return [] }
         // 单个合法音节不纠
-        if complete == 1 { return [] }
+        let hitCode = st.hitCode
+        if complete == 1 && hitCode == nil { return [] }
 
         let topText = rimeCandidateTexts.first ?? ""
         let rimeTopIncomplete = rimeCandidateTexts.isEmpty || (complete > 0 && Self.cjkCount(topText) < complete)
@@ -1199,7 +1219,8 @@ public final class TypoCorrector {
             literalLl: literalLl,
             literalFreq: literalFreq,
             beam: beam,
-            dict: dict
+            dict: dict,
+            hitCode: hitCode
         ) { _ in true }
     }
 
@@ -1270,6 +1291,7 @@ public final class TypoCorrector {
         literalFreq: Float?,
         beam: [Partial],
         dict: GlideTyping.Dict,
+        hitCode: String?,
         wordOk: (String) -> Bool
     ) -> [Suggestion] {
         guard let codeToIdx = dict.codeToIdx else { return [] }
@@ -1298,6 +1320,9 @@ public final class TypoCorrector {
             let promote: Bool
             if promotePrimary {
                 promote = spatialDrop <= 9.0
+            } else if hitCode != nil && logRatio >= Self.guessedMinRatio {
+                // 原串里有猜出来的字母：看到整词后更可能是别的，就听整词的
+                promote = true
             } else if literalFreq == nil {
                 promote = spatialDrop <= promoteMaxDrop && logRatio >= promoteMinRatio
             } else {
@@ -1306,7 +1331,8 @@ public final class TypoCorrector {
 
             if !promote {
                 if promotePrimary { continue }
-                if spatialDrop > insertMaxDrop || logRatio < insertMinRatio { continue }
+                // 手指实际按到的那一串总要留一个位置，猜错了也能一下点回来
+                if item.code != hitCode && (spatialDrop > insertMaxDrop || logRatio < insertMinRatio) { continue }
             }
             found.append(Suggestion(word: word, code: item.code, promotePrimary: promote, score: logRatio))
         }
@@ -1330,6 +1356,11 @@ public final class TypoCorrector {
                 unique.append(s)
                 if unique.count >= maxOut { break }
             }
+        }
+        if let hitCode, !unique.contains(where: { $0.code == hitCode }),
+           let s = found.first(where: { $0.code == hitCode && !addedWords.contains($0.word) }) {
+            if unique.count >= maxOut { unique.removeLast() }
+            unique.append(s)
         }
         return unique
     }

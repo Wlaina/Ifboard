@@ -140,6 +140,8 @@ final class SettingsStore: ObservableObject {
     @Published var defaultEmojiSkinTone: EmojiSkinTone { didSet { settings.defaultEmojiSkinTone = defaultEmojiSkinTone } }
     @Published var hideUnsupportedEmojis: Bool { didSet { settings.hideUnsupportedEmojis = hideUnsupportedEmojis } }
     @Published var candidateShowPinyin: Bool { didSet { settings.candidateShowPinyin = candidateShowPinyin } }
+    @Published var hapticStyle: HapticStyle { didSet { settings.hapticStyle = hapticStyle } }
+    @Published var smartTarget: SmartTargetLevel { didSet { settings.smartTarget = smartTarget } }
     @Published var translateBaiduId: String { didSet { settings.translateBaiduId = translateBaiduId } }
     @Published var translateAzureRegion: String { didSet { settings.translateAzureRegion = translateAzureRegion } }
     @Published var translateDeepLUrl: String { didSet { settings.translateDeepLUrl = translateDeepLUrl } }
@@ -293,6 +295,8 @@ final class SettingsStore: ObservableObject {
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
         hideUnsupportedEmojis = settings.hideUnsupportedEmojis
         candidateShowPinyin = settings.candidateShowPinyin
+        hapticStyle = settings.hapticStyle
+        smartTarget = settings.smartTarget
         translateBaiduId = settings.translateBaiduId
         translateAzureRegion = settings.translateAzureRegion
         translateDeepLUrl = settings.translateDeepLUrl
@@ -403,6 +407,8 @@ final class SettingsStore: ObservableObject {
         defaultEmojiSkinTone = settings.defaultEmojiSkinTone
         hideUnsupportedEmojis = settings.hideUnsupportedEmojis
         candidateShowPinyin = settings.candidateShowPinyin
+        hapticStyle = settings.hapticStyle
+        smartTarget = settings.smartTarget
         translateBaiduId = settings.translateBaiduId
         translateAzureRegion = settings.translateAzureRegion
         translateDeepLUrl = settings.translateDeepLUrl

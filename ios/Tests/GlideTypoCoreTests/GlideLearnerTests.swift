@@ -3,7 +3,7 @@ import XCTest
 @testable import GlideTypoCore
 
 /// 可重复的随机数，单测每次结果一样
-private struct SeededRandom: RandomNumberGenerator {
+struct SeededRandom: RandomNumberGenerator {
     var state: UInt64
     init(_ seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {

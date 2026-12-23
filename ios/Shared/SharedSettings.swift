@@ -189,6 +189,46 @@ enum SwipeSymbolDirection: String, CaseIterable, Identifiable {
     }
 }
 
+/// 按键振动的手感（对齐安卓 HapticStyle）
+enum HapticStyle: String, CaseIterable, Identifiable {
+    case light, soft, crisp, solid
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .light: return "标准（默认）"
+        case .soft: return "轻柔"
+        case .crisp: return "清脆"
+        case .solid: return "厚实"
+        }
+    }
+
+    var impact: UIImpactFeedbackGenerator.FeedbackStyle {
+        switch self {
+        case .light: return .light
+        case .soft: return .soft
+        case .crisp: return .rigid
+        case .solid: return .heavy
+        }
+    }
+}
+
+/// 盲打纠正的强度（对齐安卓 SmartTargetLevel）
+enum SmartTargetLevel: String, CaseIterable, Identifiable {
+    case off, standard, strong
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "关闭"
+        case .standard: return "标准（默认）"
+        case .strong: return "强"
+        }
+    }
+}
+
 /// 长按空格键行为（对齐安卓 SpaceLongPressBehavior，默认长按进入触控板移动光标）
 enum SpaceLongPressBehavior: String, CaseIterable, Identifiable {
     case moveCursor = "move_cursor"
@@ -810,6 +850,18 @@ final class SharedSettings {
     var translateBaiduId: String {
         get { defaults.string(forKey: PolishSettingsKey.translateBaiduId) ?? "" }
         set { defaults.set(newValue, forKey: PolishSettingsKey.translateBaiduId) }
+    }
+
+    /// 盲打纠正
+    var smartTarget: SmartTargetLevel {
+        get { defaults.string(forKey: PolishSettingsKey.smartTarget).flatMap(SmartTargetLevel.init(rawValue:)) ?? .standard }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.smartTarget) }
+    }
+
+    /// 振动手感
+    var hapticStyle: HapticStyle {
+        get { defaults.string(forKey: PolishSettingsKey.hapticStyle).flatMap(HapticStyle.init(rawValue:)) ?? .light }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.hapticStyle) }
     }
 
     /// 记住中/英状态（默认中文 false）
@@ -1750,6 +1802,8 @@ extension SettingDescriptions {
     static let capsSeparator = "全拼打字途中，大写键先当分词键用，把 xian 分成 xi an；想切大小写就长按"
     static let panelBackRight = "剪贴板、文字编辑等面板的返回键换到右边，右手更好按"
     static let rememberNumberPad = "上次用九宫格数字，下次按 ?123 就直接打开它"
+    static let smartTarget = "点在两个键中间时，按前面的字母猜是哪个键；猜错了退格重打就不再猜。全拼、小鹤双拼和英文可用"
+    static let hapticStyle = "选一种按键振动的手感，选的时候会振一下"
     static let hideUnsupportedEmojis = "自动过滤当前 iOS 系统字体无法单字形渲染的新版 Emoji，避免出现豆腐块或分裂符号"
     static let expandedCandidateGridSpan = "展开多行候选词网格时每行基础列数（对齐安卓默认竖屏 6 列、横屏 8 列；长词自动跨列）"
     static let keyBorder = "按键显示成独立的圆角块（Gboard 样式）。关闭后字母与符号按键隐藏独立底色"
@@ -1799,6 +1853,8 @@ private enum PolishSettingsKey {
     static let lastDoublePinyinSchema = "ifboard.rime.last_double_pinyin_schema"
     static let pickerSchemas = "ifboard.rime.picker_schemas"
     static let candidateShowPinyin = "ifboard.kb.candidate_show_pinyin"
+    static let hapticStyle = "ifboard.kb.haptic_style"
+    static let smartTarget = "ifboard.kb.smart_target"
     static let translateBaiduId = "ifboard.translate.baidu_id"
     static let translateAzureRegion = "ifboard.translate.azure_region"
     static let translateDeepLUrl = "ifboard.translate.deepl_url"

@@ -11,7 +11,7 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardViewDidTriggerRepeatHaptic(_ view: KeyboardView)
 
     /// 字母层点按字母（已按当前 Shift 状态转大小写，附带按下坐标与当前几何用于邻键纠错）
-    func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?)
+    func keyboardView(_ view: KeyboardView, didTapLetter text: String, rawPoint: CGPoint, geometry: GlideTyping.Geometry?, hit: Character?)
     /// 键帽和编码不同的键（九键 / 注音等）：key 是要交给 Rime 的键
     func keyboardView(_ view: KeyboardView, didTapCode key: String)
     /// 九键「重输」：清掉没上屏的编码
@@ -37,6 +37,8 @@ protocol KeyboardViewDelegate: AnyObject {
     /// 符号层 / 数字层 / 左侧符号条直接提交文本
     func keyboardView(_ view: KeyboardView, didCommitDirect text: String)
 
+    /// 盲打纠正要用的：按哪份词典猜、前面已经打了哪些字母。nil 表示现在不该猜（密码框、大写锁定等）
+    func keyboardViewSmartTargetContext(_ view: KeyboardView) -> (mode: GlideTyping.Mode, typed: String)?
     /// 现在有没有候选词可以左右滑着选
     func keyboardViewCanSlideCandidates(_ view: KeyboardView) -> Bool
     /// 滑到第 index 个候选词（-1 为不选），返回实际高亮的位置
@@ -334,6 +336,8 @@ final class KeyboardView: UIView {
     var spaceSwipeMoveCursor: Bool = true
     var candidateSlideArea: CandidateSlideArea = .space
     var rememberNumberPad: Bool = true
+    var smartTargetLevel: SmartTargetLevel = .standard
+    private var guessMemory = SmartTarget.GuessMemory()
     /// 全拼打字途中：大写键临时当「分词」用
     var separating: Bool = false {
         didSet {
@@ -502,6 +506,8 @@ final class KeyboardView: UIView {
         var symbolSlideMoved: Bool = false
         var symbolSlideChorded: Bool = false
         var symbolSlideHitIndex: Int? = nil
+        /// 盲打纠正之前，手指实际按到的字母
+        var hitLetter: Character?
         /// 从这个键开始可以左右滑选候选词；nil 表示不行
         var candidateSlide: CandidateSlideTracker? = nil
         let previewId: Int
@@ -1842,7 +1848,8 @@ final class KeyboardView: UIView {
                 }
             }
 
-            guard let idx = keyIndex(at: p) else { continue }
+            guard let hitIdx = keyIndex(at: p) else { continue }
+            let idx = smartKeyIndex(hit: hitIdx, at: p)
             let key = keys[idx]
 
             // 在字母层按下 ?123：按下的瞬间立即切换到符号层并重绘，不等待任何长按或和弦判定
@@ -1882,6 +1889,7 @@ final class KeyboardView: UIView {
                 previewId: allocEffectId()
             )
             state.rippleId = spawnRipple(for: key, at: p)
+            state.hitLetter = Self.asciiLetter(keys[hitIdx].kind)
             activeTouches[touch] = state
             beginKeyInteraction(touch: touch, state: state)
 
@@ -2126,6 +2134,36 @@ final class KeyboardView: UIView {
     }
 
     // MARK: 各按键按下与移动逻辑
+
+    private static func asciiLetter(_ kind: KeyKind) -> Character? {
+        guard case .letter(let ch, _) = kind, let c = ch.lowercased().first, c >= "a", c <= "z", ch.count == 1 else { return nil }
+        return c
+    }
+
+    /// 手指刚按下：点在两个字母交界处时，猜一猜想按的是哪个
+    private func smartKeyIndex(hit idx: Int, at p: CGPoint) -> Int {
+        guard layer_ == .letters, board == .full, let hit = Self.asciiLetter(keys[idx].kind), !guessMemory.trusts(hit) else { return idx }
+        let tuning: SmartTarget.Tuning
+        switch smartTargetLevel {
+        case .off: return idx
+        case .standard: tuning = .standard
+        case .strong: tuning = .strong
+        }
+        guard let context = delegate?.keyboardViewSmartTargetContext(self), let g = currentGlideGeometry(),
+              let model = SmartTarget.model(for: context.mode) else { return idx }
+        // 两个拇指交替快打时，上一个字母常常还没松手，也算在前面打的里
+        let held = activeTouches.values
+            .filter { if case .normal = $0.mode { return true } else { return false } }
+            .sorted { $0.startTime < $1.startTime }
+            .compactMap { Self.asciiLetter($0.keyKind) }
+        let want = SmartTarget.resolve(
+            hit: Int(hit.asciiValue! - 97), x: Float(p.x), y: Float(p.y), geometry: g,
+            typed: context.typed + String(held), model: model, tuning: tuning
+        )
+        let letter = Character(UnicodeScalar(UInt8(want + 97)))
+        guard letter != hit else { return idx }
+        return keys.firstIndex { Self.asciiLetter($0.kind) == letter } ?? idx
+    }
 
     /// 按下的键能不能开始「左右滑选候选词」：空格总可以；整个键盘时字母键也行，但开着滑行输入就让给滑行
     private func canSlideCandidates(from kind: KeyKind) -> Bool {
@@ -2680,9 +2718,17 @@ final class KeyboardView: UIView {
             effectiveKind = state.keyKind
         }
 
+        if let c = Self.asciiLetter(effectiveKind) {
+            guessMemory.typed(c, hit: state.hitLetter)
+        } else if case .backspace = effectiveKind {
+            guessMemory.erased()
+        } else if case .shift = effectiveKind {} else {
+            guessMemory.reset()
+        }
+
         switch effectiveKind {
         case .letter(let ch, _):
-            delegate?.keyboardView(self, didTapLetter: displayLetter(ch), rawPoint: state.startPoint, geometry: currentGlideGeometry())
+            delegate?.keyboardView(self, didTapLetter: displayLetter(ch), rawPoint: state.startPoint, geometry: currentGlideGeometry(), hit: state.hitLetter)
         case .code(let cap, let key, _):
             if key.isEmpty {
                 delegate?.keyboardView(self, didCommitDirect: cap)

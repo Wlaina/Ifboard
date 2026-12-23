@@ -435,6 +435,14 @@ enum SettingsSearchCatalog {
             keywords: "候选 下滑 展开 收起 手势 hxc xh"
         ),
         SearchableSettingItem(
+            id: "smartTarget",
+            category: .keys,
+            sectionTitle: "按键与手势",
+            title: "盲打纠正",
+            subtitle: "点在两个键中间时，按前面的字母猜",
+            keywords: "盲打 纠正 误触 智能 触点 mdjz"
+        ),
+        SearchableSettingItem(
             id: "autoPairSymbols",
             category: .keys,
             sectionTitle: "按键与手势",
@@ -759,6 +767,14 @@ enum SettingsSearchCatalog {
             title: "按键振动强度",
             subtitle: "调节按键振动反馈力度（20%~100%）",
             keywords: "震动强度 振动强度 触感强度 力度 haptic zdqd"
+        ),
+        SearchableSettingItem(
+            id: "hapticStyle",
+            category: .soundHaptic,
+            sectionTitle: "触感振动",
+            title: "振动手感",
+            subtitle: "标准、轻柔、清脆或厚实",
+            keywords: "振动 手感 触感 轻柔 清脆 厚实 zd"
         ),
         SearchableSettingItem(
             id: "hapticOnKeyUp",

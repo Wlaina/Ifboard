@@ -695,6 +695,18 @@ struct KeysSettingsView: View {
                 }
                 .settingAnchor("candidatePullAction", highlightedId: highlightedId)
 
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("盲打纠正", selection: $store.smartTarget) {
+                        ForEach(SmartTargetLevel.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.smartTarget)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                .settingAnchor("smartTarget", highlightedId: highlightedId)
+
                 SettingToggleRow(
                     title: "成对符号自动补全",
                     note: SettingDescriptions.autoPairSymbols,
@@ -1192,6 +1204,23 @@ struct SoundHapticSettingsView: View {
                 .disabled(!store.hapticOnKeyPress)
                 .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
                 .settingAnchor("hapticIntensity", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("振动手感", selection: $store.hapticStyle) {
+                        ForEach(HapticStyle.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.hapticStyle)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                .onChange(of: store.hapticStyle) { style in
+                    UIImpactFeedbackGenerator(style: style.impact).impactOccurred(intensity: CGFloat(store.hapticIntensity))
+                }
+                .disabled(!store.hapticOnKeyPress)
+                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
+                .settingAnchor("hapticStyle", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "松手时二次轻振",
