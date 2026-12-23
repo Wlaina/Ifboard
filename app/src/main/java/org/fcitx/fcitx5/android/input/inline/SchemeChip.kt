@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -53,14 +54,42 @@ class SchemeChip(ctx: Context, private val theme: Theme, private val pref: Strin
         const val PREF_TRANSLATE = "ifb_translate_show_scheme"
     }
 
-    /** @param working 已经用上了（绿点），还是只是打算用它（灰点） */
-    fun show(text: String, working: Boolean) {
+    private var full = ""
+    private var brief = ""
+    private val fullSize = label.textSize
+
+    /** 地方不够写全时换成短的名字，而不是截断 */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val room = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE
+        else MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight - context.dp(11)
+        val most = minOf(room, label.maxWidth).toFloat()
+        val size = label.textSize
+        label.paint.textSize = fullSize
+        val text = if (label.paint.measureText(full) <= most) full else brief
+        // 短的还写不下（大字号）就把字缩小一点，不出省略号
+        val wide = label.paint.measureText(text)
+        label.paint.textSize = size
+        val fit = if (wide > most) fullSize * (most / wide).coerceIn(.65f, 1f) - .5f else fullSize
+        if (fit != size) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, fit)
+        if (label.text.toString() != text) label.text = text
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    /**
+     * @param working 已经用上了（绿点），还是只是打算用它（灰点）
+     * @param short 写不下时用的短名字
+     */
+    fun show(text: String, working: Boolean, short: String? = null) {
         if (!PreferenceManager.getDefaultSharedPreferences(context).getBoolean(pref, true)) {
             visibility = View.GONE
             return
         }
         visibility = View.VISIBLE
-        if (label.text.toString() != text) label.text = text
+        if (full != text || brief != (short ?: text)) {
+            full = text
+            brief = short ?: text
+            requestLayout()
+        }
         contentDescription = "现在用的方案：$text"
         dot.setColor(if (working) 0xFF4C9A6A.toInt() else ColorUtils.setAlphaComponent(theme.altKeyTextColor, 120))
     }

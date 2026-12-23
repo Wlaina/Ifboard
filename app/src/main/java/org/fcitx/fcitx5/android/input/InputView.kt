@@ -1042,12 +1042,16 @@ class InputView(
         }
         voiceBar.root.layoutParams?.let { lp ->
             lp as MarginLayoutParams
-            if (lp.height != barHeightPx || lp.leftMargin != barInsets.left || lp.rightMargin != barInsets.right) {
+            // 和菜单栏一样宽（单手模式缩到一侧）；让开摄像头的那一截不算进去，字才在正中间
+            val left = leftBase + barInsets.left
+            val right = rightBase + barInsets.right
+            if (lp.height != barHeightPx || lp.leftMargin != left || lp.rightMargin != right) {
                 lp.height = barHeightPx
-                lp.leftMargin = barInsets.left
-                lp.rightMargin = barInsets.right
+                lp.leftMargin = left
+                lp.rightMargin = right
                 voiceBar.root.layoutParams = lp
             }
+            voiceBar.setCenterShift((barInsets.right - barInsets.left) / 2)
         }
         val topPaddingPx = currentTopPaddingPx(floating)
         topPaddingSpace.layoutParams?.let { lp ->

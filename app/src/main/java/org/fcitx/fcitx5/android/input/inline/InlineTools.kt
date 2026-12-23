@@ -523,7 +523,7 @@ class VoiceBar(
         override fun onReady() {
             ready = true
             segPrefix = null
-            status.text = "正在听取…"
+            say("正在听取…")
             showScheme(true)
             Timber.i("IfboardVoiceT offline ready +%dms", System.currentTimeMillis() - sessionStartMs)
         }
@@ -539,7 +539,7 @@ class VoiceBar(
             val prefix = segPrefix ?: org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr
                 .separator(ic?.getTextBeforeCursor(1, 0), text).also { segPrefix = it }
             ic?.setComposingText(prefix + text, 1)
-            status.text = text
+            say(text)
         }
 
         override fun onFinal(text: String) {
@@ -551,14 +551,14 @@ class VoiceBar(
                 .separator(ic?.getTextBeforeCursor(1, 0), text)
             segPrefix = null
             ic?.commitText(prefix + text, 1)
-            if (!finishing) status.text = "正在听取…"
+            if (!finishing) say("正在听取…")
             showScheme(true) // AI 接口中途连不上时会自动不用它，标签要跟着变
         }
 
         override fun onLevel(level: Float) = pulseTo(level)
 
         /** 大多一眨眼就改好了，等得久才说一声 */
-        private val refiningHint = Runnable { status.text = "正在改准…" }
+        private val refiningHint = Runnable { say("正在改准…") }
 
         override fun onRefining() {
             handler.postDelayed(refiningHint, 500)
@@ -576,12 +576,11 @@ class VoiceBar(
             service.currentInputConnection?.finishComposingText()
             lastPartial = ""
             if (message.contains("权限")) {
-                status.text = message
+                notice(message)
                 return
             }
             // 离线识别不可用（模型损坏、麦克风被占用等）：改用系统识别服务
-            status.text = "离线语音不可用，改用在线识别"
-            showScheme(false)
+            notice("离线语音不可用，改用在线识别")
             handler.postDelayed({ if (active && !listening) listen() }, 300)
         }
     }
@@ -638,8 +637,23 @@ class VoiceBar(
 
     /** 现在用哪种方案听写：离线、离线 · 精准、接了哪家 AI，还是手机系统自带的识别 */
     private fun showScheme(working: Boolean) = scheme.show(
-        if (offlineMode) org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner.plan(service) else systemSchemeName(), working
+        if (offlineMode) org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner.plan(service) else systemSchemeName(), working,
+        if (offlineMode) org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner.planShort(service)
+        else if (preferOffline) systemSchemeName().replace("语音 · ", "") else null
     )
+
+    /** 听写过程中的字：太长时保留最后说的 */
+    private fun say(text: String) {
+        status.ellipsize = TextUtils.TruncateAt.START
+        status.text = text
+    }
+
+    /** 出错、要权限等提示：从头显示，方案标签先让开 */
+    private fun notice(text: String) {
+        scheme.visibility = View.GONE
+        status.ellipsize = TextUtils.TruncateAt.END
+        status.text = text
+    }
 
     private fun systemSchemeName(): String {
         val pkg = systemServicePkg ?: resolveRecognitionService(service)?.packageName.orEmpty().also { systemServicePkg = it }
@@ -688,19 +702,20 @@ class VoiceBar(
         setOnClickListener { finish() }
     }
 
+    private val row = VoiceBarRow(ctx, scheme, status, "正在听取…")
+
+    /** 两边让开的宽度不一样时（横屏的摄像头），正中间往哪边偏多少像素 */
+    fun setCenterShift(px: Int) {
+        row.shift = px
+    }
+
     val root: View = FrameLayout(ctx).apply {
         visibility = View.GONE
         isClickable = true
         // transparent: the toolbar underneath is hidden while listening, so this shows exactly the keyboard background
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         addView(back, FrameLayout.LayoutParams(ctx.dpi(48), -1, Gravity.START))
-        addView(LinearLayout(ctx).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(scheme, LinearLayout.LayoutParams(-2, -2))
-            addView(status, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = ctx.dpi(8) })
-        }, FrameLayout.LayoutParams(-1, -1).apply {
-            leftMargin = ctx.dpi(48); rightMargin = ctx.dpi(52)
-        })
+        addView(row, FrameLayout.LayoutParams(-1, -1))
         addView(pulse, FrameLayout.LayoutParams(ctx.dpi(MicSize), ctx.dpi(MicSize), Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = ctx.dpi(9)
         })
@@ -712,7 +727,7 @@ class VoiceBar(
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             ready = true
-            status.text = "正在听取…"
+            say("正在听取…")
             showScheme(true)
             Timber.i("IfboardVoiceT ready +%dms offline=%s segmented=%s", System.currentTimeMillis() - sessionStartMs, preferOffline, segmentedSession)
         }
@@ -754,10 +769,10 @@ class VoiceBar(
             lastPartial = ""
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    status.text = "正在听取…"
+                    say("正在听取…")
                     if (active) handler.postDelayed({ if (active) listen() }, 40)
                 }
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> status.text = "需要麦克风权限"
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> notice("需要麦克风权限")
                 SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
                     // the recognition service could not be reached (e.g. voice_recognition_service unset on OriginOS)
                     recognizer?.destroy(); recognizer = null
@@ -768,8 +783,8 @@ class VoiceBar(
                         showUnavailable()
                     }
                 }
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> status.text = "网络不可用"
-                else -> status.text = "语音识别暂不可用"
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> notice("网络不可用")
+                else -> notice("语音识别暂不可用")
             }
         }
         override fun onResults(results: Bundle?) {
@@ -805,7 +820,7 @@ class VoiceBar(
                 partialSeenInSegment = true
                 lastPartial = text
                 service.currentInputConnection?.setComposingText(text, 1)
-                status.text = text
+                say(text)
             }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -829,7 +844,7 @@ class VoiceBar(
             lastPartial = ""
             val ic = service.currentInputConnection
             if (text.isNotEmpty()) ic?.commitText(text, 1) else ic?.finishComposingText()
-            status.text = "正在听取…"
+            say("正在听取…")
         }
 
         override fun onEndOfSegmentedSession() {
@@ -877,7 +892,7 @@ class VoiceBar(
         mic.scaleX = 0.5f; mic.scaleY = 0.5f
         mic.animate().scaleX(1f).scaleY(1f).setDuration(260)
             .setInterpolator(android.view.animation.OvershootInterpolator(2.5f)).start()
-        status.text = "请稍候…"
+        say("请稍候…")
         onActiveChanged?.invoke(true)
         offlineMode = offlineFits(languageProvider())
         systemServicePkg = null
@@ -975,14 +990,14 @@ class VoiceBar(
     private fun listen(forceExplicitComponent: Boolean = false) {
         if (ContextCompat.checkSelfPermission(service, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             // a fresh install has no microphone permission yet: ask for it like Gboard does
-            status.text = "需要麦克风权限，请在弹出的窗口中允许"
+            notice("需要麦克风权限，请在弹出的窗口中允许")
             runCatching { org.fcitx.fcitx5.android.ui.main.MicPermissionActivity.launch(service) }
             handler.postDelayed({ stop() }, 1500)
             return
         }
         if (offlineMode) {
             currentLang = languageProvider()
-            status.text = "正在加载离线语音…"
+            say("正在准备…")
             ready = false
             listening = true
             lastPartial = ""
@@ -1026,7 +1041,7 @@ class VoiceBar(
         }
         status.setOnClickListener(null)
         status.isClickable = false
-        status.text = "正在听取…"
+        say("正在听取…")
         val seq = ++sessionSeq
         lastPartial = ""
         eosMs = 0L
@@ -1055,13 +1070,13 @@ class VoiceBar(
     private fun showUnavailable() {
         listening = false
         if (resolveRecognitionService(service) == null) {
-            status.text = "未安装语音识别服务（点此安装 Google 语音服务）"
+            notice("未安装语音识别服务（点此安装 Google 语音服务）")
             status.setOnClickListener { openSpeechServiceStore() }
             handler.postDelayed({ if (active) stop() }, 6000)
         } else {
             status.setOnClickListener(null)
             status.isClickable = false
-            status.text = "语音识别服务暂不可用"
+            notice("语音识别服务暂不可用")
             handler.postDelayed({ if (active) stop() }, 3000)
         }
     }
@@ -1087,7 +1102,7 @@ class VoiceBar(
         if (!offlineMode || !listening || finishing) return stop()
         finishing = true
         // 多半一眨眼就好；要改准而且等得久了，[offlineListener] 会换成「正在改准…」
-        status.text = lastPartial.ifEmpty { "好了" }
+        say(lastPartial.ifEmpty { "好了" })
         pulse.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
         org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.finish()
         handler.postDelayed({ stop() }, FinishTimeoutMs)

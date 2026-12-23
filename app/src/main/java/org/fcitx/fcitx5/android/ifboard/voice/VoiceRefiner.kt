@@ -92,6 +92,10 @@ internal object VoiceRefiner {
         return if (ai == VoiceAi.Cloud) "$name 听写" else "$local + $name"
     }
 
+    /** 写不下时的短名字：接了 AI 就只写是哪家 */
+    fun planShort(ctx: Context): String =
+        if (activeAi(ctx) == VoiceAi.Off) "离线" else AiEndpoint.shortName(AiEndpoint.url(ctx))
+
     fun load(ctx: Context) {
         if (recognizer != null || !preciseEnabled(ctx) || !roomy(ctx)) return
         synchronized(lock) {
