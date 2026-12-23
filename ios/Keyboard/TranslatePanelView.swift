@@ -473,7 +473,72 @@ final class TranslatePanelView: UIView {
         }
     }
 
+    /// 谷歌连不上时先歇几分钟，直接用微软，免得每句话都白等
+    private static var googleRetryAt = Date.distantPast
+    private static let googlePause: TimeInterval = 5 * 60
+    private static let googlePatience: TimeInterval = 1.8
+
     private func requestTranslation(query: String, sl: String, tl: String, commitImmediately: Bool) {
+        if Date() >= Self.googleRetryAt, let req = Self.googleRequest(query, sl: sl, tl: tl) {
+            send(req, parse: Self.parseGoogleTranslateJSON) { [weak self] text in
+                guard let self else { return }
+                if let text {
+                    self.showTranslation(text, for: query, commitImmediately: commitImmediately)
+                } else {
+                    Self.googleRetryAt = Date().addingTimeInterval(Self.googlePause)
+                    self.requestMicrosoft(query, sl: sl, tl: tl, commitImmediately: commitImmediately)
+                }
+            }
+        } else {
+            requestMicrosoft(query, sl: sl, tl: tl, commitImmediately: commitImmediately)
+        }
+    }
+
+    private func requestMicrosoft(_ query: String, sl: String, tl: String, commitImmediately: Bool) {
+        guard stillWanted(query, commitImmediately), let req = Self.microsoftRequest(query, sl: sl, tl: tl) else { return }
+        send(req, parse: Self.parseMicrosoftTranslateJSON) { [weak self] text in
+            guard let self else { return }
+            if let text {
+                self.showTranslation(text, for: query, commitImmediately: commitImmediately)
+            } else {
+                Self.googleRetryAt = .distantPast // 多半是整个断网了，网一好就该马上能用
+                guard self.stillWanted(query, commitImmediately) else { return }
+                self.statusHint = "翻译请求失败，请检查网络"
+                self.updateInputDisplay()
+            }
+        }
+    }
+
+    /// 完成回调在主线程；被新的输入取消时不回调
+    private func send(_ req: URLRequest, parse: @escaping (Data) -> String?, done: @escaping (String?) -> Void) {
+        let task = URLSession.shared.dataTask(with: req) { data, _, error in
+            if (error as NSError?)?.code == NSURLErrorCancelled { return }
+            let text = data.flatMap(parse)
+            DispatchQueue.main.async { done(text) }
+        }
+        currentTask = task
+        task.resume()
+    }
+
+    /// 等结果的时候又接着打了字，旧的那句就不要了
+    private func stillWanted(_ query: String, _ commitImmediately: Bool) -> Bool {
+        commitImmediately || (isActive && sourceBuffer == query)
+    }
+
+    private func showTranslation(_ text: String, for query: String, commitImmediately: Bool) {
+        guard stillWanted(query, commitImmediately) else { return }
+        lastInsertedTranslation = text
+        translatedForSource = query
+        statusHint = nil
+        delegate?.translatePanel(self, didUpdateTranslationMarkedText: text)
+        if commitImmediately {
+            lastInsertedTranslation = ""
+            translatedForSource = ""
+            delegate?.translatePanelDidCommitTranslation(self)
+        }
+    }
+
+    private static func googleRequest(_ query: String, sl: String, tl: String) -> URLRequest? {
         var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
         comps?.queryItems = [
             URLQueryItem(name: "client", value: "gtx"),
@@ -482,33 +547,33 @@ final class TranslatePanelView: UIView {
             URLQueryItem(name: "tl", value: tl),
             URLQueryItem(name: "q", value: query),
         ]
-        guard let url = comps?.url else { return }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
+        guard let url = comps?.url else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: googlePatience)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        return req
+    }
 
-        let task = URLSession.shared.dataTask(with: req) { [weak self] data, _, error in
-            guard let self else { return }
-            let translated = data.flatMap { Self.parseGoogleTranslateJSON($0) }
-            DispatchQueue.main.async {
-                guard self.isActive || commitImmediately else { return }
-                if let translated, !translated.isEmpty {
-                    self.lastInsertedTranslation = translated
-                    self.translatedForSource = query
-                    self.statusHint = nil
-                    self.delegate?.translatePanel(self, didUpdateTranslationMarkedText: translated)
-                    if commitImmediately {
-                        self.lastInsertedTranslation = ""
-                        self.translatedForSource = ""
-                        self.delegate?.translatePanelDidCommitTranslation(self)
-                    }
-                } else if error == nil || (error as NSError?)?.code != NSURLErrorCancelled {
-                    self.statusHint = "翻译请求失败，请检查网络"
-                    self.updateInputDisplay()
-                }
-            }
-        }
-        currentTask = task
-        task.resume()
+    /// 微软网页翻译的公开接口，不用密钥，国内一般能连
+    private static func microsoftRequest(_ query: String, sl: String, tl: String) -> URLRequest? {
+        func code(_ c: String) -> String { c == "zh-CN" ? "zh-Hans" : c == "zh-TW" ? "zh-Hant" : c }
+        var comps = URLComponents(string: "https://edge.microsoft.com/translate/translatetext")
+        comps?.queryItems = [
+            URLQueryItem(name: "from", value: code(sl)),
+            URLQueryItem(name: "to", value: code(tl)),
+            URLQueryItem(name: "isEnterpriseClient", value: "false"),
+        ]
+        guard let url = comps?.url, let body = try? JSONSerialization.data(withJSONObject: [query]) else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        return req
+    }
+
+    static func parseMicrosoftTranslateJSON(_ data: Data) -> String? {
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        let text = (root?.first?["translations"] as? [[String: Any]])?.first?["text"] as? String
+        return text?.isEmpty == false ? text : nil
     }
 
     static func parseGoogleTranslateJSON(_ data: Data) -> String? {
