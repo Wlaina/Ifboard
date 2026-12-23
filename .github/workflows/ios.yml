@@ -19,7 +19,7 @@ jobs:
       - name: Run ClipSync unit tests (v3 vectors & retention rules)
         run: |
           cd ios
-          swift test
+          swift test -c release -Xswiftc -enable-testing
 
   build:
     runs-on: macos-15

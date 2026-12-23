@@ -142,8 +142,11 @@ final class GlideLearnerTests: XCTestCase {
             for mode in GlideTyping.Mode.allCases where glide.isReady(mode) {
                 let d = try XCTUnwrap(glide.dict(for: mode))
                 var rnd = SeededRandom(11)
-                let ids = d.freq.indices.sorted { d.freq[$0] > d.freq[$1] }.prefix(9000)
-                    .filter { (4...10).contains(d.codes[$0].count) }.shuffled(using: &rnd).prefix(200)
+                // 词频相同时按编码排，每次跑抽到的都是同一批词；英文认错得少，多抽一些比例才有意义
+                let ids = d.freq.indices
+                    .sorted { d.freq[$0] != d.freq[$1] ? d.freq[$0] > d.freq[$1] : d.codes[$0] < d.codes[$1] }
+                    .prefix(9000)
+                    .filter { (4...10).contains(d.codes[$0].count) }.shuffled(using: &rnd).prefix(600)
                 var right = 0
                 var wrong = 0
                 var fits = 0

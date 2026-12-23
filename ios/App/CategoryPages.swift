@@ -670,6 +670,44 @@ struct KeysSettingsView: View {
                 .settingAnchor("spaceSwipeMoveCursor", highlightedId: highlightedId)
 
                 VStack(alignment: .leading, spacing: 4) {
+                    Picker("左右滑动选候选词", selection: $store.candidateSlideArea) {
+                        ForEach(CandidateSlideArea.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.candidateSlideArea)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                .settingAnchor("candidateSlideArea", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("候选词那一行往下滑", selection: $store.candidatePullAction) {
+                        ForEach(CandidatePullAction.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.candidatePullAction)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                .settingAnchor("candidatePullAction", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "成对符号自动补全",
+                    note: SettingDescriptions.autoPairSymbols,
+                    isOn: $store.autoPairSymbols
+                )
+                .settingAnchor("autoPairSymbols", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "打拼音时大写键当分词键",
+                    note: SettingDescriptions.capsSeparator,
+                    isOn: $store.capsSeparator
+                )
+                .settingAnchor("capsSeparator", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
                     Picker("长按空格键行为", selection: $store.spaceLongPressBehavior) {
                         ForEach(SpaceLongPressBehavior.allCases) { item in
                             Text(item.displayName).tag(item)
@@ -815,6 +853,20 @@ struct KeysSettingsView: View {
                     isOn: $store.resetKeyboardOnFocusChange
                 )
                 .settingAnchor("resetKeyboardOnFocusChange", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "记住上次用的数字键盘",
+                    note: SettingDescriptions.rememberNumberPad,
+                    isOn: $store.rememberNumberPad
+                )
+                .settingAnchor("rememberNumberPad", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "面板返回键放在右边",
+                    note: SettingDescriptions.panelBackRight,
+                    isOn: $store.panelBackRight
+                )
+                .settingAnchor("panelBackRight", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "按键时弹出字符气泡",

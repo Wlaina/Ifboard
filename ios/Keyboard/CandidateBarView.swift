@@ -56,6 +56,8 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBar(_ bar: CandidateBarView, didLongPressCandidate item: CandidateDisplayItem)
     func candidateBar(_ bar: CandidateBarView, didSelectEnglishSuggestion item: EnglishSuggestionItem)
     func candidateBarDidToggleExpand(_ bar: CandidateBarView)
+    /// 在候选词那一行上下滑（down 为往下）
+    func candidateBar(_ bar: CandidateBarView, didPull down: Bool)
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView)
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView)
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView)
@@ -234,6 +236,17 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     // 扩展面板顶栏：TitleUi（← + 标题 + 右侧剪贴板）
     private let titleBar = UIView()
+    private var titleBarLeft: [NSLayoutConstraint] = []
+    private var titleBarRight: [NSLayoutConstraint] = []
+
+    /// 面板返回键放在右边
+    var backOnRight = false {
+        didSet {
+            guard oldValue != backOnRight else { return }
+            NSLayoutConstraint.deactivate(backOnRight ? titleBarLeft : titleBarRight)
+            NSLayoutConstraint.activate(backOnRight ? titleBarRight : titleBarLeft)
+        }
+    }
     private let titleBackButton = ToolCircleButton()
     private let titleLabel = UILabel()
     private let titleClipboardButton = ToolCircleButton()
@@ -285,9 +298,13 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
         expandButton.translatesAutoresizingMaskIntoConstraints = false
         expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
-        let expandSwipeDown = UISwipeGestureRecognizer(target: self, action: #selector(handleDismissSwipeDown))
-        expandSwipeDown.direction = .down
-        expandButton.addGestureRecognizer(expandSwipeDown)
+        for direction in [UISwipeGestureRecognizer.Direction.down, .up] {
+            for target in [collectionView, expandButton] as [UIView] {
+                let pull = UISwipeGestureRecognizer(target: self, action: #selector(handleCandidatePull(_:)))
+                pull.direction = direction
+                target.addGestureRecognizer(pull)
+            }
+        }
         addSubview(expandButton)
 
         // 保留隐藏的 modeButton 兼容旧代理签名
@@ -618,24 +635,32 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         titleClipboardButton.addTarget(self, action: #selector(handleClipboardTap), for: .touchUpInside)
         titleBar.addSubview(titleClipboardButton)
 
+        titleBarLeft = [
+            titleBackButton.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 4),
+            titleLabel.leadingAnchor.constraint(equalTo: titleBackButton.trailingAnchor, constant: 6),
+            titleClipboardButton.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -4),
+        ]
+        titleBarRight = [
+            titleBackButton.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -4),
+            titleLabel.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 14),
+            titleClipboardButton.trailingAnchor.constraint(equalTo: titleBackButton.leadingAnchor, constant: -2),
+        ]
+        NSLayoutConstraint.activate(titleBarLeft)
         NSLayoutConstraint.activate([
             titleBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             titleBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             titleBar.topAnchor.constraint(equalTo: topAnchor),
             titleBar.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            titleBackButton.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 4),
             titleBackButton.topAnchor.constraint(equalTo: titleBar.topAnchor),
             titleBackButton.bottomAnchor.constraint(equalTo: titleBar.bottomAnchor),
             titleBackButton.widthAnchor.constraint(equalToConstant: 38),
 
-            titleLabel.leadingAnchor.constraint(equalTo: titleBackButton.trailingAnchor, constant: 6),
             titleLabel.centerYAnchor.constraint(
                 equalTo: titleBar.topAnchor,
                 constant: CandidateBarView.visualCenterY + CandidateTextOpticalMetrics.labelCenterYOffset(for: GboardFont.font(ofSize: 15, weight: .semibold), isCJK: true)
             ),
 
-            titleClipboardButton.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -4),
             titleClipboardButton.topAnchor.constraint(equalTo: titleBar.topAnchor),
             titleClipboardButton.bottomAnchor.constraint(equalTo: titleBar.bottomAnchor),
             titleClipboardButton.widthAnchor.constraint(equalToConstant: 38),
@@ -835,6 +860,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             return
         }
 
+        slideIndex = nil
         candidates = items
         hasMoreCandidates = hasMore
         cachedCandidateWidths = items.map {
@@ -1080,6 +1106,43 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     // MARK: 事件转发
 
+    @objc private func handleCandidatePull(_ gesture: UISwipeGestureRecognizer) {
+        delegate?.candidateBar(self, didPull: gesture.direction == .down)
+    }
+
+    // MARK: 在键盘上左右滑着选候选词
+
+    private var slideIndex: Int?
+
+    var canSlide: Bool { !candidates.isEmpty && !collectionView.isHidden }
+
+    /// 高亮第 index 个；-1 表示什么都不选。返回实际高亮的位置
+    func slide(to index: Int) -> Int {
+        guard !candidates.isEmpty else { return CandidateSlideTracker.cancel }
+        let shown = min(index, candidates.count - 1)
+        slideIndex = shown < 0 ? nil : shown
+        if shown >= 0 {
+            collectionView.scrollToItem(at: IndexPath(item: shown, section: 0), at: .centeredHorizontally, animated: false)
+            collectionView.layoutIfNeeded()
+        }
+        updateSlideHighlight()
+        return shown
+    }
+
+    func endSlide(commit: Bool) {
+        let picked = slideIndex
+        slideIndex = nil
+        updateSlideHighlight()
+        guard commit, let picked, picked < candidates.count else { return }
+        delegate?.candidateBar(self, didSelectCandidate: candidates[picked])
+    }
+
+    private func updateSlideHighlight() {
+        for case let cell as CandidateBarCell in collectionView.visibleCells {
+            cell.slideSelected = slideIndex != nil && collectionView.indexPath(for: cell)?.item == slideIndex
+        }
+    }
+
     @objc private func handleExpandTap() {
         delegate?.candidateBarDidToggleExpand(self)
     }
@@ -1188,6 +1251,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         let item = candidates[indexPath.item]
         let showDivider = indexPath.item < candidates.count - 1
         cell.configure(text: item.text, comment: item.comment, showDivider: showDivider, theme: currentTheme)
+        cell.slideSelected = indexPath.item == slideIndex
 
         // 接近尾部时自动触发分页加载更多候选
         if hasMoreCandidates && indexPath.item >= candidates.count - 4 {
@@ -1614,14 +1678,24 @@ private final class CandidateBarCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isHighlighted: Bool {
+        didSet { applyHighlight() }
+    }
+
+    /// 在键盘上左右滑时，滑到的那个词
+    var slideSelected = false {
         didSet {
-            contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
+            guard oldValue != slideSelected else { return }
+            applyHighlight()
         }
+    }
+
+    private func applyHighlight() {
+        contentView.backgroundColor = isHighlighted || slideSelected ? pressHighlightColor : .clear
     }
 
     func configure(text: String, comment: String?, showDivider: Bool, theme: IfboardTheme) {
         pressHighlightColor = theme.keyPressHighlight
-        contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
+        applyHighlight()
 
         textLabel.text = text
         textLabel.textColor = theme.candidateText

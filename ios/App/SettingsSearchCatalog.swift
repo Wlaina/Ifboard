@@ -415,6 +415,38 @@ enum SettingsSearchCatalog {
             keywords: "光标 空格 滑动 移动光标 触控板 gb kg ckb"
         ),
         SearchableSettingItem(
+            id: "candidateSlideArea",
+            category: .keys,
+            sectionTitle: "按键与手势",
+            title: "左右滑动选候选词",
+            subtitle: "打字时在空格上左右滑，松手上屏",
+            keywords: "候选 滑动 空格 选词 手势 hxc hd"
+        ),
+        SearchableSettingItem(
+            id: "candidatePullAction",
+            category: .keys,
+            sectionTitle: "按键与手势",
+            title: "候选词那一行往下滑",
+            subtitle: "展开更多候选词，或者收起键盘",
+            keywords: "候选 下滑 展开 收起 手势 hxc xh"
+        ),
+        SearchableSettingItem(
+            id: "autoPairSymbols",
+            category: .keys,
+            sectionTitle: "按键与手势",
+            title: "成对符号自动补全",
+            subtitle: "括号、引号、书名号自动补上另一半",
+            keywords: "括号 引号 书名号 成对 补全 kh yh pair"
+        ),
+        SearchableSettingItem(
+            id: "capsSeparator",
+            category: .keys,
+            sectionTitle: "按键与手势",
+            title: "打拼音时大写键当分词键",
+            subtitle: "全拼打字途中点大写键，插入分词符号",
+            keywords: "大写 分词 隔音 shift dx fc"
+        ),
+        SearchableSettingItem(
             id: "spaceLongPressBehavior",
             category: .keys,
             sectionTitle: "按键与手势",
@@ -525,6 +557,22 @@ enum SettingsSearchCatalog {
             title: "切换输入框时重置到字母键盘",
             subtitle: "切到另一个输入框时自动回到字母键盘",
             keywords: "重置 字母键盘 切换输入框 焦点"
+        ),
+        SearchableSettingItem(
+            id: "rememberNumberPad",
+            category: .keys,
+            sectionTitle: "键盘行为",
+            title: "记住上次用的数字键盘",
+            subtitle: "上次用九宫格数字，下次直接打开它",
+            keywords: "数字 九宫格 记住 123 sz"
+        ),
+        SearchableSettingItem(
+            id: "panelBackRight",
+            category: .keys,
+            sectionTitle: "键盘行为",
+            title: "面板返回键放在右边",
+            subtitle: "右手更好按",
+            keywords: "返回 右边 面板 剪贴板 fh"
         ),
         SearchableSettingItem(
             id: "popupOnKeyPress",

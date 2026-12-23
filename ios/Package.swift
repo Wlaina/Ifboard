@@ -35,7 +35,9 @@ let package = Package(
                 "SettingsBridge.swift",
             ],
             sources: [
+                "AutoPair.swift",
                 "BackupManager.swift",
+                "CandidateGestures.swift",
                 "ChineseUserDict.swift",
                 "ClipSyncCrypto.swift",
                 "ClipboardStore.swift",

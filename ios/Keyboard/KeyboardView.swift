@@ -37,6 +37,13 @@ protocol KeyboardViewDelegate: AnyObject {
     /// 符号层 / 数字层 / 左侧符号条直接提交文本
     func keyboardView(_ view: KeyboardView, didCommitDirect text: String)
 
+    /// 现在有没有候选词可以左右滑着选
+    func keyboardViewCanSlideCandidates(_ view: KeyboardView) -> Bool
+    /// 滑到第 index 个候选词（-1 为不选），返回实际高亮的位置
+    func keyboardView(_ view: KeyboardView, didSlideToCandidate index: Int) -> Int
+    /// 松手：commit 为 true 时上屏高亮的词
+    func keyboardView(_ view: KeyboardView, didEndCandidateSlide commit: Bool)
+
     /// 功能键点按与长按
     func keyboardViewDidTapShift(_ view: KeyboardView)
     func keyboardViewDidLongPressShift(_ view: KeyboardView)
@@ -325,6 +332,15 @@ final class KeyboardView: UIView {
     var popupOnKeyPress: Bool = true
     var longPressDelay: TimeInterval = 0.30
     var spaceSwipeMoveCursor: Bool = true
+    var candidateSlideArea: CandidateSlideArea = .space
+    var rememberNumberPad: Bool = true
+    /// 全拼打字途中：大写键临时当「分词」用
+    var separating: Bool = false {
+        didSet {
+            guard oldValue != separating else { return }
+            invalidateStaticKeys()
+        }
+    }
     var spaceLongPressBehavior: SpaceLongPressBehavior = .moveCursor
     var expandKeypressArea: Bool = false
     var glideTypingEnabled: Bool = true
@@ -461,6 +477,7 @@ final class KeyboardView: UIView {
         case longPressConsumed
         case repeating
         case spaceCursor
+        case candidateSlide
         case spaceCursorPad
         case backspaceSwipeLeft
         case backspaceSwipeUp
@@ -485,6 +502,8 @@ final class KeyboardView: UIView {
         var symbolSlideMoved: Bool = false
         var symbolSlideChorded: Bool = false
         var symbolSlideHitIndex: Int? = nil
+        /// 从这个键开始可以左右滑选候选词；nil 表示不行
+        var candidateSlide: CandidateSlideTracker? = nil
         let previewId: Int
         var rippleId: Int? = nil
 
@@ -795,6 +814,7 @@ final class KeyboardView: UIView {
             if board == .stroke, let name = keys.first(where: { $0.kind == kind })?.note { return name }
             return board == .t9 && key != "'" ? "\(key)，\(cap)" : cap
         case .reset: return "重输"
+        case .shift where separating && shift == .off: return "分词"
         case .shift: return shift == .off ? "大写" : shift == .once ? "大写，已打开" : "大写，已锁定"
         case .backspace: return "退格"
         case .layer(let target, let label, _):
@@ -1499,6 +1519,9 @@ final class KeyboardView: UIView {
                 drawText(label, in: r, font: font, color: fg)
             }
 
+        case .shift where separating && shift == .off:
+            drawText("分词", in: r, font: KeyStyle.functionFont, color: fg)
+
         case .shift:
             let icon: MaterialIcon = shift == .locked ? .capslockLock : shift == .once ? .capslockOnce : .capslockNone
             MaterialIcons.draw(icon, centeredIn: r, size: min(27, r.height * 0.70), color: fg)
@@ -1839,7 +1862,7 @@ final class KeyboardView: UIView {
                 slideLineActive = false
                 slideLineFadeStart = nil
                 slideLineAlpha = 0
-                layer_ = .symbols1
+                layer_ = rememberNumberPad && SharedSettings.shared.lastNumberPad ? .numbers : .symbols1
                 // 在符号层左下角「返回」键上立即给一圈按下反馈，然后触发触感与按键音
                 if let bottomLeft = keys.first(where: { $0.frame.contains(p) }) {
                     state.rippleId = spawnRipple(for: bottomLeft, at: p)
@@ -1929,6 +1952,9 @@ final class KeyboardView: UIView {
             case .spaceCursor:
                 handleSpaceCursorMove(state, deltaX: p.x - prev.x)
 
+            case .candidateSlide:
+                _ = handleCandidateSlide(state, point: p)
+
             case .spaceCursorPad:
                 handleSpaceCursorPadMove(state, deltaX: p.x - prev.x, deltaY: p.y - prev.y)
 
@@ -1946,6 +1972,7 @@ final class KeyboardView: UIView {
                         continue
                     }
                 }
+                if handleCandidateSlide(state, point: p) { continue }
                 handleNormalMove(touch: touch, state: state, point: p, prevPoint: prev)
             }
         }
@@ -2009,6 +2036,9 @@ final class KeyboardView: UIView {
             case .longPressConsumed, .repeating, .spaceCursor:
                 previewPool.dismiss(id: state.previewId, immediate: true)
 
+            case .candidateSlide:
+                delegate?.keyboardView(self, didEndCandidateSlide: true)
+
             case .spaceCursorPad:
                 previewPool.dismiss(id: state.previewId, immediate: true)
                 setCursorPadActive(false)
@@ -2069,6 +2099,8 @@ final class KeyboardView: UIView {
                 symbolSlideTouch = nil
             case .popupActive:
                 dismissActivePopup(animated: true)
+            case .candidateSlide:
+                delegate?.keyboardView(self, didEndCandidateSlide: false)
             case .spaceCursorPad:
                 setCursorPadActive(false)
                 delegate?.keyboardViewDidEndCursorPad(self)
@@ -2095,7 +2127,40 @@ final class KeyboardView: UIView {
 
     // MARK: 各按键按下与移动逻辑
 
+    /// 按下的键能不能开始「左右滑选候选词」：空格总可以；整个键盘时字母键也行，但开着滑行输入就让给滑行
+    private func canSlideCandidates(from kind: KeyKind) -> Bool {
+        guard candidateSlideArea != .off, layer_ == .letters else { return false }
+        switch kind {
+        case .space: break
+        case .letter, .code:
+            guard candidateSlideArea == .keyboard, !(glideTypingEnabled && glideTypingAllowed) else { return false }
+        default: return false
+        }
+        return delegate?.keyboardViewCanSlideCandidates(self) == true
+    }
+
+    /// 返回 true：这次移动归选候选词管
+    private func handleCandidateSlide(_ state: TouchState, point p: CGPoint) -> Bool {
+        guard var slide = state.candidateSlide else { return false }
+        let changed = slide.move(to: p)
+        if changed {
+            if case .candidateSlide = state.mode {} else {
+                state.invalidateTimers()
+                state.mode = .candidateSlide
+                previewPool.dismiss(id: state.previewId, immediate: true)
+            }
+            let shown = delegate?.keyboardView(self, didSlideToCandidate: slide.index) ?? CandidateSlideTracker.cancel
+            slide.clamp(to: shown, x: p.x)
+            delegate?.keyboardViewDidTriggerRepeatHaptic(self)
+        }
+        state.candidateSlide = slide
+        return slide.active
+    }
+
     private func beginKeyInteraction(touch: UITouch, state: TouchState) {
+        if canSlideCandidates(from: state.keyKind) {
+            state.candidateSlide = CandidateSlideTracker(start: state.startPoint)
+        }
         switch state.keyKind {
         case .letter(let ch, let swipe):
             if showsPreview(state.keyKind) {
@@ -2630,11 +2695,17 @@ final class KeyboardView: UIView {
             delegate?.keyboardView(self, didTapPunctuation: raw)
         case .commit(let sym):
             delegate?.keyboardView(self, didCommitDirect: sym)
+        case .shift where separating && shift == .off:
+            delegate?.keyboardView(self, didTapCode: "'")
         case .shift:
             delegate?.keyboardViewDidTapShift(self)
         case .backspace:
             delegate?.keyboardViewDidTapBackspace(self)
         case .layer(let target, _, _):
+            // 只在符号页和九宫格之间换的时候记；九键自己的「123」不算
+            if layer_ != .letters, target != .letters {
+                SharedSettings.shared.lastNumberPad = (target == .numbers)
+            }
             layer_ = target
         case .langSwitch:
             delegate?.keyboardViewDidTapLangSwitch(self)

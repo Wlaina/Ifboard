@@ -170,6 +170,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private var loadedCandidates: [RimeCandidateItem] = []
     private var displayedCandidates: [CandidateDisplayItem] = []
+    private var autoPair = AutoPair()
     private var hasMoreCandidates = false
     /// 引擎就绪前按下的键，就绪后按顺序补上（空格、回车也要排队，否则会抢到字母前面去）
     private enum PendingKey {
@@ -714,6 +715,8 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.swipeSymbolDirection = s.swipeSymbolDirection
         keyboard.longPressDelay = TimeInterval(s.longPressDelayMs) / 1000.0
         keyboard.spaceSwipeMoveCursor = s.spaceSwipeMoveCursor
+        keyboard.candidateSlideArea = s.candidateSlideArea
+        keyboard.rememberNumberPad = s.rememberNumberPad
         keyboard.spaceLongPressBehavior = s.spaceLongPressBehavior
         keyboard.showLangSwitchKey = s.showLangSwitchKey
         keyboard.expandKeypressArea = s.expandKeypressArea
@@ -739,6 +742,7 @@ final class KeyboardViewController: UIInputViewController,
         }
 
         candidateBar.expandToolbar = s.expandToolbarByDefault
+        candidateBar.backOnRight = s.panelBackRight
         candidateBar.showClipboardButton = FeatureAvailability.clipboardAvailable
         if !FeatureAvailability.clipboardAvailable {
             candidateBar.clearClipboardSuggestion()
@@ -911,8 +915,7 @@ final class KeyboardViewController: UIInputViewController,
             return .pinyin
         case .doublePinyinFlypy:
             return .flypy
-        case .doublePinyin, .doublePinyinMspy, .doublePinyinSogou,
-             .doublePinyinAbc, .doublePinyinZiguang, .doublePinyinJiajia:
+        default:
             return nil
         }
     }
@@ -1211,6 +1214,7 @@ final class KeyboardViewController: UIInputViewController,
 
     /// 对齐安卓 KeyboardWindow.onStartInput：数字/电话输入框自动进入数字层；普通框遵循 reset_keyboard_on_focus_change
     private func applyInitialLayerForKeyboardType() {
+        autoPair.reset()
         switch textDocumentProxy.keyboardType ?? .default {
         case .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad:
             if keyboard.layer_ != .numbers { keyboard.layer_ = .numbers }
@@ -1460,7 +1464,8 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     /// 统一文本上屏入口：翻译条开启时拦截到翻译原文区；否则经「. ,」后自动加空格引擎写入 `textDocumentProxy` 并记入内部撤销栈
-    private func insertProcessedText(_ raw: String, allowAutoSpace: Bool) {
+    /// - Parameter typed: 用户自己打出来的字，结尾是括号、引号时按需要成对补全；粘贴、滑行等整段的文字不算
+    private func insertProcessedText(_ raw: String, allowAutoSpace: Bool, typed: Bool = false) {
         guard !raw.isEmpty else { return }
         if isTranslatePanelOpen {
             translatePanel.onCommitText(raw)
@@ -1470,6 +1475,7 @@ final class KeyboardViewController: UIInputViewController,
         let prevUpdating = isUpdatingProxy
         isUpdatingProxy = true
         defer { isUpdatingProxy = prevUpdating }
+        if typed, insertPaired(raw) { return }
 
         if allowAutoSpace {
             let final = autoSpaceEngine.processCommit(
@@ -1489,6 +1495,51 @@ final class KeyboardViewController: UIInputViewController,
             writeCommitToHost(raw)
             inputUndoManager.recordInsert(raw)
         }
+    }
+
+    /// 结尾是括号、引号：补上另一半或跳过已经补好的。返回 false 表示照常输入
+    private func insertPaired(_ text: String) -> Bool {
+        let proxy = textDocumentProxy
+        guard SharedSettings.shared.autoPairSymbols, let mark = text.last, AutoPair.concerns(mark),
+              proxy.isSecureTextEntry != true, (proxy.selectedText ?? "").isEmpty else { return false }
+        switch proxy.keyboardType ?? .default {
+        case .URL, .emailAddress, .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad: return false
+        default: break
+        }
+        let body = String(text.dropLast())
+        let before = (proxy.documentContextBeforeInput ?? "") + body
+        switch autoPair.onType(mark, before: before, next: proxy.documentContextAfterInput?.first) {
+        case .plain:
+            return false
+        case .open(let open, let close):
+            let typedText = body + String(open)
+            autoSpaceEngine.reset()
+            writeCommitToHost(typedText)
+            inputUndoManager.recordInsert(typedText)
+            proxy.insertText(String(close))
+            proxy.adjustTextPosition(byCharacterOffset: -1)
+        case .close:
+            autoSpaceEngine.reset()
+            if !body.isEmpty {
+                writeCommitToHost(body)
+                inputUndoManager.recordInsert(body)
+            } else {
+                clearHostMarkedText()
+            }
+            proxy.adjustTextPosition(byCharacterOffset: 1)
+        }
+        return true
+    }
+
+    /// 光标夹在刚补好的一对中间：退格前先去掉右半边，左半边照常删
+    private func removeEmptyPairTail() {
+        guard !autoPair.idle else { return }
+        let proxy = textDocumentProxy
+        guard (proxy.selectedText ?? "").isEmpty,
+              autoPair.onBackspace(before: proxy.documentContextBeforeInput?.last, after: proxy.documentContextAfterInput?.first)
+        else { return }
+        proxy.adjustTextPosition(byCharacterOffset: 1)
+        proxy.deleteBackward()
     }
 
     /// 真正写入宿主。宿主里还挂着 marked text（拼音预编辑）时，用「setMarkedText(上屏文本) + unmarkText」原地替换，
@@ -1653,7 +1704,7 @@ final class KeyboardViewController: UIInputViewController,
 
         if let commit = snapshot.commitText, !commit.isEmpty {
             // hasMarkedText 由 writeCommitToHost 负责清掉：它需要知道宿主里还有 marked text 才能原地替换
-            insertProcessedText(commit, allowAutoSpace: true)
+            insertProcessedText(commit, allowAutoSpace: true, typed: true)
             if !isTranslatePanelOpen {
                 hasMarkedText = false
                 isGlidePreviewMarked = false
@@ -1669,6 +1720,8 @@ final class KeyboardViewController: UIInputViewController,
                 ? MergedKeyPreedit.display(preedit: snapshot.preedit, comment: snapshot.candidates.first?.comment)
                 : snapshot.preedit)
             : nil
+        keyboard.separating = composing && !isAsciiMode && SharedSettings.shared.capsSeparator
+            && (activeSchema == .rimeIce || activeSchema == .lunaPinyin)
         if board == .t9 {
             keyboard.syllables = composing ? T9Syllables.match(T9Syllables.pendingDigits(in: rime.rawInput() ?? "")) : []
         }
@@ -2085,13 +2138,13 @@ final class KeyboardViewController: UIInputViewController,
 
         englishAssist.onOtherKeyInput()
         if isAsciiMode {
-            insertProcessedText(text, allowAutoSpace: true)
+            insertProcessedText(text, allowAutoSpace: true, typed: true)
         } else if !engineReady {
             let single = text.unicodeScalars.count == 1 && text.unicodeScalars.first?.isASCII == true
             if shouldQueueKeys, single || !pendingKeyEvents.isEmpty {
                 queueKey(.text(text))
             } else {
-                insertProcessedText(text, allowAutoSpace: true)
+                insertProcessedText(text, allowAutoSpace: true, typed: true)
             }
         } else if text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first, scalar.isASCII {
             let batch = isGridExpanded ? Self.expandCandidateBatch : Self.initialCandidateBatch
@@ -2101,11 +2154,11 @@ final class KeyboardViewController: UIInputViewController,
                 if isComposingCached {
                     commitCurrentCompositionIfNeeded()
                 }
-                insertProcessedText(text, allowAutoSpace: true)
+                insertProcessedText(text, allowAutoSpace: true, typed: true)
             }
         } else {
             commitCurrentCompositionIfNeeded()
-            insertProcessedText(text, allowAutoSpace: true)
+            insertProcessedText(text, allowAutoSpace: true, typed: true)
         }
 
         if resetSingleShift && keyboard.shift == .once {
@@ -2710,7 +2763,7 @@ final class KeyboardViewController: UIInputViewController,
         if directCommit {
             englishAssist.onOtherKeyInput()
             commitCurrentCompositionIfNeeded()
-            insertProcessedText(text, allowAutoSpace: true)
+            insertProcessedText(text, allowAutoSpace: true, typed: true)
             if keyboard.shift == .once { keyboard.setManualShift(.off) }
             updateAutoCaps()
             refreshEnglishSuggestions()
@@ -2740,9 +2793,21 @@ final class KeyboardViewController: UIInputViewController,
         TypoCorrector.shared.clear()
         englishAssist.onOtherKeyInput()
         commitCurrentCompositionIfNeeded()
-        insertProcessedText(text, allowAutoSpace: true)
+        insertProcessedText(text, allowAutoSpace: true, typed: true)
         updateAutoCaps()
         refreshEnglishSuggestions()
+    }
+
+    func keyboardViewCanSlideCandidates(_ view: KeyboardView) -> Bool {
+        isComposingCached && !isGridExpanded && candidateBar.canSlide
+    }
+
+    func keyboardView(_ view: KeyboardView, didSlideToCandidate index: Int) -> Int {
+        candidateBar.slide(to: index)
+    }
+
+    func keyboardView(_ view: KeyboardView, didEndCandidateSlide commit: Bool) {
+        candidateBar.endSlide(commit: commit)
     }
 
     func keyboardViewDidTapShift(_ view: KeyboardView) {
@@ -2803,6 +2868,7 @@ final class KeyboardViewController: UIInputViewController,
         if englishAssist.handleBackspace(proxy: textDocumentProxy, isAsciiMode: isAsciiMode) {
             return
         }
+        removeEmptyPairTail()
         if let selected = textDocumentProxy.selectedText, !selected.isEmpty {
             inputUndoManager.recordDelete(selected)
         } else if let before = textDocumentProxy.documentContextBeforeInput, let last = before.last {
@@ -3226,6 +3292,14 @@ final class KeyboardViewController: UIInputViewController,
 
     func candidateBarDidToggleExpand(_ bar: CandidateBarView) {
         setGridExpanded(!isGridExpanded)
+    }
+
+    func candidateBar(_ bar: CandidateBarView, didPull down: Bool) {
+        switch SharedSettings.shared.candidatePullAction.result(down: down, expanded: isGridExpanded) {
+        case .toggleExpand: setGridExpanded(!isGridExpanded)
+        case .hideKeyboard: dismissKeyboard()
+        case nil: break
+        }
     }
 
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView) {

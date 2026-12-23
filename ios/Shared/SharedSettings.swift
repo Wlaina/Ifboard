@@ -716,6 +716,48 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: PolishSettingsKey.candidateShowPinyin) }
     }
 
+    /// 左右滑动选候选词
+    var candidateSlideArea: CandidateSlideArea {
+        get { defaults.string(forKey: PolishSettingsKey.candidateSlideArea).flatMap(CandidateSlideArea.init(rawValue:)) ?? .space }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.candidateSlideArea) }
+    }
+
+    /// 候选词那一行往下滑
+    var candidatePullAction: CandidatePullAction {
+        get { defaults.string(forKey: PolishSettingsKey.candidatePullAction).flatMap(CandidatePullAction.init(rawValue:)) ?? .expand }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.candidatePullAction) }
+    }
+
+    /// 成对符号自动补全
+    var autoPairSymbols: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.autoPairSymbols) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.autoPairSymbols) }
+    }
+
+    /// 打拼音时大写键当分词键
+    var capsSeparator: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.capsSeparator) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.capsSeparator) }
+    }
+
+    /// 面板返回键放在右边
+    var panelBackRight: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.panelBackRight) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.panelBackRight) }
+    }
+
+    /// 记住上次用的数字键盘
+    var rememberNumberPad: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.rememberNumberPad) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.rememberNumberPad) }
+    }
+
+    /// 上次在 ?123 里用的是不是九宫格数字（键盘自己记）
+    var lastNumberPad: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.lastNumberPad) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.lastNumberPad) }
+    }
+
     /// 记住中/英状态（默认中文 false）
     var isAsciiMode: Bool {
         get { bool(forKey: Key.asciiMode, default: false) }
@@ -1648,6 +1690,12 @@ extension SettingDescriptions {
     static let keyCornerRadius = "调节普通按键圆角大小；选「自动」时按屏幕宽度自动匹配（6~7pt）"
     static let keyboardHeightScale = "按比例微调键盘整体高度（85% ~ 115%），竖屏与横屏均生效"
     static let candidateShowPinyin = "默认关闭。打开后，有的词后面会写上拼音（比如「一样 yi yang」）。错音提示等其他说明不受影响，一直显示"
+    static let candidateSlideArea = "打字时按住往右滑，候选词跟着往后选，松手上屏；滑回起点左边就不选。选「整个键盘」时，开着滑行输入的字母上仍是滑行"
+    static let candidatePullAction = "在候选词那一行往下滑；展开后往上滑收回去"
+    static let autoPairSymbols = "打「（」自动补上「）」，光标停在中间；再打右半边会跳过去，刚补上就退格会一起删"
+    static let capsSeparator = "全拼打字途中，大写键先当分词键用，把 xian 分成 xi an；想切大小写就长按"
+    static let panelBackRight = "剪贴板、文字编辑等面板的返回键换到右边，右手更好按"
+    static let rememberNumberPad = "上次用九宫格数字，下次按 ?123 就直接打开它"
     static let hideUnsupportedEmojis = "自动过滤当前 iOS 系统字体无法单字形渲染的新版 Emoji，避免出现豆腐块或分裂符号"
     static let expandedCandidateGridSpan = "展开多行候选词网格时每行基础列数（对齐安卓默认竖屏 6 列、横屏 8 列；长词自动跨列）"
     static let keyBorder = "按键显示成独立的圆角块（Gboard 样式）。关闭后字母与符号按键隐藏独立底色"
@@ -1697,6 +1745,13 @@ private enum PolishSettingsKey {
     static let lastDoublePinyinSchema = "ifboard.rime.last_double_pinyin_schema"
     static let pickerSchemas = "ifboard.rime.picker_schemas"
     static let candidateShowPinyin = "ifboard.kb.candidate_show_pinyin"
+    static let lastNumberPad = "ifboard.kb.last_number_pad"
+    static let rememberNumberPad = "ifboard.kb.remember_number_pad"
+    static let panelBackRight = "ifboard.kb.panel_back_right"
+    static let capsSeparator = "ifboard.kb.caps_separator"
+    static let autoPairSymbols = "ifboard.kb.auto_pair"
+    static let candidatePullAction = "ifboard.kb.candidate_pull"
+    static let candidateSlideArea = "ifboard.kb.candidate_slide"
     static let keySwipeEnabled = "ifboard.kb.key_swipe_enabled"
     static let keySwipeRestSilent = "ifboard.kb.key_swipe_rest_silent"
     static let keySwipeActions = "ifboard.kb.key_swipe_actions"
