@@ -65,12 +65,15 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
                 onModel(OfflineVoiceModel, "删除后，语音输入改用手机系统的识别，多数需要联网。")
             }
             enabledPref = addSwitch(
-                OfflineVoiceModel.PREF_ENABLED, "语音输入优先用离线识别", "关掉后改用手机系统的识别"
-            )
+                OfflineVoiceModel.PREF_ENABLED, "语音输入优先用离线识别", ""
+            ) { renderSaved() }
             precisePref = addKeyedPreference("ifb_voice_precise_status", "精准识别") {
                 onModel(PreciseVoiceModel, "删除后，只留下边说边出的文字，不再整句改准。")
             }
-            preciseSwitch = addSwitch(VoiceRefiner.PREF_PRECISE, "说完一句再改准一遍", "关掉更省电") { reload() }
+            preciseSwitch = addSwitch(VoiceRefiner.PREF_PRECISE, "说完一句再改准一遍", "关掉更省电") {
+                reload()
+                renderSaved()
+            }
             hotwordsPref = addSwitch(
                 VoiceHotwords.PREF, "认识你常用的词", "打字时学到的人名、术语，说话时也更容易认对。只在手机上用"
             ) { reload() }
@@ -93,6 +96,11 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
             setDefaultValue(true)
             setOnPreferenceChangeListener { _, _ -> onChange(); true }
         }.also { addPreference(it) }
+
+    /** 开关要等存好以后再读 */
+    private fun renderSaved() {
+        view?.post { if (isAdded) render() }
+    }
 
     /** 下次说话时按新设置重新加载 */
     private fun reload() = OfflineAsr.releaseAsync()
@@ -160,6 +168,14 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
         hotwordsPref?.isVisible = base && precise
         // AI 是接在离线识别后面的，没有离线识别就用不上
         aiCategory?.isVisible = base
+        // 改用手机系统的识别时，后面这几步都不会走到
+        val offline = OfflineVoiceModel.enabled(ctx)
+        enabledPref?.summary = if (offline) "关掉后改用手机系统的识别"
+        else "现在用手机系统的识别。「改准一遍」「常用的词」和 AI 要打开它才有用"
+        preciseSwitch?.isEnabled = offline
+        // 常用词是在「改准一遍」那一步用的
+        hotwordsPref?.isEnabled = offline && VoiceRefiner.preciseEnabled(ctx)
+        listOf(aiPref, aiSetupPref, aiModelPref).forEach { it?.isEnabled = offline }
         val ai = VoiceAi.of(ctx)
         aiPref?.summary = "${ai.title}：${ai.summary}"
         aiSetupPref?.isVisible = ai != VoiceAi.Off

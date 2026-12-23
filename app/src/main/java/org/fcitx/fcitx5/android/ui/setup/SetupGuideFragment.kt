@@ -43,6 +43,8 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingEngine
+import org.fcitx.fcitx5.android.input.candidates.horizontal.CandidatePullAction
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.RimeSchemas
@@ -299,7 +301,7 @@ class SetupGuideFragment : Fragment() {
             val others = enabledImeNames.filter { it != "rime" && !KeyboardCatalog.isEnglish(it) }
             moreCard.select(others.isNotEmpty())
             moreCard.note.text = if (others.isEmpty()) {
-                "按需添加匈牙利语、德语、法语、俄语、日语等键盘与词典，或管理码表输入法"
+                "按需添加匈牙利语、德语、法语、俄语、日语、韩语等键盘与词典，或管理码表输入法"
             } else {
                 val names = others.joinToString("、") { KeyboardCatalog.displayNameOf(it, it) }
                 "已添加：$names · 点按继续添加或下载词典"
@@ -365,6 +367,7 @@ class SetupGuideFragment : Fragment() {
         syncStatus = null
         syncCard = null
         toolbarCard = null
+        habitRefresh.clear()
         if (page == SetupPage.Typing) {
             typingFcitx = null
             FcitxDaemon.disconnect(CONNECTION)
@@ -446,6 +449,7 @@ class SetupGuideFragment : Fragment() {
         }
         ui.label(
             this, "以后再装：设置 →「词库与联想」和「语音输入」。下载时可以继续下一步。\n\n" +
+                "手写和离线翻译也要另外下载，用到时再说：第一次打开手写会问你，语言包在设置 →「翻译」里。\n\n" +
                 "从别的输入法换过来？以前的词库（搜狗 .scel、文本）也能在「词库与联想」里导入。"
         )
 
@@ -518,13 +522,21 @@ class SetupGuideFragment : Fragment() {
     private fun buildHabits(column: LinearLayout) = with(column) {
         heading("一些小习惯", "默认就很好用，不改也行。改了立刻生效，以后在设置里都能再调。")
         val kb = AppPrefs.getInstance().keyboard
-        fun switch(title: String, note: String, pref: ManagedPreference<Boolean>, to: LinearLayout = this) =
-            ui.toggle(to, title, note, pref.getValue()) { pref.setValue(it) }
+        habitRefresh.clear()
+        fun switch(
+            title: String, note: String, pref: ManagedPreference<Boolean>, to: LinearLayout = this,
+            then: (Boolean) -> Unit = {}
+        ) {
+            val t = ui.toggle(to, title, note, pref.getValue()) { pref.setValue(it); then(it) }
+            habitRefresh += { t.show(pref.getValue()) }
+        }
         // 关掉就是完全不响，打开就不管系统里的触感和提示音开关
-        fun feedback(title: String, note: String, pref: ManagedPreference<InputFeedbackMode>) =
-            ui.toggle(this, title, note, pref.getValue() != InputFeedbackMode.Disabled) {
+        fun feedback(title: String, note: String, pref: ManagedPreference<InputFeedbackMode>) {
+            val t = ui.toggle(this, title, note, pref.getValue() != InputFeedbackMode.Disabled) {
                 pref.setValue(if (it) InputFeedbackMode.Enabled else InputFeedbackMode.Disabled)
             }
+            habitRefresh += { t.show(pref.getValue() != InputFeedbackMode.Disabled) }
+        }
         ui.label(this, "外观")
         switch("键盘颜色跟随应用", "应用是深色键盘就深，是浅色就浅。想连色调也贴合，再到「主题与颜色」里开「精确取色」", ThemeManager.prefs.followHostAppearance)
         // 系统不支持的手机上开了也没变化，就不问了
@@ -544,13 +556,24 @@ class SetupGuideFragment : Fragment() {
             openSettings(SettingsRoute.QuickActions)
         }
         renderToolbarCard()
-        switch("剪贴板历史", "记住复制过的文字，只存在这台手机上", AppPrefs.getInstance().clipboard.clipboardListening)
+        val history = AppPrefs.getInstance().clipboard.clipboardListening
         val shots = org.fcitx.fcitx5.android.input.clipboard.Screenshots
-        ui.toggle(this, "截图也放进剪贴板", "截完图，在键盘上点一下就能发。需要允许读取照片${shots.pickAll}",
+        // 不记剪贴板时，截图也没有地方放
+        var shotsCard: GuideUi.Toggle? = null
+        fun renderShots() {
+            shotsCard?.root?.visibility = if (history.getValue()) View.VISIBLE else View.GONE
+            // 没给照片权限就回来的，开关要跟着变回去
+            val ctx = context ?: return
+            shotsCard?.show(shots.wanted(ctx) && !shots.needsPermission(ctx))
+        }
+        switch("剪贴板历史", "记住复制过的文字，只存在这台手机上", history) { renderShots() }
+        shotsCard = ui.toggle(this, "截图也放进剪贴板", "截完图，在键盘上点一下就能发。需要允许读取照片${shots.pickAll}",
             shots.wanted(requireContext()) && !shots.needsPermission(requireContext())) {
             shots.setWanted(requireContext(), it)
             if (it) org.fcitx.fcitx5.android.ui.main.PhotoPermissionActivity.ask(requireActivity())
         }
+        habitRefresh += ::renderShots
+        renderShots()
         val more = ui.fold(this, "更多小习惯", "按键气泡、成对符号、地球键、边框流光等")
         switch("按键气泡", "按下时在手指上方放大显示字母", kb.popupOnKeyPress, more)
         switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols, more)
@@ -573,6 +596,9 @@ class SetupGuideFragment : Fragment() {
 
     private var toolbarCard: GuideUi.Card? = null
 
+    /** 小习惯页的开关在别处也能改（设置、权限弹窗），回到这页时照着存的值重新显示 */
+    private val habitRefresh = mutableListOf<() -> Unit>()
+
     private fun renderToolbarCard() {
         val names = QuickActionLayout.toolbarNames(requireContext())
         toolbarCard?.note?.text = "键盘顶上那排按钮，和左上角四格图标里的磁贴。现在顶上放着：" +
@@ -590,6 +616,7 @@ class SetupGuideFragment : Fragment() {
             if (typingLeft) typingRefreshSchemas?.invoke()
         }
         renderToolbarCard()
+        habitRefresh.forEach { it() }
         val ctx = context ?: return
         syncStatus?.text = when {
             IfboardSync.configured(ctx) || ClipSync.isPaired() -> {
@@ -635,7 +662,23 @@ class SetupGuideFragment : Fragment() {
         }
         card("从删除键向左滑 / 向上滑", "选中删除 / 清空输入框")
         card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 字母键上滑 / 下滑」里打开")
-        card("点左上角的四格图标", "手写、单手模式、悬浮键盘、传文件等都在里面")
+        // 只说现在真的能用的
+        val candidateGestures = listOfNotNull(
+            ("左右拖" to "看后面的词").takeIf { kb.candidateBarScroll.getValue() },
+            when (kb.candidatePull.getValue()) {
+                CandidatePullAction.Expand -> "往下滑" to "展开全部候选词"
+                CandidatePullAction.HideKeyboard -> "往下滑" to "收起键盘"
+                CandidatePullAction.Off -> null
+            }
+        )
+        if (candidateGestures.isNotEmpty()) card(
+            "在候选词那一行" + candidateGestures.joinToString("、") { it.first },
+            candidateGestures.joinToString(" / ") { it.second }
+        )
+        card(
+            "点左上角的四格图标",
+            (if (HandwritingEngine.supported) "手写、" else "") + "键盘大小、单手模式、悬浮键盘、传文件等都在里面"
+        )
         if ((if (tablet) kb.tabletSplitGesture else kb.landscapeSplitGesture).getValue()) card(
             if (tablet) "两根手指在键盘上往两边拉" else "手机横过来，两根手指往两边拉",
             "键盘分成左右两半，拇指更好够；往中间捏就合拢"

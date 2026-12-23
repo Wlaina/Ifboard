@@ -105,7 +105,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "haptic_on_keyup",
             false
         ) { hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled }
-        val hapticOnRepeat = switch(R.string.haptic_on_repeat, "haptic_on_repeat", false)
+        val hapticOnRepeat = switch(R.string.haptic_on_repeat, "haptic_on_repeat", false) {
+            hapticOnKeyPress.getValue() != InputFeedbackMode.Disabled
+        }
         val hapticStyle = enumList(
             R.string.ifb_haptic_style,
             "ifb_haptic_style",
@@ -227,9 +229,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
 
         val showVoiceInputButton =
             switch(R.string.show_voice_input_button, "show_voice_input_button", true)
+        // 收起麦克风以后，长按空格和磁贴照样能说话，所以不跟着变灰
         val preferredVoiceInput = voiceInputPreference(
             R.string.preferred_voice_input, "preferred_voice_input", ""
-        ) { showVoiceInputButton.getValue() }
+        )
 
         val expandKeypressArea =
             switch(R.string.expand_keypress_area, "expand_keypress_area", false)

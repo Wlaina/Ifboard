@@ -95,13 +95,22 @@ class GuideUi(private val context: Context) {
         card.root.isSelected = on
     }
 
+    /** [toggle] 做出来的卡片。[show] 只改样子，不当成用户拨的 */
+    class Toggle(val root: View, private val sw: SwitchCompat) {
+        internal var quiet = false
+        fun show(on: Boolean) {
+            quiet = true
+            sw.isChecked = on
+            quiet = false
+        }
+    }
+
     /** 带开关的卡片，点整张卡片都能切换 */
-    fun toggle(to: LinearLayout, title: String, note: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    fun toggle(to: LinearLayout, title: String, note: String, on: Boolean, onChange: (Boolean) -> Unit): Toggle {
         val (t, n) = texts(title, note)
         val sw = SwitchCompat(context).apply {
             isChecked = on
             contentDescription = title
-            setOnCheckedChangeListener { _, v -> onChange(v) }
             // 点按交给整张卡片；开关自己接手势的话，从它上面左右滑翻页会误拨
             isClickable = false
             WarmPaperUi.styleSwitch(this)
@@ -122,6 +131,7 @@ class GuideUi(private val context: Context) {
             setOnClickListener { sw.toggle() }
         }
         to.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8f) })
+        return Toggle(row, sw).also { t -> sw.setOnCheckedChangeListener { _, v -> if (!t.quiet) onChange(v) } }
     }
 
     /** 默认收起的一组选项，点标题展开。返回放选项的地方 */

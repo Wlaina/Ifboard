@@ -875,7 +875,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         lastCapFlags = capFlags
         // Ifboard: these lookups are several binder calls; doing them on every keyboard show delayed the
         // first frame. Use cached results and refresh them in background.
-        if (builtinVoiceCached == null) refreshVoiceAvailabilityNow()
+        if (builtinVoiceCached == null || voicePicked != preferredVoiceInput) refreshVoiceAvailabilityNow()
         applyVoiceButton(capFlags)
         val now = android.os.SystemClock.uptimeMillis()
         if (now - voiceCheckedAt > VoiceRecheckMillis) {
@@ -895,11 +895,15 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     private var builtinVoiceCached: Boolean? = null
+
+    /** 上次查的时候选的是哪个语音输入；在设置里换了就马上重查 */
+    private var voicePicked: String? = null
     private var voiceCheckedAt = 0L
     private var lastCapFlags: CapabilityFlags? = null
 
     private fun refreshVoiceAvailabilityNow() {
         builtinVoiceCached = VoiceInputWindow.isAvailable(service)
+        voicePicked = preferredVoiceInput
         voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
         voiceCheckedAt = android.os.SystemClock.uptimeMillis()
     }

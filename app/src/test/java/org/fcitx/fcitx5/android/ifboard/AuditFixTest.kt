@@ -151,7 +151,7 @@ class AuditFixTest {
     @Test
     fun voice_model_is_only_preloaded_when_used_lately() {
         val now = 1_800_000_000_000L
-        val w = 6 * 3600_000L
+        val w = 20 * 60_000L
         fun recent(last: Long) = org.fcitx.fcitx5.android.ifboard.voice.voiceUsedRecently(last, now, w)
         assertFalse(recent(0))
         assertTrue(recent(now - 60_000))

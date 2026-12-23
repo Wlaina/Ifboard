@@ -62,8 +62,11 @@ object OfflineAsr {
     private const val PRECISE_RELEASE_DELAY_MS = 60_000L
     private const val PREF_LAST_USED = "ifb_offline_voice_last"
 
-    /** 最近用过语音才预先加载模型：模型占约 200 MB 内存，加载一次要几秒处理器时间 */
-    private const val PRELOAD_WITHIN_MS = 6 * 3600_000L
+    /**
+     * 刚用过语音才预先加载模型：模型占约 200 MB 内存，加载一次要 5 秒左右处理器时间。
+     * 没预先加载也不耽误开口，声音会先录着；所以只顾及正在断断续续说话的人
+     */
+    private const val PRELOAD_WITHIN_MS = 20 * 60_000L
 
     /** 模型加载、改正上一句期间先录下来的声音最多留多久（100 毫秒一段） */
     private const val MAX_BACKLOG = 300
@@ -103,7 +106,7 @@ object OfflineAsr {
 
     /**
      * 弹出键盘时在后台预先加载模型（首次约 5 秒），按麦克风时就能立即开始听。
-     * 只在最近几小时用过离线语音、已下载且开启离线语音时加载（没预先加载也能马上开始说，见 [loop]），且所有文件探测均在后台线程完成。
+     * 只在二十分钟内用过离线语音、已下载且开启离线语音时加载（没预先加载也能马上开始说，见 [loop]），且所有文件探测均在后台线程完成。
      */
     fun preload(ctx: Context) {
         main.removeCallbacks(releaseRunnable)
