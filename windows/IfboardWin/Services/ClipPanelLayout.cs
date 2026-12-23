@@ -1,6 +1,6 @@
 namespace IfboardWin.Services;
 
-/// <summary>剪贴板面板的布局：固定的条目放在哪一边、面板多大、方向键怎么走</summary>
+/// <summary>剪贴板面板的布局：在屏幕哪里弹出、固定的条目放在哪一边、面板多大、方向键怎么走</summary>
 public static class ClipPanelLayout
 {
     public const string Right = "right", Left = "left", Top = "top", Bottom = "bottom";
@@ -11,6 +11,39 @@ public static class ClipPanelLayout
 
     public static string Place(string? saved) => saved is Left or Top or Bottom ? saved : Right;
     public static string Size(string? saved) => saved is Small or Large ? saved : Standard;
+
+    public const string Cursor = "cursor";
+
+    /// <summary>面板在哪里弹出：鼠标旁，或当前屏幕的固定位置</summary>
+    public static readonly (string Tag, string Label)[] Spots =
+    [
+        (Cursor, "鼠标旁边（默认）"), ("center", "屏幕中间"),
+        ("top-left", "左上角"), ("top", "上方中间"), ("top-right", "右上角"),
+        ("left", "左侧中间"), ("right", "右侧中间"),
+        ("bottom-left", "左下角"), ("bottom", "下方中间"), ("bottom-right", "右下角")
+    ];
+
+    public static string Spot(string? saved) => Spots.Any(s => s.Tag == saved) ? saved! : Cursor;
+
+    /// <summary>
+    /// 窗口左上角的位置，单位是物理像素。工作区不含任务栏，所以贴着下边也不会被它盖住。
+    /// 放不下时优先保证左上角看得见。
+    /// </summary>
+    public static (double X, double Y) Origin(string spot, (double L, double T, double R, double B) work, double w, double h, double cursorX, double cursorY)
+    {
+        double x, y;
+        if (spot == Cursor)
+        {
+            x = cursorX - 20;
+            y = cursorY + 12 + h > work.B ? cursorY - h - 12 : cursorY + 12;
+        }
+        else
+        {
+            x = spot.EndsWith("left") ? work.L : spot.EndsWith("right") ? work.R - w : (work.L + work.R - w) / 2;
+            y = spot.StartsWith("top") ? work.T : spot.StartsWith("bottom") ? work.B - h : (work.T + work.B - h) / 2;
+        }
+        return (Math.Max(work.L, Math.Min(x, work.R - w)), Math.Max(work.T, Math.Min(y, work.B - h)));
+    }
 
     public static bool SideBySide(string place) => place is Right or Left;
 

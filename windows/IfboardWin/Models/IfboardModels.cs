@@ -117,6 +117,8 @@ public sealed class AppSettings
     public int ClipMaxFiles { get; set; } = 5;
     /// <summary>剪贴板面板里固定的条目放在哪里：right（默认）/ left / top / bottom；见 Services/ClipPanelLayout.cs</summary>
     public string ClipPinPlace { get; set; } = "right";
+    /// <summary>剪贴板面板在哪里弹出：cursor（默认，鼠标旁）/ center / top-left / bottom-right 等；见 Services/ClipPanelLayout.cs</summary>
+    public string ClipPanelSpot { get; set; } = "cursor";
     /// <summary>剪贴板面板的大小：small / standard（默认）/ large</summary>
     public string ClipPanelSize { get; set; } = "standard";
     /// <summary>文件传输总开关（默认开启，从属于同步总开关）；关闭后不发也不收，相关入口全部隐藏</summary>

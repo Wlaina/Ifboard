@@ -309,7 +309,7 @@ public partial class App : System.Windows.Application
                 _clipPanel.HidePanel();
                 return;
             }
-            _clipPanel.ShowAtCursor();
+            _clipPanel.ShowPanel();
         }
         finally
         {

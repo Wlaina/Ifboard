@@ -154,7 +154,7 @@ public partial class ClipPanelWindow : Window
     private bool _closing;
     private bool _searching;
     private bool _onPins;
-    private string _place = ClipPanelLayout.Right, _size = ClipPanelLayout.Standard;
+    private string _spot = ClipPanelLayout.Cursor, _place = ClipPanelLayout.Right, _size = ClipPanelLayout.Standard;
     private bool _hasPins;
     private bool _laidOut;
     /// <summary>打开后还没动过选中项：这时来了新内容，选中跟到最新的那条</summary>
@@ -405,8 +405,8 @@ public partial class ClipPanelWindow : Window
         }
     }
 
-    /// <summary>在鼠标附近弹出；记住当前前台窗口，选中后粘贴回去</summary>
-    public void ShowAtCursor()
+    /// <summary>在鼠标旁或设好的位置弹出；记住当前前台窗口，选中后粘贴回去</summary>
+    public void ShowPanel()
     {
         if (!Features.ClipboardEnabled()) return;
         new WindowInteropHelper(this).EnsureHandle();
@@ -431,6 +431,7 @@ public partial class ClipPanelWindow : Window
         _suppressSearchRefresh = false;
         ResetClearButton();
         var settings = AppSettingsService.Load();
+        _spot = ClipPanelLayout.Spot(settings.ClipPanelSpot);
         _place = ClipPanelLayout.Place(settings.ClipPinPlace);
         _size = ClipPanelLayout.Size(settings.ClipPanelSize);
         _laidOut = false;
@@ -441,7 +442,7 @@ public partial class ClipPanelWindow : Window
         StopAnimations();
         Root.Opacity = 0;
         RootShift.Y = -6;
-        PositionNearCursor(_hwnd);
+        PositionPanel(_hwnd);
         UpdateLayout();
 
         // 3. 显示但不激活，键盘焦点留在原窗口
@@ -521,7 +522,7 @@ public partial class ClipPanelWindow : Window
         if (IsVisible) Hide();
     }
 
-    private void PositionNearCursor(IntPtr hwnd)
+    private void PositionPanel(IntPtr hwnd)
     {
         GetCursorPos(out var pt); // 读不到鼠标位置就当在左上角，大小还是要设好
 
@@ -535,9 +536,7 @@ public partial class ClipPanelWindow : Window
         var wPx = Width * scaleX;
         var hPx = Height * scaleY;
 
-        var xPx = Math.Min(Math.Max(pt.X - 20, mi.Work.L), mi.Work.R - wPx);
-        var yPx = pt.Y + 12 + hPx > mi.Work.B ? pt.Y - hPx - 12 : pt.Y + 12;
-        yPx = Math.Max(yPx, mi.Work.T);
+        var (xPx, yPx) = ClipPanelLayout.Origin(_spot, (mi.Work.L, mi.Work.T, mi.Work.R, mi.Work.B), wPx, hPx, pt.X, pt.Y);
 
         if (hwnd == IntPtr.Zero)
         {
@@ -559,7 +558,7 @@ public partial class ClipPanelWindow : Window
         PinPane.MaxHeight = ClipPanelLayout.SideBySide(_place) ? double.PositiveInfinity : Height * 0.42;
     }
 
-    /// <summary>面板开着时固定了第一条、或取消了最后一条：宽度跟着变，靠近屏幕边时往里挪</summary>
+    /// <summary>面板开着时固定了第一条、或取消了最后一条：宽度跟着变；放在固定位置的重新对齐，鼠标旁的靠近屏幕边时往里挪</summary>
     private void ResizeInPlace()
     {
         var hMon = MonitorFromWindow(_hwnd, 2);
@@ -568,8 +567,13 @@ public partial class ClipPanelWindow : Window
         var (scaleX, scaleY) = GetMonitorDpiScale(hMon);
         SetSize(mi, scaleX, scaleY);
         if (!GetWindowRect(_hwnd, out var r)) return;
-        var x = Math.Max(mi.Work.L, Math.Min(r.L, mi.Work.R - (int)Math.Ceiling(Width * scaleX)));
-        if (x != r.L) SetWindowPos(_hwnd, HwndTopMost, x, r.T, 0, 0, SwpNoSize | SwpNoActivate);
+        var work = ((double)mi.Work.L, (double)mi.Work.T, (double)mi.Work.R, (double)mi.Work.B);
+        var (w, h) = (Width * scaleX, Height * scaleY);
+        // 在鼠标旁弹出的不能跟着鼠标跑：保持现在的左上角，只在超出屏幕时往里挪
+        var (x, y) = _spot == ClipPanelLayout.Cursor
+            ? (Math.Max(mi.Work.L, Math.Min(r.L, mi.Work.R - w)), r.T)
+            : ClipPanelLayout.Origin(_spot, work, w, h, 0, 0);
+        SetWindowPos(_hwnd, HwndTopMost, (int)Math.Round(x), (int)Math.Round(y), 0, 0, SwpNoSize | SwpNoActivate);
     }
 
     private void ApplyLayout(bool hasPins)

@@ -742,6 +742,7 @@ object ClipSync {
         val id = m.str("id") ?: return
         val mime = m.str("mime") ?: "text/plain"
         rememberSeen(id)
+        noteKeep(m)
         val file = m.str("file")?.let { safeFileName(it) }
         runCatching {
             when {
@@ -750,6 +751,7 @@ object ClipSync {
                 else -> clips.addText(String(m.body, Charsets.UTF_8), m.long("ts"))
             }
             markKnown(hashOfRemote(m))
+            if (file != null) markGot(id) // 不记的话，下次连上电脑又会补发一遍
         }.onFailure { Timber.w(it, "clip sync: store failed") }
     }
 
@@ -868,7 +870,7 @@ object ClipSync {
             applyScreenshot(m, id, mime, via)
             return
         }
-        if (m.long("keep") > 0) sp.edit().putInt(PREF_KEEP_IMAGES, SyncedImage.keepCount(m.long("keep"))).apply()
+        noteKeep(m)
         // 一次复制了好几个文件，这个不是最后一个：收好就行，剪贴板留给最后一个
         val quiet = m.long("quiet") == 1L && !force
         if (!quiet) noteClipTs(m.long("ts"))
@@ -1012,6 +1014,11 @@ object ClipSync {
     }
 
     private const val PREF_KEEP_IMAGES = "ifb_sync_keep_images"
+
+    /** 电脑每次都带着它那边的「一次最多同步几个」，面板跟着留这么多张 */
+    private fun noteKeep(m: ClipMessage) {
+        if (m.long("keep") > 0) sp.edit().putInt(PREF_KEEP_IMAGES, SyncedImage.keepCount(m.long("keep"))).apply()
+    }
 
     /** 剪贴板面板里的同步图片，从新到旧；超过一天的不算 */
     fun syncedImages(): List<Pair<File, Long>> {

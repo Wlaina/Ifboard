@@ -28,6 +28,40 @@ public class ClipPanelLayoutTests
         Assert.Equal(narrow + L.Gap + L.PinWidth, L.WindowSize("left", size, hasPins: true).Width);
     }
 
+    private static readonly (double, double, double, double) Work = (100, 50, 2020, 1130);
+
+    [Theory]
+    [InlineData("center", 760, 340)]
+    [InlineData("top-left", 100, 50)]
+    [InlineData("top", 760, 50)]
+    [InlineData("top-right", 1420, 50)]
+    [InlineData("left", 100, 340)]
+    [InlineData("right", 1420, 340)]
+    [InlineData("bottom-left", 100, 630)]
+    [InlineData("bottom", 760, 630)]
+    [InlineData("bottom-right", 1420, 630)]
+    public void FixedSpotsIgnoreTheMouse(string spot, double x, double y)
+    {
+        Assert.Equal((x, y), L.Origin(spot, Work, 600, 500, 5, 5));
+        Assert.Equal((x, y), L.Origin(spot, Work, 600, 500, 1900, 1000));
+    }
+
+    [Fact]
+    public void NextToTheMouseStaysOnScreen()
+    {
+        Assert.Equal((480d, 312d), L.Origin("cursor", Work, 600, 500, 500, 300));
+        Assert.Equal((1420d, 488d), L.Origin("cursor", Work, 600, 500, 2000, 1000)); // 下面放不下就放到鼠标上面
+        Assert.Equal((100d, 50d), L.Origin("cursor", Work, 600, 1200, 90, 600));
+    }
+
+    [Fact]
+    public void UnknownSpotMeansNextToTheMouse()
+    {
+        Assert.Equal("cursor", L.Spot(null));
+        Assert.Equal("cursor", L.Spot("somewhere"));
+        Assert.All(L.Spots, s => Assert.Equal(s.Tag, L.Spot(s.Tag)));
+    }
+
     [Fact]
     public void DefaultKeepsTheSizeEveryoneIsUsedTo() => Assert.Equal((800d, 640d), L.WindowSize("right", "standard", true));
 

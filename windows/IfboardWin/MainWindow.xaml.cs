@@ -1325,6 +1325,7 @@ public partial class MainWindow : Window
         ClipboardSyncSectionOnClipPage.Visibility = s.SyncFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
         ClipboardPageStatusText.Text = Features.ClipSyncActive(s) ? ShortClipStatus(ClipboardSyncService.Status) : "未开启";
         BindClipMaxFiles(s);
+        BindClipPanelSpot(s);
         CheckTagged(ClipPinPlaceHost, ClipPanelLayout.Place(s.ClipPinPlace));
         CheckTagged(ClipPanelSizeHost, ClipPanelLayout.Size(s.ClipPanelSize));
         SetRowAvailable(ClipMaxFilesRow, Features.ClipSyncActive(s));
@@ -1350,6 +1351,27 @@ public partial class MainWindow : Window
         _isBindingUi = true;
         foreach (var r in host.Children.OfType<System.Windows.Controls.RadioButton>()) r.IsChecked = r.Tag as string == tag;
         _isBindingUi = wasBinding;
+    }
+
+    private void BindClipPanelSpot(AppSettings s)
+    {
+        var wasBinding = _isBindingUi;
+        _isBindingUi = true;
+        if (ClipPanelSpotCombo.Items.Count == 0)
+            foreach (var (tag, label) in ClipPanelLayout.Spots)
+                ClipPanelSpotCombo.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
+        ClipPanelSpotCombo.SelectedIndex = Array.FindIndex(ClipPanelLayout.Spots, x => x.Tag == ClipPanelLayout.Spot(s.ClipPanelSpot));
+        _isBindingUi = wasBinding;
+    }
+
+    private void ClipPanelSpotCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded || ClipPanelSpotCombo.SelectedItem is not ComboBoxItem { Tag: string tag } item) return;
+        var s = AppSettingsService.Load();
+        s.ClipPanelSpot = tag;
+        AppSettingsService.Save(s);
+        _settings.ClipPanelSpot = tag;
+        ShowToast("面板弹出位置：" + item.Content);
     }
 
     private void ClipPinPlace_Changed(object sender, RoutedEventArgs e) =>

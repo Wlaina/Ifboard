@@ -422,7 +422,7 @@
                             <TextBlock Text="剪贴板与传输" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="打开剪贴板面板" Hint="在鼠标旁弹出，再按一次收起。" Keywords="快捷键 剪贴板 历史 Alt+V">
+                                    <theme:SettingRow Title="打开剪贴板面板" Hint="再按一次收起。在哪里弹出，可以在「剪贴板」页里选。" Keywords="快捷键 剪贴板 历史 Alt+V">
                                         <theme:HotkeyBox ActionId="clip" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="打开传输文件窗口" Hint="在资源管理器或桌面上选中文件再按，会直接放进待发送。" Keywords="快捷键 传输 文件 发送 手机">
@@ -632,8 +632,11 @@
                             <TextBlock Text="剪贴板面板" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="ClipPanelRow" Title="在鼠标旁打开面板" Hint="列出最近复制的内容和固定的条目。按 Enter 粘贴，直接打字就能搜索。" Keywords="剪贴板 面板 历史 Alt+V">
+                                    <theme:SettingRow x:Name="ClipPanelRow" Title="打开剪贴板面板" Hint="列出最近复制的内容和固定的条目。按 Enter 粘贴，直接打字就能搜索。" Keywords="剪贴板 面板 历史 Alt+V">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开面板" Click="OpenClipPanel_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="面板在哪里弹出" Hint="固定位置会出现在鼠标所在的那块屏幕上。" Keywords="剪贴板面板 位置 鼠标旁 中间 居中 左上角 右上角 左下角 右下角 屏幕 弹出 呼出">
+                                        <ComboBox x:Name="ClipPanelSpotCombo" Width="170" Padding="10,6" SelectionChanged="ClipPanelSpotCombo_SelectionChanged" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="固定的条目放在哪里" Hint="没有固定任何内容时，这一块不显示，面板会自动变窄。" Keywords="剪贴板面板 固定 置顶 位置 布局 右边 左边 上面 下面 pin">
                                         <Border Style="{StaticResource SegmentHostStyle}">
