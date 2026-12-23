@@ -26,7 +26,7 @@ public static class UserDictService
 
     public sealed record Dict(string Name, bool Enabled, int Words, int Codes);
 
-    private static string Dir => Path.Combine(Paths.IfboardDataDir, "dicts");
+    internal static string Dir => Path.Combine(Paths.IfboardDataDir, "dicts");
 
     private static string? _lua;
     public static string CodesLuaSource
@@ -44,6 +44,18 @@ public static class UserDictService
     /// <summary>插在 Emoji 之前，和安卓的方案一样：置顶词、英文降权之后，Emoji、简繁、去重之前</summary>
     public static string CodesPatchLine(string schemaId) =>
         $"  engine/filters/@before {(schemaId == RimeSchemaCatalog.RimeIce ? 7 : 5)}: {CodesFilter}";
+
+    /// <summary>存词库的文件夹里认得的文件：a.txt、a.codes、关掉的 a.txt.off，和编码词的位置</summary>
+    internal static bool IsStored(string file)
+    {
+        if (file == PlaceFile) return true;
+        var f = file.EndsWith(OffExt, StringComparison.Ordinal) ? file[..^OffExt.Length] : file;
+        return f.EndsWith(".txt", StringComparison.Ordinal) || f.EndsWith(".codes", StringComparison.Ordinal);
+    }
+
+    /// <summary>同一份词库开、关状态互换后的文件名</summary>
+    internal static string Opposite(string path) =>
+        path.EndsWith(OffExt, StringComparison.Ordinal) ? path[..^OffExt.Length] : path + OffExt;
 
     public static List<Dict> List() => List(Dir);
 

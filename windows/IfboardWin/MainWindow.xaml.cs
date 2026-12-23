@@ -43,7 +43,8 @@ public partial class MainWindow : Window
     private bool _skinPending;
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
-    private Storyboard? _glowStoryboard;
+    private readonly DispatcherTimer _glowTimer = new() { Interval = TimeSpan.FromMilliseconds(125) };
+    private double _glowPhase;
     private Storyboard? _statusPulse;
     private StackPanel? _currentPage;
     private bool _wizardPromptChecked;
@@ -71,7 +72,7 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(async () =>
             {
                 await RefreshSystemAsyncState();
-                StartGlowAnimation();
+                UpdateGlowAnimation();
                 if (_pendingAutoDownloadGrammar)
                 {
                     _pendingAutoDownloadGrammar = false;
@@ -83,8 +84,10 @@ public partial class MainWindow : Window
                 }
             }, DispatcherPriority.Background);
         };
-        Activated += (_, _) => { _glowStoryboard?.Resume(this); if (IsLoaded) RefreshHomeRow(); };
-        Deactivated += (_, _) => _glowStoryboard?.Pause(this);
+        Activated += (_, _) => { UpdateGlowAnimation(); if (IsLoaded) RefreshHomeRow(); };
+        Deactivated += (_, _) => UpdateGlowAnimation();
+        IsVisibleChanged += (_, _) => UpdateGlowAnimation();
+        _glowTimer.Tick += (_, _) => MoveGlow();
     }
 
     /// <summary>由 App 调用：真正关闭并释放窗口</summary>
@@ -369,33 +372,32 @@ public partial class MainWindow : Window
         HomeNoteText.ToolTip = HomeNoteText.Text;
     }
 
-    /// <summary>背景三团色晕缓慢漂移（约 30 秒一周期，低帧率）；失焦时暂停，系统关了动画时不播放</summary>
-    private void StartGlowAnimation()
+    /// <summary>
+    /// 背景三团色晕缓慢漂移，30 秒一个来回。每动一下整个窗口都要重画，所以一秒只动 8 次（每次不到 2 像素，看不出来）；
+    /// 用计时器而不用 Storyboard：Storyboard 暂停后时钟还在空转，收进托盘也占处理器。
+    /// </summary>
+    private void UpdateGlowAnimation()
     {
-        _glowStoryboard?.Stop(this);
-        _glowStoryboard = null;
-        if (!_settings.AnimatedBackground || !SystemParameters.ClientAreaAnimation) return;
+        var run = _settings.AnimatedBackground && SystemParameters.ClientAreaAnimation && IsActive && IsVisible;
+        if (run == _glowTimer.IsEnabled) return;
+        if (run) _glowTimer.Start();
+        else _glowTimer.Stop();
+    }
 
-        var sb = new Storyboard { RepeatBehavior = RepeatBehavior.Forever };
-        Timeline.SetDesiredFrameRate(sb, 20);
-        void Drift(System.Windows.Shapes.Ellipse glow, double dx, double dy, double seconds)
+    private void MoveGlow()
+    {
+        _glowPhase = (_glowPhase + _glowTimer.Interval.TotalSeconds / 30) % 1;
+        var k = (1 - Math.Cos(_glowPhase * 2 * Math.PI)) / 2;
+        Put(Glow1, 90, 60);
+        Put(Glow2, -80, 70);
+        Put(Glow3, 70, -60);
+
+        void Put(System.Windows.Shapes.Ellipse glow, double dx, double dy)
         {
-            var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-            var ax = new DoubleAnimation(0, dx, TimeSpan.FromSeconds(seconds / 2)) { AutoReverse = true, EasingFunction = ease };
-            var ay = new DoubleAnimation(0, dy, TimeSpan.FromSeconds(seconds / 2)) { AutoReverse = true, EasingFunction = ease };
-            Storyboard.SetTarget(ax, glow);
-            Storyboard.SetTargetProperty(ax, new PropertyPath("RenderTransform.X"));
-            Storyboard.SetTarget(ay, glow);
-            Storyboard.SetTargetProperty(ay, new PropertyPath("RenderTransform.Y"));
-            sb.Children.Add(ax);
-            sb.Children.Add(ay);
+            var t = (TranslateTransform)glow.RenderTransform;
+            t.X = dx * k;
+            t.Y = dy * k;
         }
-        Drift(Glow1, 90, 60, 30);
-        Drift(Glow2, -80, 70, 30);
-        Drift(Glow3, 70, -60, 30);
-        sb.Begin(this, true);
-        if (!IsActive) sb.Pause(this);
-        _glowStoryboard = sb;
     }
 
     private void AnimatedGlow_Click(object sender, RoutedEventArgs e)
@@ -403,17 +405,7 @@ public partial class MainWindow : Window
         if (_isBindingUi) return;
         _settings.AnimatedBackground = AnimatedGlowCheck.IsChecked == true;
         AppSettingsService.Save(_settings);
-        if (_settings.AnimatedBackground)
-        {
-            StartGlowAnimation();
-        }
-        else
-        {
-            _glowStoryboard?.Stop(this);
-            _glowStoryboard = null;
-            foreach (var g in new[] { Glow1, Glow2, Glow3 })
-                if (g.RenderTransform is TranslateTransform t) { t.X = 0; t.Y = 0; }
-        }
+        UpdateGlowAnimation();
         ShowToast("已保存");
     }
 
@@ -590,6 +582,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            GlobalProgressBar.IsIndeterminate = false; // 藏起来后它的动画也会一直转
             GlobalProgressBar.Visibility = Visibility.Collapsed;
         }
     }
@@ -1886,7 +1879,7 @@ public partial class MainWindow : Window
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
                 var (summary, channel) = await BackupService.BackupToCloudAsync(prog);
-                SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份）", detail: DateTime.Now.ToString("HH:mm:ss"));
+                SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份）" + (summary.DictsLeftOut ? "。自己导入的词库太大，没放进去，可以用「导出到本地文件」" : ""), detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast($"已备份到 {channel}");
             }
             catch (BackupService.BackupTooLargeException ex)
@@ -2632,8 +2625,8 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SetStatus($"词库没有加进去：{ex.Message}", isError: true);
-                ShowToast("词库没有加进去", isError: true);
+                SetStatus($"词库没有弄好：{ex.Message}", isError: true);
+                ShowToast("词库没有弄好", isError: true);
             }
         });
         RefreshPinyinDictUi();

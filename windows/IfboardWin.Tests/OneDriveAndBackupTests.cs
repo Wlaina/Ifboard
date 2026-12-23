@@ -193,6 +193,36 @@ public class OneDriveAndBackupTests
     }
 
     [Fact]
+    public async Task ImportedDictsTravelWithTheBackup()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ifb-dicts-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string New(params string[] p) => Directory.CreateDirectory(Path.Combine([root, .. p])).FullName;
+            var (rimeA, dictsA, rimeB, dataB) = (New("a", "rime"), New("a", "dicts"), New("b", "rime"), New("b", "data"));
+            var dictsB = New("b", "data", "dicts");
+            File.WriteAllText(Path.Combine(dictsA, "地名.txt"), "布达佩斯\tbu da pei si\n");
+            File.WriteAllText(Path.Combine(dictsA, "五笔.codes.off"), "aaaa\t工\n");
+            File.WriteAllText(Path.Combine(dictsA, "code_place"), "second");
+            File.WriteAllText(Path.Combine(dictsA, "x.part"), "半截文件");
+            File.WriteAllText(Path.Combine(dictsB, "地名.txt.off"), "旧的\tjiu de\n");
+
+            var (zip, _) = BackupService.CreateBackupZipBytes(rimeA, null, null, new AppSettings(), "PC", dictsDir: dictsA);
+            await BackupService.ImportBackupZipBytesAsync(zip, rimeB, dataB, null, new AppSettings(), _ => { });
+
+            Assert.Equal(["code_place", "五笔.codes.off", "地名.txt"],
+                Directory.GetFiles(dictsB).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+            var list = UserDictService.List(dictsB);
+            Assert.True(list.Single(d => d.Name == "地名").Enabled);
+            Assert.False(list.Single(d => d.Name == "五笔").Enabled);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task CloudBackupRetainsAtMostThreePerDeviceAndRejectsOver20Mb()
     {
         var fakeOd = new FakeOneDriveClient();

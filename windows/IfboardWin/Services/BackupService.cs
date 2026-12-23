@@ -31,7 +31,11 @@ public static class BackupService
         public long ActualBytes { get; } = actualBytes;
     }
 
-    public sealed record BackupSummary(int FileCount, long ZipBytes, string FileName, IReadOnlyList<string> IncludedFiles);
+    public sealed record BackupSummary(int FileCount, long ZipBytes, string FileName, IReadOnlyList<string> IncludedFiles)
+    {
+        /// <summary>自己导入的词库太大，没放进这份云端备份</summary>
+        public bool DictsLeftOut { get; init; }
+    }
 
     public sealed record RestoreSummary(int RestoredFiles, int MergedUserDbFiles, bool SettingsRestored);
 
@@ -139,7 +143,8 @@ public static class BackupService
         string? deviceId,
         AppSettings settings,
         string? deviceName = null,
-        DateTime? localTime = null)
+        DateTime? localTime = null,
+        string? dictsDir = null)
     {
         var included = new List<string>();
         using var ms = new MemoryStream();
@@ -188,6 +193,11 @@ public static class BackupService
                     }
                 }
             }
+
+            // 自己导入的词库
+            if (dictsDir != null && Directory.Exists(dictsDir))
+                foreach (var f in Directory.GetFiles(dictsDir).Where(f => UserDictService.IsStored(Path.GetFileName(f)) && new FileInfo(f).Length > 0))
+                    AddBytes($"dicts/{Path.GetFileName(f)}", File.ReadAllBytes(f));
 
             // 导出的词频快照（不含 installation.yaml）
             if (!string.IsNullOrWhiteSpace(syncRoot) && !string.IsNullOrWhiteSpace(deviceId))
@@ -304,6 +314,11 @@ public static class BackupService
                         rimeFiles[Path.Combine(rimeDir, rel)] = data;
                     }
                 }
+                else if (full.StartsWith("dicts/", StringComparison.OrdinalIgnoreCase))
+                {
+                    var name = Path.GetFileName(full);
+                    if (UserDictService.IsStored(name)) rimeFiles[Path.Combine(dataDir, "dicts", name)] = data;
+                }
                 else if (full.StartsWith("userdb/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(syncRoot))
                 {
                     var name = Path.GetFileName(full);
@@ -350,6 +365,9 @@ public static class BackupService
                 }
                 swap.Commit();
                 restoredFiles = rimeFiles.Count;
+                // 本机上同一份词库可能是另一种开关状态，留着就成了两份
+                foreach (var dst in rimeFiles.Keys.Where(k => UserDictService.IsStored(Path.GetFileName(k)) && Path.GetFileName(Path.GetDirectoryName(k)) == "dicts"))
+                    File.Delete(UserDictService.Opposite(dst));
             }
 
             if (!settingsRestored)
@@ -390,7 +408,7 @@ public static class BackupService
         var deviceId = WebDavService.ResolveDeviceId(syncRoot);
 
         progress?.Report("正在打包配置与词库（已自动排除密钥与设备号）…");
-        var (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, AppSettingsService.Load());
+        var (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, AppSettingsService.Load(), dictsDir: UserDictService.Dir);
         await File.WriteAllBytesAsync(targetZipPath, zipBytes, ct);
         return summary;
     }
@@ -491,7 +509,13 @@ public static class BackupService
             var deviceId = WebDavService.ResolveDeviceId(syncRoot);
 
             progress?.Report("正在打包备份（已自动排除密钥与设备号）…");
-            var (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, settings);
+            var (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, settings, dictsDir: UserDictService.Dir);
+            if (zipBytes.Length > (opened.Store is CloudStore ? MaxCloudflareBackupBytes : MaxCloudBackupBytes) &&
+                summary.IncludedFiles.Any(f => f.StartsWith("dicts/", StringComparison.Ordinal)))
+            {
+                (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, settings);
+                summary = summary with { DictsLeftOut = true };
+            }
             progress?.Report($"正在上传到 {opened.Label}（_backups/{summary.FileName}）…");
             await UploadBackupToStoreAsync(opened.Store, zipBytes, summary, Environment.MachineName, ct);
             return (summary, opened.Label);
@@ -570,6 +594,7 @@ public static class BackupService
                 var latest = AppSettingsService.Load();
                 WeaselSkinService.WriteWeaselCustomYaml(latest);
                 RimeConfigService.EnsurePostSyncSupportFiles();
+                await Task.Run(UserDictService.Rebuild, token);
                 await RimeProcessService.SyncAsync();
                 await RimeProcessService.DeployOrThrowAsync();
             },

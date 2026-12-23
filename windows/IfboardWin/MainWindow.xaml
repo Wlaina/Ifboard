@@ -64,7 +64,7 @@
     </Window.Resources>
 
     <Grid x:Name="RootGrid" ClipToBounds="True">
-        <!-- 三团极淡的流动色晕（主色 / 鼠尾草绿 / 暖金），约 30 秒一周期，失焦时暂停 -->
+        <!-- 三团极淡的流动色晕（主色 / 鼠尾草绿 / 暖金），约 30 秒一个来回，失焦时停住 -->
         <Canvas x:Name="GlowLayer" IsHitTestVisible="False">
             <Ellipse x:Name="Glow1" Width="560" Height="560" Canvas.Left="120" Canvas.Top="-220" Fill="{DynamicResource WpGlow1Brush}">
                 <Ellipse.RenderTransform><TranslateTransform /></Ellipse.RenderTransform>
