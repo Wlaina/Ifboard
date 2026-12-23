@@ -249,7 +249,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
     private val screenshotHeader by lazy {
         SectionHeaderAdapter(
             theme,
-            title = "截图",
+            title = "图片",
             actionText = context.getString(R.string.delete_all),
             actionIconRes = R.drawable.ic_baseline_delete_sweep_24,
             actionContentDescription = context.getString(R.string.clear_all_images),

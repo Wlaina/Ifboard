@@ -206,7 +206,20 @@ object ClipboardImages {
                 }
             }
         }.onFailure { Timber.w(it, "Failed to query screenshots") }
-        // 3. 别的手机同步过来的截图
+        // 3. 别的设备同步过来的图片
+        runCatching {
+            val keepSince = org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().clipboard.clipboardKeep.getValue()
+                .cutoff(System.currentTimeMillis()) ?: 0L
+            org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.syncedImages().forEach { (f, ts) ->
+                if (ts < keepSince) return@forEach
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.clipimage", f)
+                if (shouldFilterImage(uri.toString(), ts, isFromClipboard = false, dismissState)) return@forEach
+                if (!seenUris.add(uri.toString())) return@forEach
+                val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "image/png"
+                result.add(ClipboardImage(uri, mime, false, ts))
+            }
+        }.onFailure { Timber.w(it, "Failed to list synced images") }
+        // 4. 别的手机同步过来的截图
         File(ctx.cacheDir, "clip_images").listFiles { f -> f.name.startsWith("shot_") }?.forEach { f ->
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.clipimage", f)
             if (shouldFilterImage(uri.toString(), f.lastModified(), isFromClipboard = false, dismissState)) return@forEach

@@ -78,7 +78,7 @@ public sealed partial class ClipboardSyncService
         try
         {
             var m = ClipMessage.Of(item.Op,
-                [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
+                ItemHead(item),
                 item.Data);
             await od.UploadAsync("ev/" + EventName(NowMs(), _deviceId, item.Id), ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), _cts.Token);
             Log($"cloud put {item.Mime} {item.Data.Length}B");

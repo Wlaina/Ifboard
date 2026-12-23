@@ -65,6 +65,8 @@ public sealed partial class ClipboardSyncService : IDisposable
     private readonly List<ClipItem> _history = new();
     private readonly object _historyLock = new();
     private const int HistorySize = 5;
+    /// <summary>一次复制好几个文件时整批都要留着补发，另外限制总大小，免得一直占着内存</summary>
+    private const long HistoryBytes = 80L * 1024 * 1024;
     /// <summary>经网盘补收时只接收这段时间内的内容，避免很久以前的复制写进剪贴板</summary>
     private static readonly TimeSpan CatchUpWindow = TimeSpan.FromMinutes(30);
 
@@ -74,7 +76,9 @@ public sealed partial class ClipboardSyncService : IDisposable
         {
             _history.RemoveAll(h => h.Id == item.Id);
             _history.Add(item);
-            while (_history.Count > HistorySize) _history.RemoveAt(0);
+            var keep = HistorySize + (item.Batch == null ? 0 : _history.Count(h => h.Batch == item.Batch));
+            while (_history.Count > keep || (_history.Count > 1 && _history.Sum(h => (long)h.Data.Length) > HistoryBytes))
+                _history.RemoveAt(0);
         }
     }
     private DateTime _lastRemoteChangeUtc = DateTime.UtcNow;
@@ -85,15 +89,30 @@ public sealed partial class ClipboardSyncService : IDisposable
     private CancellationTokenSource? _davPutCts;
     private bool _disposed;
 
-    /// <summary>Name：来源设备名（转发其他手机的内容时保留原设备名）</summary>
-    private sealed record ClipItem(string Id, string Mime, byte[] Data, long Ts, string From, string? Name = null, string? File = null, bool Hist = false)
+    /// <summary>
+    /// Name：来源设备名（转发其他手机的内容时保留原设备名）。
+    /// Batch：同一次复制的几个文件用同一个编号；Quiet：其中不是最后一个的，手机只收进面板，不换掉剪贴板
+    /// </summary>
+    private sealed record ClipItem(string Id, string Mime, byte[] Data, long Ts, string From, string? Name = null, string? File = null, bool Hist = false,
+        string? Batch = null, bool Quiet = false)
     {
         /// <summary>clip = 放进对方剪贴板；hist = 只进剪贴板历史（截图；旧版不认，会忽略）</summary>
         public string Op => Hist ? "hist" : "clip";
     }
 
-    /// <summary>一次复制最多同步几个文件（每个不超过局域网单条上限）</summary>
-    private const int MaxFilesPerCopy = 5;
+    /// <summary>一次复制最多同步几个文件（每个不超过局域网单条上限），在「剪贴板」页可以调</summary>
+    private static int MaxFilesPerCopy => ClipBatch.Normalize(AppSettingsService.Load().ClipMaxFiles);
+
+    /// <summary>一条内容的消息头。keep：手机面板里保留几张同步来的图片，跟着上限走</summary>
+    private KeyValuePair<string, object?>[] ItemHead(ClipItem item) =>
+    [
+        new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From),
+        new("name", item.Name ?? DeviceName), new("file", item.File), new("quiet", item.Quiet ? 1 : null),
+        new("keep", item.From == _deviceId && !item.Mime.StartsWith("text/", StringComparison.Ordinal) ? MaxFilesPerCopy : null)
+    ];
+
+    /// <summary>又复制了别的东西，前一批还没发完时，剩下的就不能再占手机的剪贴板了</summary>
+    private static int _copySeq;
 
     private sealed class Session
     {
@@ -600,6 +619,7 @@ public sealed partial class ClipboardSyncService : IDisposable
             var hash = HashOf(mime, bytes);
             if (IsOwnHash(hash)) return Task.CompletedTask; // 刚从手机写入的内容，不再发回
 
+            Interlocked.Increment(ref _copySeq);
             var self = EnsureDeviceId();
             var item = new ClipItem(NewId(), mime, bytes, NowMs(), self);
             ClipHistory.Add(item.Id, mime, bytes, null, self, SelfName, item.Ts);
@@ -707,9 +727,15 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private async Task PublishFilesAsync(string[] paths)
     {
+        var limit = MaxFilesPerCopy;
+        var seq = Interlocked.Increment(ref _copySeq);
+        var batch = paths.Length > 1 && limit > 1 ? NewId() : null;
         var skipped = 0;
-        var sentAny = false;
-        foreach (var path in paths.Take(MaxFilesPerCopy))
+        var sent = 0;
+        var ts = 0L;
+        // 手里总留着一个：确定后面没有了才当最后一个发，手机的剪贴板里放它
+        ClipItem? held = null;
+        foreach (var path in paths.Take(limit))
         {
             try
             {
@@ -727,12 +753,11 @@ public sealed partial class ClipboardSyncService : IDisposable
                 if (IsOwnHash(hash)) continue; // 刚从手机收到的文件，不再发回
                 ClipHistory.Add(NewId(), MimeOfFile(fi.Name), [], fi.FullName, _deviceId, DeviceName, NowMs());
                 var latest = _latest;
-                if (latest != null && latest.From == _deviceId && latest.File != null && HashOf("file", latest.Data) == hash) continue;
-                var item = new ClipItem(NewId(), MimeOfFile(fi.Name), bytes, NowMs(), _deviceId, null, SafeFileName(fi.Name));
-                _latest = item;
-                AddHistory(item);
-                await PublishLocalAsync(item);
-                sentAny = true;
+                if (batch == null && latest != null && latest.From == _deviceId && latest.File != null && HashOf("file", latest.Data) == hash) continue;
+                ts = Math.Max(NowMs(), ts + 1); // 手机按时间排先后，同一毫秒的要分开
+                var item = new ClipItem(NewId(), MimeOfFile(fi.Name), bytes, ts, _deviceId, null, SafeFileName(fi.Name), Batch: batch);
+                if (held != null) await SendHeldAsync(held with { Quiet = true });
+                held = item;
             }
             catch (Exception e)
             {
@@ -740,11 +765,25 @@ public sealed partial class ClipboardSyncService : IDisposable
                 skipped++;
             }
         }
-        skipped += Math.Max(0, paths.Length - MaxFilesPerCopy);
-        if (skipped > 0)
-            SetStatus(sentAny
-                ? $"已同步部分文件；{skipped} 个是文件夹、超过 16 MB 或超出 {MaxFilesPerCopy} 个上限，未同步"
+        if (held != null) await SendHeldAsync(held with { Quiet = seq != Volatile.Read(ref _copySeq) });
+        var over = Math.Max(0, paths.Length - limit);
+        if (over > 0)
+            SetStatus(sent > 0
+                ? $"选了 {paths.Length} 个文件，同步了前 {sent} 个（上限 {limit} 个，可在「剪贴板」页调整）"
                 : "复制的是文件夹或超过 16 MB 的文件，未同步");
+        else if (skipped > 0)
+            SetStatus(sent > 0
+                ? $"已同步 {sent} 个文件；{skipped} 个是文件夹或超过 16 MB，未同步"
+                : "复制的是文件夹或超过 16 MB 的文件，未同步");
+        return;
+
+        async Task SendHeldAsync(ClipItem item)
+        {
+            if (!item.Quiet) _latest = item;
+            AddHistory(item);
+            await PublishLocalAsync(item);
+            sent++;
+        }
     }
 
     private static string MimeOfFile(string name) => Path.GetExtension(name).ToLowerInvariant() switch
@@ -1082,17 +1121,12 @@ public sealed partial class ClipboardSyncService : IDisposable
             UpdateIdleStatus();
             OnDevicesChanged();
 
-            // 补发这台设备错过的内容：它上次收到的那条之后的所有记录（最多 5 条）；不认识它的记录时只补最新一条
+            // 补发这台设备错过的内容，规则见 ClipBatch.Missed
             var last = first.Str("last");
             var peerFrom = first.Str("from");
             List<ClipItem> pending = [];
             if (Features.ClipSyncActive()) lock (_historyLock)
-            {
-                var idx = _history.FindIndex(h => h.Id == last);
-                pending = idx >= 0
-                    ? _history.Skip(idx + 1).ToList()
-                    : (_history.Count > 0 && _history[^1].Id != last ? [_history[^1]] : []);
-            }
+                pending = ClipBatch.Missed(_history, h => h.Id, h => h.Batch, last, ClipBatch.ParseGot(first.Str("got")));
             if (ss.Pins != null && PinSync.On && ss.Pins != PinSync.Doc.Digest) await SendPinsToAsync(ss, ct);
             foreach (var it in pending.Where(it => it.From != peerFrom && it.From != ss.DeviceId && (!it.Hist || ss.Hist)))
             {
@@ -1142,11 +1176,14 @@ public sealed partial class ClipboardSyncService : IDisposable
                         List<ClipItem> missed;
                         lock (_historyLock)
                         {
-                            var idx = _history.FindIndex(h => h.Id == lastId);
+                            var got = ClipBatch.ParseGot(m.Str("got"));
+                            missed = ClipBatch.Missed(_history, h => h.Id, h => h.Batch, lastId, got);
                             // latest：手机点了「同步剪贴板」，把别的设备最近的几条都发给它，由它挑出没收过的
-                            missed = m.Long("latest") == 1
-                                ? _history.Where(h => !h.Hist && h.From != ss.DeviceId && h.From != ss.ConnId).TakeLast(HistorySize).ToList()
-                                : idx >= 0 ? _history.Skip(idx + 1).ToList() : _history.TakeLast(1).ToList();
+                            if (m.Long("latest") == 1)
+                            {
+                                var recent = _history.Where(h => !h.Hist && h.From != ss.DeviceId && h.From != ss.ConnId).TakeLast(HistorySize).ToList();
+                                missed = _history.Where(h => recent.Contains(h) || (got != null && !h.Hist && missed.Contains(h))).ToList();
+                            }
                         }
                         foreach (var it in missed.Where(it => it.From != ss.DeviceId && it.From != ss.ConnId && (!it.Hist || ss.Hist)))
                         {
@@ -1224,7 +1261,7 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private Task SendClipAsync(Session s, ClipItem item, CancellationToken ct) =>
         SendAsync(s, SessionMsg(s, item.Op,
-            [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
+            ItemHead(item),
             item.Data), ct);
 
     private Task SendPinsToAsync(Session s, CancellationToken ct) =>
@@ -1474,7 +1511,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 while (recent.Count > 1 && recent.Sum(h => h.Data.Length) > MaxDavItem) recent.RemoveAt(0);
                 var msg = ClipMessage.Of("batch", [new("ts", NowMs()), new("from", _deviceId), new("n", recent.Count)],
                     ClipMessage.EncodeBatch(recent.Select(h => ClipMessage.Of(h.Op,
-                        [new("id", h.Id), new("mime", h.Mime), new("ts", h.Ts), new("from", h.From), new("name", h.Name ?? DeviceName), new("file", h.File)],
+                        ItemHead(h),
                         h.Data))));
                 await _davLock.WaitAsync(cts.Token);
                 try { await WebDavService.ClipPutWithLockFallbackAsync(_http, _dav, ClipFileName, ClipSyncCrypto.Seal(_keys.Enc, msg.Encode()), cts.Token); }

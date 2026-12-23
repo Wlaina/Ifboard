@@ -110,7 +110,7 @@
                 <Grid DockPanel.Dock="Top" Margin="2,0,0,12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="260" />
+                        <ColumnDefinition x:Name="SearchColumn" Width="260" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
@@ -123,17 +123,11 @@
                             VerticalAlignment="Center" Click="SyncButton_Click" Focusable="False" />
                 </Grid>
 
-                <TextBlock DockPanel.Dock="Bottom" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" Margin="2,10,0,0" TextTrimming="CharacterEllipsis"
-                           Text="Enter 粘贴 · ↑↓ 选择 · ←→ 在最近和固定之间切换 · Delete 删除 · 右键固定 · Esc 关闭" />
+                <TextBlock x:Name="KeyHint" DockPanel.Dock="Bottom" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" Margin="2,10,0,0" TextTrimming="CharacterEllipsis" />
 
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="14" />
-                        <ColumnDefinition Width="292" />
-                    </Grid.ColumnDefinitions>
-
-                    <DockPanel>
+                <!-- 行和列由 ApplyLayout 按「固定的条目放在哪里」来分 -->
+                <Grid x:Name="Body">
+                    <DockPanel x:Name="RecentPane">
                         <Grid DockPanel.Dock="Top" Margin="2,0,2,6" Height="24">
                             <TextBlock Text="最近" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource WpBrandBrush}" VerticalAlignment="Center" />
                             <Button x:Name="ClearButton" Content="清空" HorizontalAlignment="Right" Style="{StaticResource ClipRowButton}" Click="ClearButton_Click" />
@@ -146,11 +140,11 @@
                     </DockPanel>
 
                     <!-- 固定专区：一直在这里，不随最近复制的内容滚走 -->
-                    <Border Grid.Column="2" CornerRadius="14" Padding="10,8,6,6" Background="{DynamicResource WpCardSubtleBrush}">
+                    <Border x:Name="PinPane" CornerRadius="14" Padding="10,8,6,6" Background="{DynamicResource WpCardSubtleBrush}">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" Text="固定" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource WpBrandBrush}" Margin="2,2,0,8" />
                             <Grid>
-                                <TextBlock x:Name="PinEmptyHint" Text="常用的内容可以固定在这里：把鼠标移到左边的条目上点「固定」，或者直接右键它。" FontSize="13"
+                                <TextBlock x:Name="PinEmptyHint" Text="没有找到。" FontSize="13"
                                            Foreground="{DynamicResource WpMutedBrush}" TextWrapping="Wrap" Margin="2,4" />
                                 <ListBox x:Name="PinList" Style="{StaticResource ClipList}" MouseLeftButtonUp="List_MouseLeftButtonUp" MouseRightButtonUp="List_MouseRightButtonUp" />
                             </Grid>

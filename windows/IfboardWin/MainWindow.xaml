@@ -632,8 +632,27 @@
                             <TextBlock Text="剪贴板面板" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="ClipPanelRow" Title="在鼠标旁打开面板" Hint="左边是最近复制的，右边一直显示固定的条目。按 Enter 粘贴，直接打字就能搜索。" Keywords="剪贴板 面板 历史 Alt+V">
+                                    <theme:SettingRow x:Name="ClipPanelRow" Title="在鼠标旁打开面板" Hint="列出最近复制的内容和固定的条目。按 Enter 粘贴，直接打字就能搜索。" Keywords="剪贴板 面板 历史 Alt+V">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开面板" Click="OpenClipPanel_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="固定的条目放在哪里" Hint="没有固定任何内容时，这一块不显示，面板会自动变窄。" Keywords="剪贴板面板 固定 置顶 位置 布局 右边 左边 上面 下面 pin">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel x:Name="ClipPinPlaceHost" Orientation="Horizontal">
+                                                <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPinPlace" Content="右边" Tag="right" Checked="ClipPinPlace_Changed" />
+                                                <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPinPlace" Content="左边" Tag="left" Checked="ClipPinPlace_Changed" />
+                                                <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPinPlace" Content="最上面" Tag="top" Checked="ClipPinPlace_Changed" />
+                                                <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPinPlace" Content="最下面" Tag="bottom" Checked="ClipPinPlace_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="面板大小" Keywords="剪贴板面板 大小 宽度 高度 size">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel x:Name="ClipPanelSizeHost" Orientation="Horizontal">
+                                                <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPanelSize" Content="小" Tag="small" Checked="ClipPanelSize_Changed" />
+                                                <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPanelSize" Content="标准" Tag="standard" Checked="ClipPanelSize_Changed" />
+                                                <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPanelSize" Content="大" Tag="large" Checked="ClipPanelSize_Changed" />
+                                            </StackPanel>
+                                        </Border>
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
@@ -646,6 +665,9 @@
                                                 <TextBlock x:Name="ClipboardPageStatusText" Text="未开启" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                 <Button Style="{StaticResource TextButtonStyle}" Content="去设置 ›" Margin="6,0,0,0" Click="GoSyncPage_Click" />
                                             </StackPanel>
+                                        </theme:SettingRow>
+                                        <theme:SettingRow x:Name="ClipMaxFilesRow" Title="一次最多同步几个文件" Hint="选中多张图片或文件一起复制时，只把前几个发到手机，手机的剪贴板也保留这么多张图片（至少 5 张）。要传更多，用「传输文件」。" Keywords="剪贴板同步 多张图片 文件 数量 上限 限制 复制 limit">
+                                            <ComboBox x:Name="ClipMaxFilesCombo" Width="130" Padding="10,6" SelectionChanged="ClipMaxFilesCombo_SelectionChanged" />
                                         </theme:SettingRow>
                                     </StackPanel>
                                 </Border>

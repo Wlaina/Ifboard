@@ -686,7 +686,7 @@ object ClipSync {
         try {
             val lan = scope.async {
                 val s = ensureSession()
-                s != null && s.ver >= 2 && send(s, ClipMessage.of("syncreq", "s" to s.s, "c" to s.c, "last" to "", "latest" to 1))
+                s != null && s.ver >= 2 && send(s, ClipMessage.of("syncreq", "s" to s.s, "c" to s.c, "last" to "", "latest" to 1, "got" to gotIds()))
             }
             val up = cloudAccess() != null && if (relay.isConnected) {
                 relay.syncOrReconnect()
@@ -716,7 +716,7 @@ object ClipSync {
     private const val PREF_KNOWN = "ifb_clip_known"
     /** 从什么时候开始记的：更早复制的不知道送没送过，不翻出来发 */
     private const val PREF_KNOWN_SINCE = "ifb_clip_known_since"
-    private const val KNOWN_SIZE = 80
+    private const val KNOWN_SIZE = 240
     private const val MANUAL_WINDOW_MS = 24 * 60 * 60_000L
 
     private fun known(): Set<String> {
@@ -745,11 +745,7 @@ object ClipSync {
         val file = m.str("file")?.let { safeFileName(it) }
         runCatching {
             when {
-                imageMime(mime, file) != null -> {
-                    val type = imageMime(mime, file) ?: mime
-                    if (savesImages()) saveFile(id, file ?: imageName(type), type, m.body)
-                    keepImage(m, id, type)
-                }
+                imageMime(mime, file) != null -> receiveImage(id, imageMime(mime, file) ?: mime, m.body, file)
                 file != null -> saveFile(id, file, mime, m.body)
                 else -> clips.addText(String(m.body, Charsets.UTF_8), m.long("ts"))
             }
@@ -848,6 +844,19 @@ object ClipSync {
         }
     }
 
+    /** 电脑上一次复制的几个文件里收到过哪些：没说的那几个电脑会补发 */
+    private const val PREF_GOT = "ifb_clip_got"
+    private const val GOT_SIZE = 60
+
+    private fun gotIds(): String = sp.getString(PREF_GOT, null).orEmpty()
+
+    @Synchronized
+    private fun markGot(id: String) {
+        val old = gotIds().split(',').filter { it.isNotEmpty() && it != id }
+        sp.edit().putString(PREF_GOT, (old + id).takeLast(GOT_SIZE).joinToString(",")).apply()
+    }
+
+    /** [force]：手动同步挑中了这条，要放进剪贴板 */
     private fun applyRemote(m: ClipMessage, via: String, force: Boolean = false) {
         if (!org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) return
         val id = m.str("id") ?: return
@@ -859,13 +868,16 @@ object ClipSync {
             applyScreenshot(m, id, mime, via)
             return
         }
-        noteClipTs(m.long("ts"))
+        if (m.long("keep") > 0) sp.edit().putInt(PREF_KEEP_IMAGES, SyncedImage.keepCount(m.long("keep"))).apply()
+        // 一次复制了好几个文件，这个不是最后一个：收好就行，剪贴板留给最后一个
+        val quiet = m.long("quiet") == 1L && !force
+        if (!quiet) noteClipTs(m.long("ts"))
         val from = m.str("from")
         if (from != null && from != deviceId()) sp.edit().putString(PREF_LAST_PC, id).apply()
         val name = m.str("name") ?: "电脑"
         val file = m.str("file")?.let { safeFileName(it) }
         val hash = contentHash(mime, body, file)
-        sp.edit().putString(PREF_APPLIED, "$hash|${m.long("ts")}").apply()
+        if (!quiet) sp.edit().putString(PREF_APPLIED, "$hash|${m.long("ts")}").apply()
         if (file == null && !mime.startsWith("image/")) {
             // 存进历史时可能去掉了网址里的跟踪参数，两种写法都算收过
             markKnown(hash, contentHash(mime, clips.cleaned(String(body, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null))
@@ -875,9 +887,7 @@ object ClipSync {
         if (file != null && image != null) markKnown(contentHash(image, body, null))
         val toAlbum = image != null && savesImages()
         val clip: ClipData = if (image != null) {
-            val uri = runCatching {
-                if (toAlbum) saveFile(id, file ?: imageName(image), image, body) else saveImage(id, image, body, file)
-            }.getOrElse {
+            val uri = runCatching { receiveImage(id, image, body, file) }.getOrElse {
                 Timber.w(it, "clip sync: save image failed"); return
             }
             lastAppliedFileUri = uri
@@ -891,12 +901,20 @@ object ClipSync {
         } else {
             ClipData.newPlainText("Ifboard", String(body, Charsets.UTF_8))
         }
+        if (file != null) markGot(id)
+        if (quiet) {
+            Timber.i("clip sync: stored %s %dB via %s", mime, body.size, via)
+            setStatus("正在接收 $name 的文件（$via）")
+            return
+        }
         main.post {
             runCatching {
                 suppressed[hash] = android.os.SystemClock.elapsedRealtime() + 10_000L
                 val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(clip)
                 wroteAt = System.currentTimeMillis()
+                // 开着的面板把剪贴板里的图排在最前，换了要重排
+                if (image != null) org.fcitx.fcitx5.android.input.clipboard.Screenshots.onChanged?.invoke()
                 Timber.i("clip sync: applied %s %dB via %s", mime, body.size, via)
                 val kind = when {
                     toAlbum -> "图片（已存到 下载/Ifboard）"
@@ -983,19 +1001,59 @@ object ClipSync {
     private fun imageName(mime: String) =
         "图片_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())}.${imageExt(mime)}"
 
+    /** 收到一张图片：放进剪贴板面板，开了「存到相册」再另存一份；返回可以粘贴的链接 */
+    private fun receiveImage(id: String, mime: String, body: ByteArray, name: String?): Uri {
+        if (savesImages()) runCatching { saveFile(id, name ?: imageName(mime), mime, body) }
+            .onFailure { Timber.w(it, "clip sync: save to album failed") }
+        return saveImage(id, mime, body, name).also {
+            pruneSyncedImages()
+            main.post { org.fcitx.fcitx5.android.input.clipboard.Screenshots.onChanged?.invoke() }
+        }
+    }
+
+    private const val PREF_KEEP_IMAGES = "ifb_sync_keep_images"
+
+    /** 剪贴板面板里的同步图片，从新到旧；超过一天的不算 */
+    fun syncedImages(): List<Pair<File, Long>> {
+        val dir = File(app.cacheDir, "clip_images")
+        return newestSynced(dir).mapNotNull { name ->
+            val f = File(dir, name)
+            (if (f.isDirectory) f.listFiles()?.firstOrNull() else f)?.let { it to SyncedImage.timeOf(name) }
+        }
+    }
+
+    private fun newestSynced(dir: File): List<String> = SyncedImage.newest(
+        dir.list { _, n -> n.startsWith(SyncedImage.PREFIX) }?.toList().orEmpty(),
+        System.currentTimeMillis() - 24L * 60 * 60 * 1000,
+        sp.getInt(PREF_KEEP_IMAGES, SyncedImage.MIN_KEEP)
+    )
+
+    /** 超出张数的旧图删掉。一分钟内的先留着：别的应用可能正在读 */
+    private fun pruneSyncedImages() {
+        val dir = File(app.cacheDir, "clip_images")
+        val keep = newestSynced(dir).toSet()
+        val before = System.currentTimeMillis() - 60_000L
+        dir.listFiles { f ->
+            f.name.startsWith(SyncedImage.PREFIX) && f.name !in keep && f.lastModified() < before
+        }?.forEach { it.deleteRecursively() }
+    }
+
     /** 只供粘贴的图片，放在应用自己的缓存里；[name] 是原来的文件名，粘贴成文件时还用它 */
     private fun saveImage(id: String, mime: String, body: ByteArray, name: String?): Uri {
-        val key = "${SyncedImage.PREFIX}${id.filter { it.isLetterOrDigit() }}"
+        val at = synchronized(this) { maxOf(System.currentTimeMillis(), lastImageAt + 1).also { lastImageAt = it } }
+        val key = SyncedImage.key(hashOf("image", body), at, id)
         // 别的应用按扩展名认类型：认不出是图片的扩展名就换成按类型起的名字
         val keep = name?.takeIf {
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.substringAfterLast('.', "").lowercase())
                 ?.startsWith("image/") == true
         }
-        val file = if (keep == null) imageFile(SyncedImage.PREFIX, id, mime)
+        val file = if (keep == null) File(imageCache(SyncedImage.PREFIX), "$key.${imageExt(mime)}")
         else File(File(imageCache(SyncedImage.PREFIX), key).apply { mkdirs() }, keep)
         file.writeBytes(body)
         return FileProvider.getUriForFile(app, "${app.packageName}.clipimage", file)
     }
+
+    private var lastImageAt = 0L
 
     /** 这个链接是不是别的设备同步来的图片（[saveImage] 存的） */
     fun isSyncedImage(uri: Uri): Boolean =
@@ -1133,7 +1191,7 @@ object ClipSync {
         if (System.currentTimeMillis() - ts > FRESH_MS) return
         if (m.op == "hist") return applyRemote(m, "云中转")
         // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉
-        if (replay && ts <= sp.getLong(PREF_LAST_CLIP_TS, 0L)) {
+        if (replay && m.long("quiet") != 1L && ts <= sp.getLong(PREF_LAST_CLIP_TS, 0L)) {
             m.str("id")?.let { rememberSeen(it) }
             return
         }
@@ -1317,6 +1375,7 @@ object ClipSync {
                 output, ch, ClipMessage.of(
                     "hello", "s" to s, "c" to c, "from" to deviceId(), "name" to deviceLabel(),
                     "last" to sp.getString(PREF_LAST_PC, ""),
+                    "got" to gotIds(),
                     // 声明支持主动收发文件（旧版不带，电脑就不会给它发文件）
                     "xfer" to 1,
                     "plat" to "android",
@@ -2878,7 +2937,7 @@ object ClipSync {
         val s = ensureSession()
         if (s != null) {
             resendRecent(s)
-            if (s.ver >= 2) send(s, ClipMessage.of("syncreq", "s" to s.s, "c" to s.c, "last" to sp.getString(PREF_LAST_PC, "")))
+            if (s.ver >= 2) send(s, ClipMessage.of("syncreq", "s" to s.s, "c" to s.c, "last" to sp.getString(PREF_LAST_PC, ""), "got" to gotIds()))
             return@withContext "已与 ${s.peerName} 同步"
         }
         if (cloudAccess() != null) {

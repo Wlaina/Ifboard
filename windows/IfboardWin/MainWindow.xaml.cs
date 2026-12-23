@@ -1324,6 +1324,10 @@ public partial class MainWindow : Window
         ClipboardBodyPanel.Visibility = s.ClipboardFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
         ClipboardSyncSectionOnClipPage.Visibility = s.SyncFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
         ClipboardPageStatusText.Text = Features.ClipSyncActive(s) ? ShortClipStatus(ClipboardSyncService.Status) : "未开启";
+        BindClipMaxFiles(s);
+        CheckTagged(ClipPinPlaceHost, ClipPanelLayout.Place(s.ClipPinPlace));
+        CheckTagged(ClipPanelSizeHost, ClipPanelLayout.Size(s.ClipPanelSize));
+        SetRowAvailable(ClipMaxFilesRow, Features.ClipSyncActive(s));
         UpdateRowSeparators();
     }
 
@@ -1338,6 +1342,56 @@ public partial class MainWindow : Window
         RefreshSyncFeatureUi();
         (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
         ShowToast(s.ClipboardFeatureEnabled ? "已开启剪贴板功能" : "已关闭剪贴板功能");
+    }
+
+    private void CheckTagged(System.Windows.Controls.Panel host, string tag)
+    {
+        var wasBinding = _isBindingUi;
+        _isBindingUi = true;
+        foreach (var r in host.Children.OfType<System.Windows.Controls.RadioButton>()) r.IsChecked = r.Tag as string == tag;
+        _isBindingUi = wasBinding;
+    }
+
+    private void ClipPinPlace_Changed(object sender, RoutedEventArgs e) =>
+        SaveClipPanel(sender, (s, tag) => s.ClipPinPlace = tag, "固定的条目放在");
+
+    private void ClipPanelSize_Changed(object sender, RoutedEventArgs e) =>
+        SaveClipPanel(sender, (s, tag) => s.ClipPanelSize = tag, "面板大小：");
+
+    private void SaveClipPanel(object sender, Action<AppSettings, string> set, string toast)
+    {
+        if (_isBindingUi || !IsLoaded || sender is not System.Windows.Controls.RadioButton { Tag: string tag } radio) return;
+        var s = AppSettingsService.Load();
+        set(s, tag);
+        AppSettingsService.Save(s);
+        set(_settings, tag);
+        ShowToast(toast + radio.Content);
+    }
+
+    private void BindClipMaxFiles(AppSettings s)
+    {
+        var limit = ClipBatch.Normalize(s.ClipMaxFiles);
+        var wasBinding = _isBindingUi;
+        _isBindingUi = true;
+        ClipMaxFilesCombo.Items.Clear();
+        // 设置文件里手动写的数（比如 8）也照样列出来
+        foreach (var n in ClipBatch.Choices.Append(limit).Distinct().Order())
+        {
+            var item = new ComboBoxItem { Content = n == ClipBatch.DefaultLimit ? $"{n} 个（默认）" : $"{n} 个", Tag = n };
+            ClipMaxFilesCombo.Items.Add(item);
+            if (n == limit) ClipMaxFilesCombo.SelectedItem = item;
+        }
+        _isBindingUi = wasBinding;
+    }
+
+    private void ClipMaxFilesCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded || ClipMaxFilesCombo.SelectedItem is not ComboBoxItem { Tag: int n }) return;
+        var s = AppSettingsService.Load();
+        s.ClipMaxFiles = n;
+        AppSettingsService.Save(s);
+        _settings.ClipMaxFiles = n;
+        ShowToast($"一次最多同步 {n} 个文件");
     }
 
     private void OpenClipPanel_Click(object sender, RoutedEventArgs e) =>

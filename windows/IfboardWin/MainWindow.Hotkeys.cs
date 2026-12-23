@@ -45,7 +45,7 @@ public partial class MainWindow
 
         var clip = Hotkeys.Get(Hotkeys.Find(Hotkeys.Clip)!, s);
         ClipPanelRow.Hint = (clip is { } c ? $"按 {c} 在鼠标旁弹出，" : "在鼠标旁弹出，")
-                            + "左边是最近复制的，右边一直显示固定的条目。按 Enter 粘贴，直接打字就能搜索。";
+                            + "列出最近复制的内容和固定的条目。按 Enter 粘贴，直接打字就能搜索。";
         var punct = _rimePrefs.AsciiPunctKey;
         AsciiPunctRow.Hint = "关闭时打出 ，。？；打开后默认打出 , . ?。"
                              + (punct.Length > 0 ? $"随时可按 {punct} 临时切换。" : "");

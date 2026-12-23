@@ -17,7 +17,7 @@ namespace IfboardWin;
 
 /// <summary>
 /// Alt+V 呼出的全设备剪贴板面板（类似 Win+V）：本机与各手机复制的内容按时间列出，
-/// 点一下（或 Enter）就放进剪贴板并粘贴到原来的窗口；右边一栏一直显示固定的条目。
+/// 点一下（或 Enter）就放进剪贴板并粘贴到原来的窗口；固定的条目单独放一块（位置可以选，没有固定的就不占地方）。
 /// 面板不抢焦点（和 Win+V 一样），光标一直留在原来的窗口里：便笺、悬浮窗这类会把焦点抢回去的程序也不会把它关掉。
 /// 方向键、Enter、Esc 等在面板打开期间登记成系统热键；只有搜索时才临时拿焦点。
 /// 启动后预创建并复用同一实例，数据增量刷新，图片缩略图后台异步解码并缓存。
@@ -97,6 +97,8 @@ public partial class ClipPanelWindow : Window
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
     [DllImport("user32.dll")] private static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
@@ -133,7 +135,6 @@ public partial class ClipPanelWindow : Window
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpNoMove = 0x0002;
     private const int AsfwAny = -1;
-    private const double PanelWidth = 800, PanelHeight = 640;
     private const int VkTab = 0x09, VkReturn = 0x0D, VkMenu = 0x12, VkEscape = 0x1B, VkPageUp = 0x21, VkPageDown = 0x22,
         VkLeft = 0x25, VkUp = 0x26, VkRight = 0x27, VkDown = 0x28, VkDelete = 0x2E;
     private const uint ModShift = 0x4;
@@ -153,6 +154,9 @@ public partial class ClipPanelWindow : Window
     private bool _closing;
     private bool _searching;
     private bool _onPins;
+    private string _place = ClipPanelLayout.Right, _size = ClipPanelLayout.Standard;
+    private bool _hasPins;
+    private bool _laidOut;
     /// <summary>打开后还没动过选中项：这时来了新内容，选中跟到最新的那条</summary>
     private bool _moved;
     private bool _suppressSearchRefresh;
@@ -258,8 +262,8 @@ public partial class ClipPanelWindow : Window
             case VkPageUp: MoveSelection(-5); break;
             case VkPageDown: MoveSelection(5); break;
             case VkTab: SwitchColumn(!_onPins); break;
-            case VkLeft: SwitchColumn(false); break;
-            case VkRight: SwitchColumn(true); break;
+            case VkLeft: SwitchColumn(ClipPanelLayout.Sideways(_place, _onPins, rightKey: false)); break;
+            case VkRight: SwitchColumn(ClipPanelLayout.Sideways(_place, _onPins, rightKey: true)); break;
             case VkDelete: DeleteRow(SelectedRow()); break;
             default: BeginSearch(vk); break;
         }
@@ -426,6 +430,10 @@ public partial class ClipPanelWindow : Window
         SearchBox.Text = "";
         _suppressSearchRefresh = false;
         ResetClearButton();
+        var settings = AppSettingsService.Load();
+        _place = ClipPanelLayout.Place(settings.ClipPinPlace);
+        _size = ClipPanelLayout.Size(settings.ClipPanelSize);
+        _laidOut = false;
         RefreshIncremental(updateRelativeTime: true);
         ApplyStatusText(ClipboardSyncService.Status);
 
@@ -515,7 +523,7 @@ public partial class ClipPanelWindow : Window
 
     private void PositionNearCursor(IntPtr hwnd)
     {
-        if (!GetCursorPos(out var pt)) return;
+        GetCursorPos(out var pt); // 读不到鼠标位置就当在左上角，大小还是要设好
 
         var hMon = MonitorFromPoint(pt, 2);
         var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
@@ -523,8 +531,7 @@ public partial class ClipPanelWindow : Window
 
         var (scaleX, scaleY) = GetMonitorDpiScale(hMon);
         // 屏幕小或缩放大时跟着缩，不超出可用区域
-        Width = Math.Min(PanelWidth, (mi.Work.R - mi.Work.L) / scaleX - 16);
-        Height = Math.Min(PanelHeight, (mi.Work.B - mi.Work.T) / scaleY - 16);
+        SetSize(mi, scaleX, scaleY);
         var wPx = Width * scaleX;
         var hPx = Height * scaleY;
 
@@ -542,6 +549,61 @@ public partial class ClipPanelWindow : Window
         // 第一次把窗口移到另一块缩放不同的屏幕时，系统会按新缩放改它的大小和位置，第二次再放回算好的位置
         for (var i = 0; i < 2; i++)
             SetWindowPos(hwnd, HwndTopMost, (int)Math.Round(xPx), (int)Math.Round(yPx), 0, 0, SwpNoSize | SwpNoActivate);
+    }
+
+    private void SetSize(MONITORINFO mi, double scaleX, double scaleY)
+    {
+        var (w, h) = ClipPanelLayout.WindowSize(_place, _size, _hasPins);
+        Width = Math.Min(w, (mi.Work.R - mi.Work.L) / scaleX - 16);
+        Height = Math.Min(h, (mi.Work.B - mi.Work.T) / scaleY - 16);
+        PinPane.MaxHeight = ClipPanelLayout.SideBySide(_place) ? double.PositiveInfinity : Height * 0.42;
+    }
+
+    /// <summary>面板开着时固定了第一条、或取消了最后一条：宽度跟着变，靠近屏幕边时往里挪</summary>
+    private void ResizeInPlace()
+    {
+        var hMon = MonitorFromWindow(_hwnd, 2);
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(hMon, ref mi)) return;
+        var (scaleX, scaleY) = GetMonitorDpiScale(hMon);
+        SetSize(mi, scaleX, scaleY);
+        if (!GetWindowRect(_hwnd, out var r)) return;
+        var x = Math.Max(mi.Work.L, Math.Min(r.L, mi.Work.R - (int)Math.Ceiling(Width * scaleX)));
+        if (x != r.L) SetWindowPos(_hwnd, HwndTopMost, x, r.T, 0, 0, SwpNoSize | SwpNoActivate);
+    }
+
+    private void ApplyLayout(bool hasPins)
+    {
+        if (_laidOut && hasPins == _hasPins) return;
+        var live = _laidOut && _isShown && IsVisible;
+        _laidOut = true;
+        _hasPins = hasPins;
+        var side = ClipPanelLayout.SideBySide(_place);
+        var pinsFirst = _place is ClipPanelLayout.Left or ClipPanelLayout.Top;
+        Body.ColumnDefinitions.Clear();
+        Body.RowDefinitions.Clear();
+        PinPane.Visibility = hasPins ? Visibility.Visible : Visibility.Collapsed;
+        var star = new GridLength(1, GridUnitType.Star);
+        var gap = new GridLength(hasPins ? ClipPanelLayout.Gap : 0);
+        // 并排时固定专区宽度不变，上下排时有几条占几条，最多四成多高
+        var pin = !hasPins ? new GridLength(0) : side ? new GridLength(ClipPanelLayout.PinWidth) : GridLength.Auto;
+        foreach (var len in pinsFirst ? new[] { pin, gap, star } : new[] { star, gap, pin })
+        {
+            if (side) Body.ColumnDefinitions.Add(new ColumnDefinition { Width = len });
+            else Body.RowDefinitions.Add(new RowDefinition { Height = len });
+        }
+        var (recentAt, pinAt) = pinsFirst ? (2, 0) : (0, 2);
+        Grid.SetColumn(RecentPane, side ? recentAt : 0);
+        Grid.SetColumn(PinPane, side ? pinAt : 0);
+        Grid.SetRow(RecentPane, side ? 0 : recentAt);
+        Grid.SetRow(PinPane, side ? 0 : pinAt);
+        var wide = hasPins && side;
+        SearchColumn.Width = new GridLength(wide ? 260 : _size == ClipPanelLayout.Small ? 130 : 180);
+        KeyHint.Text = wide
+            ? "Enter 粘贴 · ↑↓ 选择 · ←→ 在最近和固定之间切换 · Delete 删除 · 右键固定 · Esc 关闭"
+            : hasPins ? "Enter 粘贴 · ↑↓ 选择 · Tab 切换到固定 · Delete 删除 · 右键固定"
+            : "Enter 粘贴 · ↑↓ 选择 · Delete 删除 · 右键固定 · Esc 关闭";
+        if (live) ResizeInPlace();
     }
 
     private (double ScaleX, double ScaleY) GetMonitorDpiScale(IntPtr hMon)
@@ -645,7 +707,8 @@ public partial class ClipPanelWindow : Window
     private void MoveSelection(int delta)
     {
         _moved = true;
-        Select(Current.Box.SelectedIndex + delta);
+        (_onPins, var index) = ClipPanelLayout.Step(_place, _onPins, Current.Box.SelectedIndex, delta, _rows.Count, _pins.Count);
+        Select(index);
     }
 
     /// <summary>在「最近」和「固定」两栏之间切换；另一栏是空的就留在原地</summary>
@@ -713,10 +776,13 @@ public partial class ClipPanelWindow : Window
         SyncRows(_rows, recent, updateRelativeTime);
         SyncRows(_pins, pinned, updateRelativeTime);
 
+        // 按全部固定的条目算：搜索时没搜到固定的，面板不能忽大忽小
+        ApplyLayout(snapshot.Any(e => e.Pinned));
+
         var searching = SearchBox.Text.Trim().Length > 0;
         EmptyHint.Text = searching ? "没有找到。" : "还没有记录。电脑和手机上复制的内容会出现在这里。";
         EmptyHint.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        PinEmptyHint.Visibility = _pins.Count == 0 && !searching ? Visibility.Visible : Visibility.Collapsed;
+        PinEmptyHint.Visibility = _pins.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearButton.Visibility = _rows.Count > 0 && !searching ? Visibility.Visible : Visibility.Collapsed;
 
         // 还没动过选中项就一直停在最新的那条；动过则尽量保持原来的条目

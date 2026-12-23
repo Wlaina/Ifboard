@@ -113,6 +113,12 @@ public sealed class AppSettings
 
     /// <summary>剪贴板同步（局域网直连 + 中转兜底，端到端加密），默认关闭</summary>
     public bool ClipboardSyncEnabled { get; set; } = false;
+    /// <summary>一次复制好几个文件时最多同步几个，默认 5；见 Services/ClipBatch.cs</summary>
+    public int ClipMaxFiles { get; set; } = 5;
+    /// <summary>剪贴板面板里固定的条目放在哪里：right（默认）/ left / top / bottom；见 Services/ClipPanelLayout.cs</summary>
+    public string ClipPinPlace { get; set; } = "right";
+    /// <summary>剪贴板面板的大小：small / standard（默认）/ large</summary>
+    public string ClipPanelSize { get; set; } = "standard";
     /// <summary>文件传输总开关（默认开启，从属于同步总开关）；关闭后不发也不收，相关入口全部隐藏</summary>
     public bool FileTransferEnabled { get; set; } = true;
     /// <summary>是否已向新用户提示过同步设置向导（老用户或关闭过一次后不再重复弹）</summary>

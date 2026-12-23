@@ -290,7 +290,7 @@ public sealed partial class ClipboardSyncService
     private async Task<bool> RelaySendOneAsync(ClientWebSocket ws, ClipItem item)
     {
         var m = ClipMessage.Of(item.Op,
-            [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
+            ItemHead(item),
             item.Data);
         var ok = await RelaySendRawAsync(ws, ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), WebSocketMessageType.Binary, _cts.Token);
         if (ok) Log($"sent via relay {item.Mime} {item.Data.Length}B");
