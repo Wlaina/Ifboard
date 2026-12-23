@@ -337,6 +337,14 @@ public partial class MainWindow : Window
         TopTitle.Opacity = title == null ? 0 : Math.Clamp((y - title.ActualHeight * 0.55) / fade, 0, 1);
     }
 
+    /// <summary>左边一列滚到某一项时上下多留一点，不然选中的圆角和焦点框会贴着边被切掉</summary>
+    private void NavHost_RequestBringIntoView(object sender, RequestBringIntoViewEventArgs e)
+    {
+        if (!e.TargetRect.IsEmpty || e.TargetObject is not FrameworkElement item) return;
+        e.Handled = true;
+        item.BringIntoView(new Rect(0, -6, item.ActualWidth, item.ActualHeight + 12));
+    }
+
     private void MoveNavIndicator(int index, bool animate)
     {
         var item = NavItems[index];

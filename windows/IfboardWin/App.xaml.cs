@@ -159,7 +159,8 @@ public partial class App : System.Windows.Application
         EnsureImeIconCustomConfigOnStartup(settings);
         _ = Task.Run(EnsureSelectAllOnStartupAsync);
 
-        ConfigureJumpList(settings);
+        // 任务栏图标的右键列表要问一圈系统，放到窗口出来以后
+        Dispatcher.BeginInvoke(() => ConfigureJumpList(AppSettingsService.Load()), DispatcherPriority.ApplicationIdle);
         _ = Task.Run(() => Features.SyncSendToShortcut(settings));
         InitializeTrayIcon();
         OneDriveService.LoadSaved();
@@ -191,6 +192,7 @@ public partial class App : System.Windows.Application
         {
             // 冷启动纯托盘模式下延迟裁剪工作集，保持极低后台占用
             ScheduleTrayTrim(aggressive: true, delayMs: 1200);
+            FullSpeed.EndAfter(TimeSpan.FromSeconds(1));
         }
         else
         {
@@ -370,6 +372,8 @@ public partial class App : System.Windows.Application
     {
         _trimCts?.Cancel();
         _releaseTimer?.Stop();
+        FullSpeed.Begin();
+        FullSpeed.EndAfter(TimeSpan.FromSeconds(3));
 
         if (_mainWindow == null)
         {

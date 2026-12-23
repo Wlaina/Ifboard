@@ -100,7 +100,7 @@
                         <!-- 留白写在里面：写在外层的话，按下、选中时稍微放大的那一圈会被裁掉左边 -->
                         <Grid Margin="12,0,5,0">
                             <!-- 当前项背后是一个会滑动的浅色圆角块 -->
-                            <Grid x:Name="NavHost" VerticalAlignment="Top" Margin="0,0,7,0">
+                            <Grid x:Name="NavHost" VerticalAlignment="Top" Margin="0,4,7,6" RequestBringIntoView="NavHost_RequestBringIntoView">
                                 <Border x:Name="NavIndicator" Height="48" CornerRadius="12" VerticalAlignment="Top"
                                         Background="{DynamicResource WpBrandSoftBrush}" IsHitTestVisible="False">
                                     <Border.RenderTransform><TranslateTransform x:Name="NavIndicatorShift" /></Border.RenderTransform>

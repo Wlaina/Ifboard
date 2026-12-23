@@ -56,7 +56,8 @@ public static class RenderGuard
         timer.Start();
     }
 
-    private static bool IsBlank(nint hwnd)
+    /// <summary>窗口内容还是一整片白（没画出来）</summary>
+    internal static bool IsBlank(nint hwnd)
     {
         if (hwnd == nint.Zero || !GetWindowRect(hwnd, out var r)) return false;
         int w = r.Right - r.Left, h = r.Bottom - r.Top;

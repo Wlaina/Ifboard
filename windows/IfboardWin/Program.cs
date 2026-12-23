@@ -11,6 +11,7 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        FullSpeed.Begin();
         if (App.ForwardIfRunning(Elevation.StripFlag(args))) return;
         var app = new App();
         app.InitializeComponent();
