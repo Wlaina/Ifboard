@@ -65,6 +65,7 @@ enum MaterialIcons {
     private struct VectorSpec {
         let viewport: CGFloat
         let translateY: CGFloat
+        var translateX: CGFloat = 0
         var flipX: Bool = false
         let layers: [PathLayer]
     }
@@ -237,9 +238,11 @@ enum MaterialIcons {
                 ),
             ]
         ),
+        // 三角形重心偏左，往右挪约 1pt 才显得居中（和安卓一致）
         .send: VectorSpec(
             viewport: 960,
             translateY: 960,
+            translateX: 45,
             layers: [
                 PathLayer(
                     data: "M792-443 176-183q-20 8-38-3.5T120-220v-520q0-22 18-33.5t38-3.5l616 260q25 11 25 37t-25 37ZM200-280l474-200-474-200v140l240 60-240 60v140Zm0 0v-400 400Z",
@@ -741,8 +744,8 @@ enum MaterialIcons {
             if centerShift.x != 0 || centerShift.y != 0 {
                 cg.translateBy(x: centerShift.x, y: centerShift.y)
             }
-            if spec.translateY != 0 {
-                cg.translateBy(x: 0, y: spec.translateY)
+            if spec.translateY != 0 || spec.translateX != 0 {
+                cg.translateBy(x: spec.translateX, y: spec.translateY)
             }
             for layer in spec.layers {
                 let path = parsedPath(for: layer.data)
