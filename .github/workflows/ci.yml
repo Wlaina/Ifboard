@@ -76,6 +76,12 @@ jobs:
         run: |
           .\build.bat data
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # 注音打简体时，官方方案会在每个词后面再写一遍繁体，只留一种
+          $f = 'output\data\bopomofo.schema.yaml'
+          $old = [IO.File]::ReadAllText("$PWD\$f")
+          $new = [regex]::Replace($old, '(\nzh_hans:\r?\n(?:  .*\n)*?  tips: )all', '${1}none')
+          if ($new -eq $old) { throw '没有改到注音方案' }
+          [IO.File]::WriteAllText("$PWD\$f", $new)
 
       - name: Build engine
         shell: pwsh
