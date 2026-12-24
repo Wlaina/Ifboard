@@ -56,6 +56,7 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardViewDidTapGlobe(_ view: KeyboardView)
 
     /// 空格键 / 语言键长按选中输入模式或方案
+    func keyboardViewDidTapDismiss(_ view: KeyboardView)
     func keyboardView(_ view: KeyboardView, didSelectInputMode choice: InputModeChoice)
     /// 进入 / 离开光标触控板模式（长按空格或 iPad 双指滑动）
     func keyboardViewDidBeginCursorPad(_ view: KeyboardView)
@@ -221,6 +222,9 @@ final class KeyboardView: UIView {
     /// iPad 专属配置（仅在 `traitCollection.userInterfaceIdiom == .pad` 时生效；iPhone 上完全不进入）
     var ipadTwoFingerCursorEnabled: Bool = true {
         didSet { syncTabletGestureConfig() }
+    }
+    var ipadNativeLayout: Bool = true {
+        didSet { if oldValue != ipadNativeLayout, isPadDevice { relayout() } }
     }
     var ipadSplitKeyboardEnabled: Bool = false {
         didSet {
@@ -724,6 +728,7 @@ final class KeyboardView: UIView {
             customLetterRows: customRows,
             useSemicolonOnL: usesSemicolonOnL,
             splitGapRatio: splitRatio,
+            padNative: isPadDevice && ipadNativeLayout,
             metrics: layoutMetrics
         )
         if layer_ == .numbers || showsT9 {
@@ -853,6 +858,7 @@ final class KeyboardView: UIView {
         case .langSwitch: return isAsciiMode ? "切换到中文" : "切换到英文"
         case .globe: return "切换键盘"
         case .space, .miniSpace: return "空格"
+        case .dismiss: return "收起键盘"
         case .ret:
             if case .text(let t) = delegate?.returnKeyLabel ?? .icon(.keyboardReturn) { return t }
             return "回车"
@@ -1344,8 +1350,18 @@ final class KeyboardView: UIView {
         }
     }
 
+    /// iPad 系统键盘的功能键比字母键深一档（iPhone 上两种同色）；自己选了主题色的照主题
+    private func padFunctionColor(for key: Key, dark: Bool) -> UIColor? {
+        guard isPadDevice, ipadNativeLayout, layoutMetrics.isPad, SharedSettings.shared.themeStyle == .nativeNeutral else { return nil }
+        switch key.variant {
+        case .normal: return nil
+        case .altForeground, .alternative, .accent:
+            return dark ? UIColor(white: 0.17, alpha: 1) : UIColor(red: 171 / 255, green: 177 / 255, blue: 189 / 255, alpha: 1)
+        }
+    }
+
     private func drawKey(_ key: Key, theme: IfboardTheme) {
-        let r = key.frame
+        var r = key.frame
         let radius = cornerRadius(for: key)
 
         let drawsKeyBackground: Bool
@@ -1370,6 +1386,7 @@ final class KeyboardView: UIView {
 
         var fill = fillColor(for: key.variant, theme: theme)
         var fg = foregroundColor(for: key.variant, theme: theme)
+        if let pad = padFunctionColor(for: key, dark: theme.isDark) { fill = pad }
         if case .ret = key.kind, let blue = nativeActionReturnColor(dark: theme.isDark) {
             fill = blue
             fg = .white
@@ -1400,6 +1417,10 @@ final class KeyboardView: UIView {
             ctx.translateBy(x: r.midX, y: r.midY)
             ctx.scaleBy(x: contentScale, y: contentScale)
             ctx.translateBy(x: -r.midX, y: -r.midY)
+            // 放大时把范围反过来缩小，画完正好是键帽：不然右上角的小数字会被推到键外面
+            if contentScale > 1 {
+                r = r.insetBy(dx: r.width * (1 - 1 / contentScale) / 2, dy: r.height * (1 - 1 / contentScale) / 2)
+            }
         }
         defer {
             if scaled { ctx?.restoreGState() }
@@ -1449,14 +1470,16 @@ final class KeyboardView: UIView {
                 (actionText as NSString).draw(at: hp, withAttributes: hintAttrs)
             } else if let hint = key.cornerHint, punctuationPosition != .none {
                 // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示（或微软/搜狗/紫光 L 键 ; 提示），主字母略下移
-                let yOff = key.note == nil ? min(2.5, r.height * 0.06) : noteLift
+                let yOff = key.hintAbove ? (key.note == nil ? r.height * 0.14 : 2) : key.note == nil ? min(2.5, r.height * 0.06) : noteLift
                 drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 3)
                 let hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: KeyStyle.topRowHintFont,
                     .foregroundColor: theme.candidateComment,
                 ]
                 let hintSize = (hint as NSString).size(withAttributes: hintAttrs)
-                let hp = CGPoint(x: r.maxX - hintSize.width - 4, y: r.minY + 1.5)
+                let hp = key.hintAbove
+                    ? CGPoint(x: r.midX - hintSize.width / 2, y: r.minY + 2.5)
+                    : CGPoint(x: r.maxX - hintSize.width - 4, y: r.minY + 1.5)
                 (hint as NSString).draw(at: hp, withAttributes: hintAttrs)
             } else {
                 drawText(text, in: r, font: font, color: fg, yOffset: noteLift, inset: 3)
@@ -1539,6 +1562,13 @@ final class KeyboardView: UIView {
                 )
                 theme.signatureDot.setFill()
                 UIBezierPath(ovalIn: dotRect).fill()
+            }
+
+        case .dismiss:
+            let config = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+            if let image = UIImage(systemName: "keyboard.chevron.compact.down", withConfiguration: config)?
+                .withTintColor(fg, renderingMode: .alwaysOriginal) {
+                image.draw(at: CGPoint(x: r.midX - image.size.width / 2, y: r.midY - image.size.height / 2))
             }
 
         case .miniSpace:
@@ -2799,6 +2829,8 @@ final class KeyboardView: UIView {
             delegate?.keyboardViewDidTapSpace(self)
         case .ret:
             delegate?.keyboardViewDidTapReturn(self)
+        case .dismiss:
+            delegate?.keyboardViewDidTapDismiss(self)
         }
     }
 

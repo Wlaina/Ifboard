@@ -716,11 +716,9 @@ final class SharedSettings {
             return schema
         }
         set {
-            // 换过来的方案、换走的方案都留在长按菜单里，不然切走以后菜单里就没有它了
-            if newValue != selectedSchema {
-                let kept = pickerSchemas
-                let used = [selectedSchema, newValue].filter { !kept.contains($0) }
-                if !used.isEmpty { pickerSchemas = kept + used }
+            // 换过来的方案留在长按菜单里，不然切走以后菜单里就没有它了；换走的不加回去——不在列表里就是用户关掉的
+            if newValue != selectedSchema, !pickerSchemas.contains(newValue) {
+                pickerSchemas += [newValue]
             }
             defaults.set(newValue.rawValue, forKey: Key.schema)
             if newValue.isDoublePinyin {
@@ -1862,6 +1860,7 @@ extension SettingDescriptions {
     static let featureTransferEnabled = "在手机和电脑之间互相发送文件与照片。关闭后不发也不收，相关入口会隐藏"
     static let featureSyncEnabled = "关闭后停止所有剪贴板同步、词库设置同步和文件传输，相关入口和快捷开关都会隐藏；已有配置会保留，重新打开即恢复"
     static let ipadTwoFingerCursor = "在键盘上用两根手指同向滑动，或双指按住约 0.3 秒后滑动，直接上下左右移动光标"
+    static let ipadNativeLayout = "退格在第一行末尾，回车在第二行末尾，两边都有大写键，右下角收起键盘。关掉就是放大的手机排法"
     static let ipadSplitKeyboard = "把键盘分成左右两半方便双手拇指打字；也可以在键盘上用双指反向拉开分体、捏合合回。浮动小键盘下仍按手机布局显示"
     static let ipadSplitGap = "调节分体键盘中间留白的宽度占比"
     static let ipadGestureSensitivity = "调节双指移动光标与双指拉开/捏合分体的触发灵敏度"
@@ -1904,6 +1903,7 @@ private enum PolishSettingsKey {
     static let landscapeSplit = "ifboard.kb.landscape_split"
     static let keyboardSidePadding = "ifboard.kb.side_padding"
     static let keyPillShape = "ifboard.theme.key_pill"
+    static let ipadNativeLayout = "ifboard.ipad.native_layout"
     static let letterScalePercent = "ifboard.kb.letter_scale"
     static let hapticStyle = "ifboard.kb.haptic_style"
     static let smartTarget = "ifboard.kb.smart_target"
@@ -2853,6 +2853,12 @@ extension SharedSettings {
             box.lock.unlock()
             defaults.set(newValue, forKey: PolishSettingsKey.ipadSplitKeyboard)
         }
+    }
+
+    /// iPad：退格在第一行末尾、回车在第二行末尾、底行右边能收起键盘，和系统键盘一样（默认开）；关了就是放大的手机排法
+    var ipadNativeLayout: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.ipadNativeLayout) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.ipadNativeLayout) }
     }
 
     /// iPad：分体中间空白宽度百分比（16~38，默认 26）

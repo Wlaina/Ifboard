@@ -20,7 +20,11 @@ final class KeyboardUITests: XCTestCase {
         // 刚装好第一次弹出时，系统会先顶上自带键盘，它也有「空格」；中英切换键只有 Ifboard 有
         if !ours.waitForExistence(timeout: 20) {
             field.tap()
-            XCTAssertTrue(ours.waitForExistence(timeout: 20), "Ifboard 键盘没弹出来")
+            if !ours.waitForExistence(timeout: 10) {
+                app.terminate()
+                app.launch()
+                XCTAssertTrue(ours.waitForExistence(timeout: 30), "Ifboard 键盘没弹出来")
+            }
         }
         usleep(1_200_000)
         return field
@@ -253,7 +257,7 @@ final class KeyboardUITests: XCTestCase {
             usleep(900_000)
             shot("面板-\(name)")
             XCTAssertFalse(key("q").isHittable, "\(name)面板没打开")
-            tap("返回键盘")
+            tap(name == "表情" ? "返回键盘" : "关闭面板")
             usleep(500_000)
             XCTAssertTrue(key("q").isHittable, "从\(name)面板回不到键盘")
         }
@@ -270,7 +274,7 @@ final class KeyboardUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         sleep(1)
-        open("ifboard.kb.landscape_split=true")
+        open("ifboard.kb.landscape_split=true|ifboard.ipad.split_keyboard=true")
         XCTAssertGreaterThan(app.frame.width, app.frame.height, "没有横过来，后面等于没测")
         shot("横屏分开")
         XCTAssertGreaterThan(key("y").frame.minX - key("t").frame.maxX, 80, "中间要空出来")
@@ -279,6 +283,81 @@ final class KeyboardUITests: XCTestCase {
         open()
         shot("横屏")
         XCTAssertLessThan(key("y").frame.minX - key("t").frame.maxX, 30, "默认不分开")
+    }
+
+    /// 用户关掉的方案，换来换去也不能自己回到列表里
+    func testTurnedOffSchemaStaysOff() {
+        open("ifboard.rime.schema_id=rime_ice|ifboard.rime.picker_schemas=t9,double_pinyin_flypy|ifboard.kb.lang_switch_behavior=toggle_schema")
+        let t9 = key("6，MNO")
+        for round in 1...6 {
+            ours.tap()
+            usleep(900_000)
+            XCTAssertEqual(t9.exists, round % 2 == 1, "第 \(round) 次：只该在九键和小鹤之间换")
+        }
+    }
+
+    /// iPad 和系统键盘一样的排法
+    func testPadLayout() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "只有 iPad 有")
+        for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = side
+            sleep(1)
+            open()
+            let note = side == .portrait ? "竖屏" : "横屏"
+            shot("iPad-\(note)-字母")
+            XCTAssertEqual(key("退格").frame.midY, key("p").frame.midY, accuracy: 2, "退格在第一行")
+            XCTAssertGreaterThan(key("退格").frame.minX, key("p").frame.maxX)
+            XCTAssertEqual(key("回车").frame.midY, key("l").frame.midY, accuracy: 2, "回车在第二行")
+            XCTAssertEqual(key("退格").frame.maxX, key("回车").frame.maxX, accuracy: 2, "右边对齐")
+            type("nihao ")
+            expect("你好", note)
+            tap("退格")
+            expect("你", "退格")
+            tap("符号")
+            usleep(400_000)
+            shot("iPad-\(note)-符号")
+            tap("!", "返回字母键盘")
+            usleep(300_000)
+        }
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1)
+        tap("收起键盘")
+        sleep(1)
+        XCTAssertFalse(ours.exists, "没收起来")
+        open("ifboard.ipad.native_layout=false")
+        shot("iPad-手机排法")
+        XCTAssertGreaterThan(key("退格").frame.minY, key("p").frame.maxY, "关掉开关还是手机那样排")
+    }
+
+    /// 主屏幕下拉搜索里也要能用 Ifboard
+    func testHomeSearch() {
+        open()
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let from = home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        from.press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)))
+        sleep(3)
+        let search = XCUIApplication(bundleIdentifier: "com.apple.Spotlight")
+        func ourKey() -> Bool {
+            [search, home].contains {
+                $0.descendants(matching: .any).matching(NSPredicate(format: "label IN {'切换到英文', '切换到中文'}")).firstMatch.exists
+            }
+        }
+        shot("下拉搜索-1")
+        for i in 2...4 where !ourKey() {
+            for host in [search, home] {
+                let globe = host.buttons.matching(NSPredicate(format: "identifier == 'Next keyboard' OR label IN {'Next keyboard', '下一个键盘'}")).firstMatch
+                if globe.exists { globe.tap(); break }
+            }
+            sleep(2)
+            shot("下拉搜索-\(i)")
+        }
+        let tree = XCTAttachment(string: search.debugDescription)
+        tree.name = "搜索界面"
+        tree.lifetime = .keepAlways
+        add(tree)
+        XCTAssertTrue(ourKey(), "下拉搜索里没有 Ifboard")
     }
 
     // MARK: 翻译

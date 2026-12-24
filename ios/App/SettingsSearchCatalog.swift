@@ -645,6 +645,14 @@ enum SettingsSearchCatalog {
 
         // MARK: 4b. 平板（仅 iPad 可搜索与显示）
         SearchableSettingItem(
+            id: "ipadNativeLayout",
+            category: .tablet,
+            sectionTitle: "排法",
+            title: "和系统键盘一样的排法",
+            subtitle: "退格、回车的位置和 iPad 自带键盘一样",
+            keywords: "平板 ipad 原生 布局 排法 退格 回车 收起 pb bj"
+        ),
+        SearchableSettingItem(
             id: "ipadTwoFingerCursor",
             category: .tablet,
             sectionTitle: "双指手势与分体",

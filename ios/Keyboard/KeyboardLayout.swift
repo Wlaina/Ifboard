@@ -64,6 +64,8 @@ enum KeyKind: Equatable {
     /// 数字层右侧小空格键
     case miniSpace
     case ret
+    /// 收起键盘（iPad 系统排法的右下角）
+    case dismiss
 }
 
 /// 按键外观变体（严格对齐安卓 KeyDef.Appearance.Variant）
@@ -79,6 +81,8 @@ struct Key {
     var frame: CGRect = .zero
     /// 仅第 1 行数字副标显示右上角提示（对齐安卓 AltTextKeyView 的 TopRight 逻辑）
     var cornerHint: String? = nil
+    /// 副标放在字母正上方（iPad 系统排法），不放右上角
+    var hintAbove = false
     /// 键面下方的小字：五笔键名、笔画名
     var note: String? = nil
     var variant: KeyVariant = .normal
@@ -230,6 +234,7 @@ enum KeyboardLayout {
         customLetterRows: [[(letter: String, swipe: String)]]? = nil,
         useSemicolonOnL: Bool = false,
         splitGapRatio: CGFloat = 0,
+        padNative: Bool = false,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
@@ -245,6 +250,20 @@ enum KeyboardLayout {
                 customLetterRows: customLetterRows,
                 useSemicolonOnL: useSemicolonOnL,
                 splitGapRatio: splitGapRatio,
+                metrics: metrics
+            )
+            return isBoardLayer ? keys.map(withWubiName) : keys
+        }
+        if padNative, metrics.isPad, !isSplit, !(isBoardLayer && !board.hasAllLetters),
+           layer != .numbers, !(layer == .letters && (letterLayout.isFiveRowGlideLayout || (customLetterRows?.count ?? 3) != 3)) {
+            let keys = padKeys(
+                for: layer,
+                width: width,
+                top: top,
+                showGlobe: showGlobe,
+                showLangSwitchKey: showLangSwitchKey,
+                customLetterRows: customLetterRows,
+                useSemicolonOnL: useSemicolonOnL,
                 metrics: metrics
             )
             return isBoardLayer ? keys.map(withWubiName) : keys
@@ -669,6 +688,94 @@ enum KeyboardLayout {
 
         // 走到这里的非全键盘只有五笔：字母照旧（混打拼音也要用），下面加上键名字
         return isBoardLayer ? out.map(withWubiName) : out
+    }
+
+    /// iPad 和系统键盘一样的排法：退格在第一行末尾，回车在第二行末尾，两边都有大写键，底行右边收起键盘。
+    /// 字母、符号三层的退格、回车、切层键都在同一个位置，换层时手不用重新找
+    private static func padKeys(
+        for layer: Layer,
+        width: CGFloat,
+        top: CGFloat,
+        showGlobe: Bool,
+        showLangSwitchKey: Bool,
+        customLetterRows: [[(letter: String, swipe: String)]]?,
+        useSemicolonOnL: Bool,
+        metrics: KeyboardMetrics
+    ) -> [Key] {
+        typealias Pair = (letter: String, swipe: String)
+        let backspace = Spec(kind: .backspace, weight: 1, variant: .alternative)
+        let ret = Spec(kind: .ret, weight: 1, variant: .accent)
+        func toLayer(_ target: Layer, _ label: String, _ size: CGFloat = 18) -> Spec {
+            Spec(kind: .layer(target, label: label), weight: 1, variant: .alternative, textSize: size)
+        }
+
+        var rows: [(lead: CGFloat, keys: [Spec])] = []
+        let bottomLeft: Spec
+        var bottomMiddle: [Spec] = []
+        var above = false
+
+        if layer == .letters {
+            let base: [[Pair]] = customLetterRows ?? [
+                [("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"), ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0")],
+                [("a", "@"), ("s", "*"), ("d", "+"), ("f", "-"), ("g", "="), ("h", "/"), ("j", "#"), ("k", "("), ("l", useSemicolonOnL ? ";" : ")")],
+                [("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\")],
+            ]
+            above = true
+            func letters(_ list: [Pair]) -> [Spec] {
+                list.map { Spec(kind: .letter($0.letter, swipe: $0.swipe), weight: 1, cornerHint: $0.swipe.isEmpty ? nil : $0.swipe, variant: .normal, textSize: 25) }
+            }
+            rows = [
+                (0, letters(base[0]) + [backspace]),
+                (base[1].count < base[0].count ? 0.5 : 0, letters(base[1]) + [ret]),
+                (0, [Spec(kind: .shift, weight: 1, variant: .alternative)] + letters(base[2]) + [
+                    Spec(kind: .punct(",", isComma: true), weight: 1, variant: .normal, textSize: 26),
+                    Spec(kind: .punct(".", isComma: false), weight: 1, variant: .normal, textSize: 26),
+                    Spec(kind: .shift, weight: 1, variant: .alternative),
+                ]),
+            ]
+            bottomLeft = toLayer(.symbols1, "?123")
+            if showLangSwitchKey { bottomMiddle.append(Spec(kind: .langSwitch, weight: 1, variant: .alternative)) }
+        } else {
+            let first = layer == .symbols1
+            let texts: [[String]] = (first
+                ? ["1234567890", "@#$_&-+()/", "、“”:;!?,."]
+                : ["~`|•√π÷×*§", "£¢€¥^°=「」\\", "%‘’™✓[]<>"]).map { line in line.map { String($0) } }
+            func signs(_ list: [String]) -> [Spec] {
+                list.map { Spec(kind: .commit($0), weight: 1, variant: .normal, textSize: 25) }
+            }
+            let other = first ? toLayer(.symbols2, "=\\<") : toLayer(.symbols1, "?123")
+            rows = [(0, signs(texts[0]) + [backspace]), (0, signs(texts[1]) + [ret]), (0, [other] + signs(texts[2]) + [other])]
+            bottomLeft = toLayer(.letters, "返回")
+            bottomMiddle.append(Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 1, variant: .alternative))
+        }
+        if showGlobe { bottomMiddle.insert(Spec(kind: .globe, weight: 1, variant: .alternative), at: 0) }
+
+        // 一行几格：最挤的那一行决定，别的行由最后一个键补满
+        let slots = rows.map { $0.lead + CGFloat($0.keys.count) }.max() ?? 11
+        rows.append((0, [bottomLeft] + bottomMiddle
+            + [Spec(kind: .space, weight: slots - CGFloat(bottomMiddle.count) - 3, variant: .normal, textSize: 13)]
+            + [bottomLeft, Spec(kind: .dismiss, weight: 1, variant: .alternative)]))
+
+        let slotW = (width - 2 * metrics.sideInset + metrics.keyGap) / slots
+        var out: [Key] = []
+        for (row, item) in rows.enumerated() {
+            var x = metrics.sideInset + item.lead * slotW
+            let y = top + CGFloat(row) * (metrics.rowHeight + metrics.rowGap)
+            for (i, spec) in item.keys.enumerated() {
+                let isLast = i == item.keys.count - 1
+                let w = isLast ? width - metrics.sideInset - x : spec.weight * slotW - metrics.keyGap
+                out.append(Key(
+                    kind: spec.kind,
+                    frame: CGRect(x: x, y: y, width: max(1, w), height: metrics.rowHeight),
+                    cornerHint: spec.cornerHint,
+                    hintAbove: above && spec.cornerHint != nil,
+                    variant: spec.variant,
+                    textSize: spec.textSize
+                ))
+                x += spec.weight * slotW
+            }
+        }
+        return out
     }
 
     private static func withWubiName(_ key: Key) -> Key {

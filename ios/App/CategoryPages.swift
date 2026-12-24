@@ -222,14 +222,20 @@ struct InputSchemaSettingsView: View {
                                     list.removeAll { $0 == item }
                                 }
                                 // 至少留一个
-                                if !list.isEmpty { store.pickerSchemas = list }
+                                guard !list.isEmpty else { return }
+                                store.pickerSchemas = list
+                                // 关掉的正好是正在用的：换成还开着的，不然菜单里还会有它
+                                if !list.contains(store.schema) {
+                                    let last = SharedSettings.shared.lastDoublePinyinSchema
+                                    store.schema = list.contains(last) ? last : list[0]
+                                }
                             }
                         )) {
                             Text(item == .rimeIce ? "全拼" : item.displayName)
                         }
                         .disabled(store.pickerSchemas == [item])
                     }
-                    Text("长按中/英键或空格键时，只列出这里打开的方案，另有「英文」。用过的方案会自动加进来，不想要的可以关掉。中/英键设成「切换方案」时也只在这些方案之间切换。")
+                    Text("长按中/英键或空格键时，只列出这里打开的方案，另有「英文」。上面选用的方案会自动打开；关掉正在用的，会换成还开着的那个。中/英键设成「切换方案」时也只在这些方案之间切换。")
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -943,6 +949,15 @@ struct TabletSettingsView: View {
 
     var body: some View {
         Form {
+            Section("排法") {
+                SettingToggleRow(
+                    title: "和系统键盘一样的排法",
+                    note: SettingDescriptions.ipadNativeLayout,
+                    isOn: $store.ipadNativeLayout
+                )
+                .settingAnchor("ipadNativeLayout", highlightedId: highlightedId)
+            }
+
             Section("双指手势与分体") {
                 SettingToggleRow(
                     title: "双指移动光标",

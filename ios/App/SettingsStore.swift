@@ -8,6 +8,7 @@ final class SettingsStore: ObservableObject {
     @Published var schema: RimeSchema {
         didSet {
             settings.selectedSchema = schema
+            if pickerSchemas != settings.pickerSchemas { pickerSchemas = settings.pickerSchemas }
             // 注音、仓颉这类本来就出繁体，开关状态和拼音分开记
             let traditional = settings.outputsTraditional(schema)
             if rimeTraditionalization != traditional { rimeTraditionalization = traditional }
@@ -108,6 +109,7 @@ final class SettingsStore: ObservableObject {
     @Published var glideStartSensitivity: GlideStartSensitivity { didSet { settings.glideStartSensitivity = glideStartSensitivity } }
 
     @Published var ipadTwoFingerCursorEnabled: Bool { didSet { settings.ipadTwoFingerCursorEnabled = ipadTwoFingerCursorEnabled } }
+    @Published var ipadNativeLayout: Bool { didSet { settings.ipadNativeLayout = ipadNativeLayout } }
     @Published var ipadSplitKeyboardEnabled: Bool { didSet { settings.ipadSplitKeyboardEnabled = ipadSplitKeyboardEnabled } }
     @Published var ipadSplitGapPercent: Double { didSet { settings.ipadSplitGapPercent = Int(ipadSplitGapPercent.rounded()) } }
     @Published var ipadGestureSensitivity: TabletTwoFingerGestureEngine.Sensitivity { didSet { settings.ipadGestureSensitivity = ipadGestureSensitivity } }
@@ -285,6 +287,7 @@ final class SettingsStore: ObservableObject {
         swipeTriggerDistance = settings.swipeTriggerDistance
         glideStartSensitivity = settings.glideStartSensitivity
         ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
+        ipadNativeLayout = settings.ipadNativeLayout
         ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
         ipadSplitGapPercent = Double(settings.ipadSplitGapPercent)
         ipadGestureSensitivity = settings.ipadGestureSensitivity
@@ -402,6 +405,7 @@ final class SettingsStore: ObservableObject {
         swipeTriggerDistance = settings.swipeTriggerDistance
         glideStartSensitivity = settings.glideStartSensitivity
         ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
+        ipadNativeLayout = settings.ipadNativeLayout
         ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
         ipadSplitGapPercent = Double(settings.ipadSplitGapPercent)
         ipadGestureSensitivity = settings.ipadGestureSensitivity

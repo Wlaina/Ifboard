@@ -439,6 +439,8 @@ final class KeyboardViewController: UIInputViewController,
             selectionHaptic.prepare()
         }
 
+        // 上一个 App 被直接划掉时系统不通知键盘收起，没打完的拼音还留在引擎里，会接到这次的前面
+        dropsStaleComposition = true
         // 每次弹出键盘时同步主 App 通过 App Group 写入的方案、Rime 开关与最新同步词库（引擎部分在后台完成）
         syncSchemaAndOptionsToEngine(force: true)
         updateAutoCaps()
@@ -747,6 +749,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.glideStartSensitivity = s.glideStartSensitivity
         if traitCollection.userInterfaceIdiom == .pad {
             keyboard.ipadTwoFingerCursorEnabled = s.ipadTwoFingerCursorEnabled
+            keyboard.ipadNativeLayout = s.ipadNativeLayout
             keyboard.ipadSplitKeyboardEnabled = s.ipadSplitKeyboardEnabled
             keyboard.ipadSplitGapPercent = s.ipadSplitGapPercent
             keyboard.ipadGestureSensitivity = s.ipadGestureSensitivity
@@ -1305,6 +1308,8 @@ final class KeyboardViewController: UIInputViewController,
     /// 让引擎就绪并套上当前方案与开关：启动、重载词库、切换方案全在后台队列做，主线程绝不等引擎的锁。
     /// 以前每次弹出键盘都在主线程重新加载一遍方案，还可能撞上正在导出的词库，键盘就会卡住一两秒。
     /// 完成之前按下的键先排队（见 pendingKeyEvents），就绪后按顺序补上。
+    private var dropsStaleComposition = false
+
     private func prepareEngine() {
         guard !isEngineInitializing else { return }
         guard let sharedDir = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil)?.path else {
@@ -1315,6 +1320,8 @@ final class KeyboardViewController: UIInputViewController,
         let token = SharedSettings.shared.rimeDataReloadToken
         isEngineInitializing = true
         engineReady = false
+        let dropsStale = dropsStaleComposition
+        dropsStaleComposition = false
         // 只有真的慢时才显示「词库加载中…」，避免一闪而过的提示条
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, self.isEngineInitializing, !self.engineReady else { return }
@@ -1327,7 +1334,7 @@ final class KeyboardViewController: UIInputViewController,
             let queuedMs = (CACurrentMediaTime() - begin) * 1000.0
             let bridge = RimeBridge.sharedInstance()
             let warm = bridge.isReady && Self.loadedReloadToken == token
-            if !warm { bridge.shutdown() }
+            if !warm { bridge.shutdown() } else if dropsStale { bridge.clearComposition() }
             bridge.configureSchema(desired.resolvedSchemaId, options: Self.optionMap(desired))
             var ok = true
             if !warm {
@@ -3038,6 +3045,10 @@ final class KeyboardViewController: UIInputViewController,
 
     func keyboardViewDidTapGlobe(_ view: KeyboardView) {
         advanceToNextInputMode()
+    }
+
+    func keyboardViewDidTapDismiss(_ view: KeyboardView) {
+        dismissKeyboard()
     }
 
     func keyboardView(_ view: KeyboardView, didSelectInputMode choice: InputModeChoice) {
