@@ -1421,7 +1421,7 @@ final class KeyboardView: UIView {
             }
             // 放大后最宽的 m 放不下时，所有字母一起缩到刚好放下，不能只有 m 变小
             let widest = font.pointSize * (isUpper ? KeyStyle.widestUppercaseRatio : KeyStyle.widestLowercaseRatio)
-            if widest > r.width - 1 { font = GboardFont.font(ofSize: font.pointSize * (r.width - 1) / widest) }
+            if widest > r.width - 3 { font = GboardFont.font(ofSize: font.pointSize * (r.width - 3) / widest) }
             // 五笔键名写在字母下面，字母让出一点位置
             let noteLift: CGFloat = key.note == nil ? 0 : -min(5, r.height * 0.11)
             if let note = key.note { drawNote(note, in: r, color: theme.candidateComment) }
@@ -1429,7 +1429,7 @@ final class KeyboardView: UIView {
                 // 对齐安卓 AltTextKeyView.setHint(text, action = true)：动作名放右上角小字，主字母下移避免压字
                 let actionText = customAction.short
                 let yOff = key.note == nil ? min(5.5, r.height * 0.13) : 0
-                drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 1)
+                drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 3)
                 var hintFont = KeyStyle.actionHintFont
                 var hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: hintFont,
@@ -1449,7 +1449,7 @@ final class KeyboardView: UIView {
             } else if let hint = key.cornerHint, punctuationPosition != .none {
                 // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示（或微软/搜狗/紫光 L 键 ; 提示），主字母略下移
                 let yOff = key.note == nil ? min(2.5, r.height * 0.06) : noteLift
-                drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 1)
+                drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 3)
                 let hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: KeyStyle.topRowHintFont,
                     .foregroundColor: theme.candidateComment,
@@ -1458,7 +1458,7 @@ final class KeyboardView: UIView {
                 let hp = CGPoint(x: r.maxX - hintSize.width - 4, y: r.minY + 1.5)
                 (hint as NSString).draw(at: hp, withAttributes: hintAttrs)
             } else {
-                drawText(text, in: r, font: font, color: fg, yOffset: noteLift, inset: 1)
+                drawText(text, in: r, font: font, color: fg, yOffset: noteLift, inset: 3)
             }
 
         case .code(let cap, _, _):
@@ -1507,14 +1507,24 @@ final class KeyboardView: UIView {
                 MaterialIcons.draw(.spaceBar, centeredIn: r, size: min(20, r.height * 0.58), color: fg)
             } else {
                 // 对齐安卓 TextKeyboard / GboardSymbolKeyboard：空格键显示当前方案名或当前外语/英文布局名 + 3pt 签名圆点
-                let label = isAsciiMode ? (activeSpaceLabel ?? "English") : activeSchema.displayName
-                let attrs: [NSAttributedString.Key: Any] = [
+                var label = isAsciiMode ? (activeSpaceLabel ?? "English") : activeSchema.displayName
+                var attrs: [NSAttributedString.Key: Any] = [
                     .font: KeyStyle.spaceLabelFont,
                     .foregroundColor: fg,
                 ]
-                let size = (label as NSString).size(withAttributes: attrs)
+                var size = (label as NSString).size(withAttributes: attrs)
                 let dotSize: CGFloat = 3.0
                 let dotGap: CGFloat = 5.0
+                // 横屏分开、两侧留白时空格键窄：先换短名字，还放不下再缩小
+                let room = r.width - 12 - dotGap - dotSize
+                if size.width > room, !isAsciiMode {
+                    label = activeSchema.shortName
+                    size = (label as NSString).size(withAttributes: attrs)
+                }
+                if size.width > room {
+                    attrs[.font] = GboardFont.font(ofSize: KeyStyle.spaceLabelFont.pointSize * max(0.6, room / size.width))
+                    size = (label as NSString).size(withAttributes: attrs)
+                }
                 let totalW = size.width + dotGap + dotSize
                 let startX = r.midX - totalW / 2
                 let textY = r.midY - size.height / 2

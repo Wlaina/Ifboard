@@ -17,15 +17,19 @@ final class KeyboardUITests: XCTestCase {
         app.launch()
         let field = self.field
         XCTAssertTrue(field.waitForExistence(timeout: 30), "输入框没出来")
-        if !key("空格").waitForExistence(timeout: 12) {
+        // 刚装好第一次弹出时，系统会先顶上自带键盘，它也有「空格」；中英切换键只有 Ifboard 有
+        if !ours.waitForExistence(timeout: 20) {
             field.tap()
-            XCTAssertTrue(key("空格").waitForExistence(timeout: 12), "Ifboard 键盘没弹出来")
+            XCTAssertTrue(ours.waitForExistence(timeout: 20), "Ifboard 键盘没弹出来")
         }
         usleep(1_200_000)
         return field
     }
 
     private var field: XCUIElement { app.descendants(matching: .any)["typing"].firstMatch }
+    private var ours: XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'切换到英文', '切换到中文'}")).firstMatch
+    }
     private var text: String { (field.value as? String) ?? "" }
 
     private func key(_ name: String) -> XCUIElement {
@@ -35,7 +39,7 @@ final class KeyboardUITests: XCTestCase {
     private func tap(_ names: String...) {
         for n in names {
             let k = key(n)
-            guard k.exists else { XCTFail("没有这个键：\(n)"); return }
+            guard k.waitForExistence(timeout: 4) else { XCTFail("没有这个键：\(n)"); return }
             k.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
     }
@@ -177,13 +181,18 @@ final class KeyboardUITests: XCTestCase {
         open("ifboard.kb.smart_target=strong")
         tap("切换到英文")
         type("th")
-        sleep(2)
-        tap("退格")
-        type("h")
         let before = text
-        tap("e", at: 1.13)
-        usleep(300_000)
-        let guessed = text
+        // 接续概率在后台算，算好之前不猜；等到开始猜为止
+        var guessed = ""
+        for _ in 0..<10 {
+            tap("e", at: 1.13)
+            usleep(400_000)
+            guessed = text
+            if guessed.hasSuffix("e") { break }
+            tap("退格")
+            sleep(1)
+        }
+        XCTAssertTrue(guessed.hasSuffix("e"), "th 后面按在 e 和 r 之间应该猜成 e：\(guessed)")
         tap("退格")
         tap("e", at: 1.13)
         usleep(300_000)
@@ -198,6 +207,9 @@ final class KeyboardUITests: XCTestCase {
         shot("方角-大字母-留白")
         type("nihao ")
         expect("你好", "改了外观也要能打字")
+        tap("符号")
+        usleep(400_000)
+        shot("方角-符号")
         tap("数字键盘")
         usleep(400_000)
         shot("方角-数字")
@@ -225,12 +237,14 @@ final class KeyboardUITests: XCTestCase {
         tap("翻译")
         usleep(600_000)
         type("nihao ")
-        for _ in 0..<16 where !text.lowercased().contains("hello") { usleep(500_000) }
+        // 各家译文不一样：hello、hi……出来的是英文就算翻成了
+        let english = { self.text.range(of: "^[A-Za-z]", options: .regularExpression) != nil }
+        for _ in 0..<16 where !english() { usleep(500_000) }
         shot("翻译")
         let label = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '现在用的方案'")).firstMatch
         XCTAssertTrue(label.exists)
         // 云端机器偶尔连不上外网，这时应该写着原因，而不是什么都没有
-        if !text.lowercased().contains("hello") { throw XCTSkip("没翻出来：\(text)，\(label.exists ? label.label : "")") }
+        if !english() { throw XCTSkip("没翻出来：\(text)，\(label.exists ? label.label : "")") }
         XCTAssertTrue(label.label.contains("谷歌") || label.label.contains("微软"), label.label)
     }
 
