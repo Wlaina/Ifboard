@@ -353,44 +353,44 @@ enum OneHandedMode: String, CaseIterable, Identifiable {
 
 /// 设置项中文说明（直接对齐安卓 SettingNotes.kt 原文）
 enum SettingDescriptions {
-    static let autoSpaceAfterPeriod = "输入半角句点「.」或逗号「,」后自动补一个空格；数字中的小数点和千分位（如 3.14、1,000）、e.g. 这类单字母缩写不受影响；邮箱、账号、密码、网址类输入框，以及正在输入邮箱或网址（含 @ / :）、单行框里还没有空格的内容（如 john.doe、example.com）都不会加；紧接着再按空格不会出现两个空格"
-    static let asciiPunct = "中文模式下输入标点时直接输出英文半角符号（如 . , ? ! ( )），对应状态面板里的「¥ → $」开关"
-    static let fullShape = "切换全角与半角字符及标点输出，对应状态面板里的「半角 → 全角」开关"
+    static let autoSpaceAfterPeriod = "小数、网址、邮箱和密码框里不会加"
+    static let asciiPunct = "逗号、句号打成「,」「.」。和键盘面板里的「标点」是同一个开关"
+    static let fullShape = "字母和标点打成全角。和键盘面板里的开关是同一个"
     static let traditionalization = "拼音、双拼默认出简体，打开后候选转成繁体；明月拼音、仓颉、速成、注音、粤语默认就是繁体，关掉后转成简体。键盘菜单里也能切换。"
-    static let emoji = "打字时在候选词里附带对应的 Emoji 表情，对应状态面板里的「😄 → 💀」开关"
-    static let searchSingleChar = "部件拆字辅码查词时优先显示单字，对应状态面板里的「正常 → 单字」开关"
+    static let emoji = "打字时候选里带上对应的表情。和键盘面板里的开关是同一个"
+    static let searchSingleChar = "用部件拆字查词时，单字排在前面"
 
-    static let englishAutoCorrect = "仅英文：按空格时用系统拼写检查自动改正拼错的单词，紧接着按退格可以撤销"
-    static let englishAutoCapitalize = "仅英文：在句首自动切换为大写"
-    static let englishDoubleSpacePeriod = "仅英文：连按两下空格自动输入句号和空格"
+    static let englishAutoCorrect = "按空格时改正拼错的词，紧接着按退格撤销"
+    static let englishAutoCapitalize = "句首自动大写"
+    static let englishDoubleSpacePeriod = "连按两下空格输入句号"
 
-    static let expandToolbarByDefault = "没在打字时，键盘上方一直显示工具栏（翻译、剪贴板、表情等），和 Gboard 一样"
+    static let expandToolbarByDefault = "没打字时也显示翻译、剪贴板等按钮"
     static let translateShowScheme = "翻译框右边写着现在用的是哪家，如「谷歌翻译」"
-    static let toolbarNumRowOnPassword = "输入密码时在工具栏位置显示一排数字，方便输入数字密码"
-    static let resetKeyboardOnFocusChange = "切换到另一个输入框时，自动回到字母键盘（而不是停在符号或表情页）"
-    static let popupOnKeyPress = "按下按键时在上方弹出放大的字符气泡"
-    static let keepLettersUppercase = "键帽上始终显示大写字母，实际输入仍按大小写状态"
-    static let swipeSymbolDirection = "在字母键上向这个方向划一下，输入键帽角上的符号或数字"
-    static let longPressDelay = "按住多久算长按（弹出更多字符）。越小越快，太小容易误触"
-    static let spaceSwipeMoveCursor = "在空格键上左右划动来移动光标"
-    static let spaceLongPressBehavior = "长按空格键要做什么，默认长按后进入触控板上下左右移动光标"
-    static let showLangSwitchKey = "在空格左边显示中/英键，点一下切换中文 / 英文；iPad 上它在系统地球键旁边"
-    static let expandKeypressArea = "把每行两端的空白也算进最边上的按键，边缘更好按"
+    static let toolbarNumRowOnPassword = "输入密码时键盘顶部多一排数字"
+    static let resetKeyboardOnFocusChange = "换输入框时从符号、表情页回到字母键盘"
+    static let popupOnKeyPress = "按下时在上方放大显示这个字符"
+    static let keepLettersUppercase = "只改键帽样子，打出来的大小写不变"
+    static let swipeSymbolDirection = "在字母键上往这个方向滑一下，输入键帽上的符号或数字"
+    static let longPressDelay = "按住多久算长按。太短容易误触"
+    static let spaceSwipeMoveCursor = "没在打字时，在空格上左右划动"
+    static let spaceLongPressBehavior = "选「移动光标」后，按住空格再滑动就能移动光标"
+    static let showLangSwitchKey = "空格左边的切换键。长按后上下滑可以直接选输入方案"
+    static let expandKeypressArea = "每行两端的空白也算最边上的键"
 
-    static let hapticOnKeyPress = "按下按键时手机轻微振动。「跟随系统」会使用系统设置里的触感强度"
-    static let hapticOnRepeat = "长按退格连续删除、划动空格移动光标时，每一步都振动"
-    static let soundOnKeyPress = "按键时播放按键音"
-    static let disableAnimation = "关闭键盘与设置里的动态过渡效果，最省电、最快"
-    static let themeStyle = "默认采用与 Apple 原生键盘一致的无色中性配色；也可切换安卓同款 Monet 蓝，或任选种子色按 MD3 算法自动生成浅/深两套色板"
-    static let themeAppearance = "手机切换深色 / 浅色模式时，键盘主题自动跟着换，也可以手动固定浅色或深色"
-    static let clipboardSuggestion = "新复制文本后，在键盘顶部空闲工具栏显示一键粘贴胶囊（60 秒自动消失）"
-    static let defaultEmojiSkinTone = "表情面板中支持肤色的 Emoji 默认采用的肤色（长按任意支持肤色的表情仍可临时选其他肤色）"
-    static let perfLogging = "开启后记录每次按键、候选刷新与词库加载耗时到日志，方便排查卡顿与导出；关闭时零磁盘开销"
-    static let glideTyping = "划过字母连词输入（支持全拼、小鹤双拼与英文）"
-    static let glideTypingTrail = "滑行时显示渐隐轨迹线"
+    static let hapticOnKeyPress = "按下按键时轻轻振动"
+    static let hapticOnRepeat = "连续删除、移动光标时每一步都振"
+    static let soundOnKeyPress = "按键时有声音"
+    static let disableAnimation = "键盘和设置都不做过渡动画"
+    static let themeStyle = "默认和 iPhone 自带键盘一样没有颜色；也可以用安卓版的蓝色，或自己挑一种"
+    static let themeAppearance = "手机切换深浅色时，键盘主题一起换"
+    static let clipboardSuggestion = "刚复制的内容显示在菜单栏，点一下粘贴"
+    static let defaultEmojiSkinTone = "带肤色的表情默认使用哪种肤色"
+    static let perfLogging = "记录每次按键花了多久，排查卡顿时再打开"
+    static let glideTyping = "手指划过字母连成词，支持全拼、小鹤和英文"
+    static let glideTypingTrail = "滑行时显示一条渐隐的线"
     static let glideDeleteWord = "滑错了按一次退格就全删掉。关掉就一个字母一个字母地删"
     static let glideLearn = "滑出来不对，删掉改成想要的词，下次同样滑就先出它"
-    static let oneHandedMode = "在键盘内将键区缩窄至约 82% 靠左或靠右，另一侧提供「换边」与「恢复」按钮（默认关闭）"
+    static let oneHandedMode = "键盘缩窄靠到一边，另一边有「换边」和「恢复」"
 }
 
 /// 主 App 与键盘扩展共用的配置与目录解析。
@@ -475,7 +475,7 @@ final class SharedSettings {
         static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
         static let clipSyncPeersJSON = "ifboard.clip.peers_json"
         static let clipSyncCloudFileSeen = "ifboard.clip.cloud_file_seen"
-        static let featureTransferEnabled = "ifboard.feature.transfer_enabled"
+        static let featureTransferEnabled = "关闭后不收发文件，菜单里也不再显示"
 
         // 词库与输入习惯同步（Cloudflare 文件存储 / WebDAV）
         static let dictSyncLastTimeMs = "ifboard.dict.last_sync_ms"
@@ -881,6 +881,22 @@ final class SharedSettings {
     }
 
     /// 回车和 ?123 画成胶囊
+    var appAccent: AppAccent {
+        get { defaults.string(forKey: PolishSettingsKey.appAccent).flatMap(AppAccent.init) ?? .coral }
+        set { defaults.set(newValue.rawValue, forKey: PolishSettingsKey.appAccent) }
+    }
+
+    /// 「自己调」的主色
+    var appAccentCustomARGB: UInt32 {
+        get { UInt32(truncatingIfNeeded: defaults.object(forKey: PolishSettingsKey.appAccentCustom) as? Int ?? 0xFFCC785C) }
+        set { defaults.set(Int(newValue), forKey: PolishSettingsKey.appAccentCustom) }
+    }
+
+    var accentOnKeyboard: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.accentOnKeyboard) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.accentOnKeyboard) }
+    }
+
     var keyPillShape: Bool {
         get { defaults.object(forKey: PolishSettingsKey.keyPillShape) as? Bool ?? true }
         set { defaults.set(newValue, forKey: PolishSettingsKey.keyPillShape) }
@@ -1821,52 +1837,53 @@ enum PunctuationPosition: String, CaseIterable, Identifiable {
 }
 
 extension SettingDescriptions {
-    static let flypyShowRawCode = "双拼打字时输入框直接显示按下的原始双拼字母（如 ks jm），关闭后恢复展开为完整全拼（kong jian），全部双拼方案均生效"
-    static let fuzzyZhChSh = "平翘舌模糊音：z = zh · c = ch · s = sh（全拼与全部双拼方案均生效）"
-    static let fuzzyEnEng = "前后鼻音模糊音：en = eng（全拼与全部双拼方案均生效，默认开）"
-    static let fuzzyInIng = "前后鼻音模糊音：in = ing（全拼与全部双拼方案均生效，默认开）"
+    static let flypyShowRawCode = "打字时显示按下的字母（ks jm），关掉就显示完整拼音（kong jian）"
+    static let fuzzyZhChSh = "平翘舌不分"
+    static let fuzzyEnEng = "前后鼻音不分"
+    static let fuzzyInIng = "前后鼻音不分"
     static let keySwipeEnabled = "默认关闭。打开后，设置过的字母键滑动时执行对应动作（如复制、粘贴、撤销或输入自定义文字）；没设置的键照旧输入符号；关闭时会保留已设置好的动作"
     static let englishLayout = "ClearFlow 和 KASROZ 是为滑行输入重排的 5×6 字母布局，手指移动更少，但要重新熟悉键位；只影响英文键盘，中文仍用 QWERTY"
-    static let clipboardItemTimeout = "新复制文本后，顶部剪贴板快捷粘贴胶囊保留多长时间后自动隐藏"
-    static let clipboardReturnAfterPaste = "从剪贴板面板点击一条记录粘贴后，自动切回字母键盘；关闭后停留在剪贴板面板方便连续粘贴"
-    static let hapticOnKeyUp = "开启按键振动时，手指离开按键后再额外轻振一次（模拟实体按键回弹手感）"
-    static let hapticIntensity = "调节按键触感反馈强度（20% ~ 100%，需开启「允许完全访问」与按键振动）"
-    static let langSwitchKeyBehavior = "自定义空格左侧中/英语言切换键的点击行为（长按仍弹出方案选择气泡）"
-    static let punctuationPosition = "控制字母第 1 行键帽右上角的数字提示（1~0）是否显示；隐藏后下滑仍可正常输入数字"
-    static let keyCornerRadius = "调节普通按键圆角大小；选「自动」时按屏幕宽度自动匹配（6~7pt）"
-    static let keyboardHeightScale = "按比例微调键盘整体高度（85% ~ 115%），竖屏与横屏均生效"
-    static let candidateShowPinyin = "默认关闭。打开后，有的词后面会写上拼音（比如「一样 yi yang」）。错音提示等其他说明不受影响，一直显示"
+    static let clipboardItemTimeout = "粘贴提示显示多久"
+    static let clipboardReturnAfterPaste = "从剪贴板粘贴后自动回到键盘"
+    static let hapticOnKeyUp = "松开手指时再振一下"
+    static let hapticIntensity = "拖动时会振一下，按手感调"
+    static let langSwitchKeyBehavior = "点一下切换键时做什么"
+    static let punctuationPosition = "隐藏以后，上下滑照样能打出数字和符号"
+    static let keyCornerRadius = "选「自动」时跟着屏幕宽度变"
+    static let keyboardHeightScale = "竖屏和横屏一起变"
+    static let candidateShowPinyin = "九键等方案在候选词后面写上拼音"
     static let candidateSlideArea = "打字时按住往右滑，候选词跟着往后选，松手上屏；滑回起点左边就不选。选「整个键盘」时，开着滑行输入的字母上仍是滑行"
     static let candidatePullAction = "在候选词那一行往下滑；展开后往上滑收回去"
     static let autoPairSymbols = "打「（」自动补上「）」，光标停在中间；再打右半边会跳过去，刚补上就退格会一起删"
-    static let capsSeparator = "全拼打字途中，大写键先当分词键用，把 xian 分成 xi an；想切大小写就长按"
-    static let panelBackRight = "剪贴板、文字编辑等面板的返回键换到右边，右手更好按"
+    static let capsSeparator = "全拼打字途中，大写键先当分词键用，把 xian 分成 xi an"
+    static let panelBackRight = "剪贴板、表情等面板的返回键换到右边，右手更好按"
     static let rememberNumberPad = "上次用九宫格数字，下次按 ?123 就直接打开它"
-    static let smartTarget = "点在两个键中间时，按前面的字母猜是哪个键；猜错了退格重打就不再猜。全拼、小鹤双拼和英文可用"
-    static let hapticStyle = "选一种按键振动的手感，选的时候会振一下"
-    static let letterScalePercent = "按键上的字母画多大，按键本身不变"
+    static let smartTarget = "点在两个键中间时，按前面的字母猜是哪个键"
+    static let hapticStyle = "选的时候会振一下"
+    static let letterScalePercent = "只改按键上的字，不改键盘高度"
     static let keyPillShape = "两头是圆的；关掉就和别的键一样的圆角"
-    static let keyboardSidePadding = "屏幕边缘不好按时，把按键往中间收一点"
-    static let landscapeSplit = "手机横过来时，按键分到两边，拇指更好够；分开时不能滑行输入"
-    static let landscapeSplitGap = "占键盘宽度的比例"
-    static let hideUnsupportedEmojis = "自动过滤当前 iOS 系统字体无法单字形渲染的新版 Emoji，避免出现豆腐块或分裂符号"
-    static let expandedCandidateGridSpan = "展开多行候选词网格时每行基础列数（对齐安卓默认竖屏 6 列、横屏 8 列；长词自动跨列）"
-    static let keyBorder = "按键显示成独立的圆角块（Gboard 样式）。关闭后字母与符号按键隐藏独立底色"
-    static let keyBorderStroke = "开启按键边框时，在每个按键边缘加一圈细描边"
-    static let keyRippleEffect = "按下按键时显示水波纹动效"
-    static let clipboardListening = "记录你复制过的文字，并结合跨设备同步显示在键盘剪贴板里"
-    static let clipboardHistoryLimit = "未固定剪贴板条目最多保留多少条（超过「保留多久」的时间也会自动清理，已固定条目不受限制）"
-    static let clipboardKeep = "没固定的文字记录和截图超过这个时间就自动清理，已固定的不动"
+    static let keyboardSidePadding = "键盘左右两侧的空白"
+    static let landscapeSplit = "按键分到两边，拇指更好够。分开时不能滑行"
+    static let landscapeSplitGap = "左右两半之间空出的宽度"
+    static let hideUnsupportedEmojis = "不显示这台手机画不出来的表情"
+    static let expandedCandidateGridSpan = "展开候选时每行放几个"
+    static let keyBorder = "按键显示成独立的小块，关掉就没有底色"
+    static let keyBorderStroke = "按键边缘加一圈细线"
+    static let keyRippleEffect = "按下时出现水波纹"
+    static let clipboardListening = "关掉后不再记录，相关按钮和同步一起收起"
+    static let clipboardHistoryLimit = "最多留多少条，固定的不算"
+    static let clipboardKeep = "过期的自动清理，固定的除外"
     static let featureTransferEnabled = "在手机和电脑之间互相发送文件与照片。关闭后不发也不收，相关入口会隐藏"
-    static let featureSyncEnabled = "关闭后停止所有剪贴板同步、词库设置同步和文件传输，相关入口和快捷开关都会隐藏；已有配置会保留，重新打开即恢复"
-    static let ipadTwoFingerCursor = "在键盘上用两根手指同向滑动，或双指按住约 0.3 秒后滑动，直接上下左右移动光标"
+    static let featureSyncEnabled = "关掉后停止一切同步，相关按钮也会收起。填好的内容会留着"
+    static let ipadTwoFingerCursor = "两根手指在键盘上一起滑，光标跟着走"
+    static let accentOnKeyboard = "菜单里打开的磁贴、开关用上面选的颜色。自己挑了键盘颜色时不变"
     static let ipadNativeLayout = "退格在第一行末尾，回车在第二行末尾，两边都有大写键，右下角收起键盘。关掉就是放大的手机排法"
-    static let ipadSplitKeyboard = "把键盘分成左右两半方便双手拇指打字；也可以在键盘上用双指反向拉开分体、捏合合回。浮动小键盘下仍按手机布局显示"
-    static let ipadSplitGap = "调节分体键盘中间留白的宽度占比"
-    static let ipadGestureSensitivity = "调节双指移动光标与双指拉开/捏合分体的触发灵敏度"
+    static let ipadSplitKeyboard = "双手拿平板时用拇指打字。也可以在键盘上双指左右拉开，捏拢合回去"
+    static let ipadSplitGap = "占整个键盘的比例"
+    static let ipadGestureSensitivity = "打字时老是误触就选「低」，滑了没反应就选「高」"
     static let ipadGlideNote = "平板首次安装默认关闭滑行输入；分体状态下不启用滑行输入，合并键盘后生效"
-    static let swipeTriggerDistance = "调节在字母键上向下滑多远才触发下滑动作或副标符号，距离越长越不容易误触"
-    static let glideStartSensitivity = "调节开始滑行输入所需的划动门槛；降低灵敏度可减少与下滑动作冲突"
+    static let swipeTriggerDistance = "容易误触选「长」，觉得费力选「短」"
+    static let glideStartSensitivity = "老是误触选「低」，滑了没反应选「高」"
     static let glideBlocksKeySwipe = "滑行输入进行中不会触发按键下滑动作，避免连滑时误执行复制、粘贴或清空"
     static let autoSyncIosNote = "iOS 后台不能保证准时运行：到点未触发时，会在下次打开键盘或主 App 时自动补同步一次（错过多个时间点也只补一次）"
 }
@@ -1903,6 +1920,9 @@ private enum PolishSettingsKey {
     static let landscapeSplit = "ifboard.kb.landscape_split"
     static let keyboardSidePadding = "ifboard.kb.side_padding"
     static let keyPillShape = "ifboard.theme.key_pill"
+    static let appAccent = "ifboard.theme.accent"
+    static let appAccentCustom = "ifboard.theme.accent_custom"
+    static let accentOnKeyboard = "ifboard.theme.accent_on_keyboard"
     static let ipadNativeLayout = "ifboard.ipad.native_layout"
     static let letterScalePercent = "ifboard.kb.letter_scale"
     static let hapticStyle = "ifboard.kb.haptic_style"

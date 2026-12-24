@@ -243,10 +243,12 @@ final class KeyboardUITests: XCTestCase {
         expect("你好", "发送框里打字")
         XCUIDevice.shared.appearance = .dark
         defer { XCUIDevice.shared.appearance = .light }
+        sleep(2)
         open(kind: "send")
         type("nihao")
         usleep(800_000)
         shot("深色")
+        XCTAssertEqual(XCUIDevice.shared.appearance, .dark, "没有切到深色，后面等于没测")
     }
 
     /// 几个面板都能打开、能回到键盘，回来以后照样打字
@@ -390,16 +392,107 @@ final class KeyboardUITests: XCTestCase {
 
     // MARK: 设置页
 
+    private func openSettings() {
+        app.terminate()
+        app.launchEnvironment = [:]
+        app.launchArguments = ["-ifboard.onboarding.sync_done", "YES"] // 不要弹首次引导
+        app.launch()
+        XCTAssertTrue(homeRow("输入方案与语言").waitForExistence(timeout: 20), "首页没出来")
+    }
+
+    /// 首页的一行：标题后面跟着说明，整行念成一句
+    private func homeRow(_ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", title, title + ",", title + "，")).firstMatch
+    }
+
+    @discardableResult
+    private func openPage(_ title: String, line: UInt = #line) -> Bool {
+        let row = homeRow(title)
+        for _ in 0..<6 where !row.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        guard row.isHittable else {
+            shot("没找到-\(title)")
+            XCTFail("首页没有「\(title)」", line: line)
+            return false
+        }
+        row.tap()
+        usleep(900_000)
+        return true
+    }
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// 每个分类都点进去看一眼，长的页面往下翻一次
+    func testSettingsPages() {
+        openSettings()
+        shot("设置-首页")
+        app.scrollViews.firstMatch.swipeUp()
+        shot("设置-首页2")
+        app.scrollViews.firstMatch.swipeDown()
+        var pages = ["键盘已就绪", "输入方案与语言", "词库与联想", "候选与表情", "翻译", "滑行与手势", "按键与纠错", "声音与振动",
+                     "菜单栏与面板", "密码与自动填充", "主题与颜色", "按键样式", "键盘大小", "剪贴板", "同步与传输",
+                     "备份与恢复", "兼容与排查", "关于与帮助"]
+        if isPad { pages.insert("平板", at: 10) }
+        for page in pages {
+            guard openPage(page) else { continue }
+            shot("设置-\(page)")
+            app.swipeUp()
+            usleep(500_000)
+            shot("设置-\(page)2")
+            if !isPad {
+                app.navigationBars.buttons.firstMatch.tap()
+                usleep(600_000)
+                XCTAssertTrue(app.staticTexts["Ifboard"].firstMatch.exists, "从「\(page)」回不到首页")
+            }
+        }
+    }
+
+    /// 换主色以后整个界面和键盘都跟着换；搜索能带到对应的那一行
+    func testAccentAndSearch() {
+        openSettings()
+        guard openPage("主题与颜色") else { return }
+        let more = app.buttons["更多颜色"].firstMatch
+        for _ in 0..<5 where !more.isHittable { app.swipeUp() }
+        guard more.isHittable else { shot("没找到更多颜色"); return XCTFail("没有「更多颜色」") }
+        more.tap()
+        usleep(600_000)
+        let blue = app.buttons["靛蓝"].firstMatch
+        for _ in 0..<4 where !blue.isHittable { app.swipeUp() }
+        blue.tap()
+        usleep(600_000)
+        shot("主色-靛蓝")
+        XCTAssertTrue(blue.isSelected)
+        if !isPad { app.navigationBars.buttons.firstMatch.tap() }
+        usleep(800_000)
+        shot("主色-靛蓝-首页")
+        let search = app.textFields.firstMatch
+        for _ in 0..<4 where !search.isHittable { app.scrollViews.firstMatch.swipeDown() }
+        search.tap()
+        sleep(2)
+        tap("切换到英文")
+        type("mhy")
+        usleep(800_000)
+        shot("设置-搜索")
+        let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS '模糊音'")).firstMatch
+        XCTAssertTrue(hit.exists, "搜 mhy 找不到模糊音")
+        if hit.exists { hit.tap() }
+        sleep(1)
+        shot("设置-搜索-定位")
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        sleep(1)
+        openSettings()
+        shot("设置-首页-深色")
+        openPage("主题与颜色")
+        shot("设置-主题-深色")
+    }
+
     func testTranslateSettings() {
         app.launchEnvironment = [:]
         app.launchArguments = ["-ifboard.onboarding.sync_done", "YES"] // 不要弹首次引导
         app.launch()
         sleep(3)
         shot("主页")
-        let row = app.staticTexts["翻译"].firstMatch
-        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
-        guard row.isHittable else { shot("没找到翻译"); return XCTFail("设置里没有「翻译」") }
-        row.tap()
+        guard openPage("翻译") else { return }
         usleep(900_000)
         shot("设置-翻译")
         app.staticTexts["翻译栏里的语言"].firstMatch.tap()

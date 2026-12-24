@@ -9,7 +9,14 @@ struct CategoryDetailRouter: View {
     @ObservedObject var dictSyncVM: DictSyncViewModel
     let isKeyboardEnabled: Bool
     let onOpenSyncWizard: () -> Void
+    let onOpenGuide: () -> Void
     let onRefreshAll: () -> Void
+
+    /// 这些设置在下一级页面里，搜索时定位到进去的那一行
+    private static let entry = [
+        "pickerSchemas": "schema", "rimeFullShape": "schema", "rimeTraditionalization": "schema",
+        "fuzzyZhChSh": "fuzzy", "fuzzyEnEng": "fuzzy", "fuzzyInIng": "fuzzy",
+    ]
 
     @State private var highlightedId: String?
     @State private var didApplyHighlight = false
@@ -21,7 +28,7 @@ struct CategoryDetailRouter: View {
                 .navigationBarTitleDisplayMode(.large)
                 .onAppear {
                     // 从下级页面返回时不再重复滚动和闪烁
-                    guard !didApplyHighlight, let targetId = route.highlightSettingId else { return }
+                    guard !didApplyHighlight, let targetId = route.highlightSettingId.map({ Self.entry[$0] ?? $0 }) else { return }
                     didApplyHighlight = true
                     highlightedId = targetId
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -43,39 +50,46 @@ struct CategoryDetailRouter: View {
     @ViewBuilder
     private var destinationContent: some View {
         switch route.category {
-        case .inputSchema:
-            InputSchemaSettingsView(
-                store: store,
-                isKeyboardEnabled: isKeyboardEnabled,
-                highlightedId: highlightedId
-            )
-        case .dictionary:
-            DictionarySettingsView(
-                store: store,
-                dictSyncVM: dictSyncVM,
-                clipSyncVM: clipSyncVM,
-                onOpenSyncWizard: onOpenSyncWizard,
-                highlightedId: highlightedId
-            )
-        case .candidates:
-            CandidatesSettingsView(store: store, highlightedId: highlightedId)
-        case .keys:
-            KeysSettingsView(store: store, highlightedId: highlightedId)
-        case .translate:
-            TranslateSettingsView(store: store, highlightedId: highlightedId)
-        case .tablet:
-            if SharedSettings.isPadDevice {
-                TabletSettingsView(store: store, highlightedId: highlightedId)
-            } else {
-                KeysSettingsView(store: store, highlightedId: highlightedId)
-            }
-        case .appearance:
-            AppearanceSettingsView(store: store, highlightedId: highlightedId)
-        case .soundHaptic:
-            SoundHapticSettingsView(store: store, highlightedId: highlightedId)
-        case .clipboard:
+        case .common, .languages, .dictionary, .candidates, .translate, .gestures, .keys, .feedback:
+            inputContent
+        default:
+            otherContent
+        }
+    }
+
+    @ViewBuilder
+    private var inputContent: some View {
+        switch route.category {
+        case .languages: LanguagesSettingsView(store: store, highlightedId: highlightedId)
+        case .dictionary: DictionarySettingsView(dictSyncVM: dictSyncVM, highlightedId: highlightedId)
+        case .candidates: CandidatesSettingsView(store: store, highlightedId: highlightedId)
+        case .translate: TranslateSettingsView(store: store, highlightedId: highlightedId)
+        case .gestures: GesturesSettingsView(store: store, highlightedId: highlightedId)
+        case .keys: KeysSettingsView(store: store, highlightedId: highlightedId)
+        case .feedback: FeedbackSettingsView(store: store, highlightedId: highlightedId)
+        default: CommonSettingsView(isKeyboardEnabled: isKeyboardEnabled, highlightedId: highlightedId)
+        }
+    }
+
+    @ViewBuilder
+    private var otherContent: some View {
+        switch route.category {
+        case .toolbar: ToolbarSettingsView(store: store, highlightedId: highlightedId)
+        case .autofill: AutofillSettingsView(store: store, highlightedId: highlightedId)
+        case .tablet: TabletSettingsView(store: store, highlightedId: highlightedId)
+        case .appearance: AppearanceSettingsView(store: store, highlightedId: highlightedId)
+        case .keyStyle: KeyStyleSettingsView(store: store, highlightedId: highlightedId)
+        case .size: SizeSettingsView(store: store, highlightedId: highlightedId)
+        case .clipboard, .sync: sharingContent
+        default: dataContent
+        }
+    }
+
+    @ViewBuilder
+    private var sharingContent: some View {
+        if route.category == .clipboard {
             ClipboardSettingsView(store: store, clipSyncVM: clipSyncVM, onOpenSyncWizard: onOpenSyncWizard, highlightedId: highlightedId)
-        case .syncTransfer:
+        } else {
             SyncTransferSettingsView(
                 store: store,
                 clipSyncVM: clipSyncVM,
@@ -83,58 +97,34 @@ struct CategoryDetailRouter: View {
                 onOpenSyncWizard: onOpenSyncWizard,
                 highlightedId: highlightedId
             )
-        case .advanced:
-            AdvancedSettingsView(
-                store: store,
+        }
+    }
+
+    @ViewBuilder
+    private var dataContent: some View {
+        switch route.category {
+        case .backup: BackupRestoreView(store: store, onRestored: onRefreshAll)
+        case .advanced: AdvancedSettingsView(store: store, highlightedId: highlightedId, onRefreshAll: onRefreshAll)
+        default:
+            AboutSettingsView(
                 dictSyncVM: dictSyncVM,
-                highlightedId: highlightedId,
-                onRefreshAll: onRefreshAll
+                onOpenGuide: onOpenGuide,
+                onRefreshAll: onRefreshAll,
+                highlightedId: highlightedId
             )
-        case .about:
-            AboutSettingsView(highlightedId: highlightedId)
         }
     }
 }
 
-// MARK: - 1. 输入方案与语言
+// MARK: - 启用与权限
 
-struct InputSchemaSettingsView: View {
-    @ObservedObject var store: SettingsStore
+struct CommonSettingsView: View {
     let isKeyboardEnabled: Bool
     let highlightedId: String?
 
+    @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
     @State private var sample = ""
     @State private var samplePassword = ""
-    @State private var expandedCategories: Set<RimeSchemaCategory> = [SharedSettings.shared.selectedSchema.category]
-    @State private var pickerSchemasExpanded = false
-
-    private func schemaRow(_ item: RimeSchema) -> some View {
-        Button {
-            store.schema = item
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.displayName)
-                        .foregroundStyle(Color.primary)
-                    Text(item.note)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                Spacer()
-                if store.schema == item {
-                    Image(systemName: "checkmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(AppTheme.brand)
-                }
-            }
-        }
-    }
-
-    private var enabledLayoutsSummary: String {
-        let names = store.enabledKeyboardLayouts.compactMap { KeyboardCatalog.findLayout($0)?.spaceLabel }
-        if names.isEmpty { return "English" }
-        return names.prefix(3).joined(separator: "、") + (names.count > 3 ? " 等 \(names.count) 个" : "")
-    }
 
     var body: some View {
         Form {
@@ -147,8 +137,8 @@ struct InputSchemaSettingsView: View {
                         Text(isKeyboardEnabled ? "Ifboard 键盘已启用" : "尚未启用 Ifboard 键盘")
                             .font(.subheadline.weight(.semibold))
                         Text(isKeyboardEnabled ? "长按键盘左下角地球键可切换至 Ifboard。" : "按下方步骤在系统设置中开启后即可使用。")
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                     }
                 }
                 .settingAnchor("enableKeyboard", highlightedId: highlightedId)
@@ -171,7 +161,7 @@ struct InputSchemaSettingsView: View {
                 }
                 .warmCardRow()
             } header: {
-                Text("启用键盘")
+                SectionTitle("启用键盘")
             }
 
             Section {
@@ -180,10 +170,179 @@ struct InputSchemaSettingsView: View {
                 SecureField("密码框测试（顶部自动显示数字行）", text: $samplePassword)
                     .warmCardRow()
             } header: {
-                Text("试一试")
+                SectionTitle("试一试")
             }
 
-            Section {
+            Section(header: SectionTitle("系统权限")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("本地网络")
+                        Spacer()
+                        Text(localNetPerm.state.title)
+                            .font(.footnote)
+                            .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
+                    }
+                    Text(localNetPerm.state.guidanceText ?? "在同一个 Wi-Fi 下和电脑直接传剪贴板、文件时要用")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .settingAnchor("localNetworkPerm", highlightedId: highlightedId)
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 输入方案与语言
+
+struct LanguagesSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    private var enabledLayoutsSummary: String {
+        let names = store.enabledKeyboardLayouts.compactMap { KeyboardCatalog.findLayout($0)?.spaceLabel }
+        if names.isEmpty { return "English" }
+        return names.prefix(3).joined(separator: "、") + (names.count > 3 ? " 等 \(names.count) 个" : "")
+    }
+
+    private var fuzzySummary: String {
+        let on = [store.fuzzyZhChSh ? "zh / z" : nil, store.fuzzyInIng ? "in / ing" : nil, store.fuzzyEnEng ? "en / eng" : nil].compactMap { $0 }
+        return on.isEmpty ? "分不清 zh / z、in / ing、en / eng 时开启" : "已打开：" + on.joined(separator: "、")
+    }
+
+    var body: some View {
+        Form {
+            Section(header: SectionTitle("中文")) {
+                NavigationLink {
+                    SchemaSettingsView(store: store, highlightedId: highlightedId)
+                } label: {
+                    SettingLinkLabel(title: "输入方案", note: "正在用：\(store.schema.displayName)")
+                }
+                .settingAnchor("schema", highlightedId: highlightedId)
+
+                NavigationLink {
+                    FuzzySettingsView(store: store, highlightedId: highlightedId)
+                } label: {
+                    SettingLinkLabel(title: "模糊音", note: fuzzySummary)
+                }
+                .settingAnchor("fuzzy", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("语言和键盘")) {
+                NavigationLink {
+                    LanguageLayoutsView(store: store)
+                } label: {
+                    SettingLinkLabel(title: "添加语言和键盘", note: "已启用 \(store.enabledKeyboardLayouts.count) 个：\(enabledLayoutsSummary)")
+                }
+                .settingAnchor("englishLayout", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("标点")) {
+                SettingToggleRow(
+                    title: "打中文时用英文标点",
+                    note: SettingDescriptions.asciiPunct,
+                    isOn: $store.rimeAsciiPunct
+                )
+                .settingAnchor("rimeAsciiPunct", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "成对符号自动补全",
+                    note: SettingDescriptions.autoPairSymbols,
+                    isOn: $store.autoPairSymbols
+                )
+                .settingAnchor("autoPairSymbols", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("英文辅助")) {
+                SettingToggleRow(
+                    title: "英文模式下「.」「,」后自动加空格",
+                    note: SettingDescriptions.autoSpaceAfterPeriod,
+                    isOn: $store.autoSpaceAfterPeriod
+                )
+                .settingAnchor("autoSpaceAfterPeriod", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "英文拼写自动更正",
+                    note: SettingDescriptions.englishAutoCorrect,
+                    isOn: $store.englishAutoCorrect
+                )
+                .settingAnchor("englishAutoCorrect", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "英文句首自动大写",
+                    note: SettingDescriptions.englishAutoCapitalize,
+                    isOn: $store.englishAutoCapitalize
+                )
+                .settingAnchor("englishAutoCapitalize", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "连按两下空格输入句号",
+                    note: SettingDescriptions.englishDoubleSpacePeriod,
+                    isOn: $store.englishDoubleSpacePeriod
+                )
+                .settingAnchor("englishDoubleSpacePeriod", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("切换语言")) {
+                SettingToggleRow(
+                    title: "显示语言切换键",
+                    note: SettingDescriptions.showLangSwitchKey,
+                    isOn: $store.showLangSwitchKey
+                )
+                .settingAnchor("showLangSwitchKey", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("语言切换键行为", selection: $store.langSwitchKeyBehavior) {
+                        ForEach(LangSwitchKeyBehavior.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.langSwitchKeyBehavior)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("langSwitchKeyBehavior", highlightedId: highlightedId)
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 输入方案
+
+struct SchemaSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    @State private var expandedCategories: Set<RimeSchemaCategory> = [SharedSettings.shared.selectedSchema.category]
+    @State private var pickerSchemasExpanded = false
+
+    private func schemaRow(_ item: RimeSchema) -> some View {
+        Button {
+            store.schema = item
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.displayName)
+                        .foregroundStyle(Color.primary)
+                    Text(item.note)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                Spacer()
+                if store.schema == item {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(AppTheme.brand)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section(header: SectionTitle("输入方案")) {
                 ForEach(RimeSchemaCategory.pinyin.schemas) { item in
                     if item == .rimeIce {
                         schemaRow(item).settingAnchor("schema", highlightedId: highlightedId)
@@ -202,8 +361,8 @@ struct InputSchemaSettingsView: View {
                             Text(category.rawValue)
                             Spacer()
                             Text(store.schema.category == category ? store.schema.shortName : "\(category.schemas.count) 种")
-                                .font(.caption)
-                                .foregroundStyle(store.schema.category == category ? AppTheme.brandInk : Color.secondary)
+                                .font(.footnote)
+                                .foregroundStyle(store.schema.category == category ? AppTheme.brandInk : AppTheme.muted)
                         }
                     }
                     .warmCardRow()
@@ -236,26 +395,28 @@ struct InputSchemaSettingsView: View {
                         .disabled(store.pickerSchemas == [item])
                     }
                     Text("长按中/英键或空格键时，只列出这里打开的方案，另有「英文」。上面选用的方案会自动打开；关掉正在用的，会换成还开着的那个。中/英键设成「切换方案」时也只在这些方案之间切换。")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } label: {
                     HStack {
                         Text("长按时可选的方案")
                         Spacer()
                         Text("\(store.pickerSchemas.count) 个")
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                     }
                 }
                 .settingAnchor("pickerSchemas", highlightedId: highlightedId)
+            }
 
+            Section {
                 SettingToggleRow(
-                    title: "中文输入默认用英文标点",
-                    note: SettingDescriptions.asciiPunct,
-                    isOn: $store.rimeAsciiPunct
+                    title: "输出繁体字",
+                    note: SettingDescriptions.traditionalization,
+                    isOn: $store.rimeTraditionalization
                 )
-                .settingAnchor("rimeAsciiPunct", highlightedId: highlightedId)
+                .settingAnchor("rimeTraditionalization", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "全角模式",
@@ -263,136 +424,27 @@ struct InputSchemaSettingsView: View {
                     isOn: $store.rimeFullShape
                 )
                 .settingAnchor("rimeFullShape", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "输出繁体字",
-                    note: SettingDescriptions.traditionalization,
-                    isOn: $store.rimeTraditionalization
-                )
-                .settingAnchor("rimeTraditionalization", highlightedId: highlightedId)
             } header: {
-                Text("中文输入方案")
+                SectionTitle("输出的字")
             } footer: {
-                Text("修改后重新弹出键盘或点击键盘菜单「重载配置」即可生效。")
-            }
-
-            Section("多语言键盘与智能空格") {
-                NavigationLink {
-                    LanguageLayoutsView(store: store)
-                } label: {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "globe", size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("语言与键盘布局")
-                            Text("已启用 \(store.enabledKeyboardLayouts.count) 个：\(enabledLayoutsSummary)")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .settingAnchor("englishLayout", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "英文模式下「.」「,」后自动加空格",
-                    note: SettingDescriptions.autoSpaceAfterPeriod,
-                    isOn: $store.autoSpaceAfterPeriod
-                )
-                .settingAnchor("autoSpaceAfterPeriod", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "英文拼写自动更正",
-                    note: SettingDescriptions.englishAutoCorrect,
-                    isOn: $store.englishAutoCorrect
-                )
-                .settingAnchor("englishAutoCorrect", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "英文句首自动大写",
-                    note: SettingDescriptions.englishAutoCapitalize,
-                    isOn: $store.englishAutoCapitalize
-                )
-                .settingAnchor("englishAutoCapitalize", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "连按两下空格输入句号",
-                    note: SettingDescriptions.englishDoubleSpacePeriod,
-                    isOn: $store.englishDoubleSpacePeriod
-                )
-                .settingAnchor("englishDoubleSpacePeriod", highlightedId: highlightedId)
+                Text("重新弹出键盘后生效。")
             }
         }
         .warmFormStyle()
+        .navigationTitle("输入方案")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-// MARK: - 2. 词库与联想
+// MARK: - 模糊音
 
-struct DictionarySettingsView: View {
+struct FuzzySettingsView: View {
     @ObservedObject var store: SettingsStore
-    @ObservedObject var dictSyncVM: DictSyncViewModel
-    @ObservedObject var clipSyncVM: ClipSyncSettingsViewModel
-    let onOpenSyncWizard: () -> Void
     let highlightedId: String?
-
-    @State private var showTouchModelAlert = false
-    @State private var showBackupConflictDialog = false
 
     var body: some View {
         Form {
-            Section("学词与补全") {
-                NavigationLink {
-                    LearnedWordsView()
-                } label: {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "text.book.closed", size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("学到的词")
-                            Text("分「中文」「英文」查看和删除自动学到的词")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                    }
-                }
-                .settingAnchor("learnedWords", highlightedId: highlightedId)
-
-                NavigationLink {
-                    PersonalCompletionsView()
-                } label: {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "text.badge.plus", size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("个人补全词条")
-                            Text("常用邮箱、带数字的词条或缩写，打前 4 位自动提示")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                    }
-                }
-                .settingAnchor("personalCompletions", highlightedId: highlightedId)
-            }
-
             Section {
-                Button {
-                    showTouchModelAlert = true
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("触摸习惯（邻键纠错）")
-                                .foregroundStyle(Color.primary)
-                            Text(store.touchModelSummaryText)
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .settingAnchor("touchModel", highlightedId: highlightedId)
-
                 SettingToggleRow(
                     title: "z = zh · c = ch · s = sh",
                     note: SettingDescriptions.fuzzyZhChSh,
@@ -414,9 +466,53 @@ struct DictionarySettingsView: View {
                 )
                 .settingAnchor("fuzzyInIng", highlightedId: highlightedId)
             } header: {
-                Text("纠错与模糊音")
+                SectionTitle("模糊音")
             } footer: {
-                Text("模糊音选中后两边互通，全拼与全部双拼方案均生效。")
+                Text("选中后两边互通，全拼和全部双拼方案都生效。")
+            }
+        }
+        .warmFormStyle()
+        .navigationTitle("模糊音")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 词库与联想
+
+struct DictionarySettingsView: View {
+    @ObservedObject var dictSyncVM: DictSyncViewModel
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
+            Section(header: SectionTitle("联想与短语")) {
+                NavigationLink {
+                    PersonalCompletionsView()
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("个人补全词条")
+                            Text("常用邮箱、带数字的词条或缩写，打前 4 位自动提示")
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.muted)
+                        }
+                    }
+                }
+                .settingAnchor("personalCompletions", highlightedId: highlightedId)
+
+                NavigationLink {
+                    LearnedWordsView()
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("学到的词")
+                            Text("分「中文」「英文」查看和删除自动学到的词")
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.muted)
+                        }
+                    }
+                }
+                .settingAnchor("learnedWords", highlightedId: highlightedId)
             }
 
             Section {
@@ -425,12 +521,12 @@ struct DictionarySettingsView: View {
                         Text("全拼自定义短语")
                         Text("custom_phrase.txt")
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Color.secondary)
+                            .foregroundStyle(AppTheme.muted)
                     }
                     Spacer()
                     Text(dictSyncVM.fullPhraseLineCount > 0 ? "\(dictSyncVM.fullPhraseLineCount) 条" : "未同步 / 空")
                         .font(.footnote)
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("localCustomPhrases", highlightedId: highlightedId)
 
@@ -439,127 +535,28 @@ struct DictionarySettingsView: View {
                         Text("双拼自定义短语")
                         Text("custom_phrase_double.txt")
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Color.secondary)
+                            .foregroundStyle(AppTheme.muted)
                     }
                     Spacer()
                     Text(dictSyncVM.doublePhraseLineCount > 0 ? "\(dictSyncVM.doublePhraseLineCount) 条" : "未同步 / 空")
                         .font(.footnote)
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .warmCardRow()
             } header: {
-                Text("自定义短语")
+                SectionTitle("自定义短语")
             } footer: {
-                Text("在电脑或安卓端编辑自定义短语并同步后，点下方「立即同步词库与设置」即可合入本机词库。")
-            }
-
-            if store.featureSyncEnabled {
-                Section {
-                    HStack {
-                        Text("当前通道")
-                        Spacer()
-                        Text(dictSyncVM.syncChannelHint)
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .warmCardRow()
-
-                    HStack {
-                        Text("上次同步")
-                        Spacer()
-                        Text("\(dictSyncVM.lastSyncTimeText) · \(dictSyncVM.lastViaLabel)")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .warmCardRow()
-
-                    HStack {
-                        Text("本机词库编号")
-                        Spacer()
-                        Text(dictSyncVM.installationId)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .settingAnchor("dictDeviceId", highlightedId: highlightedId)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("同步结果")
-                            .font(.subheadline)
-                        Text(dictSyncVM.lastSyncSummary)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .warmCardRow()
-
-                    Button {
-                        // 刚导入过备份：先问以哪边为准，和「同步与传输」页一致
-                        if SharedSettings.shared.backupPendingSyncConflict {
-                            showBackupConflictDialog = true
-                        } else {
-                            dictSyncVM.syncNow()
-                        }
-                    } label: {
-                        HStack {
-                            Label(dictSyncVM.isSyncing ? "正在同步词库…" : "立即同步词库与设置", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.body.weight(.medium))
-                            if dictSyncVM.isSyncing {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
-                    .settingAnchor("dictSyncNow", highlightedId: highlightedId)
-
-                    if !dictSyncVM.syncConfigured {
-                        Button {
-                            onOpenSyncWizard()
-                        } label: {
-                            Label("配置同步方式", systemImage: "wand.and.stars")
-                        }
-                        .warmCardRow()
-                    }
-                } header: {
-                    Text("词库同步")
-                } footer: {
-                    Text("按「同步与传输」中选定的主同步方式同步；若配置了备用同步，主通道不可用时自动回落，平时每 7 天顺带备份一次。")
-                }
+                Text("在电脑或安卓端编辑，再到「同步与传输」点「立即同步」，就会合进本机词库。")
             }
         }
         .warmFormStyle()
         .onAppear {
             dictSyncVM.reload()
         }
-        .confirmationDialog(
-            "导入备份后的首次同步",
-            isPresented: $showBackupConflictDialog,
-            titleVisibility: .visible
-        ) {
-            Button("以云端为准（推荐）") {
-                dictSyncVM.syncNow(conflictResolution: .preferCloud)
-            }
-            Button("以备份为准（用本机备份覆盖云端）", role: .destructive) {
-                dictSyncVM.syncNow(conflictResolution: .preferBackup)
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("为了防止较旧的备份盖掉云端里更新的词条和设置，请选择本次同步的合并策略。")
-        }
-        .alert("触摸习惯（邻键纠错）", isPresented: $showTouchModelAlert) {
-            if store.touchModelSnapshot.samples > 0 {
-                Button("重置", role: .destructive) {
-                    store.resetTouchModel()
-                }
-            }
-            Button("关闭", role: .cancel) {}
-        } message: {
-            Text(store.touchModelDetailText)
-        }
     }
 }
 
-// MARK: - 3. 候选与表情
+// MARK: - 候选与表情
 
 struct CandidatesSettingsView: View {
     @ObservedObject var store: SettingsStore
@@ -567,21 +564,7 @@ struct CandidatesSettingsView: View {
 
     var body: some View {
         Form {
-            Section("候选与编码") {
-                SettingToggleRow(
-                    title: "双拼显示按下的字母",
-                    note: SettingDescriptions.flypyShowRawCode,
-                    isOn: $store.flypyShowRawCode
-                )
-                .settingAnchor("flypyShowRawCode", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "辅码查词单字优先",
-                    note: SettingDescriptions.searchSingleChar,
-                    isOn: $store.rimeSearchSingleChar
-                )
-                .settingAnchor("rimeSearchSingleChar", highlightedId: highlightedId)
-
+            Section(header: SectionTitle("候选栏")) {
                 SettingToggleRow(
                     title: "候选词后面显示拼音",
                     note: SettingDescriptions.candidateShowPinyin,
@@ -601,13 +584,27 @@ struct CandidatesSettingsView: View {
                         }
                     }
                     Text(SettingDescriptions.expandedCandidateGridSpan)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("expandedCandidateGridSpan", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "双拼显示按下的字母",
+                    note: SettingDescriptions.flypyShowRawCode,
+                    isOn: $store.flypyShowRawCode
+                )
+                .settingAnchor("flypyShowRawCode", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "辅码查词单字优先",
+                    note: SettingDescriptions.searchSingleChar,
+                    isOn: $store.rimeSearchSingleChar
+                )
+                .settingAnchor("rimeSearchSingleChar", highlightedId: highlightedId)
             }
 
-            Section("表情与符号") {
+            Section(header: SectionTitle("表情与符号")) {
                 SettingToggleRow(
                     title: "候选词显示 Emoji",
                     note: SettingDescriptions.emoji,
@@ -622,8 +619,8 @@ struct CandidatesSettingsView: View {
                         }
                     }
                     Text(SettingDescriptions.defaultEmojiSkinTone)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("defaultEmojiSkinTone", highlightedId: highlightedId)
 
@@ -639,9 +636,9 @@ struct CandidatesSettingsView: View {
     }
 }
 
-// MARK: - 4. 按键与手势
+// MARK: - 滑行与手势
 
-struct KeysSettingsView: View {
+struct GesturesSettingsView: View {
     @ObservedObject var store: SettingsStore
     let highlightedId: String?
 
@@ -650,157 +647,16 @@ struct KeysSettingsView: View {
 
     var body: some View {
         Form {
-            Section("按键与手势") {
-                SettingToggleRow(
-                    title: "显示中/英切换键",
-                    note: SettingDescriptions.showLangSwitchKey,
-                    isOn: $store.showLangSwitchKey
-                )
-                .settingAnchor("showLangSwitchKey", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("语言切换键点击行为", selection: $store.langSwitchKeyBehavior) {
-                        ForEach(LangSwitchKeyBehavior.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.langSwitchKeyBehavior)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("langSwitchKeyBehavior", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "空格键左右滑动移动光标",
-                    note: SettingDescriptions.spaceSwipeMoveCursor,
-                    isOn: $store.spaceSwipeMoveCursor
-                )
-                .settingAnchor("spaceSwipeMoveCursor", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("左右滑动选候选词", selection: $store.candidateSlideArea) {
-                        ForEach(CandidateSlideArea.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.candidateSlideArea)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("candidateSlideArea", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("候选词那一行往下滑", selection: $store.candidatePullAction) {
-                        ForEach(CandidatePullAction.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.candidatePullAction)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("candidatePullAction", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("盲打纠正", selection: $store.smartTarget) {
-                        ForEach(SmartTargetLevel.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.smartTarget)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("smartTarget", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "成对符号自动补全",
-                    note: SettingDescriptions.autoPairSymbols,
-                    isOn: $store.autoPairSymbols
-                )
-                .settingAnchor("autoPairSymbols", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "打拼音时大写键当分词键",
-                    note: SettingDescriptions.capsSeparator,
-                    isOn: $store.capsSeparator
-                )
-                .settingAnchor("capsSeparator", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("长按空格键行为", selection: $store.spaceLongPressBehavior) {
-                        ForEach(SpaceLongPressBehavior.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.spaceLongPressBehavior)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("spaceLongPressBehavior", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("字母键滑动输入符号", selection: $store.swipeSymbolDirection) {
-                        ForEach(SwipeSymbolDirection.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.swipeSymbolDirection)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("swipeSymbolDirection", highlightedId: highlightedId)
-
-                NavigationLink {
-                    KeySwipeSettingsView(store: store)
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text("按键下滑动作")
-                            Spacer()
-                            Text(store.keySwipeEnabled ? "已开启" : "已关闭")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                        Text(store.keySwipeSummaryText)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.vertical, 2)
-                }
-                .settingAnchor("keySwipeActions", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("长按延迟")
-                        Spacer()
-                        Text("\(Int(store.longPressDelayMs.rounded())) ms")
-                            .foregroundStyle(Color.secondary)
-                            .monospacedDigit()
-                    }
-                    Slider(value: $store.longPressDelayMs, in: 100...700, step: 10)
-                    Text(SettingDescriptions.longPressDelay)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("longPressDelayMs", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "边缘空白并入边缘按键",
-                    note: SettingDescriptions.expandKeypressArea,
-                    isOn: $store.expandKeypressArea
-                )
-                .settingAnchor("expandKeypressArea", highlightedId: highlightedId)
-            }
-
-            Section("滑行输入") {
+            Section(header: SectionTitle("滑行输入")) {
                 SettingToggleRow(
                     title: "滑行输入",
                     note: SettingDescriptions.glideTyping,
                     isOn: $store.glideTyping
                 )
                 .settingAnchor("glideTyping", highlightedId: highlightedId)
+
+                GlideSensitivityRow(store: store)
+                    .settingAnchor("glideStartSensitivity", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "显示滑行轨迹",
@@ -845,27 +701,304 @@ struct KeysSettingsView: View {
                 }
             }
 
-            Section("键盘行为") {
+            Section(header: SectionTitle("候选词")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("候选栏下滑", selection: $store.candidatePullAction) {
+                        ForEach(CandidatePullAction.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.candidatePullAction)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("candidatePullAction", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("左右滑动选候选词", selection: $store.candidateSlideArea) {
+                        ForEach(CandidateSlideArea.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.candidateSlideArea)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("candidateSlideArea", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("空格键")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("长按空格键行为", selection: $store.spaceLongPressBehavior) {
+                        ForEach(SpaceLongPressBehavior.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.spaceLongPressBehavior)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("spaceLongPressBehavior", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "在空格键上滑动移动光标",
+                    note: SettingDescriptions.spaceSwipeMoveCursor,
+                    isOn: $store.spaceSwipeMoveCursor
+                )
+                .settingAnchor("spaceSwipeMoveCursor", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("字母键")) {
+                NavigationLink {
+                    KeySwipeSettingsView(store: store)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text("字母键上滑 / 下滑")
+                            Spacer()
+                            Text(store.keySwipeEnabled ? "已开启" : "已关闭")
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.muted)
+                        }
+                        Text(store.keySwipeSummaryText)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .settingAnchor("keySwipeActions", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("往哪个方向滑", selection: $store.swipeSymbolDirection) {
+                        ForEach(SwipeSymbolDirection.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.swipeSymbolDirection)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("swipeSymbolDirection", highlightedId: highlightedId)
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 按键与纠错
+
+struct KeysSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    @State private var showTouchModelAlert = false
+
+    var body: some View {
+        Form {
+            Section(header: SectionTitle("防误触")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("盲打纠正", selection: $store.smartTarget) {
+                        ForEach(SmartTargetLevel.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.smartTarget)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("smartTarget", highlightedId: highlightedId)
+
+                Button {
+                    showTouchModelAlert = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("触摸习惯（邻键纠错）")
+                                .foregroundStyle(Color.primary)
+                            Text(store.touchModelSummaryText)
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .settingAnchor("touchModel", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "边缘空白并入边缘按键",
+                    note: SettingDescriptions.expandKeypressArea,
+                    isOn: $store.expandKeypressArea
+                )
+                .settingAnchor("expandKeypressArea", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("按键")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("长按延迟")
+                        Spacer()
+                        Text("\(Int(store.longPressDelayMs.rounded())) ms")
+                            .foregroundStyle(AppTheme.muted)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $store.longPressDelayMs, in: 100...700, step: 10)
+                    Text(SettingDescriptions.longPressDelay)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("longPressDelayMs", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "键帽始终显示大写字母",
+                    note: SettingDescriptions.keepLettersUppercase,
+                    isOn: $store.keepLettersUppercase
+                )
+                .settingAnchor("keepLettersUppercase", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "打拼音时大写键变成「分词」",
+                    note: SettingDescriptions.capsSeparator,
+                    isOn: $store.capsSeparator
+                )
+                .settingAnchor("capsSeparator", highlightedId: highlightedId)
+            }
+        }
+        .warmFormStyle()
+        .alert("触摸习惯（邻键纠错）", isPresented: $showTouchModelAlert) {
+            if store.touchModelSnapshot.samples > 0 {
+                Button("重置", role: .destructive) {
+                    store.resetTouchModel()
+                }
+            }
+            Button("关闭", role: .cancel) {}
+        } message: {
+            Text(store.touchModelDetailText)
+        }
+    }
+}
+
+// MARK: - 声音与振动
+
+struct FeedbackSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
+            Section(header: SectionTitle("振动")) {
+                SettingToggleRow(
+                    title: "按键振动反馈",
+                    note: SettingDescriptions.hapticOnKeyPress,
+                    isOn: $store.hapticOnKeyPress
+                )
+                .settingAnchor("hapticOnKeyPress", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("按键振动强度")
+                        Spacer()
+                        Text("\(Int((store.hapticIntensity * 100.0).rounded()))%")
+                            .foregroundStyle(AppTheme.muted)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $store.hapticIntensity, in: 0.2...1.0, step: 0.05)
+                    Text(SettingDescriptions.hapticIntensity)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .disabled(!store.hapticOnKeyPress)
+                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
+                .settingAnchor("hapticIntensity", highlightedId: highlightedId)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("振动手感", selection: $store.hapticStyle) {
+                        ForEach(HapticStyle.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.hapticStyle)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .onChange(of: store.hapticStyle) { style in
+                    UIImpactFeedbackGenerator(style: style.impact).impactOccurred(intensity: CGFloat(store.hapticIntensity))
+                }
+                .disabled(!store.hapticOnKeyPress)
+                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
+                .settingAnchor("hapticStyle", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "松手时二次轻振",
+                    note: SettingDescriptions.hapticOnKeyUp,
+                    isOn: $store.hapticOnKeyUp
+                )
+                .disabled(!store.hapticOnKeyPress)
+                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
+                .settingAnchor("hapticOnKeyUp", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "连续操作步进振动",
+                    note: SettingDescriptions.hapticOnRepeat,
+                    isOn: $store.hapticOnRepeat
+                )
+                .settingAnchor("hapticOnRepeat", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("按键音")) {
+                SettingToggleRow(
+                    title: "按键音",
+                    note: SettingDescriptions.soundOnKeyPress,
+                    isOn: $store.soundOnKeyPress
+                )
+                .settingAnchor("soundOnKeyPress", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("按键气泡")) {
+                SettingToggleRow(
+                    title: "按键时弹出字符气泡",
+                    note: SettingDescriptions.popupOnKeyPress,
+                    isOn: $store.popupOnKeyPress
+                )
+                .settingAnchor("popupOnKeyPress", highlightedId: highlightedId)
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 菜单栏与面板
+
+struct ToolbarSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
+            Section {
                 SettingToggleRow(
                     title: "默认展开工具栏",
                     note: SettingDescriptions.expandToolbarByDefault,
                     isOn: $store.expandToolbarByDefault
                 )
                 .settingAnchor("expandToolbarByDefault", highlightedId: highlightedId)
+            } header: {
+                SectionTitle("菜单栏")
+            } footer: {
+                Text("调整菜单里磁贴的顺序：打开键盘上的菜单，按住磁贴拖动。")
+            }
 
+            Section(header: SectionTitle("面板")) {
                 SettingToggleRow(
-                    title: "密码框工具栏显示数字行",
-                    note: SettingDescriptions.toolbarNumRowOnPassword,
-                    isOn: $store.toolbarNumRowOnPassword
+                    title: "面板返回键放在右边",
+                    note: SettingDescriptions.panelBackRight,
+                    isOn: $store.panelBackRight
                 )
-                .settingAnchor("toolbarNumRowOnPassword", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "切换输入框时重置到字母键盘",
-                    note: SettingDescriptions.resetKeyboardOnFocusChange,
-                    isOn: $store.resetKeyboardOnFocusChange
-                )
-                .settingAnchor("resetKeyboardOnFocusChange", highlightedId: highlightedId)
+                .settingAnchor("panelBackRight", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "记住上次用的数字键盘",
@@ -875,26 +1008,14 @@ struct KeysSettingsView: View {
                 .settingAnchor("rememberNumberPad", highlightedId: highlightedId)
 
                 SettingToggleRow(
-                    title: "面板返回键放在右边",
-                    note: SettingDescriptions.panelBackRight,
-                    isOn: $store.panelBackRight
+                    title: "切换输入框时重置到字母键盘",
+                    note: SettingDescriptions.resetKeyboardOnFocusChange,
+                    isOn: $store.resetKeyboardOnFocusChange
                 )
-                .settingAnchor("panelBackRight", highlightedId: highlightedId)
+                .settingAnchor("resetKeyboardOnFocusChange", highlightedId: highlightedId)
+            }
 
-                SettingToggleRow(
-                    title: "按键时弹出字符气泡",
-                    note: SettingDescriptions.popupOnKeyPress,
-                    isOn: $store.popupOnKeyPress
-                )
-                .settingAnchor("popupOnKeyPress", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "键帽始终显示大写字母",
-                    note: SettingDescriptions.keepLettersUppercase,
-                    isOn: $store.keepLettersUppercase
-                )
-                .settingAnchor("keepLettersUppercase", highlightedId: highlightedId)
-
+            Section(header: SectionTitle("键盘形态")) {
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("单手模式", selection: $store.oneHandedMode) {
                         ForEach(OneHandedMode.allCases) { item in
@@ -902,46 +1023,42 @@ struct KeysSettingsView: View {
                         }
                     }
                     Text(SettingDescriptions.oneHandedMode)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("oneHandedMode", highlightedId: highlightedId)
-
-                if !SharedSettings.isPadDevice {
-                    SettingToggleRow(
-                        title: "iPhone 横屏时左右分开",
-                        note: SettingDescriptions.landscapeSplit,
-                        isOn: $store.landscapeSplit
-                    )
-                    .settingAnchor("landscapeSplit", highlightedId: highlightedId)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("中间空多宽")
-                            Spacer()
-                            Text("\(store.landscapeSplitGap)%")
-                                .foregroundStyle(Color.secondary)
-                                .monospacedDigit()
-                        }
-                        Slider(
-                            value: Binding(get: { Double(store.landscapeSplitGap) }, set: { store.landscapeSplitGap = Int($0.rounded()) }),
-                            in: 16...38, step: 2
-                        )
-                        Text(SettingDescriptions.landscapeSplitGap)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .disabled(!store.landscapeSplit)
-                    .opacity(store.landscapeSplit ? 1.0 : 0.45)
-                    .settingAnchor("landscapeSplitGap", highlightedId: highlightedId)
-                }
             }
         }
         .warmFormStyle()
     }
 }
 
-// MARK: - 4b. 平板（仅 iPad 出现，iPhone 上完全不显示）
+// MARK: - 密码与自动填充
+
+struct AutofillSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
+            Section {
+                SettingToggleRow(
+                    title: "密码框工具栏显示数字行",
+                    note: SettingDescriptions.toolbarNumRowOnPassword,
+                    isOn: $store.toolbarNumRowOnPassword
+                )
+                .settingAnchor("toolbarNumRowOnPassword", highlightedId: highlightedId)
+            } header: {
+                SectionTitle("密码框")
+            } footer: {
+                Text("账号和密码的自动填充由 iPhone 自己负责，会显示在系统键盘上，第三方键盘拿不到。")
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 平板（仅 iPad 出现）
 
 struct TabletSettingsView: View {
     @ObservedObject var store: SettingsStore
@@ -949,7 +1066,7 @@ struct TabletSettingsView: View {
 
     var body: some View {
         Form {
-            Section("排法") {
+            Section(header: SectionTitle("排法")) {
                 SettingToggleRow(
                     title: "和系统键盘一样的排法",
                     note: SettingDescriptions.ipadNativeLayout,
@@ -958,14 +1075,28 @@ struct TabletSettingsView: View {
                 .settingAnchor("ipadNativeLayout", highlightedId: highlightedId)
             }
 
-            Section("双指手势与分体") {
+            Section(header: SectionTitle("双指手势")) {
                 SettingToggleRow(
-                    title: "双指移动光标",
+                    title: "双指滑动移动光标",
                     note: SettingDescriptions.ipadTwoFingerCursor,
                     isOn: $store.ipadTwoFingerCursorEnabled
                 )
                 .settingAnchor("ipadTwoFingerCursor", highlightedId: highlightedId)
 
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("双指手势灵敏度", selection: $store.ipadGestureSensitivity) {
+                        Text("低（更防误触）").tag(TabletTwoFingerGestureEngine.Sensitivity.low)
+                        Text("标准（默认）").tag(TabletTwoFingerGestureEngine.Sensitivity.standard)
+                        Text("高（更灵敏）").tag(TabletTwoFingerGestureEngine.Sensitivity.high)
+                    }
+                    Text(SettingDescriptions.ipadGestureSensitivity)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("ipadGestureSensitivity", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("左右分体键盘")) {
                 SettingToggleRow(
                     title: "左右分体键盘",
                     note: SettingDescriptions.ipadSplitKeyboard,
@@ -975,32 +1106,20 @@ struct TabletSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("分体宽度")
+                        Text("中间空多宽")
                         Spacer()
                         Text("\(Int(store.ipadSplitGapPercent.rounded()))%")
-                            .foregroundStyle(Color.secondary)
+                            .foregroundStyle(AppTheme.muted)
                             .monospacedDigit()
                     }
                     Slider(value: $store.ipadSplitGapPercent, in: 16...38, step: 2)
                     Text(SettingDescriptions.ipadSplitGap)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .disabled(!store.ipadSplitKeyboardEnabled)
                 .opacity(store.ipadSplitKeyboardEnabled ? 1.0 : 0.45)
                 .settingAnchor("ipadSplitGap", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("双指手势灵敏度", selection: $store.ipadGestureSensitivity) {
-                        Text("低（更防误触）").tag(TabletTwoFingerGestureEngine.Sensitivity.low)
-                        Text("标准（默认）").tag(TabletTwoFingerGestureEngine.Sensitivity.standard)
-                        Text("高（更灵敏）").tag(TabletTwoFingerGestureEngine.Sensitivity.high)
-                    }
-                    Text(SettingDescriptions.ipadGestureSensitivity)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("ipadGestureSensitivity", highlightedId: highlightedId)
             }
 
             Section {
@@ -1011,20 +1130,20 @@ struct TabletSettingsView: View {
                 )
                 .settingAnchor("ipadGlideTyping", highlightedId: highlightedId)
             } header: {
-                Text("平板滑行输入")
+                SectionTitle("滑行输入")
             } footer: {
-                Text("此开关与「按键与手势 → 滑行输入」同步。分体状态下会自动暂停滑行输入，合并键盘后恢复。")
+                Text("和「滑行与手势」里的是同一个开关。左右分开时先停用，合起来后恢复。")
             }
 
-            Section("手势说明") {
+            Section(header: SectionTitle("手势怎么用")) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("• 双指同向滑动，或双指按住约 0.3 秒后滑动：上下左右移动光标。")
                     Text("• 双指反向拉开：把键盘分成左右两半（T G B 在左，Y H N 在右，空格两侧都有）。")
                     Text("• 双指捏合：合回完整键盘。光标与分体手势先判方向再触发，互不干扰。")
                     Text("• 当系统将键盘切换为窄宽浮动小键盘时，自动按手机连续布局显示。")
                 }
-                .font(.caption)
-                .foregroundStyle(Color.secondary)
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
                 .padding(.vertical, 2)
                 .warmCardRow()
             }
@@ -1033,7 +1152,7 @@ struct TabletSettingsView: View {
     }
 }
 
-// MARK: - 5. 外观
+// MARK: - 主题与颜色
 
 struct AppearanceSettingsView: View {
     @ObservedObject var store: SettingsStore
@@ -1041,25 +1160,23 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         Form {
-            Section("实时配色预览") {
+            Section(header: SectionTitle("键盘皮肤")) {
                 ThemePalettePreviewStrip(
                     style: store.themeStyle,
                     seedARGB: store.customSeedARGB
                 )
                 .warmCardRow()
-            }
 
-            Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Picker("配色方案", selection: $store.themeStyle) {
+                    Picker("皮肤", selection: $store.themeStyle) {
                         ForEach(KeyboardThemeStyle.allCases) { item in
                             Text(item.displayName).tag(item)
                         }
                     }
                     .pickerStyle(.segmented)
                     Text(SettingDescriptions.themeStyle)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("themeStyle", highlightedId: highlightedId)
 
@@ -1092,7 +1209,7 @@ struct AppearanceSettingsView: View {
                                         }
                                     }
                                     Text(preset.name)
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(selected ? .primary : .secondary)
                                         .lineLimit(1)
                                 }
@@ -1113,7 +1230,7 @@ struct AppearanceSettingsView: View {
                     )
                     Text(SharedSettings.formatHexRGB(store.customSeedARGB))
                         .font(.caption.monospaced())
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .warmCardRow()
 
@@ -1124,42 +1241,50 @@ struct AppearanceSettingsView: View {
                         }
                     }
                     Text(SettingDescriptions.themeAppearance)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("themeAppearance", highlightedId: highlightedId)
-            } header: {
-                Text("主题与配色")
             }
 
-            Section("按键样式与尺寸") {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("键盘高度缩放")
-                        Spacer()
-                        Text("\(Int(store.keyboardHeightScalePercent.rounded()))%")
-                            .foregroundStyle(Color.secondary)
-                            .monospacedDigit()
-                    }
-                    Slider(value: $store.keyboardHeightScalePercent, in: 85...115, step: 5)
-                    Text(SettingDescriptions.keyboardHeightScale)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("keyboardHeightScalePercent", highlightedId: highlightedId)
+            Section(header: SectionTitle("按钮和开关的颜色")) {
+                AccentPickerRow(store: store)
+                    .settingAnchor("appAccent", highlightedId: highlightedId)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("第 1 行数字副标显示", selection: $store.punctuationPosition) {
-                        ForEach(PunctuationPosition.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.punctuationPosition)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("punctuationPosition", highlightedId: highlightedId)
+                SettingToggleRow(
+                    title: "键盘也用这个颜色",
+                    note: SettingDescriptions.accentOnKeyboard,
+                    isOn: $store.accentOnKeyboard
+                )
+                .settingAnchor("accentOnKeyboard", highlightedId: highlightedId)
+            }
 
+            Section {
+                SettingToggleRow(
+                    title: "关闭过渡动画",
+                    note: SettingDescriptions.disableAnimation,
+                    isOn: $store.disableAnimation
+                )
+                .settingAnchor("disableAnimation", highlightedId: highlightedId)
+            } header: {
+                SectionTitle("动画")
+            } footer: {
+                Text("改完重新弹出键盘就生效。")
+            }
+        }
+        .warmFormStyle()
+    }
+}
+
+// MARK: - 按键样式
+
+struct KeyStyleSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    let highlightedId: String?
+
+    var body: some View {
+        Form {
+            Section(header: SectionTitle("形状")) {
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("按键圆角大小", selection: $store.keyCornerRadiusOverride) {
                         Text("自动（6~7pt）").tag(0)
@@ -1171,54 +1296,20 @@ struct AppearanceSettingsView: View {
                         Text("22 pt（药丸）").tag(22)
                     }
                     Text(SettingDescriptions.keyCornerRadius)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("keyCornerRadiusOverride", highlightedId: highlightedId)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("字母大小")
-                        Spacer()
-                        Text("\(store.letterScalePercent)%")
-                            .foregroundStyle(Color.secondary)
-                            .monospacedDigit()
-                    }
-                    Slider(
-                        value: Binding(get: { Double(store.letterScalePercent) }, set: { store.letterScalePercent = Int($0.rounded()) }),
-                        in: 70...130, step: 5
-                    )
-                    Text(SettingDescriptions.letterScalePercent)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("letterScalePercent", highlightedId: highlightedId)
-
                 SettingToggleRow(
-                    title: "回车和 ?123 画成胶囊",
+                    title: "回车和 ?123 用胶囊形",
                     note: SettingDescriptions.keyPillShape,
                     isOn: $store.keyPillShape
                 )
                 .settingAnchor("keyPillShape", highlightedId: highlightedId)
+            }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("键盘两侧留白")
-                        Spacer()
-                        Text("\(store.keyboardSidePadding) pt")
-                            .foregroundStyle(Color.secondary)
-                            .monospacedDigit()
-                    }
-                    Slider(
-                        value: Binding(get: { Double(store.keyboardSidePadding) }, set: { store.keyboardSidePadding = Int($0.rounded()) }),
-                        in: 0...40, step: 2
-                    )
-                    Text(SettingDescriptions.keyboardSidePadding)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .settingAnchor("keyboardSidePadding", highlightedId: highlightedId)
-
+            Section(header: SectionTitle("边框与间距")) {
                 SettingToggleRow(
                     title: "按键边框",
                     note: SettingDescriptions.keyBorder,
@@ -1236,111 +1327,132 @@ struct AppearanceSettingsView: View {
                 .settingAnchor("keyBorderStroke", highlightedId: highlightedId)
             }
 
-            Section {
+            Section(header: SectionTitle("按键上的字")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("字母大小")
+                        Spacer()
+                        Text("\(store.letterScalePercent)%")
+                            .foregroundStyle(AppTheme.muted)
+                            .monospacedDigit()
+                    }
+                    Slider(
+                        value: Binding(get: { Double(store.letterScalePercent) }, set: { store.letterScalePercent = Int($0.rounded()) }),
+                        in: 70...130, step: 5
+                    )
+                    Text(SettingDescriptions.letterScalePercent)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("letterScalePercent", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("角标与效果")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("滑动的内容标在键上哪里", selection: $store.punctuationPosition) {
+                        ForEach(PunctuationPosition.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    Text(SettingDescriptions.punctuationPosition)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("punctuationPosition", highlightedId: highlightedId)
+
                 SettingToggleRow(
                     title: "按键水波纹",
                     note: SettingDescriptions.keyRippleEffect,
                     isOn: $store.keyRippleEffect
                 )
                 .settingAnchor("keyRippleEffect", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "关闭过渡动画",
-                    note: SettingDescriptions.disableAnimation,
-                    isOn: $store.disableAnimation
-                )
-                .settingAnchor("disableAnimation", highlightedId: highlightedId)
-            } header: {
-                Text("动效")
-            } footer: {
-                Text("修改后重新弹出键盘即可生效；也可以在键盘的状态面板 → 主题里直接选色。")
             }
         }
         .warmFormStyle()
     }
 }
 
-// MARK: - 6. 声音与振动
+// MARK: - 键盘大小
 
-struct SoundHapticSettingsView: View {
+struct SizeSettingsView: View {
     @ObservedObject var store: SettingsStore
     let highlightedId: String?
 
     var body: some View {
         Form {
-            Section("触感振动") {
+            Section(header: SectionTitle("高度")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("键盘高度")
+                        Spacer()
+                        Text("\(Int(store.keyboardHeightScalePercent.rounded()))%")
+                            .foregroundStyle(AppTheme.muted)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $store.keyboardHeightScalePercent, in: 85...115, step: 5)
+                    Text(SettingDescriptions.keyboardHeightScale)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("keyboardHeightScalePercent", highlightedId: highlightedId)
+            }
+
+            if !SharedSettings.isPadDevice {
+            Section(header: SectionTitle("手机横过来时")) {
                 SettingToggleRow(
-                    title: "按键振动反馈",
-                    note: SettingDescriptions.hapticOnKeyPress,
-                    isOn: $store.hapticOnKeyPress
+                    title: "左右分开",
+                    note: SettingDescriptions.landscapeSplit,
+                    isOn: $store.landscapeSplit
                 )
-                .settingAnchor("hapticOnKeyPress", highlightedId: highlightedId)
+                .settingAnchor("landscapeSplit", highlightedId: highlightedId)
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("按键振动强度")
+                        Text("中间空多宽")
                         Spacer()
-                        Text("\(Int((store.hapticIntensity * 100.0).rounded()))%")
-                            .foregroundStyle(Color.secondary)
+                        Text("\(store.landscapeSplitGap)%")
+                            .foregroundStyle(AppTheme.muted)
                             .monospacedDigit()
                     }
-                    Slider(value: $store.hapticIntensity, in: 0.2...1.0, step: 0.05)
-                    Text(SettingDescriptions.hapticIntensity)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                    Slider(
+                        value: Binding(get: { Double(store.landscapeSplitGap) }, set: { store.landscapeSplitGap = Int($0.rounded()) }),
+                        in: 16...38, step: 2
+                    )
+                    Text(SettingDescriptions.landscapeSplitGap)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
-                .disabled(!store.hapticOnKeyPress)
-                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
-                .settingAnchor("hapticIntensity", highlightedId: highlightedId)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("振动手感", selection: $store.hapticStyle) {
-                        ForEach(HapticStyle.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.hapticStyle)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .onChange(of: store.hapticStyle) { style in
-                    UIImpactFeedbackGenerator(style: style.impact).impactOccurred(intensity: CGFloat(store.hapticIntensity))
-                }
-                .disabled(!store.hapticOnKeyPress)
-                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
-                .settingAnchor("hapticStyle", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "松手时二次轻振",
-                    note: SettingDescriptions.hapticOnKeyUp,
-                    isOn: $store.hapticOnKeyUp
-                )
-                .disabled(!store.hapticOnKeyPress)
-                .opacity(store.hapticOnKeyPress ? 1.0 : 0.45)
-                .settingAnchor("hapticOnKeyUp", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "连续操作步进振动",
-                    note: SettingDescriptions.hapticOnRepeat,
-                    isOn: $store.hapticOnRepeat
-                )
-                .settingAnchor("hapticOnRepeat", highlightedId: highlightedId)
+                .disabled(!store.landscapeSplit)
+                .opacity(store.landscapeSplit ? 1.0 : 0.45)
+                .settingAnchor("landscapeSplitGap", highlightedId: highlightedId)
+            }
             }
 
-            Section("按键声音") {
-                SettingToggleRow(
-                    title: "按键音",
-                    note: SettingDescriptions.soundOnKeyPress,
-                    isOn: $store.soundOnKeyPress
-                )
-                .settingAnchor("soundOnKeyPress", highlightedId: highlightedId)
+            Section(header: SectionTitle("留白")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("键盘左右边距")
+                        Spacer()
+                        Text("\(store.keyboardSidePadding) pt")
+                            .foregroundStyle(AppTheme.muted)
+                            .monospacedDigit()
+                    }
+                    Slider(
+                        value: Binding(get: { Double(store.keyboardSidePadding) }, set: { store.keyboardSidePadding = Int($0.rounded()) }),
+                        in: 0...40, step: 2
+                    )
+                    Text(SettingDescriptions.keyboardSidePadding)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                .settingAnchor("keyboardSidePadding", highlightedId: highlightedId)
             }
         }
         .warmFormStyle()
     }
 }
 
-// MARK: - 7. 剪贴板
+// MARK: - 剪贴板
 
 struct ClipboardSettingsView: View {
     @ObservedObject var store: SettingsStore
@@ -1355,13 +1467,13 @@ struct ClipboardSettingsView: View {
         Form {
             Section {
                 SettingToggleRow(
-                    title: "启用剪贴板",
+                    title: "剪贴板",
                     note: SettingDescriptions.clipboardListening,
                     isOn: $store.clipboardListening
                 )
                 .settingAnchor("clipboardListening", highlightedId: highlightedId)
             } header: {
-                Text("剪贴板总开关")
+                SectionTitle("剪贴板")
             } footer: {
                 Text("关闭后，键盘工具栏剪贴板按钮、键盘菜单入口、逗号长按剪贴板项、快捷粘贴条与剪贴板同步入口都会消失；重新打开即可恢复。")
             }
@@ -1381,7 +1493,7 @@ struct ClipboardSettingsView: View {
                     Text("和电脑、其他手机共用剪贴板。与「同步与传输」里的是同一个开关，同步方式在那边改。")
                 }
 
-                Section("历史与快捷粘贴") {
+                Section(header: SectionTitle("历史记录")) {
                     VStack(alignment: .leading, spacing: 4) {
                         Picker("剪贴板历史保留条数", selection: $store.clipboardHistoryLimit) {
                             Text("10 条").tag(10)
@@ -1391,8 +1503,8 @@ struct ClipboardSettingsView: View {
                             Text("100 条").tag(100)
                         }
                         Text(SettingDescriptions.clipboardHistoryLimit)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                     }
                     .settingAnchor("clipboardHistoryLimit", highlightedId: highlightedId)
 
@@ -1403,13 +1515,13 @@ struct ClipboardSettingsView: View {
                             }
                         }
                         Text(SettingDescriptions.clipboardKeep)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                     }
                     .settingAnchor("clipboardKeep", highlightedId: highlightedId)
 
                     SettingToggleRow(
-                        title: "工具栏显示快捷粘贴",
+                        title: "工具栏显示剪贴板快捷粘贴",
                         note: SettingDescriptions.clipboardSuggestion,
                         isOn: $store.clipboardSuggestionEnabled
                     )
@@ -1425,13 +1537,13 @@ struct ClipboardSettingsView: View {
                             Text("永不自动隐藏").tag(-1)
                         }
                         Text(SettingDescriptions.clipboardItemTimeout)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                     }
                     .settingAnchor("clipboardItemTimeoutSec", highlightedId: highlightedId)
 
                     SettingToggleRow(
-                        title: "粘贴后自动返回键盘",
+                        title: "剪贴板粘贴后自动返回键盘",
                         note: SettingDescriptions.clipboardReturnAfterPaste,
                         isOn: $store.clipboardReturnAfterPaste
                     )
@@ -1467,7 +1579,7 @@ struct ClipboardSettingsView: View {
     }
 }
 
-// MARK: - 8. 同步与传输
+// MARK: - 同步与传输
 
 struct SyncTransferSettingsView: View {
     @ObservedObject var store: SettingsStore
@@ -1498,7 +1610,7 @@ struct SyncTransferSettingsView: View {
                 )
                 .settingAnchor("featureSyncEnabled", highlightedId: highlightedId)
             } header: {
-                Text("同步总开关")
+                SectionTitle("同步")
             }
 
             // 规格 B1：关掉「同步」总开关后，同步页只剩上面这个开关，配置保留、重开即恢复
@@ -1548,13 +1660,13 @@ struct SyncTransferSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("当前主同步")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                     Text(store.syncMethod.displayName)
                         .font(.body.weight(.semibold))
                     Text(store.syncMethod.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 Spacer()
                 StatusPillBadge(
@@ -1572,19 +1684,18 @@ struct SyncTransferSettingsView: View {
                 })
             } label: {
                 HStack(spacing: 12) {
-                    CategoryIconBadge(systemName: "slider.horizontal.3", size: 32)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("当前方式设置与配对信息")
                         Text(dictSyncVM.syncChannelHint)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                             .lineLimit(1)
                     }
                     Spacer()
                     if store.clipboardListening {
                         Text(clipSyncVM.shortState)
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                     }
                 }
             }
@@ -1595,12 +1706,11 @@ struct SyncTransferSettingsView: View {
                     ControlCenterGuide()
                 } label: {
                     HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "switch.2", size: 32)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("控制中心同步按钮")
+                            Text("控制中心按钮")
                             Text("自动同步没触发时，下滑点一下就传")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.muted)
                         }
                     }
                 }
@@ -1616,8 +1726,8 @@ struct SyncTransferSettingsView: View {
                         .foregroundStyle(Color.primary)
                     Spacer()
                     Text("四选一")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
@@ -1633,31 +1743,22 @@ struct SyncTransferSettingsView: View {
                     }
                 }
                 Text("主同步连不上时自动改走备用同步；正常时每 7 天顺带备份一次。具体账号可在上方「当前方式设置与配对信息」的备用同步栏填写。")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
             } label: {
                 HStack {
                     Text("备用同步")
                     Spacer()
                     Text(store.syncBackup.displayName)
                         .font(.subheadline)
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(AppTheme.muted)
                 }
             }
             .settingAnchor("syncBackup", highlightedId: highlightedId)
 
-            HStack {
-                Text("本地网络权限")
-                Spacer()
-                Text(localNetPerm.state.title)
-                    .font(.caption)
-                    .foregroundStyle(localNetPerm.state.isDenied ? .red : .secondary)
-            }
-            .settingAnchor("localNetworkPerm", highlightedId: highlightedId)
-
             if localNetPerm.state.isDenied, let guide = localNetPerm.state.guidanceText {
                 Text(guide)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .warmCardRow()
@@ -1669,7 +1770,7 @@ struct SyncTransferSettingsView: View {
                 .warmCardRow()
             }
         } header: {
-            Text("主同步与备用同步")
+            SectionTitle("主同步与备用同步")
         }
     }
 
@@ -1754,7 +1855,7 @@ struct SyncTransferSettingsView: View {
                 .warmCardRow()
             }
         } header: {
-            Text("自动同步时间")
+            SectionTitle("自动同步时间")
         } footer: {
             Text(SettingDescriptions.autoSyncIosNote)
         }
@@ -1775,37 +1876,36 @@ struct SyncTransferSettingsView: View {
                     TransferView()
                 } label: {
                     HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "paperplane.fill", size: 32)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("传输文件")
                             Text(transferManager.isLanConnected
                                  ? "已连 \(transferManager.connectedHubName ?? "电脑") · 前台接收中"
                                  : "与电脑、安卓设备端到端加密互传文件与照片")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.muted)
                                 .lineLimit(1)
                         }
                         Spacer()
                         if !transferManager.stagedFiles.isEmpty {
                             Text("待发 \(transferManager.stagedFiles.count)")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(AppTheme.brandInk)
                         } else if !transferManager.receivedFiles.isEmpty {
                             Text("已收 \(transferManager.receivedFiles.count)")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.muted)
                         }
                     }
                 }
                 .settingAnchor("transferFiles", highlightedId: highlightedId)
             } else if store.featureTransferEnabled {
                 Text("完成设备配对后即可在这里互相发送文件与照片。")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
                     .settingAnchor("transferFiles", highlightedId: highlightedId)
             }
         } header: {
-            Text("文件传输")
+            SectionTitle("文件传输")
         }
     }
 
@@ -1816,12 +1916,12 @@ struct SyncTransferSettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("词库与设置同步")
                     Text("通道：\(dictSyncVM.syncChannelHint)")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                         .lineLimit(1)
                     Text("上次：\(dictSyncVM.lastSyncTimeText)（经 \(dictSyncVM.lastViaLabel)）")
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                         .lineLimit(1)
                 }
                 Spacer()
@@ -1832,29 +1932,37 @@ struct SyncTransferSettingsView: View {
                 .buttonStyle(.bordered)
                 .disabled(dictSyncVM.isSyncing || !dictSyncVM.syncConfigured)
             }
-            .warmCardRow()
+            .settingAnchor("dictSyncNow", highlightedId: highlightedId)
 
             if SharedSettings.shared.backupPendingSyncConflict {
                 Label("已导入备份：点击「立即同步」时会先询问以云端为准还是以备份为准。", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(AppTheme.amber)
                     .warmCardRow()
             }
 
             if !dictSyncVM.syncConfigured {
                 Text("当前同步方式无需或尚未配置云端通道：点上方「更换同步方式」即可切换或配置。")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
                     .warmCardRow()
             } else if !dictSyncVM.lastSyncSummary.isEmpty {
                 Text(dictSyncVM.lastSyncSummary)
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .warmCardRow()
             }
+
+            Button {
+                UIPasteboard.general.string = dictSyncVM.installationId
+                ClipSyncManager.shared.noteSelfPasteboardWrite()
+            } label: {
+                SettingLinkLabel(title: "本机设备号", note: "\(dictSyncVM.installationId)。排查问题时才用得到，不是配对码。点这里复制")
+            }
+            .settingAnchor("dictDeviceId", highlightedId: highlightedId)
         } header: {
-            Text("词库与配置同步")
+            SectionTitle("词库与配置同步")
         }
     }
 
@@ -1885,11 +1993,10 @@ struct SyncTransferSettingsView: View {
     }
 }
 
-// MARK: - 9. 备份与高级
+// MARK: - 兼容与排查
 
 struct AdvancedSettingsView: View {
     @ObservedObject var store: SettingsStore
-    @ObservedObject var dictSyncVM: DictSyncViewModel
     let highlightedId: String?
     let onRefreshAll: () -> Void
 
@@ -1902,39 +2009,7 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Section("备份与更新") {
-                NavigationLink {
-                    BackupRestoreView(store: store, onRestored: onRefreshAll)
-                } label: {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "clock.arrow.circlepath", size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("备份与恢复")
-                            Text("本地导出/导入 .zip，以及云端备份（每台设备留 3 份）")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                    }
-                }
-                .settingAnchor("backupRestore", highlightedId: highlightedId)
-
-                NavigationLink {
-                    OneClickCheckView(dictSyncVM: dictSyncVM, onRefreshAll: onRefreshAll)
-                } label: {
-                    HStack(spacing: 12) {
-                        CategoryIconBadge(systemName: "arrow.triangle.2.circlepath.circle", size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("检查更新与同步")
-                            Text("一键检查软件更新、已下载的语言词典并执行同步")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                    }
-                }
-                .settingAnchor("oneClickCheck", highlightedId: highlightedId)
-            }
-
-            Section("运行状态与共享空间") {
+            Section(header: SectionTitle("运行状态与共享空间")) {
                 HStack {
                     Image(systemName: store.appGroupAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(store.appGroupAvailable ? AppTheme.sage : AppTheme.amber)
@@ -1942,8 +2017,8 @@ struct AdvancedSettingsView: View {
                         .fontWeight(.medium)
                     Spacer()
                     Text(store.appGroupAvailable ? "已互通" : "独立容器")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("appGroupStatus", highlightedId: highlightedId)
 
@@ -1961,13 +2036,13 @@ struct AdvancedSettingsView: View {
 
                 if !store.appGroupAvailable {
                     Text("当前自签安装没有共享空间，已自动改用系统钥匙串在主 App 和键盘之间传递设置：改完设置切回输入框重弹键盘即可生效。词库等大文件仍由键盘自动同步。")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                         .warmCardRow()
                 }
             }
 
-            Section("性能日志") {
+            Section(header: SectionTitle("性能日志")) {
                 SettingToggleRow(
                     title: "性能日志（记录按键耗时）",
                     note: SettingDescriptions.perfLogging,
@@ -1993,13 +2068,13 @@ struct AdvancedSettingsView: View {
 
                 if !store.appGroupAvailable {
                     Text("没有共享空间时，键盘的按键耗时保存在键盘自己的容器里，这里看不到。")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
                         .warmCardRow()
                 }
             }
 
-            Section("故障排查") {
+            Section(header: SectionTitle("排查问题")) {
                 NavigationLink {
                     KeyboardDiagnosticsView()
                 } label: {
@@ -2025,7 +2100,7 @@ struct AdvancedSettingsView: View {
                 Group {
                     if perfLogPreview.isEmpty {
                         Text("暂无性能日志。打开「性能日志」开关并在键盘中打字后再回到此处查看。")
-                            .foregroundStyle(Color.secondary)
+                            .foregroundStyle(AppTheme.muted)
                             .padding()
                     } else {
                         ScrollView {
@@ -2071,9 +2146,12 @@ struct AdvancedSettingsView: View {
     }
 }
 
-// MARK: - 10. 关于与帮助
+// MARK: - 关于与帮助
 
 struct AboutSettingsView: View {
+    @ObservedObject var dictSyncVM: DictSyncViewModel
+    let onOpenGuide: () -> Void
+    let onRefreshAll: () -> Void
     let highlightedId: String?
 
     private var shortVersion: String {
@@ -2090,19 +2168,47 @@ struct AboutSettingsView: View {
                 HStack(spacing: 14) {
                     IfboardLogoBadge(size: 56)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Ifboard for iOS")
+                        Text("Ifboard")
                             .font(.title3.weight(.semibold))
                         Text("版本 \(shortVersion)（Build \(buildVersion)）")
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Color.secondary)
+                            .foregroundStyle(AppTheme.muted)
                         Text("支持拼音、双拼、九键、五笔、注音等方案，滑行输入，跨设备加密同步。")
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.vertical, 6)
                 .settingAnchor("aboutVersion", highlightedId: highlightedId)
+
+                NavigationLink {
+                    OneClickCheckView(dictSyncVM: dictSyncVM, onRefreshAll: onRefreshAll)
+                } label: {
+                    SettingLinkLabel(title: "检查更新", note: "软件、语言词典一起查，查完顺便同步一次")
+                }
+                .settingAnchor("oneClickCheck", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("帮助与文档")) {
+                Button(action: onOpenGuide) {
+                    SettingLinkLabel(title: "新手引导", note: "重新走一遍：启用键盘、连上电脑和其他手机")
+                }
+                .settingAnchor("guide", highlightedId: highlightedId)
+
+                NavigationLink {
+                    FaqView()
+                } label: {
+                    SettingLinkLabel(title: "常见问题", note: "权限开启、双拼滑行、手势与同步指引")
+                }
+                .settingAnchor("faq", highlightedId: highlightedId)
+
+                NavigationLink {
+                    PrivacyView()
+                } label: {
+                    SettingLinkLabel(title: "隐私政策", note: "哪些内容留在手机里，什么时候会联网")
+                }
+                .settingAnchor("privacy", highlightedId: highlightedId)
 
                 if let url = URL(string: "https://github.com/Wlaina/Ifboard") {
                     Link(destination: url) {
@@ -2110,7 +2216,7 @@ struct AboutSettingsView: View {
                             Label("GitHub 开源仓库", systemImage: "safari")
                             Spacer()
                             Image(systemName: "arrow.up.right")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -2118,7 +2224,7 @@ struct AboutSettingsView: View {
                 }
             }
 
-            Section("常用手势速查") {
+            Section(header: SectionTitle("常用手势速查")) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("• 长按空格键：进入触控板，上下左右移动光标（iPad 也支持双指直接滑动）。")
                     Text("• 空格左右滑：快速左右微调光标。")
@@ -2128,13 +2234,13 @@ struct AboutSettingsView: View {
                     Text("• 打全拼时点大写键：插入分词符。")
                     Text("• 字母键下滑：快速输入数字与常用符号，也可以在「按键与手势」里改成复制粘贴等动作。")
                 }
-                .font(.caption)
-                .foregroundStyle(Color.secondary)
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
                 .padding(.vertical, 4)
                 .warmCardRow()
             }
 
-            Section("开源许可") {
+            Section(header: SectionTitle("开源许可")) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("输入引擎：Rime / librime（BSD-3-Clause）")
                     Text("词库与方案：雾凇拼音 rime-ice（全拼、多种双拼与英文混输）")
@@ -2142,8 +2248,8 @@ struct AboutSettingsView: View {
                     Text("粤语拼音：rime-cantonese（CC BY 4.0）；墨奇音形：墨奇码")
                     Text("动态配色：Material Color Utilities HCT 色板算法")
                 }
-                .font(.caption)
-                .foregroundStyle(Color.secondary)
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
                 .padding(.vertical, 4)
                 .warmCardRow()
             }

@@ -22,9 +22,9 @@ struct KeySwipeSettingsView: View {
 
     var body: some View {
         Form {
-            Section("下滑动作") {
+            Section("字母键上滑 / 下滑") {
                 SettingToggleRow(
-                    title: "启用下滑动作",
+                    title: "滑动时执行动作",
                     note: SettingDescriptions.keySwipeEnabled,
                     isOn: $store.keySwipeEnabled
                 )
@@ -32,15 +32,8 @@ struct KeySwipeSettingsView: View {
             }
 
             Section {
-                SettingToggleRow(
-                    title: "滑行输入",
-                    note: SettingDescriptions.glideTyping,
-                    isOn: $store.glideTyping
-                )
-                .warmCardRow()
-
                 VStack(alignment: .leading, spacing: 4) {
-                    Picker("下滑要滑多远", selection: $store.swipeTriggerDistance) {
+                    Picker("要滑多远", selection: $store.swipeTriggerDistance) {
                         ForEach(SwipeTriggerDistance.allCases) { item in
                             Text(item.displayName).tag(item)
                         }
@@ -49,20 +42,6 @@ struct KeySwipeSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
                 }
-                .warmCardRow()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("滑行启动灵敏度", selection: $store.glideStartSensitivity) {
-                        ForEach(GlideStartSensitivity.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    Text(SettingDescriptions.glideStartSensitivity)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                .disabled(!store.glideTyping)
-                .opacity(store.glideTyping ? 1.0 : 0.45)
                 .warmCardRow()
 
                 HStack(alignment: .top, spacing: 8) {
@@ -78,7 +57,7 @@ struct KeySwipeSettingsView: View {
             } header: {
                 Text("防误触与滑行协调")
             } footer: {
-                Text("这里的「滑行输入」开关与「按键与手势」里的滑行输入完全同步。滑行输入过程中不会触发按键下滑动作。")
+                Text("滑行输入的过程中不会触发这里的动作。")
             }
 
             Section {
@@ -162,7 +141,7 @@ struct KeySwipeSettingsView: View {
             }
         }
         .warmFormStyle()
-        .navigationTitle("按键下滑动作")
+        .navigationTitle("字母键上滑 / 下滑")
         .navigationBarTitleDisplayMode(.inline)
         .alert("全部恢复默认？", isPresented: $showClearConfirm) {
             Button("恢复默认", role: .destructive) {

@@ -109,6 +109,9 @@ final class SettingsStore: ObservableObject {
     @Published var glideStartSensitivity: GlideStartSensitivity { didSet { settings.glideStartSensitivity = glideStartSensitivity } }
 
     @Published var ipadTwoFingerCursorEnabled: Bool { didSet { settings.ipadTwoFingerCursorEnabled = ipadTwoFingerCursorEnabled } }
+    @Published var appAccent: AppAccent { didSet { settings.appAccent = appAccent } }
+    @Published var appAccentCustomARGB: UInt32 { didSet { settings.appAccentCustomARGB = appAccentCustomARGB } }
+    @Published var accentOnKeyboard: Bool { didSet { settings.accentOnKeyboard = accentOnKeyboard } }
     @Published var ipadNativeLayout: Bool { didSet { settings.ipadNativeLayout = ipadNativeLayout } }
     @Published var ipadSplitKeyboardEnabled: Bool { didSet { settings.ipadSplitKeyboardEnabled = ipadSplitKeyboardEnabled } }
     @Published var ipadSplitGapPercent: Double { didSet { settings.ipadSplitGapPercent = Int(ipadSplitGapPercent.rounded()) } }
@@ -287,6 +290,9 @@ final class SettingsStore: ObservableObject {
         swipeTriggerDistance = settings.swipeTriggerDistance
         glideStartSensitivity = settings.glideStartSensitivity
         ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
+        appAccent = settings.appAccent
+        appAccentCustomARGB = settings.appAccentCustomARGB
+        accentOnKeyboard = settings.accentOnKeyboard
         ipadNativeLayout = settings.ipadNativeLayout
         ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
         ipadSplitGapPercent = Double(settings.ipadSplitGapPercent)
@@ -405,6 +411,9 @@ final class SettingsStore: ObservableObject {
         swipeTriggerDistance = settings.swipeTriggerDistance
         glideStartSensitivity = settings.glideStartSensitivity
         ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
+        appAccent = settings.appAccent
+        appAccentCustomARGB = settings.appAccentCustomARGB
+        accentOnKeyboard = settings.accentOnKeyboard
         ipadNativeLayout = settings.ipadNativeLayout
         ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
         ipadSplitGapPercent = Double(settings.ipadSplitGapPercent)

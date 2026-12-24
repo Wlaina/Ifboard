@@ -1,45 +1,85 @@
 import SwiftUI
 import UIKit
 
-/// 暖纸（WarmPaper）主题色板，对齐 Windows 控制中心 `WarmPaperPalette` 与默认陶土暖橙（`#D97757`），
-/// 自动响应 iOS 浅色 / 深色模式。
+/// 奶油底色板，和安卓 `WarmPaperUi` 同一组颜色；点缀色跟着设置里选的主色走
 enum AppTheme {
     private static func dynamicColor(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1.0, darkAlpha: CGFloat = 1.0) -> Color {
         Color(uiColor: UIColor { traits in
-            let hex = (traits.userInterfaceStyle == .dark) ? dark : light
-            let alpha = (traits.userInterfaceStyle == .dark) ? darkAlpha : lightAlpha
-            let r = CGFloat((hex >> 16) & 0xFF) / 255.0
-            let g = CGFloat((hex >> 8) & 0xFF) / 255.0
-            let b = CGFloat(hex & 0xFF) / 255.0
-            return UIColor(red: r, green: g, blue: b, alpha: alpha)
+            let isDark = traits.userInterfaceStyle == .dark
+            return uiColor(isDark ? dark : light, alpha: isDark ? darkAlpha : lightAlpha)
         })
     }
 
-    /// 主题暖橙（陶土色 `#D97757`）
-    static let brand = dynamicColor(light: 0xD97757, dark: 0xDF8263)
-    /// 浅色下更深一点的主题文字色，深色下偏亮保证可读性
-    static let brandInk = dynamicColor(light: 0xC6613F, dark: 0xE69072)
-    /// 主题色柔和底色（图标徽章 / 选中高亮 / 引导卡片）
-    static let brandSoft = dynamicColor(light: 0xD97757, dark: 0xD97757, lightAlpha: 0.14, darkAlpha: 0.24)
-    /// 搜索定位闪光底色
-    static let highlightFill = dynamicColor(light: 0xD97757, dark: 0xD97757, lightAlpha: 0.22, darkAlpha: 0.30)
+    static func uiColor(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
 
-    /// 鼠尾草绿（正常 / 已连接 / 已启用）
-    static let sage = dynamicColor(light: 0x6A7A58, dark: 0x8FA17A)
-    static let sageSoft = dynamicColor(light: 0x7D8B6A, dark: 0x7D8B6A, lightAlpha: 0.15, darkAlpha: 0.24)
+    private static var tones: (light: AppAccent.Tones, dark: AppAccent.Tones) {
+        let accent = SharedSettings.shared.appAccent
+        return (accent.tones(dark: false), accent.tones(dark: true))
+    }
 
-    /// 琥珀警告色
-    static let amber = dynamicColor(light: 0xC97108, dark: 0xE59A3A)
-    static let amberSoft = dynamicColor(light: 0xD97706, dark: 0xD97706, lightAlpha: 0.14, darkAlpha: 0.22)
+    /// 主色：按钮、打开的开关
+    static var brand: Color { let t = tones; return dynamicColor(light: t.light.fill, dark: t.dark.fill) }
+    /// 放在主色上的字
+    static var onBrand: Color { let t = tones; return dynamicColor(light: t.light.on, dark: t.dark.on) }
+    /// 当文字、图标用的主色
+    static var brandInk: Color { let t = tones; return dynamicColor(light: t.light.ink, dark: t.dark.ink) }
+    /// 主色浅底（选中的行、提示卡片）
+    static var brandSoft: Color { let t = tones; return dynamicColor(light: t.light.fill, dark: t.dark.fill, lightAlpha: 0.13, darkAlpha: 0.2) }
+    /// 搜索定位时闪一下的底色
+    static var highlightFill: Color { let t = tones; return dynamicColor(light: t.light.fill, dark: t.dark.fill, lightAlpha: 0.24, darkAlpha: 0.32) }
 
-    /// 页面画布底色（暖纸米白 / 暖炭黑）
-    static let canvas = dynamicColor(light: 0xF5F4ED, dark: 0x141413)
-    /// 卡片 / 列表行底色
-    static let card = dynamicColor(light: 0xFFFFFF, dark: 0x222220)
-    /// 次级内嵌块底色（如预览区、提示框）
-    static let subtleSurface = dynamicColor(light: 0xFAF9F5, dark: 0x2A2A27)
-    /// 细描边
-    static let border = dynamicColor(light: 0xE6E1D6, dark: 0x353532)
+    /// 正常 / 已连接 / 已启用
+    static let sage = dynamicColor(light: 0x4E8A5B, dark: 0x7FBF8C)
+    static let sageSoft = dynamicColor(light: 0x4E8A5B, dark: 0x7FBF8C, lightAlpha: 0.15, darkAlpha: 0.22)
+
+    static let amber = dynamicColor(light: 0xB0742A, dark: 0xE8A55A)
+    static let amberSoft = dynamicColor(light: 0xB0742A, dark: 0xE8A55A, lightAlpha: 0.14, darkAlpha: 0.22)
+
+    static let canvas = dynamicColor(light: 0xFAF9F5, dark: 0x181715)
+    static let card = dynamicColor(light: 0xEFE9DE, dark: 0x282623)
+    static let subtleSurface = dynamicColor(light: 0xFAF9F5, dark: 0x1F1E1B)
+    static let border = dynamicColor(light: 0xDFD7CA, dark: 0x3A3732)
+    static let text = dynamicColor(light: 0x141413, dark: 0xFAF9F5)
+    /// 说明文字
+    static let muted = dynamicColor(light: 0x5C5A54, dark: 0xB0ADA4)
+
+    static let cardRadius: CGFloat = 16
+
+    /// 大标题的衬线字体，和安卓同一个文件，只带了设置界面用得到的字；缺的字系统会补
+    static func serif(_ size: CGFloat) -> UIFont {
+        UIFont(name: "NotoSerifSC-ExtraLight", size: size) ?? UIFont.systemFont(ofSize: size, weight: .medium)
+    }
+
+    /// 首页图标的底色和线条颜色：同一组一种颜色。主色组跟着主色走
+    static func iconTones(hue: UInt32?) -> (fill: Color, on: Color) {
+        guard let hue else { return (brand, onBrand) }
+        let night = AccentMath.blend(hue, 0xFF000000, 0.12)
+        return (dynamicColor(light: hue, dark: night),
+                dynamicColor(light: AccentMath.onColor(hue), dark: AccentMath.onColor(night)))
+    }
+
+    static func applyTitleFont() {
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: serif(30)]
+    }
+}
+
+/// 主色换了要跟着重画的小控件从这里读：它们的参数没变，不写依赖 SwiftUI 不会重画
+private struct AccentKey: EnvironmentKey {
+    static let defaultValue: UInt32 = 0
+}
+
+extension EnvironmentValues {
+    var accentToken: UInt32 {
+        get { self[AccentKey.self] }
+        set { self[AccentKey.self] = newValue }
+    }
 }
 
 /// 检测 Ifboard 键盘扩展是否已在系统「设置 → 通用 → 键盘」中启用
@@ -59,7 +99,7 @@ enum KeyboardEnableStatus {
     }
 }
 
-/// 与 Windows 侧边栏一致的暖橙渐变「If」应用徽章
+/// 暖橙渐变「If」应用徽章
 struct IfboardLogoBadge: View {
     var size: CGFloat = 44
 
@@ -96,22 +136,78 @@ struct IfboardLogoBadge: View {
     }
 }
 
-/// 分类图标胶囊（暖橙柔和底 + SF Symbols）
-struct CategoryIconBadge: View {
-    let systemName: String
-    var tint: Color = AppTheme.brandInk
-    var background: Color = AppTheme.brandSoft
-    var size: CGFloat = 34
+/// 首页的分类图标：实色底加单色图案，图案和安卓一样
+struct CategoryBadge: View {
+    let category: SettingsCategory
+    var size: CGFloat = 36
+
+    @Environment(\.accentToken) private var accentToken
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(background)
-            Image(systemName: systemName)
-                .font(.system(size: size * 0.47, weight: .semibold))
-                .foregroundStyle(tint)
+        let tones = AppTheme.iconTones(hue: category.group?.hue)
+        Image(category.icon)
+            .resizable()
+            .renderingMode(.template)
+            .scaledToFit()
+            .frame(width: size * 0.56, height: size * 0.56)
+            .foregroundColor(tones.on)
+            .frame(width: size, height: size)
+            .background(tones.fill, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// 页面里偶尔用到的系统图标，浅底
+struct CategoryIconBadge: View {
+    let systemName: String
+    var tint: Color?
+    var background: Color?
+    var size: CGFloat = 34
+
+    @Environment(\.accentToken) private var accentToken
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: size * 0.47, weight: .semibold))
+            .foregroundColor(tint ?? AppTheme.brandInk)
+            .frame(width: size, height: size)
+            .background(background ?? AppTheme.brandSoft, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+    }
+}
+
+/// 分组标题
+struct SectionTitle: View {
+    let text: String
+
+    @Environment(\.accentToken) private var accentToken
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundColor(AppTheme.brandInk)
+            .textCase(nil)
+    }
+}
+
+/// 点进去或点一下就做事的一行：标题加一句说明
+struct SettingLinkLabel: View {
+    let title: String
+    let note: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .foregroundColor(AppTheme.text)
+            if !note.isEmpty {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundColor(AppTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .frame(width: size, height: size)
+        .multilineTextAlignment(.leading)
     }
 }
 
@@ -119,8 +215,8 @@ struct CategoryIconBadge: View {
 struct StatusPillBadge: View {
     let text: String
     var dotColor: Color? = nil
-    var tint: Color = AppTheme.brandInk
-    var background: Color = AppTheme.brandSoft
+    var tint: Color?
+    var background: Color?
 
     var body: some View {
         HStack(spacing: 5) {
@@ -131,12 +227,12 @@ struct StatusPillBadge: View {
             }
             Text(text)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(tint)
+                .foregroundColor(tint ?? AppTheme.brandInk)
                 .lineLimit(1)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(background, in: Capsule())
+        .background(background ?? AppTheme.brandSoft, in: Capsule())
     }
 }
 
@@ -146,14 +242,16 @@ struct SettingToggleRow: View {
     let note: String
     @Binding var isOn: Bool
 
+    @Environment(\.accentToken) private var accentToken
+
     var body: some View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                 if !note.isEmpty {
                     Text(note)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .foregroundColor(AppTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

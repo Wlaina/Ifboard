@@ -25,8 +25,8 @@ struct IfboardTheme {
     let popupGlassStroke: UIColor        // 0x1FFFFFFF (或浅色无色下的淡灰描边)
     let popupText: UIColor               // onSurface
     let divider: UIColor                 // surfaceBright / 中性灰
-    let genericActiveBackground: UIColor // primary（无色主题下为中性深灰/近白）
-    let genericActiveForeground: UIColor // onPrimary（无色主题下为纯白/深灰）
+    private(set) var genericActiveBackground: UIColor // primary（无色主题下为中性深灰/近白）
+    private(set) var genericActiveForeground: UIColor // onPrimary（无色主题下为纯白/深灰）
     let scrim: UIColor                   // 0x33000000 (PopupComponent scrim)
     let signatureDot: UIColor            // 空格键签名小圆点（无色主题中性灰，彩色主题陶土色）
 
@@ -105,7 +105,18 @@ struct IfboardTheme {
 
     static func current(dark: Bool) -> IfboardTheme {
         let s = SharedSettings.shared
-        return theme(style: s.themeStyle, customSeedARGB: s.themeCustomSeedARGB, dark: dark)
+        let base = theme(style: s.themeStyle, customSeedARGB: s.themeCustomSeedARGB, dark: dark)
+        // 自己挑了键盘颜色的保持原样，和安卓一样
+        guard s.themeStyle != .custom, s.accentOnKeyboard else { return base }
+        let tones = s.appAccent.tones(dark: dark)
+        return base.withAccent(color(tones.fill), on: color(tones.on))
+    }
+
+    private func withAccent(_ fill: UIColor, on: UIColor) -> IfboardTheme {
+        var copy = self
+        copy.genericActiveBackground = fill
+        copy.genericActiveForeground = on
+        return copy
     }
 
     static func theme(style: KeyboardThemeStyle, customSeedARGB: UInt32, dark: Bool) -> IfboardTheme {

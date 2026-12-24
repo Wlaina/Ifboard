@@ -26,10 +26,10 @@ jobs:
             only: ''
           - device: iPhone 16 Pro Max
             os: ''
-            only: testPinyin testT9 testZhuyin testLooks testSendKeyAndDark testPanels testLandscapeSplit
+            only: testPinyin testT9 testZhuyin testLooks testSendKeyAndDark testPanels testSettingsPages testAccentAndSearch testLandscapeSplit
           - device: iPad Pro 11-inch
             os: ''
-            only: testPinyin testT9 testLooks testSendKeyAndDark testPanels testLandscapeSplit testPadLayout testHomeSearch testTurnedOffSchemaStaysOff
+            only: testPinyin testT9 testLooks testSendKeyAndDark testPanels testSettingsPages testAccentAndSearch testLandscapeSplit testPadLayout testHomeSearch testTurnedOffSchemaStaysOff
     runs-on: macos-15
     timeout-minutes: 60
     steps:

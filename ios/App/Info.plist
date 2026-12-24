@@ -47,6 +47,10 @@
 	<array>
 		<string>_ifboard._tcp</string>
 	</array>
+	<key>UIAppFonts</key>
+	<array>
+		<string>ifb_title.ttf</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
