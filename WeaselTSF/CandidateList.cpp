@@ -409,10 +409,11 @@ void WeaselTSF::_SelectCandidateOnCurrentPage(size_t index) {
 
 void WeaselTSF::_HandleMousePageEvent(bool* const nextPage,
                                       bool* const scrollNextPage) {
+  // 鼠标操作不经过按键那条路，要自己说明引擎有了新回应，否则界面不刷新
   // from scrolling event
   if (scrollNextPage) {
     if (_cand->style().paging_on_scroll)
-      m_client.ChangePage(!(*scrollNextPage));
+      _hasResponse = m_client.ChangePage(!(*scrollNextPage));
     else {
       UINT current_select = 0, cand_count = 0;
       _cand->GetSelection(&current_select);
@@ -422,15 +423,15 @@ void WeaselTSF::_HandleMousePageEvent(bool* const nextPage,
       offset = offset * (is_reposition ? -1 : 1);
       int index = (int)current_select + offset;
       if (index >= 0 && index < (int)cand_count)
-        m_client.HighlightCandidateOnCurrentPage((size_t)index);
+        _hasResponse = m_client.HighlightCandidateOnCurrentPage((size_t)index);
       else {
         KeyEvent ke{0, 0};
         ke.keycode = (index < 0) ? ibus::Up : ibus::Down;
-        m_client.ProcessKeyEvent(ke);
+        _hasResponse = m_client.ProcessKeyEvent(ke);
       }
     }
   } else {  // from click event
-    m_client.ChangePage(!(*nextPage));
+    _hasResponse = m_client.ChangePage(!(*nextPage));
   }
   _UpdateComposition(_pEditSessionContext);
 }
@@ -440,7 +441,7 @@ void WeaselTSF::_HandleMouseHoverEvent(const size_t index) {
   _cand->GetSelection(&current_select);
 
   if (index != current_select) {
-    m_client.HighlightCandidateOnCurrentPage(index);
+    _hasResponse = m_client.HighlightCandidateOnCurrentPage(index);
     _UpdateComposition(_pEditSessionContext);
   }
 }

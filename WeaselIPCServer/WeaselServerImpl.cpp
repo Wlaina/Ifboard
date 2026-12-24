@@ -357,6 +357,7 @@ DWORD ServerImpl::OnHighlightCandidateOnCurrentPage(WEASEL_IPC_COMMAND uMsg,
       return true;
     };
     m_pRequestHandler->HighlightCandidateOnCurrentPage(wParam, lParam, eat);
+    return 1;  // 有新回应可读
   }
   return 0;
 }
@@ -370,6 +371,7 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
       return true;
     };
     m_pRequestHandler->ChangePage(wParam, lParam, eat);
+    return 1;  // 有新回应可读
   }
   return 0;
 }
