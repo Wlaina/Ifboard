@@ -175,10 +175,25 @@ STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT wID) {
   return S_OK;
 }
 
+// 任务栏是浅色时用黑字，深色时用白字。看的是任务栏自己的深浅，不是应用的
+static bool IsTaskbarLight() {
+  DWORD light = 0, size = sizeof(light);
+  return RegGetValueW(
+             HKEY_CURRENT_USER,
+             L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes"
+             L"\\Personalize",
+             L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &light,
+             &size) == ERROR_SUCCESS &&
+         light != 0;
+}
+
 STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
+  const bool light = IsTaskbarLight();
   if (ascii_mode) {
     if (_style.current_ascii_icon.empty())
-      *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_EN), IMAGE_ICON,
+      *phIcon = (HICON)LoadImageW(g_hInst,
+                                  MAKEINTRESOURCEW(light ? IDI_EN_DARK : IDI_EN),
+                                  IMAGE_ICON,
                                   GetSystemMetrics(SM_CXSMICON),
                                   GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     else
@@ -188,7 +203,9 @@ STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
                             GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
   } else {
     if (_style.current_zhung_icon.empty())
-      *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_ZH), IMAGE_ICON,
+      *phIcon = (HICON)LoadImageW(g_hInst,
+                                  MAKEINTRESOURCEW(light ? IDI_ZH_DARK : IDI_ZH),
+                                  IMAGE_ICON,
                                   GetSystemMetrics(SM_CXSMICON),
                                   GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     else

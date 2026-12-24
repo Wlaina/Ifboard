@@ -72,6 +72,33 @@ Assert (@(Get-Process IfboardEngine).Count -eq 1) 'exactly one engine is running
 Run "$root\IfboardDeployer.exe" '/deploy' 180
 Assert ((Type-Keys 'zhongguo') -match '中[国國]') 'typing still works after a deployment'
 
+# 3b. 横排候选：按「下」展开成网格，再用上下左右选
+function Get-Grid([string]$keys) {
+  # 每按一个键回一次：页码、每行几个（0 = 没展开）、高亮第几个
+  @([regex]::Matches((Type-Keys $keys), 'ctx\.cand=\d+ serialization::archive \d+ 0 0 (\d+) (\d+) (\d+) ') |
+    ForEach-Object { $_.Groups[1].Value + ',' + $_.Groups[2].Value + ',' + $_.Groups[3].Value })
+}
+Set-Content "$env:APPDATA\Rime\weasel.custom.yaml" "patch:`n  style/horizontal: true`n" -Encoding ASCII
+Run "$root\IfboardDeployer.exe" '/deploy' 180
+$up = [string][char]1; $down = [string][char]2; $left = [string][char]3; $right = [string][char]4; $esc = [string][char]27
+$grid = Get-Grid "shi$down$down$right$left$up$up"
+Write-Output ('grid: ' + ($grid -join ' | '))
+Assert ($grid.Count -eq 9) 'every key got an answer'
+Assert ($grid[2] -eq '0,0,0') 'candidates start as one page'
+$columns = [int]($grid[3] -split ',')[1]
+Assert ($columns -ge 5 -and $grid[3] -eq "0,$columns,0") 'Down opens the grid and keeps the highlight'
+Assert ($grid[4] -eq "1,$columns,$columns") 'Down again moves to the next row'
+Assert ($grid[5] -eq "1,$columns,$($columns + 1)") 'Right moves one candidate'
+Assert ($grid[6] -eq "1,$columns,$columns") 'Left moves back'
+Assert ($grid[7] -eq "0,$columns,0") 'Up returns to the first row'
+Assert ($grid[8] -eq '0,0,0') 'Up on the first row closes the grid'
+$grid = Get-Grid "shi$down$down$down$down$down$down$esc"
+Assert ($grid[8] -eq "5,$columns,$(4 * $columns)") 'the grid scrolls after five rows'
+Assert ($grid[9] -eq '5,0,0') 'Esc only closes the grid'
+$grid = Get-Grid "sh$down$down`i"
+Assert ($grid[4] -eq '0,0,0') 'typing more closes the grid'
+Assert ((Type-Keys "shi$down$down`2") -match 'commit=') 'a digit picks from the highlighted row'
+
 # 4. 再启动一次等于「重启输入法」
 $before = (Get-Process IfboardEngine).Id
 Start-Process "$root\IfboardEngine.exe"

@@ -24,7 +24,7 @@ jobs:
       # 跟 Ifboard 的 Windows 版本号保持一致
       VERSION_MAJOR: 1
       VERSION_MINOR: 7
-      VERSION_PATCH: 0
+      VERSION_PATCH: 2
       RELEASE_BUILD: 1
       # 固定版本，免得同一份源码在不同日子编出不同的引擎
       LIBRIME_TAG: 1.18.0

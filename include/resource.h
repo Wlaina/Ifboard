@@ -7,6 +7,8 @@
 #define IDI_ZH                          102
 #define IDI_RELOAD                      103
 #define IDR_MENU_POPUP                  105
+#define IDI_EN_DARK                     110
+#define IDI_ZH_DARK                     111
 #define IDI_FULL_SHAPE                  106
 #define IDI_HALF_SHAPE                  107
 #define IDR_MENU_POPUP_HANT             108

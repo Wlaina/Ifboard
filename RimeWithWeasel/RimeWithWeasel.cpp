@@ -145,6 +145,15 @@ void RimeWithWeaselHandler::Initialize() {
     _LoadAppOptions(&config, m_app_options);
     rime_api->config_close(&config);
   }
+  m_expand_candidates = true;
+  RimeConfig preferences = {NULL};
+  if (rime_api->config_open("default", &preferences)) {
+    Bool expand = True;
+    if (rime_api->config_get_bool(&preferences, "ifboard/expand_candidates",
+                                  &expand))
+      m_expand_candidates = !!expand;
+    rime_api->config_close(&preferences);
+  }
   m_last_schema_id.clear();
 }
 
@@ -284,6 +293,12 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
         rime_api->process_key(session_id, ibus::Keycode::Return, 0);
     }
   }
+  if (_ProcessExpandKey(keyEvent, ipc_id)) {
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    m_active_session = ipc_id;
+    return TRUE;
+  }
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
@@ -331,7 +346,12 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
              << ", index = " << index;
   if (m_disabled)
     return;
-  rime_api->select_candidate_on_current_page(to_session_id(ipc_id), index);
+  const SessionStatus& s = get_session_status(ipc_id);
+  if (s.expanded)
+    rime_api->select_candidate(
+        s.session_id, (size_t)s.expand_first * s.expand_columns + index);
+  else
+    rime_api->select_candidate_on_current_page(s.session_id, index);
 }
 
 bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
@@ -340,8 +360,13 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
     EatLine eat) {
   DLOG(INFO) << "highlight candidate on current page, ipc_id = " << ipc_id
              << ", index = " << index;
-  bool res = rime_api->highlight_candidate_on_current_page(
-      to_session_id(ipc_id), index);
+  const SessionStatus& s = get_session_status(ipc_id);
+  bool res =
+      s.expanded
+          ? rime_api->highlight_candidate(
+                s.session_id,
+                (size_t)s.expand_first * s.expand_columns + index)
+          : rime_api->highlight_candidate_on_current_page(s.session_id, index);
   _Respond(ipc_id, eat);
   _UpdateUI(ipc_id);
   return res;
@@ -489,6 +514,159 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
   cinfo.is_last_page = ctx.menu.is_last_page;
 }
 
+// 展开后最多同时显示几行
+static const int kExpandedRows = 5;
+
+// 用来判断「还是不是刚才那串」：拼音变了，或者选掉了前面几个字，就该收起
+static std::string ExpandKeyOf(RimeSessionId session_id,
+                               const RimeContext& ctx) {
+  const char* input = rime_api->get_input(session_id);
+  return std::string(input ? input : "") + "/" +
+         std::to_string(ctx.composition.sel_start);
+}
+
+// 横排候选按「下」不翻页，而是把后面几页一起摊开，再用上下左右选。
+// 高亮始终就是 Rime 自己的高亮，它在哪一页，哪一行就标数字，数字键照常能选
+bool RimeWithWeaselHandler::_ProcessExpandKey(const KeyEvent& key,
+                                              WeaselSessionId ipc_id) {
+  const int blocking = ibus::Modifier::SHIFT_MASK |
+                       ibus::Modifier::CONTROL_MASK | ibus::Modifier::ALT_MASK |
+                       ibus::Modifier::SUPER_MASK |
+                       ibus::Modifier::RELEASE_MASK;
+  if (key.mask & blocking)
+    return false;
+  if (key.keycode != ibus::Keycode::Down && key.keycode != ibus::Keycode::Up &&
+      key.keycode != ibus::Keycode::Left &&
+      key.keycode != ibus::Keycode::Right &&
+      key.keycode != ibus::Keycode::Escape)
+    return false;
+
+  SessionStatus& s = get_session_status(ipc_id);
+  if (!s.expanded &&
+      (key.keycode != ibus::Keycode::Down || !m_expand_candidates ||
+       !s.linear_arrows || !s.session_id ||
+       (s.style.layout_type != UIStyle::LAYOUT_HORIZONTAL &&
+        s.style.layout_type != UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN)))
+    return false;
+
+  // F4 选单里的「下」还是原来的意思
+  RIME_STRUCT(RimeStatus, status);
+  if (!rime_api->get_status(s.session_id, &status))
+    return false;
+  const bool in_menu =
+      status.schema_id && !strcmp(status.schema_id, ".default");
+  rime_api->free_status(&status);
+  if (in_menu)
+    return false;
+
+  RIME_STRUCT(RimeContext, ctx);
+  if (!rime_api->get_context(s.session_id, &ctx))
+    return false;
+  const int columns = ctx.menu.page_size;
+  const int page = ctx.menu.page_no;
+  const int index = page * columns + ctx.menu.highlighted_candidate_index;
+  const bool last_page = !!ctx.menu.is_last_page;
+  const bool usable = ctx.menu.num_candidates > 0 && columns > 0 &&
+                      columns * kExpandedRows <= 100;
+  const std::string now = ExpandKeyOf(s.session_id, ctx);
+  rime_api->free_context(&ctx);
+  if (!usable || (s.expanded && s.expand_key != now)) {
+    s.expanded = false;
+    if (!usable || key.keycode != ibus::Keycode::Down)
+      return false;
+  }
+
+  if (!s.expanded) {
+    if (page == 0 && last_page)
+      return true;  // 总共就一页，没有可展开的
+    s.expanded = true;
+    s.expand_first = last_page ? (std::max)(0, page - kExpandedRows + 1) : page;
+    s.expand_columns = columns;
+    s.expand_key = now;
+    return true;
+  }
+
+  switch (key.keycode) {
+    case ibus::Keycode::Escape:
+      s.expanded = false;
+      break;
+    case ibus::Keycode::Up:
+      if (page == 0)
+        s.expanded = false;
+      else
+        rime_api->highlight_candidate(s.session_id, index - columns);
+      break;
+    case ibus::Keycode::Down:
+      // 最后一行不满时，Rime 会停在最后一个词上
+      if (!last_page)
+        rime_api->highlight_candidate(s.session_id, index + columns);
+      break;
+    case ibus::Keycode::Left:
+      if (index > 0)
+        rime_api->highlight_candidate(s.session_id, index - 1);
+      break;
+    case ibus::Keycode::Right:
+      rime_api->highlight_candidate(s.session_id, index + 1);
+      break;
+  }
+  return true;
+}
+
+// 把当前这一页换成摊开的几行
+void RimeWithWeaselHandler::_ExpandCandidateInfo(CandidateInfo& cinfo,
+                                                 const RimeContext& ctx,
+                                                 WeaselSessionId ipc_id) {
+  SessionStatus& s = get_session_status(ipc_id);
+  if (!s.expanded)
+    return;
+  const int columns = ctx.menu.page_size;
+  const int page = ctx.menu.page_no;
+  if (cinfo.empty() || columns != s.expand_columns ||
+      ExpandKeyOf(s.session_id, ctx) != s.expand_key) {
+    s.expanded = false;
+    return;
+  }
+  if (page < s.expand_first)
+    s.expand_first = page;
+  else if (page >= s.expand_first + kExpandedRows)
+    s.expand_first = page - kExpandedRows + 1;
+
+  RimeCandidateListIterator it = {0};
+  if (!rime_api->candidate_list_from_index(s.session_id, &it,
+                                           s.expand_first * columns)) {
+    s.expanded = false;
+    return;
+  }
+  CandidateInfo grid;
+  while ((int)grid.candies.size() < kExpandedRows * columns &&
+         rime_api->candidate_list_next(&it)) {
+    const int i = (int)grid.candies.size();
+    const int column = i % columns;
+    // 只有高亮所在的那一行标数字，因为数字键选的就是这一行
+    const bool current = i / columns == page - s.expand_first;
+    grid.candies.push_back(Text(escape_string(u8tow(it.candidate.text))));
+    grid.comments.push_back(
+        it.candidate.comment
+            ? Text(escape_string(u8tow(it.candidate.comment)))
+            : Text());
+    grid.labels.push_back(current && column < (int)cinfo.labels.size()
+                              ? cinfo.labels[column]
+                              : Text());
+  }
+  rime_api->candidate_list_end(&it);
+  const int highlighted =
+      (page - s.expand_first) * columns + cinfo.highlighted;
+  if (highlighted >= (int)grid.candies.size()) {
+    s.expanded = false;
+    return;
+  }
+  cinfo.candies = std::move(grid.candies);
+  cinfo.comments = std::move(grid.comments);
+  cinfo.labels = std::move(grid.labels);
+  cinfo.highlighted = highlighted;
+  cinfo.totalPages = columns;
+}
+
 void RimeWithWeaselHandler::StartMaintenance() {
   m_session_status_map.clear();
   Finalize();
@@ -586,6 +764,9 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
   SessionStatus& session_status = get_session_status(ipc_id);
   session_status.style = m_ui->style();
   UIStyle& style = session_status.style;
+  Bool linear_arrows = True;
+  rime_api->config_get_bool(&config, "ifboard/linear_arrows", &linear_arrows);
+  session_status.linear_arrows = !!linear_arrows;
   // load schema color style config
   const int BUF_SIZE = 255;
   char buffer[BUF_SIZE + 1] = {0};
@@ -888,6 +1069,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         }
       }
     }
+    _ExpandCandidateInfo(cinfo, ctx, ipc_id);
     if (has_candidates) {
       std::wstringstream ss;
       boost::archive::text_woarchive oa(ss);

@@ -234,7 +234,7 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
   preedit_attribute.range.cursor = 9;
   preview_context_.preedit.attributes.push_back(preedit_attribute);
   preview_context_.cinfo.currentPage = 0;
-  preview_context_.cinfo.totalPages = 2;
+  preview_context_.cinfo.totalPages = 0;
   preview_context_.cinfo.is_last_page = false;
   preview_context_.cinfo.highlighted = 0;
   preview_context_.cinfo.labels = {weasel::Text(L"1"), weasel::Text(L"2"),

@@ -31,10 +31,77 @@ void HorizontalLayout::DoLayout() {
   std::vector<int> height_of_rows(candidates_count);
   std::vector<int> row_of_candidate(candidates_count);
   std::vector<int> mintop_of_rows(candidates_count);
+  // 展开的候选：每行 columns 个，尽量上下对齐
+  const int columns = _context.cinfo.totalPages;
   // only when there are candidates
   if (candidates_count) {
     w = offsetX + real_margin_x;
-    for (auto i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
+    if (columns > 0) {
+      int label_width = 0;
+      for (const auto& size : _candidateLabelSizes)
+        label_width = MAX(label_width, (int)size.cx);
+      const auto cell_width = [&](int i) {
+        int cell = base_offset + label_width + _style.hilite_spacing +
+                   _candidateTextSizes[i].cx;
+        if (!comments.at(i).str.empty() && cmtFontValid)
+          cell += _style.hilite_spacing + _candidateCommentSizes[i].cx;
+        return cell;
+      };
+      std::vector<int> column_width(columns);
+      int widest_row = 0;
+      for (int i = 0, row_width = 0; i < candidates_count; ++i) {
+        if (i % columns == 0)
+          row_width = 0;
+        row_width += cell_width(i);
+        widest_row = MAX(widest_row, row_width);
+        column_width[i % columns] =
+            MAX(column_width[i % columns], cell_width(i));
+      }
+      int aligned_width = 0;
+      for (int cell : column_width)
+        aligned_width += cell;
+      // 长短句混在一起时，对齐会撑出一大片空白，那就各行各排
+      const bool aligned = aligned_width <= widest_row * 3 / 2;
+      const int row_gap = _style.hilite_padding_y * 2 + _style.hilite_spacing;
+      for (int i = 0; i < candidates_count; ++i) {
+        const int column = i % columns;
+        if (column == 0) {
+          if (i > 0) {
+            height += height_of_rows[row_cnt] + row_gap;
+            ++row_cnt;
+          }
+          w = offsetX + real_margin_x;
+          mintop_of_rows[row_cnt] = height;
+        }
+        row_of_candidate[i] = row_cnt;
+        int x = w + base_offset;
+        const auto& labelSize = _candidateLabelSizes[i];
+        const auto& textSize = _candidateTextSizes[i];
+        const auto& commentSize = _candidateCommentSizes[i];
+        _candidateLabelRects[i].SetRect(x, height, x + label_width,
+                                        height + labelSize.cy);
+        x += label_width + _style.hilite_spacing;
+        _candidateTextRects[i].SetRect(x, height, x + textSize.cx,
+                                       height + textSize.cy);
+        x += textSize.cx;
+        if (!comments.at(i).str.empty() && cmtFontValid) {
+          x += _style.hilite_spacing;
+          _candidateCommentRects[i].SetRect(x, height, x + commentSize.cx,
+                                            height + commentSize.cy);
+          x += commentSize.cx;
+        } else
+          _candidateCommentRects[i].SetRect(x, height, x,
+                                            height + textSize.cy);
+        max_width_of_rows = MAX(max_width_of_rows, x);
+        height_of_rows[row_cnt] =
+            MAX(height_of_rows[row_cnt], _candidateLabelRects[i].Height(),
+                _candidateTextRects[i].Height(),
+                _candidateCommentRects[i].Height());
+        w += (aligned ? column_width[column] : cell_width(i)) +
+             _style.candidate_spacing;
+      }
+    }
+    for (auto i = 0; columns <= 0 && i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
       int current_cand_width = 0;
       if (i > 0)
         w += _style.candidate_spacing;
@@ -150,7 +217,7 @@ void HorizontalLayout::DoLayout() {
     width = MAX(width, _style.min_width);
     height = MAX(height, _style.min_height);
   }
-  if (candidates_count) {
+  if (candidates_count && columns <= 0) {
     for (auto i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
       // make rightest candidate's rect right the same for better look
       if ((i < candidates_count - 1 &&
@@ -187,8 +254,18 @@ void HorizontalLayout::DoLayout() {
   _bgRect.DeflateRect(offsetX + 1, offsetY + 1);
   // prepare round info for single row status, only for single row situation
   _PrepareRoundInfo();
+  if (columns > 0) {
+    // 网格里的高亮块不贴着窗口边，四个角都是圆的
+    for (auto i = 0; i < candidates_count; i++) {
+      _roundInfo[i].IsTopLeftNeedToRound = true;
+      _roundInfo[i].IsBottomLeftNeedToRound = true;
+      _roundInfo[i].IsTopRightNeedToRound = true;
+      _roundInfo[i].IsBottomRightNeedToRound = true;
+      _roundInfo[i].Hemispherical = false;
+    }
+  }
   // readjust for multi rows
-  if (row_cnt)  // row_cnt > 0, at least 2 candidates
+  else if (row_cnt)  // row_cnt > 0, at least 2 candidates
   {
     _roundInfo[0].IsBottomLeftNeedToRound = !_roundInfo[0].Hemispherical;
     _roundInfo[candidates_count - 1].IsTopRightNeedToRound =

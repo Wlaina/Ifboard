@@ -113,6 +113,7 @@ struct CandidateInfo {
   }
   int currentPage;
   bool is_last_page;
+  // 0 = 普通一页；大于 0 = 候选展开成网格，这个数是每行几个
   int totalPages;
   int highlighted;
   std::vector<Text> candies;

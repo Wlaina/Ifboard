@@ -721,7 +721,10 @@ bool WeaselPanel::_DrawCandidates() {
     int border_color = hilited ? m_style.hilited_candidate_border_color
                                : m_style.candidate_border_color;
     hilitefunc(i, back_color, 0, border_color, m_style.border);
-    if (i >= 0 && i < (int)labels.size()) {
+    // 展开时只有高亮那一行有数字
+    const bool no_label = m_ctx.cinfo.totalPages > 0 &&
+                          i < (int)labels.size() && labels[i].str.empty();
+    if (i >= 0 && i < (int)labels.size() && !no_label) {
       auto rc = m_layout->GetCandidateLabelRect(i);
       auto label = FormatCandidateLabel(labels[i].str,
                                         m_style.label_text_format.c_str());

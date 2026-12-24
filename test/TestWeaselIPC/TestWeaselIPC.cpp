@@ -80,7 +80,10 @@ int console_main() {
     int ch = std::cin.get();
     if (!std::cin.good())
       break;
-    bool eaten = client.ProcessKeyEvent(weasel::KeyEvent(ch, 0));
+    // 1~4 当作上下左右，方便测试候选展开
+    static const int arrows[] = {0, 0xff52, 0xff54, 0xff51, 0xff53};
+    const int keycode = ch == 0x1b ? 0xff1b : (ch >= 1 && ch <= 4 ? arrows[ch] : ch);
+    bool eaten = client.ProcessKeyEvent(weasel::KeyEvent(keycode, 0));
     std::cout << "server replies: " << eaten << std::endl;
     if (eaten) {
       WCHAR response[WEASEL_IPC_BUFFER_LENGTH];
