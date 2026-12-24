@@ -328,6 +328,7 @@ final class KeyboardView: UIView {
     var keyCornerRadiusOverride: Int = 0 {
         didSet {
             guard oldValue != keyCornerRadiusOverride else { return }
+            numberStrip.cornerRadiusOverride = keyCornerRadiusOverride
             invalidateStaticKeys()
         }
     }

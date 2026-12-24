@@ -1253,6 +1253,10 @@ final class NumberStripView: UIView {
     private var buttons: [StripSymbolButton] = []
     private var items: [(display: String, commit: String)] = []
     private var titleFont = KeyStyle.numberStripFont
+    /// 和按键一样的圆角设置：0 跟随默认，负数是方角
+    var cornerRadiusOverride = 0 {
+        didSet { if oldValue != cornerRadiusOverride { setNeedsLayout() } }
+    }
 
     /// 换一批内容（数字层的运算符号、九键的标点或可选音节），内容没变就什么也不做
     func setItems(_ newItems: [(display: String, commit: String)], fontSize: CGFloat? = nil) {
@@ -1314,7 +1318,9 @@ final class NumberStripView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let radius = KeyStyle.keyCornerRadius(forWidth: superview?.bounds.width ?? bounds.width)
+        let radius = cornerRadiusOverride < 0 ? 0
+            : cornerRadiusOverride > 0 ? CGFloat(cornerRadiusOverride)
+            : KeyStyle.keyCornerRadius(forWidth: superview?.bounds.width ?? bounds.width)
         clipContainer.frame = bounds
         clipContainer.layer.cornerRadius = radius
         scrollView.frame = clipContainer.bounds
