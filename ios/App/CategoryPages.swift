@@ -229,7 +229,7 @@ struct InputSchemaSettingsView: View {
                         }
                         .disabled(store.pickerSchemas == [item])
                     }
-                    Text("长按中/英键或空格键时，只列出这里打开的方案（正在用的方案总会列出），另有「英文」。中/英键设成「切换方案」时也只在这些方案之间切换。")
+                    Text("长按中/英键或空格键时，只列出这里打开的方案，另有「英文」。用过的方案会自动加进来，不想要的可以关掉。中/英键设成「切换方案」时也只在这些方案之间切换。")
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)

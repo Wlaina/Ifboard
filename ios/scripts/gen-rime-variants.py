@@ -163,6 +163,13 @@ for sid in ["luna_pinyin", "stroke", "ifb_moqi_xh", "wubi86", "wubi_pinyin", "ca
         raise RuntimeError(f"Missing {sid}.schema.yaml")
     all_schema_ids.append(sid)
 
+# 注音打简体时，官方方案会在每个词后面再写一遍繁体（「这个〔這個〕」），去掉
+text = read_text("bopomofo.schema.yaml")
+quiet = re.sub(r"(\nzh_hans:\n(?:  .*\n)*?  tips: )all\n", r"\1none\n", text)
+if quiet == text and "\n  tips: all\n" in text:
+    raise RuntimeError("Failed to quiet bopomofo tips")
+write_text("bopomofo.schema.yaml", quiet)
+
 # 五笔、笔画原本没有繁简转换：补上，「输出繁体字」对它们才有用
 for sid in ["stroke", "wubi86", "wubi_pinyin"]:
     text = read_text(f"{sid}.schema.yaml")

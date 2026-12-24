@@ -716,6 +716,12 @@ final class SharedSettings {
             return schema
         }
         set {
+            // 换过来的方案、换走的方案都留在长按菜单里，不然切走以后菜单里就没有它了
+            if newValue != selectedSchema {
+                let kept = pickerSchemas
+                let used = [selectedSchema, newValue].filter { !kept.contains($0) }
+                if !used.isEmpty { pickerSchemas = kept + used }
+            }
             defaults.set(newValue.rawValue, forKey: Key.schema)
             if newValue.isDoublePinyin {
                 lastDoublePinyinSchema = newValue
@@ -740,14 +746,14 @@ final class SharedSettings {
     }
 
     /// 长按中/英键（iPad 上的地球键位旁）、空格键时可选的中文方案（与安卓「启用的方案」对应）。
-    /// 没设置过时是「全拼 + 上次用的双拼」，与以前的固定菜单相同；钥匙串桥按 `ifboard.rime.` 前缀同步。
+    /// 没设置过时是「全拼、九键、上次用的双拼」；用过的方案会自动加进来。钥匙串桥按 `ifboard.rime.` 前缀同步。
     var pickerSchemas: [RimeSchema] {
         get {
             if let raw = defaults.string(forKey: PolishSettingsKey.pickerSchemas) {
                 let list = raw.split(separator: ",").compactMap { RimeSchema(rawValue: String($0)) }
                 if !list.isEmpty { return RimeSchema.allCases.filter { list.contains($0) } }
             }
-            return [.rimeIce, lastDoublePinyinSchema]
+            return [.rimeIce, .t9, lastDoublePinyinSchema]
         }
         set {
             let list = RimeSchema.allCases.filter { newValue.contains($0) }

@@ -108,6 +108,22 @@ final class KeyboardUITests: XCTestCase {
         expect("你好", "重输应该清掉编码")
     }
 
+    /// 从九键换到别的方案以后，还能再换回来，换几次都行
+    func testT9StaysInSwitchList() {
+        open("ifboard.rime.schema_id=t9|ifboard.kb.lang_switch_behavior=toggle_schema")
+        let t9 = "6，MNO"
+        for round in 1...2 {
+            XCTAssertTrue(key(t9).waitForExistence(timeout: 4), "第 \(round) 轮：没回到九键")
+            for _ in 0..<3 {
+                ours.tap()
+                usleep(900_000)
+                if key(t9).exists { break }
+                XCTAssertTrue(key("q").exists, "第 \(round) 轮：应该是 26 键")
+            }
+        }
+        XCTAssertTrue(key(t9).exists, "九键从切换列表里消失了")
+    }
+
     func testPinyin14() { board("ifb_pinyin_14", ["BN", "UI", "GH", "AS", "OP"], want: "你好") }
     func testPinyin18() { board("ifb_pinyin_18", ["BN", "IO", "H", "A", "IO"], want: "你好") }
     func testZhuyin() { board("bopomofo", ["ㄋ", "ㄧ", "ˇ", "ㄏ", "ㄠ", "ˇ"], want: "你好") }
