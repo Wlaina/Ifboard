@@ -26,10 +26,10 @@ jobs:
             only: ''
           - device: iPhone 16 Pro Max
             os: ''
-            only: testPinyin testT9 testZhuyin testLooks testMoreLooks testSendKeyAndDark testPanels testSettingsPages testAccentAndSearch testLandscapeSplit
+            only: testPinyin testT9 testZhuyin testLooks testMoreLooks testSendKey testPanels testSettingsPages testAccentAndSearch testLandscapeSplit
           - device: iPad Pro 11-inch
             os: ''
-            only: testPinyin testT9 testLooks testMoreLooks testSendKeyAndDark testPanels testSettingsPages testAccentAndSearch testLandscapeSplit testPadLayout testHomeSearch testTurnedOffSchemaStaysOff
+            only: testPinyin testT9 testLooks testMoreLooks testSendKey testPanels testSettingsPages testAccentAndSearch testLandscapeSplit testPadLayout testHomeSearch testTurnedOffSchemaStaysOff
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -94,8 +94,15 @@ jobs:
           xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests -derivedDataPath build-ui \
             -destination "id=$DEV" -resultBundlePath ui.xcresult ARCHS=arm64 "${ONLY[@]}" test-without-building > ui.log 2>&1
           CODE=$?
-          grep -E "Test Case|error:|XCTAssert|Executed" ui.log | tail -80
+          # 深色单独一轮
+          xcrun simctl ui $DEV appearance dark
+          TEST_RUNNER_DARK=1 xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests -derivedDataPath build-ui \
+            -destination "id=$DEV" -resultBundlePath dark.xcresult ARCHS=arm64 -only-testing:KeyboardUITests/KeyboardUITests/testDark test-without-building > dark.log 2>&1 || CODE=1
+          cat dark.log >> ui.log
+          grep -E "Test Case|error:|XCTAssert|Executed" ui.log | tail -90
           xcrun xcresulttool export attachments --path ui.xcresult --output-path shots
+          xcrun xcresulttool export attachments --path dark.xcresult --output-path shots/dark
+          rm -f shots/dark/*.mp4
           rm -f shots/*.mp4 # 录屏占九成大小；要看时把这行去掉
           # 键盘在系统界面（下拉搜索）里起不来时，原因只写在系统日志里
           xcrun simctl spawn $DEV log show --last 60m --style compact --info --predicate 'process BEGINSWITH "Ifboard" OR eventMessage CONTAINS "io.github.wlaina.ifboard.keyboard"' > all.log 2>/dev/null

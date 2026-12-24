@@ -256,20 +256,45 @@ final class KeyboardUITests: XCTestCase {
         shot("方角-底部角标-淡流光")
     }
 
-    /// 聊天软件里的样子：回车键换成发送箭头。再看一眼深色
-    func testSendKeyAndDark() {
+    /// 聊天软件里的样子：回车键换成发送箭头
+    func testSendKey() {
         open(kind: "send")
         shot("发送键")
         type("nihao ")
         expect("你好", "发送框里打字")
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        sleep(2)
+    }
+
+    /// 系统切到深色后再跑（ios-ui.yml 用 simctl 切：XCUIDevice.appearance 说切好了，画面其实没变）
+    func testDark() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["DARK"] == "1", "只在深色那一轮跑")
         open(kind: "send")
         type("nihao")
         usleep(800_000)
-        shot("深色")
-        XCTAssertEqual(XCUIDevice.shared.appearance, .dark, "没有切到深色，后面等于没测")
+        shot("深色-打字")
+        XCTAssertLessThan(brightness(x: 0.5, y: 0.5), 0.25, "页面不是深色，后面等于没测")
+        XCTAssertLessThan(brightness(x: 0.005, y: 0.8), 0.4, "键盘没跟着变深")
+        open("ifboard.kb.expand_toolbar_by_default=true")
+        tap("剪贴板")
+        usleep(900_000)
+        shot("深色-剪贴板")
+        openSettings()
+        shot("深色-设置首页")
+        XCTAssertLessThan(brightness(x: 0.01, y: 0.5), 0.25, "设置首页没变深")
+        openPage("主题与颜色")
+        shot("深色-主题与颜色")
+    }
+
+    /// 屏幕上某一点的亮度，0 黑 1 白
+    private func brightness(x: CGFloat, y: CGFloat) -> CGFloat {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return -1 }
+        let at = CGRect(x: CGFloat(image.width) * x, y: CGFloat(image.height) * y, width: 1, height: 1).integral
+        guard let dot = image.cropping(to: at) else { return -1 }
+        var c = [UInt8](repeating: 0, count: 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: &c, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -1 }
+        ctx.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (CGFloat(c[0]) + CGFloat(c[1]) + CGFloat(c[2])) / 765
     }
 
     /// 几个面板都能打开、能回到键盘，回来以后照样打字
@@ -513,13 +538,6 @@ final class KeyboardUITests: XCTestCase {
         if hit.exists { hit.tap() }
         sleep(1)
         shot("设置-搜索-定位")
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        sleep(1)
-        openSettings()
-        shot("设置-首页-深色")
-        openPage("主题与颜色")
-        shot("设置-主题-深色")
     }
 
     func testTranslateSettings() {
