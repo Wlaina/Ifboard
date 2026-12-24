@@ -438,7 +438,7 @@ final class KeyboardUITests: XCTestCase {
 
     /// 首页的一行：标题后面跟着说明，整行念成一句
     private func homeRow(_ title: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", title, title + ",", title + "，")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label MATCHES %@", "(If[,，、] ?)?" + title + "([,，、].*)?")).firstMatch
     }
 
     @discardableResult

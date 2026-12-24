@@ -96,6 +96,16 @@ jobs:
           CODE=$?
           grep -E "Test Case|error:|XCTAssert|Executed" ui.log | tail -80
           xcrun xcresulttool export attachments --path ui.xcresult --output-path shots
+          rm -f shots/*.mp4 # 录屏占九成大小；要看时把这行去掉
+          # 键盘在系统界面（下拉搜索）里起不来时，原因只写在系统日志里
+          xcrun simctl spawn $DEV log show --last 60m --style compact --info --predicate 'process BEGINSWITH "Ifboard" OR eventMessage CONTAINS "io.github.wlaina.ifboard.keyboard"' > all.log 2>/dev/null
+          python3 - <<'PY'
+          import re
+          lines = open('all.log', errors='ignore').read().splitlines()
+          keep = [l[:600] for l in lines if not re.search(r'CoreText|CFPasteboard|TextInputUI|nw_|boringssl', l)]
+          open('shots/keyboard.log', 'w').write('\n'.join(keep[-60000:]))
+          print('log lines', len(lines), 'kept', len(keep))
+          PY
           cp ui.log shots/; cp ~/Library/Logs/DiagnosticReports/Ifboard*.ips shots/ 2>/dev/null
           ls shots | head -60
           exit $CODE

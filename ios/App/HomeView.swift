@@ -38,6 +38,8 @@ struct HomeView: View {
             .padding(.bottom, 24)
         }
         .background(ground.ignoresSafeArea())
+        // 往下翻时内容别和状态栏的时间叠在一起
+        .overlay(alignment: .top) { Color.clear.frame(height: 0).background(ground.ignoresSafeArea(edges: .top)) }
         .navigationTitle("Ifboard")
         .navigationBarHidden(true)
     }
