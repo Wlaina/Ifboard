@@ -231,6 +231,41 @@ final class KeyboardUITests: XCTestCase {
         shot("方角-数字")
     }
 
+    /// 聊天软件里的样子：回车键换成发送箭头。再看一眼深色
+    func testSendKeyAndDark() {
+        open(kind: "send")
+        shot("发送键")
+        type("nihao ")
+        expect("你好", "发送框里打字")
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        open(kind: "send")
+        type("nihao")
+        usleep(800_000)
+        shot("深色")
+    }
+
+    /// 几个面板都能打开、能回到键盘，回来以后照样打字
+    func testPanels() {
+        open("ifboard.kb.expand_toolbar_by_default=true")
+        for name in ["表情", "剪贴板"] {
+            tap(name)
+            usleep(900_000)
+            shot("面板-\(name)")
+            XCTAssertFalse(key("q").isHittable, "\(name)面板没打开")
+            tap("返回键盘")
+            usleep(500_000)
+            XCTAssertTrue(key("q").isHittable, "从\(name)面板回不到键盘")
+        }
+        tap("打开功能面板")
+        usleep(900_000)
+        shot("面板-功能")
+        tap("关闭面板")
+        usleep(500_000)
+        type("nihao ")
+        expect("你好", "关掉面板以后打字")
+    }
+
     func testLandscapeSplit() {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }

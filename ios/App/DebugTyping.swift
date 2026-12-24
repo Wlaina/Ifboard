@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// 只给云端自动测试用：干净的输入框，弹出键盘后由测试点按键、读内容。正式版不编译这个文件。
-/// - IFB_TYPING：输入框类型，text / password / url / search
+/// - IFB_TYPING：输入框类型，text / password / url / search / send
 /// - IFB_SET：先改好的设置，写成 `键=值`，用 | 隔开；true/false 当开关，整数当数字，其余当文字
 enum DebugTyping {
     static let kind = ProcessInfo.processInfo.environment["IFB_TYPING"]
@@ -61,6 +61,7 @@ struct DebugTypingView: View {
                 v.isSecureTextEntry = kind == "password"
                 if kind == "url" { v.keyboardType = .URL }
                 if kind == "search" { v.returnKeyType = .search }
+                if kind == "send" { v.returnKeyType = .send }
                 focus = v
             }
             focus.accessibilityIdentifier = "typing"
