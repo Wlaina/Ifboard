@@ -615,7 +615,7 @@ final class SharedSettings {
         cacheLock.unlock()
     }
 
-    private var defaults: UserDefaults {
+    var defaults: UserDefaults {
         cacheLock.lock()
         let d = resolvedDefaults
         cacheLock.unlock()
@@ -1824,14 +1824,18 @@ enum LangSwitchKeyBehavior: String, CaseIterable, Identifiable {
 /// 字母键第 1 行数字副标显示位置（对齐安卓 PunctuationPosition）
 enum PunctuationPosition: String, CaseIterable, Identifiable {
     case topRight = "top_right"
+    case topRightAll = "top_right_all"
+    case bottom = "bottom"
     case none = "none"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .topRight: return "右上角显示（默认）"
-        case .none: return "隐藏副标"
+        case .topRight: return "右上，只显示数字（默认）"
+        case .topRightAll: return "右上，全部显示"
+        case .bottom: return "底部，全部显示"
+        case .none: return "不显示"
         }
     }
 }

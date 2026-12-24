@@ -259,6 +259,9 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.overlayView.removeFromSuperview()
         keyboard.overlayView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(keyboard.overlayView)
+        borderBeam.frame = view.bounds
+        borderBeam.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(borderBeam)
 
         undoMenuPopup.isHidden = true
         keyboard.overlayView.addSubview(undoMenuPopup)
@@ -349,7 +352,9 @@ final class KeyboardViewController: UIInputViewController,
             isLandscape: initialForm.landscape,
             heightScalePercent: sessionHeightScalePercent,
             isPad: initialForm.pad,
-            sidePadding: SharedSettings.shared.keyboardSidePadding
+            sidePadding: SharedSettings.shared.keyboardSidePadding,
+            horizontalMargin: SharedSettings.shared.keyHorizontalMargin,
+            verticalMargin: SharedSettings.shared.keyVerticalMargin
         )
         lastAppliedMetrics = initialMetrics
         keyboard.layoutMetrics = initialMetrics
@@ -484,6 +489,7 @@ final class KeyboardViewController: UIInputViewController,
             KeyboardLayoutDiagnostics.record(controller: self, reason: "appear+0.6")
         }
         startPasteboardPoll()
+        borderBeam.play(dark: keyboard.isDark)
         disableSystemEdgeTouchDelay()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         if !hasRecordedColdStartFrame && coldStartBeginTime > 0 {
@@ -548,6 +554,7 @@ final class KeyboardViewController: UIInputViewController,
         KeyboardPresence.hide(self)
         SettingsBridge.shared.syncInBackground()
         stopPasteboardPoll()
+        borderBeam.stop()
         ClipSyncManager.shared.onKeyboardWillDisappear()
         keyboard.cancelAllInteractions()
         emojiPickerPanelIfLoaded?.cancelInteractions()
@@ -738,8 +745,13 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.keySwipeRestSilent = s.keySwipeRestSilent
         keyboard.keySwipeBindings = s.keySwipeBindings
         keyboard.punctuationPosition = s.punctuationPosition
-        keyboard.keyCornerRadiusOverride = s.keyCornerRadiusOverride
-        keyboard.keyPillShape = s.keyPillShape
+        keyboard.keyCornerRadiusOverride = s.effectiveKeyRadius
+        keyboard.keyPillShape = s.effectiveKeyPill
+        keyboard.gridCornerRadius = s.gridKeyShape.radius
+        keyboard.splitTwins = s.splitTwins
+        if GboardFont.use(s.keyFont) { keyboard.fontDidChange() }
+        candidateGrid.style = s.expandedCandidateStyle
+        candidateBar.fillsRow = s.candidateFill == .auto
         keyboard.letterScalePercent = s.letterScalePercent
         keyboard.landscapeSplitGapPercent = s.landscapeSplit ? s.landscapeSplitGap : 0
         keyboard.keyBorder = s.keyBorder
@@ -814,7 +826,9 @@ final class KeyboardViewController: UIInputViewController,
             heightScalePercent: scalePct,
             reservedTop: isTranslatePanelOpen ? TranslatePanelView.height(compact: landscape) : 0,
             isPad: form.pad,
-            sidePadding: s.keyboardSidePadding
+            sidePadding: s.keyboardSidePadding,
+            horizontalMargin: s.keyHorizontalMargin,
+            verticalMargin: s.keyVerticalMargin
         )
         if lastAppliedMetrics != metrics {
             lastAppliedMetrics = metrics
@@ -1280,7 +1294,7 @@ final class KeyboardViewController: UIInputViewController,
             searchSingleChar: s.rimeSearchSingleChar,
             schema: activeSchema,
             savedOrder: s.statusAreaOrder
-        )
+        ).filter { !s.hiddenStatusTiles.contains($0.orderKey) }
         statusPanel.update(items: items, currentSchema: activeSchema)
     }
 
@@ -1309,6 +1323,7 @@ final class KeyboardViewController: UIInputViewController,
     /// 以前每次弹出键盘都在主线程重新加载一遍方案，还可能撞上正在导出的词库，键盘就会卡住一两秒。
     /// 完成之前按下的键先排队（见 pendingKeyEvents），就绪后按顺序补上。
     private var dropsStaleComposition = false
+    private let borderBeam = BorderBeamView()
 
     private func prepareEngine() {
         guard !isEngineInitializing else { return }
@@ -4038,7 +4053,9 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String]) {
-        SharedSettings.shared.statusAreaOrder = keys
+        // 藏起来的磁贴不在面板上，留住它们原来的先后
+        let saved = SharedSettings.shared
+        saved.statusAreaOrder = keys + saved.hiddenStatusTiles.filter { !keys.contains($0) }
     }
 
     func statusPanelDidTriggerHaptic(_ panel: StatusPanelView) {

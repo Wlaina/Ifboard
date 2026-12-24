@@ -50,6 +50,9 @@ public enum KeyboardLayoutMetrics {
     public static let landscapeRowGap: CGFloat = 5
     public static let keyGap: CGFloat = 6.3
     public static let sideInset: CGFloat = 6.7
+    /// 设置里「按键间距」的默认值（和安卓同一个数），对应上面的 keyGap 和 rowGap
+    public static let defaultHorizontalMargin = 3
+    public static let defaultVerticalMargin = 6
     public static let topInset: CGFloat = 2
     public static let bottomInset: CGFloat = 0
     public static let numberRowGap: CGFloat = 4.8
@@ -77,7 +80,8 @@ public enum KeyboardLayoutMetrics {
     /// - 竖屏 100% 时 45pt 行高 / 9pt 行距 / 249pt 总高；
     /// - 横屏时自动收敛为 36pt 行高 / 5pt 行距 / 201pt 总高，避免遮挡宿主输入框。
     /// - `reservedTop` > 0（翻译栏展开）时总高不变，四行键按比例压矮让出顶部空间。
-    public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100, reservedTop: CGFloat = 0, isPad: Bool = false, sidePadding: Int = 0) -> KeyboardMetrics {
+    public static func metrics(isLandscape: Bool, heightScalePercent: Int = 100, reservedTop: CGFloat = 0, isPad: Bool = false, sidePadding: Int = 0,
+                               horizontalMargin: Int = defaultHorizontalMargin, verticalMargin: Int = defaultVerticalMargin) -> KeyboardMetrics {
         let side = CGFloat(min(40, max(0, sidePadding)))
         let clampedScale = min(115, max(85, heightScalePercent))
         let scale = CGFloat(clampedScale) / 100.0
@@ -86,9 +90,17 @@ public enum KeyboardLayoutMetrics {
         let baseRowGap = pad?.rowGap ?? (isLandscape ? landscapeRowGap : portraitRowGap)
         var rowH = (clampedScale == 100) ? baseRowH : round(baseRowH * scale * 2) / 2
         var rowG = (clampedScale == 100) ? baseRowGap : round(baseRowGap * scale * 2) / 2
+        let across = CGFloat(max(0, horizontalMargin)) / CGFloat(defaultHorizontalMargin)
+        let down = CGFloat(max(0, verticalMargin)) / CGFloat(defaultVerticalMargin)
+        if down != 1 {
+            // 行距变了由按键高度补上，四行总高不变
+            let gap = rowG * down
+            rowH += 3 * (rowG - gap) / 4
+            rowG = gap
+        }
         var reserved: CGFloat = 0
         var contentScale: CGFloat = 1
-        var numRowGap: CGFloat = pad.map { $0.rowGap * 0.6 } ?? (isLandscape ? 4.0 : numberRowGap)
+        var numRowGap: CGFloat = (pad.map { $0.rowGap * 0.6 } ?? (isLandscape ? 4.0 : numberRowGap)) * down
         if reservedTop > 0 {
             let full = 4 * rowH + 3 * rowG
             // 至少留 60% 键区，避免横屏等极端情况下按键过小；实际让出的高度 = 键区缩掉的部分（总高严格不变）
@@ -108,10 +120,10 @@ public enum KeyboardLayoutMetrics {
             bottomInset: pad?.bottomInset ?? bottomInset,
             rowHeight: rowH,
             rowGap: rowG,
-            keyGap: pad?.keyGap ?? keyGap,
+            keyGap: (pad?.keyGap ?? keyGap) * across,
             sideInset: (pad?.sideInset ?? sideInset) + side,
             numberRowGap: numRowGap,
-            numberKeyGap: pad.map { $0.keyGap * 0.8 } ?? numberKeyGap,
+            numberKeyGap: (pad.map { $0.keyGap * 0.8 } ?? numberKeyGap) * across,
             numberSideInset: (pad?.sideInset ?? numberSideInset) + side,
             numberRowHeight: numRowH,
             isLandscape: isLandscape,

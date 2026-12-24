@@ -145,6 +145,10 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         isStatusPanelOpen || isClipboardPanelOpen || extendedBarMode != .none
     }
 
+    var fillsRow = false {
+        didSet { if oldValue != fillsRow { collectionView.collectionViewLayout.invalidateLayout() } }
+    }
+
     var expandToolbar: Bool = true {
         didSet {
             guard oldValue != expandToolbar else { return }
@@ -1279,6 +1283,14 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             rawWidth: rawWidth,
             containerWidth: collectionView.bounds.width
         )
+        // 词少、一行放得下时，把剩下的地方平分给每个词
+        if fillsRow, !hasMoreCandidates, candidates.count <= 8, cachedCandidateWidths.count == candidates.count {
+            let widths = cachedCandidateWidths.map {
+                KeyboardLayoutMetrics.candidateBarItemWidth(rawWidth: $0, containerWidth: collectionView.bounds.width)
+            }
+            let spare = collectionView.bounds.width - 8 - widths.reduce(0, +)
+            if spare > 0 { return CGSize(width: clamped + floor(spare / CGFloat(candidates.count)), height: KeyStyle.candidateBarHeight) }
+        }
         return CGSize(width: clamped, height: KeyStyle.candidateBarHeight)
     }
 }

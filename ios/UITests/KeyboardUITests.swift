@@ -235,6 +235,21 @@ final class KeyboardUITests: XCTestCase {
         shot("方角-数字")
     }
 
+    /// 按键形状、间距、角标、流光、候选样式、藏起来的磁贴
+    func testMoreLooks() {
+        open("ifboard.theme.letter_key_shape=round|ifboard.theme.grid_key_shape=square|ifboard.theme.key_h_margin=1|ifboard.theme.key_v_margin=3|ifboard.theme.punctuation_position=top_right_all|ifboard.theme.key_font=system|ifboard.theme.beam=true|ifboard.theme.beam_mode=always|ifboard.theme.beam_color=rainbow|ifboard.kb.candidate_fill=auto|ifboard.kb.expanded_candidate_style=flow")
+        shot("大圆角-窄间距-流光")
+        sleep(3)
+        shot("流光-过几秒")
+        type("nihao")
+        usleep(600_000)
+        shot("改了外观-候选")
+        tap("空格")
+        expect("你好", "改了外观也要能打字")
+        open("ifboard.theme.punctuation_position=bottom|ifboard.theme.letter_key_shape=square|ifboard.theme.beam=true|ifboard.theme.beam_mode=dim")
+        shot("方角-底部角标-淡流光")
+    }
+
     /// 聊天软件里的样子：回车键换成发送箭头。再看一眼深色
     func testSendKeyAndDark() {
         open(kind: "send")

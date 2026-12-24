@@ -188,6 +188,7 @@ struct HomeView: View {
             return clipSyncVM.syncEnabled ? category.shortDesc : "还没设置 · \(category.shortDesc)"
         case .about:
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+            if let found = UpdateCheck.newVersion { return "v\(version) · 有新版本 \(found)" }
             return "v\(version) · 新手引导、常见问题"
         default:
             return category.shortDesc

@@ -262,6 +262,19 @@ final class KeyboardView: UIView {
         }
     }
     /// 字母画多大（百分比）
+    /// 九键、九宫格数字的圆角：0 跟着屏幕宽度变，-1 方角
+    var gridCornerRadius: Int = 0 {
+        didSet { if oldValue != gridCornerRadius { invalidateStaticKeys() } }
+    }
+
+    /// 左右分开后，G 和 V 两边都有
+    var splitTwins = false {
+        didSet { if oldValue != splitTwins { relayout() } }
+    }
+
+    /// 换了字体，键帽要重画
+    func fontDidChange() { invalidateStaticKeys() }
+
     var letterScalePercent: Int = 100 {
         didSet { if oldValue != letterScalePercent { invalidateStaticKeys() } }
     }
@@ -728,6 +741,7 @@ final class KeyboardView: UIView {
             customLetterRows: customRows,
             useSemicolonOnL: usesSemicolonOnL,
             splitGapRatio: splitRatio,
+            splitTwins: splitTwins,
             padNative: isPadDevice && ipadNativeLayout,
             metrics: layoutMetrics
         )
@@ -1308,10 +1322,9 @@ final class KeyboardView: UIView {
         if key.isPill && keyPillShape {
             return key.frame.height / 2
         }
-        if keyCornerRadiusOverride < 0 { return 0 } // 方角
-        if keyCornerRadiusOverride > 0 {
-            return min(CGFloat(keyCornerRadiusOverride), key.frame.height / 2)
-        }
+        let chosen = (layer_ == .numbers || showsT9) ? gridCornerRadius : keyCornerRadiusOverride
+        if chosen < 0 { return 0 } // 方角
+        if chosen > 0 { return min(CGFloat(chosen), key.frame.height / 2) }
         return KeyStyle.keyCornerRadius(forWidth: bounds.width)
     }
 
@@ -1357,6 +1370,18 @@ final class KeyboardView: UIView {
         case .normal: return nil
         case .altForeground, .alternative, .accent:
             return dark ? UIColor(white: 0.17, alpha: 1) : UIColor(red: 171 / 255, green: 177 / 255, blue: 189 / 255, alpha: 1)
+        }
+    }
+
+    /// 字母键上标什么：默认只标第一行的数字，也可以把每个键滑出来的符号都标上
+    private func letterHint(_ key: Key, swipe: String) -> String? {
+        switch punctuationPosition {
+        case .none: return nil
+        case .topRight: return key.cornerHint
+        case .topRightAll, .bottom:
+            // 五笔、仓颉键下面已经写了字根
+            if punctuationPosition == .bottom && key.note != nil { return key.cornerHint }
+            return key.cornerHint ?? (swipe.isEmpty ? nil : swipe)
         }
     }
 
@@ -1428,7 +1453,7 @@ final class KeyboardView: UIView {
 
         let letterScale = CGFloat(letterScalePercent) / 100
         switch key.kind {
-        case .letter(let ch, _):
+        case .letter(let ch, let swipe):
             let text = drawnLetter(ch)
             let isUpper = keepLettersUppercase || (shift != .off)
             let baseLetterSize: CGFloat = key.textSize ?? 25
@@ -1468,9 +1493,10 @@ final class KeyboardView: UIView {
                 let hx = max(r.minX + 3, r.maxX - hintSize.width - 3.5)
                 let hp = CGPoint(x: hx, y: r.minY + 1.0)
                 (actionText as NSString).draw(at: hp, withAttributes: hintAttrs)
-            } else if let hint = key.cornerHint, punctuationPosition != .none {
+            } else if let hint = letterHint(key, swipe: swipe) {
                 // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示（或微软/搜狗/紫光 L 键 ; 提示），主字母略下移
-                let yOff = key.hintAbove ? (key.note == nil ? r.height * 0.14 : 2) : key.note == nil ? min(2.5, r.height * 0.06) : noteLift
+                let atBottom = punctuationPosition == .bottom && !key.hintAbove
+                let yOff = atBottom ? -min(6, r.height * 0.12) : key.hintAbove ? (key.note == nil ? r.height * 0.14 : 2) : key.note == nil ? min(2.5, r.height * 0.06) : noteLift
                 drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 3)
                 let hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: KeyStyle.topRowHintFont,
@@ -1479,6 +1505,7 @@ final class KeyboardView: UIView {
                 let hintSize = (hint as NSString).size(withAttributes: hintAttrs)
                 let hp = key.hintAbove
                     ? CGPoint(x: r.midX - hintSize.width / 2, y: r.minY + 2.5)
+                    : atBottom ? CGPoint(x: r.midX - hintSize.width / 2, y: r.maxY - hintSize.height - 1.5)
                     : CGPoint(x: r.maxX - hintSize.width - 4, y: r.minY + 1.5)
                 (hint as NSString).draw(at: hp, withAttributes: hintAttrs)
             } else {

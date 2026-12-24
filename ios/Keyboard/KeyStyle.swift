@@ -213,11 +213,33 @@ enum GboardFont {
         }
     }
 
+    /// 设置里选了「手机系统字体」
+    private(set) static var usesSystem = SharedSettings.shared.keyFont == .system
+    private static var widest: [String: CGFloat] = [:]
+
+    /// 返回字体有没有真的换
+    @discardableResult
+    static func use(_ choice: KeyFontChoice) -> Bool {
+        guard usesSystem != (choice == .system) else { return false }
+        usesSystem = choice == .system
+        cache.removeAll()
+        widest.removeAll()
+        return true
+    }
+
+    /// 这个字占字号的几成宽
+    static func widthRatio(of text: String) -> CGFloat {
+        if let hit = widest[text] { return hit }
+        let ratio = (text as NSString).size(withAttributes: [.font: font(ofSize: 25)]).width / 25
+        widest[text] = ratio
+        return ratio
+    }
+
     static func font(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         registerIfNeeded()
         let key = FontKey(sizeTenths: Int(round(size * 10)), weightRaw: weight.rawValue)
         if let cached = cache[key] { return cached }
-        let f = UIFont(name: postScriptName, size: size) ?? UIFont.systemFont(ofSize: size, weight: weight)
+        let f = (usesSystem ? nil : UIFont(name: postScriptName, size: size)) ?? UIFont.systemFont(ofSize: size, weight: weight)
         cache[key] = f
         return f
     }
@@ -235,24 +257,24 @@ enum KeyStyle {
         return width < 380 ? 6.0 : 7.0
     }
 
-    // ---- 安卓对齐的字体（Google Sans Regular，首次访问后全局常驻缓存，避免每帧查表） ----
-    static let letterFont: UIFont = GboardFont.font(ofSize: 25)
-    static let uppercaseLetterFont: UIFont = GboardFont.font(ofSize: 21.5)
+    // ---- 安卓对齐的字体（Google Sans Regular，缓存在 GboardFont 里；换字体时一起换） ----
+    static var letterFont: UIFont { GboardFont.font(ofSize: 25) }
+    static var uppercaseLetterFont: UIFont { GboardFont.font(ofSize: 21.5) }
     /// 最宽的字母占字号的几成：小写是 m，大写是 W
-    static let widestLowercaseRatio: CGFloat = ("m" as NSString).size(withAttributes: [.font: letterFont]).width / 25
-    static let widestUppercaseRatio: CGFloat = ("W" as NSString).size(withAttributes: [.font: letterFont]).width / 25
-    static let topRowHintFont: UIFont = GboardFont.font(ofSize: 10.5)
-    static let actionHintFont: UIFont = GboardFont.font(ofSize: 8.5)
-    static let symbolFont: UIFont = GboardFont.font(ofSize: 26)
-    static let numberStripFont: UIFont = GboardFont.font(ofSize: 25.5)
-    static let functionFont: UIFont = GboardFont.font(ofSize: 19.5)
-    static let langSwitchFont: UIFont = GboardFont.font(ofSize: 17.5)
-    static let digitGridFont: UIFont = GboardFont.font(ofSize: 13.5)
-    static let spaceLabelFont: UIFont = GboardFont.font(ofSize: 13)
-    static let previewBubbleFont: UIFont = GboardFont.font(ofSize: 24)
-    static let popupKeyFont: UIFont = GboardFont.font(ofSize: 22)
-    static let candidateFont: UIFont = GboardFont.font(ofSize: 20)
-    static let candidateCommentFont: UIFont = GboardFont.font(ofSize: 11)
+    static var widestLowercaseRatio: CGFloat { GboardFont.widthRatio(of: "m") }
+    static var widestUppercaseRatio: CGFloat { GboardFont.widthRatio(of: "W") }
+    static var topRowHintFont: UIFont { GboardFont.font(ofSize: 10.5) }
+    static var actionHintFont: UIFont { GboardFont.font(ofSize: 8.5) }
+    static var symbolFont: UIFont { GboardFont.font(ofSize: 26) }
+    static var numberStripFont: UIFont { GboardFont.font(ofSize: 25.5) }
+    static var functionFont: UIFont { GboardFont.font(ofSize: 19.5) }
+    static var langSwitchFont: UIFont { GboardFont.font(ofSize: 17.5) }
+    static var digitGridFont: UIFont { GboardFont.font(ofSize: 13.5) }
+    static var spaceLabelFont: UIFont { GboardFont.font(ofSize: 13) }
+    static var previewBubbleFont: UIFont { GboardFont.font(ofSize: 24) }
+    static var popupKeyFont: UIFont { GboardFont.font(ofSize: 22) }
+    static var candidateFont: UIFont { GboardFont.font(ofSize: 20) }
+    static var candidateCommentFont: UIFont { GboardFont.font(ofSize: 11) }
 
     static func theme(_ dark: Bool) -> IfboardTheme {
         IfboardTheme.current(dark: dark)

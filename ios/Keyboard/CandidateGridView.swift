@@ -28,6 +28,10 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         }
     }
 
+    var style: ExpandedCandidateStyle = .grid {
+        didSet { if oldValue != style { collectionView.collectionViewLayout.invalidateLayout() } }
+    }
+
     private var candidates: [CandidateDisplayItem] = []
     private var cachedItemWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
@@ -176,6 +180,7 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         } else {
             needed = CandidateGridCell.preferredWidth(text: item.text, comment: item.comment)
         }
+        if style == .flow { return CGSize(width: min(available, max(44, needed)), height: 42) }
         let width: CGFloat
         if needed <= colUnit {
             width = colUnit

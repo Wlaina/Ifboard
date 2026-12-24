@@ -769,7 +769,7 @@ struct OneClickCheckView: View {
         }
     }
 
-    private static func compareSemVer(_ a: String, isNewerThan b: String) -> Bool {
+    static func compareSemVer(_ a: String, isNewerThan b: String) -> Bool {
         let pa = a.split(separator: ".").compactMap { Int($0.prefix(while: \.isNumber)) }
         let pb = b.split(separator: ".").compactMap { Int($0.prefix(while: \.isNumber)) }
         let n = max(pa.count, pb.count)

@@ -234,6 +234,7 @@ enum KeyboardLayout {
         customLetterRows: [[(letter: String, swipe: String)]]? = nil,
         useSemicolonOnL: Bool = false,
         splitGapRatio: CGFloat = 0,
+        splitTwins: Bool = false,
         padNative: Bool = false,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
@@ -250,6 +251,7 @@ enum KeyboardLayout {
                 customLetterRows: customLetterRows,
                 useSemicolonOnL: useSemicolonOnL,
                 splitGapRatio: splitGapRatio,
+                twins: splitTwins,
                 metrics: metrics
             )
             return isBoardLayer ? keys.map(withWubiName) : keys
@@ -820,6 +822,7 @@ enum KeyboardLayout {
         customLetterRows: [[(letter: String, swipe: String)]]?,
         useSemicolonOnL: Bool,
         splitGapRatio: CGFloat,
+        twins: Bool,
         metrics: KeyboardMetrics
     ) -> [Key] {
         let isNumbers = (layer == .numbers)
@@ -916,7 +919,9 @@ enum KeyboardLayout {
             // Row 1: G 在左 (A S D F G)，H 在右 (H J K L)
             let r1Split = (r1.count + 1) / 2
             let r1Left = Array(r1.prefix(r1Split))
-            let r1Right = Array(r1.dropFirst(r1Split))
+            var r1Right = Array(r1.dropFirst(r1Split))
+            // 一样的键多放一个在右边，用另一只手也够得着
+            if twins, let g = r1Left.last, g.letter == "g" { r1Right.insert(g, at: 0) }
             let w1L = 1.0 / CGFloat(max(1, r1Left.count))
             let w1R = min(0.225, 1.0 / CGFloat(max(1, r1Right.count)))
             placeHalf(r1Left.map { pair in
@@ -930,7 +935,8 @@ enum KeyboardLayout {
             // Row 2: B 在左 (Shift + Z X C V B)，N 在右 (N M , . Backspace)
             let r2LeftCount = (r2.count == 7) ? 5 : (r2.count + 1) / 2
             let r2Left = Array(r2.prefix(r2LeftCount))
-            let r2Right = Array(r2.dropFirst(r2LeftCount))
+            var r2Right = Array(r2.dropFirst(r2LeftCount))
+            if twins, let v = r2Left.first(where: { $0.letter == "v" }) { r2Right.insert(v, at: 0) }
             let shiftW: CGFloat = 0.20
             let w2L = (1.0 - shiftW) / CGFloat(max(1, r2Left.count))
             var row2LeftSpecs: [Spec] = [Spec(kind: .shift, weight: shiftW, variant: .alternative)]
@@ -940,7 +946,7 @@ enum KeyboardLayout {
             placeHalf(row2LeftSpecs, row: 2, isRight: false, startWeight: 0)
 
             let bsW: CGFloat = 0.24
-            let punctW: CGFloat = 0.16
+            let punctW: CGFloat = r2Right.count > 2 ? 0.12 : 0.16
             let w2R = max(0.14, (1.0 - bsW - 2 * punctW) / CGFloat(max(1, r2Right.count)))
             var row2RightSpecs: [Spec] = r2Right.map { pair in
                 Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w2R, variant: .normal, textSize: 22)

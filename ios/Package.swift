@@ -17,6 +17,8 @@ let package = Package(
             path: "Shared",
             exclude: [
                 "SharedSettings.swift",
+                "AppAccent.swift",
+                "LookSettings.swift",
                 "PairingKeychain.swift",
                 "WebDavClient.swift",
                 "OneDriveClient.swift",
@@ -38,6 +40,7 @@ let package = Package(
             sources: [
                 "AutoPair.swift",
                 "BackupManager.swift",
+                "BeamMath.swift",
                 "CandidateGestures.swift",
                 "ChineseUserDict.swift",
                 "ClipSyncCrypto.swift",

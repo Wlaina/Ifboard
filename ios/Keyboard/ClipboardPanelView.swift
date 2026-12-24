@@ -134,9 +134,9 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     }
 
     func refreshSyncChip() {
-        let showSync = FeatureAvailability.syncEnabled
+        let showSync = FeatureAvailability.syncEnabled && SharedSettings.shared.clipboardShowsLink
         syncChipButton.isHidden = !showSync
-        pairButton.isHidden = !showSync
+        pairButton.isHidden = !FeatureAvailability.syncEnabled
         guard showSync else { return }
         let mgr = ClipSyncManager.shared
         let label = mgr.isEnabled ? "同步·\(mgr.shortState())" : "同步·未开"

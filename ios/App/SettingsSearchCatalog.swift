@@ -1149,6 +1149,102 @@ enum SettingsSearchCatalog {
             subtitle: "哪些内容留在手机里，什么时候会联网",
             keywords: "隐私 联网 privacy ys"
         ),
+        SearchableSettingItem(
+            id: "letterKeyShape",
+            category: .keyStyle,
+            sectionTitle: "形状",
+            title: "字母键盘按键形状",
+            subtitle: "圆角、方角、大圆角、自定义",
+            keywords: "按键 形状 圆角 方角 ajxz yj"
+        ),
+        SearchableSettingItem(
+            id: "gridKeyShape",
+            category: .keyStyle,
+            sectionTitle: "形状",
+            title: "九键和九宫格数字按键形状",
+            subtitle: "九键、数字键盘的圆角",
+            keywords: "九键 数字 形状 圆角 jj sz"
+        ),
+        SearchableSettingItem(
+            id: "keyHorizontalMargin",
+            category: .keyStyle,
+            sectionTitle: "边框与间距",
+            title: "按键水平间距",
+            subtitle: "键与键之间左右空多少",
+            keywords: "间距 水平 按键 jj sp"
+        ),
+        SearchableSettingItem(
+            id: "keyVerticalMargin",
+            category: .keyStyle,
+            sectionTitle: "边框与间距",
+            title: "按键垂直间距",
+            subtitle: "键与键之间上下空多少",
+            keywords: "间距 垂直 按键 jj cz"
+        ),
+        SearchableSettingItem(
+            id: "keyFont",
+            category: .keyStyle,
+            sectionTitle: "按键上的字",
+            title: "字母字体",
+            subtitle: "自带字体或手机系统字体",
+            keywords: "字体 字母 font zt"
+        ),
+        SearchableSettingItem(
+            id: "borderBeam",
+            category: .appearance,
+            sectionTitle: "边框流光",
+            title: "边框流光",
+            subtitle: "键盘边缘走一圈淡淡的光",
+            keywords: "流光 边框 光 动画 beam lg"
+        ),
+        SearchableSettingItem(
+            id: "expandedCandidateStyle",
+            category: .candidates,
+            sectionTitle: "候选栏",
+            title: "展开候选样式",
+            subtitle: "表格，或者按词的长短排",
+            keywords: "展开 候选 样式 表格 zk hx"
+        ),
+        SearchableSettingItem(
+            id: "candidateFill",
+            category: .candidates,
+            sectionTitle: "候选栏",
+            title: "横向候选栏样式",
+            subtitle: "词少时要不要填满整行",
+            keywords: "候选栏 横向 填满 hx"
+        ),
+        SearchableSettingItem(
+            id: "menuTiles",
+            category: .toolbar,
+            sectionTitle: "菜单栏",
+            title: "调整菜单里的磁贴",
+            subtitle: "拖动换位置，不用的可以藏起来",
+            keywords: "菜单 磁贴 隐藏 排序 工具栏 cd ct"
+        ),
+        SearchableSettingItem(
+            id: "clipboardShowsLink",
+            category: .clipboard,
+            sectionTitle: "历史记录",
+            title: "键盘剪贴板里显示连接信息",
+            subtitle: "剪贴板最上面显示同步连着哪台设备",
+            keywords: "剪贴板 连接 信息 状态 jtb lj"
+        ),
+        SearchableSettingItem(
+            id: "autoCheckUpdate",
+            category: .about,
+            sectionTitle: "版本与更新",
+            title: "自动检查更新",
+            subtitle: "每天看一次有没有新版本",
+            keywords: "更新 自动 检查 版本 gx zd"
+        ),
+        SearchableSettingItem(
+            id: "splitTwins",
+            category: SharedSettings.isPadDevice ? .tablet : .size,
+            sectionTitle: "左右分开",
+            title: "分开后两边都有 G 和 V",
+            subtitle: "习惯用另一只手按 G 和 V 时打开",
+            keywords: "分开 分体 两边 G V fk ft"
+        ),
     ]
 
     /// 按关键词搜索（支持中文、英文、全拼、拼音首字母、空格分隔多词；iPhone 上自动过滤平板专属条目）

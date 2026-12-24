@@ -292,6 +292,7 @@ struct ContentView: View {
             PinSyncManager.shared.sync(minGapMs: 0)
             await RimeDictSyncManager.shared.runAutoSyncIfDueFromMainApp()
         }
+        Task { await UpdateCheck.runIfDue() }
         ManualClipSync.shared.runPending()
         ClipQuickActions.refresh()
         #if DEBUG

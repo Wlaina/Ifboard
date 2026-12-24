@@ -12,9 +12,10 @@ struct CategoryDetailRouter: View {
     let onOpenGuide: () -> Void
     let onRefreshAll: () -> Void
 
-    /// 这些设置在下一级页面里，搜索时定位到进去的那一行
+    /// 这些设置在下一级页面里，或者要先选了别的才出现，搜索时定位到能找到它的那一行
     private static let entry = [
         "pickerSchemas": "schema", "rimeFullShape": "schema", "rimeTraditionalization": "schema",
+        "keyCornerRadiusOverride": "letterKeyShape", "keyPillShape": "letterKeyShape",
         "fuzzyZhChSh": "fuzzy", "fuzzyEnEng": "fuzzy", "fuzzyInIng": "fuzzy",
     ]
 
@@ -107,6 +108,7 @@ struct CategoryDetailRouter: View {
         case .advanced: AdvancedSettingsView(store: store, highlightedId: highlightedId, onRefreshAll: onRefreshAll)
         default:
             AboutSettingsView(
+                store: store,
                 dictSyncVM: dictSyncVM,
                 onOpenGuide: onOpenGuide,
                 onRefreshAll: onRefreshAll,
@@ -589,6 +591,12 @@ struct CandidatesSettingsView: View {
                 }
                 .settingAnchor("expandedCandidateGridSpan", highlightedId: highlightedId)
 
+                PickerRow(title: "展开候选样式", note: SettingDescriptions.expandedCandidateStyle, selection: $store.expandedCandidateStyle, options: ExpandedCandidateStyle.allCases.map { ($0, $0.displayName) })
+                    .settingAnchor("expandedCandidateStyle", highlightedId: highlightedId)
+
+                PickerRow(title: "横向候选栏样式", note: SettingDescriptions.candidateFill, selection: $store.candidateFill, options: CandidateFill.allCases.map { ($0, $0.displayName) })
+                    .settingAnchor("candidateFill", highlightedId: highlightedId)
+
                 SettingToggleRow(
                     title: "双拼显示按下的字母",
                     note: SettingDescriptions.flypyShowRawCode,
@@ -980,6 +988,13 @@ struct ToolbarSettingsView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink {
+                    MenuTilesView(store: store)
+                } label: {
+                    SettingLinkLabel(title: "调整菜单里的磁贴", note: "拖动换位置，不用的可以藏起来")
+                }
+                .settingAnchor("menuTiles", highlightedId: highlightedId)
+
                 SettingToggleRow(
                     title: "默认展开工具栏",
                     note: SettingDescriptions.expandToolbarByDefault,
@@ -989,7 +1004,7 @@ struct ToolbarSettingsView: View {
             } header: {
                 SectionTitle("菜单栏")
             } footer: {
-                Text("调整菜单里磁贴的顺序：打开键盘上的菜单，按住磁贴拖动。")
+                Text("也可以直接打开键盘上的菜单，按住磁贴拖动。")
             }
 
             Section(header: SectionTitle("面板")) {
@@ -1120,6 +1135,9 @@ struct TabletSettingsView: View {
                 .disabled(!store.ipadSplitKeyboardEnabled)
                 .opacity(store.ipadSplitKeyboardEnabled ? 1.0 : 0.45)
                 .settingAnchor("ipadSplitGap", highlightedId: highlightedId)
+
+                SettingToggleRow(title: "分开后两边都有 G 和 V", note: SettingDescriptions.splitTwins, isOn: $store.splitTwins)
+                    .settingAnchor("splitTwins", highlightedId: highlightedId)
             }
 
             Section {
@@ -1259,6 +1277,8 @@ struct AppearanceSettingsView: View {
                 .settingAnchor("accentOnKeyboard", highlightedId: highlightedId)
             }
 
+            BorderBeamSection(store: store, highlightedId: highlightedId)
+
             Section {
                 SettingToggleRow(
                     title: "关闭过渡动画",
@@ -1285,6 +1305,10 @@ struct KeyStyleSettingsView: View {
     var body: some View {
         Form {
             Section(header: SectionTitle("形状")) {
+                PickerRow(title: "字母键盘按键形状", note: SettingDescriptions.letterKeyShape, selection: $store.letterKeyShape, options: LetterKeyShape.allCases.map { ($0, $0.displayName) })
+                    .settingAnchor("letterKeyShape", highlightedId: highlightedId)
+
+                if store.letterKeyShape == .custom {
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("按键圆角大小", selection: $store.keyCornerRadiusOverride) {
                         Text("自动（6~7pt）").tag(0)
@@ -1307,6 +1331,10 @@ struct KeyStyleSettingsView: View {
                     isOn: $store.keyPillShape
                 )
                 .settingAnchor("keyPillShape", highlightedId: highlightedId)
+                }
+
+                PickerRow(title: "九键和九宫格数字按键形状", note: SettingDescriptions.gridKeyShape, selection: $store.gridKeyShape, options: GridKeyShape.allCases.map { ($0, $0.displayName) })
+                    .settingAnchor("gridKeyShape", highlightedId: highlightedId)
             }
 
             Section(header: SectionTitle("边框与间距")) {
@@ -1325,6 +1353,12 @@ struct KeyStyleSettingsView: View {
                 .disabled(!store.keyBorder)
                 .opacity(store.keyBorder ? 1.0 : 0.45)
                 .settingAnchor("keyBorderStroke", highlightedId: highlightedId)
+
+                SliderRow(title: "按键水平间距", note: SettingDescriptions.keyMargin, value: $store.keyHorizontalMargin, range: 0...8, step: 1, unit: "")
+                    .settingAnchor("keyHorizontalMargin", highlightedId: highlightedId)
+
+                SliderRow(title: "按键垂直间距", note: "", value: $store.keyVerticalMargin, range: 0...12, step: 1, unit: "")
+                    .settingAnchor("keyVerticalMargin", highlightedId: highlightedId)
             }
 
             Section(header: SectionTitle("按键上的字")) {
@@ -1345,6 +1379,9 @@ struct KeyStyleSettingsView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("letterScalePercent", highlightedId: highlightedId)
+
+                PickerRow(title: "字母字体", note: SettingDescriptions.keyFont, selection: $store.keyFont, options: KeyFontChoice.allCases.map { ($0, $0.displayName) })
+                    .settingAnchor("keyFont", highlightedId: highlightedId)
             }
 
             Section(header: SectionTitle("角标与效果")) {
@@ -1425,6 +1462,9 @@ struct SizeSettingsView: View {
                 .disabled(!store.landscapeSplit)
                 .opacity(store.landscapeSplit ? 1.0 : 0.45)
                 .settingAnchor("landscapeSplitGap", highlightedId: highlightedId)
+
+                SettingToggleRow(title: "分开后两边都有 G 和 V", note: SettingDescriptions.splitTwins, isOn: $store.splitTwins)
+                    .settingAnchor("splitTwins", highlightedId: highlightedId)
             }
             }
 
@@ -1548,6 +1588,9 @@ struct ClipboardSettingsView: View {
                         isOn: $store.clipboardReturnAfterPaste
                     )
                     .settingAnchor("clipboardReturnAfterPaste", highlightedId: highlightedId)
+
+                SettingToggleRow(title: "键盘剪贴板里显示连接信息", note: SettingDescriptions.clipboardShowsLink, isOn: $store.clipboardShowsLink)
+                    .settingAnchor("clipboardShowsLink", highlightedId: highlightedId)
 
                     Button(role: .destructive) {
                         showClearClipboardConfirm = true
@@ -2149,6 +2192,7 @@ struct AdvancedSettingsView: View {
 // MARK: - 关于与帮助
 
 struct AboutSettingsView: View {
+    @ObservedObject var store: SettingsStore
     @ObservedObject var dictSyncVM: DictSyncViewModel
     let onOpenGuide: () -> Void
     let onRefreshAll: () -> Void
@@ -2185,9 +2229,12 @@ struct AboutSettingsView: View {
                 NavigationLink {
                     OneClickCheckView(dictSyncVM: dictSyncVM, onRefreshAll: onRefreshAll)
                 } label: {
-                    SettingLinkLabel(title: "检查更新", note: "软件、语言词典一起查，查完顺便同步一次")
+                    SettingLinkLabel(title: "检查更新", note: UpdateCheck.newVersion.map { "有新版本 \($0)" } ?? "软件、语言词典一起查，查完顺便同步一次")
                 }
                 .settingAnchor("oneClickCheck", highlightedId: highlightedId)
+
+                SettingToggleRow(title: "自动检查更新", note: SettingDescriptions.autoCheckUpdate, isOn: $store.autoCheckUpdate)
+                    .settingAnchor("autoCheckUpdate", highlightedId: highlightedId)
             }
 
             Section(header: SectionTitle("帮助与文档")) {
