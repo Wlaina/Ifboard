@@ -186,6 +186,8 @@ bool ClientImpl::_WriteClientInfo() {
   channel << L"action=session\n";
   channel << L"session.client_app=" << app_name.c_str() << L"\n";
   channel << L"session.client_type=" << (is_ime ? L"ime" : L"tsf") << L"\n";
+  // 告诉引擎：这个程序里加载的版本会画展开的候选网格
+  channel << L"session.client_grid=1\n";
   channel << L".\n";
   return true;
 }

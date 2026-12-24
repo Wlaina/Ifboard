@@ -7,6 +7,7 @@
 #include "CandidateList.h"
 #include <WeaselConstants.h>
 #include <WeaselUtility.h>
+#include <MonoIcon.h>
 
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
@@ -189,30 +190,21 @@ static bool IsTaskbarLight() {
 
 STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
   const bool light = IsTaskbarLight();
-  if (ascii_mode) {
-    if (_style.current_ascii_icon.empty())
-      *phIcon = (HICON)LoadImageW(g_hInst,
-                                  MAKEINTRESOURCEW(light ? IDI_EN_DARK : IDI_EN),
-                                  IMAGE_ICON,
-                                  GetSystemMetrics(SM_CXSMICON),
-                                  GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-    else
-      *phIcon =
-          (HICON)LoadImageW(NULL, _style.current_ascii_icon.c_str(), IMAGE_ICON,
-                            GetSystemMetrics(SM_CXSMICON),
-                            GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
-  } else {
-    if (_style.current_zhung_icon.empty())
-      *phIcon = (HICON)LoadImageW(g_hInst,
-                                  MAKEINTRESOURCEW(light ? IDI_ZH_DARK : IDI_ZH),
-                                  IMAGE_ICON,
-                                  GetSystemMetrics(SM_CXSMICON),
-                                  GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-    else
-      *phIcon =
-          (HICON)LoadImageW(NULL, _style.current_zhung_icon.c_str(), IMAGE_ICON,
-                            GetSystemMetrics(SM_CXSMICON),
-                            GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
+  const int cx = GetSystemMetrics(SM_CXSMICON);
+  const int cy = GetSystemMetrics(SM_CYSMICON);
+  const std::wstring& file =
+      ascii_mode ? _style.current_ascii_icon : _style.current_zhung_icon;
+  // 方案自带的图标（雾凇系都有）多半是纯白的，浅色任务栏上要换成深色
+  *phIcon = file.empty() ? NULL
+                         : mono_icon::ForTaskbar(
+                               (HICON)LoadImageW(NULL, file.c_str(), IMAGE_ICON,
+                                                 cx, cy, LR_LOADFROMFILE),
+                               light);
+  if (!*phIcon) {
+    const int id = ascii_mode ? (light ? IDI_EN_DARK : IDI_EN)
+                              : (light ? IDI_ZH_DARK : IDI_ZH);
+    *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(id), IMAGE_ICON, cx,
+                                cy, LR_SHARED);
   }
   return (*phIcon == NULL) ? E_FAIL : S_OK;
 }

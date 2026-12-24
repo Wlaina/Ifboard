@@ -5,6 +5,7 @@
 #include "VerticalLayout.h"
 #include <filesystem>
 #include <memory>
+#include <MonoIcon.h>
 #include <resource.h>
 #include <windowsx.h>
 #include <wrl/client.h>
@@ -68,9 +69,9 @@ void LoadIconIfNeed(wstring& oicofile,
   const int STATUS_ICON_SIZE = GetSystemMetrics(SM_CXICON);
   HINSTANCE hInstance = GetModuleHandle(NULL);
   if (!icofile.empty() && fs::exists(fs::path(icofile)))
-    hIcon =
+    hIcon = mono_icon::WithOutline(
         (HICON)LoadImage(hInstance, icofile.c_str(), IMAGE_ICON,
-                         STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_LOADFROMFILE);
+                         STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_LOADFROMFILE));
   else
     hIcon = (HICON)LoadImage(hInstance, MAKEINTRESOURCE(id), IMAGE_ICON,
                              STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);

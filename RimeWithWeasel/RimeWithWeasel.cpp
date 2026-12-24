@@ -450,6 +450,7 @@ void RimeWithWeaselHandler::OnNotify(void* context_object,
 void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
                                             LPWSTR buffer) {
   std::string app_name;
+  bool client_grid = false;
   // parse request text
   wbufferstream bs(buffer, WEASEL_IPC_BUFFER_LENGTH);
   std::wstring line;
@@ -466,9 +467,12 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
       to_lower(lwr);
       app_name = wtou8(lwr.substr(kClientAppKey.length()));
     }
+    if (line == L"session.client_grid=1")
+      client_grid = true;
   }
   SessionStatus& session_status = get_session_status(ipc_id);
   RimeSessionId session_id = session_status.session_id;
+  session_status.client_grid = client_grid;
   // set app specific options
   if (!app_name.empty()) {
     rime_api->set_property(session_id, "client_app", app_name.c_str());
@@ -544,7 +548,7 @@ bool RimeWithWeaselHandler::_ProcessExpandKey(const KeyEvent& key,
   SessionStatus& s = get_session_status(ipc_id);
   if (!s.expanded &&
       (key.keycode != ibus::Keycode::Down || !m_expand_candidates ||
-       !s.linear_arrows || !s.session_id ||
+       !s.client_grid || !s.linear_arrows || !s.session_id ||
        (s.style.layout_type != UIStyle::LAYOUT_HORIZONTAL &&
         s.style.layout_type != UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN)))
     return false;
