@@ -193,6 +193,25 @@ public enum KeyboardLayoutMetrics {
         return CGRect(x: round(x), y: round(y), width: round(bubbleW), height: bubbleHeight)
     }
 
+    /// 候选栏第一排放得下几个词、每个再加宽多少才正好填满。
+    /// - Parameters:
+    ///   - minWidth: 每个词至少多宽；0 表示有多宽算多宽
+    ///   - fillFrom: 词全放得下时，至少有几个才拉宽；0 表示总是拉宽
+    public static func candidateRowFill(widths: [CGFloat], available: CGFloat, minWidth: CGFloat, fillFrom: Int, hasMore: Bool) -> (count: Int, extra: CGFloat) {
+        var used: CGFloat = 0
+        var count = 0
+        for w in widths {
+            let next = used + max(w, minWidth)
+            if next > available + 0.5 { break }
+            used = next
+            count += 1
+        }
+        guard count > 0 else { return (0, 0) }
+        let allFit = count == widths.count && !hasMore
+        if allFit && count < fillFrom { return (count, 0) }
+        return (count, max(0, (available - used) / CGFloat(count)))
+    }
+
     /// 候选栏单条候选词宽度约束（防止超长句子/URL 霸占整条候选栏）
     public static func candidateBarItemWidth(
         rawWidth: CGFloat,

@@ -48,4 +48,19 @@ final class BeamMathTests: XCTestCase {
         }
         XCTAssertEqual(KeyboardLayoutMetrics.metrics(isLandscape: false, horizontalMargin: 3, verticalMargin: 6), base)
     }
+
+    /// 候选栏第一排：按需填充时词少靠左，词多正好填满
+    func testCandidateRowFill() {
+        func fill(_ widths: [CGFloat], min: CGFloat, from: Int, more: Bool = false) -> (count: Int, extra: CGFloat) {
+            KeyboardLayoutMetrics.candidateRowFill(widths: widths, available: 360, minWidth: min, fillFrom: from, hasMore: more)
+        }
+        XCTAssertEqual(fill([50, 50], min: 60, from: 6).extra, 0)
+        XCTAssertEqual(fill([50, 50], min: 0, from: 0).extra, 130)
+        let many = fill([50, 80, 50, 50, 90, 50, 50, 50], min: 60, from: 6)
+        XCTAssertEqual(many.count, 5)
+        XCTAssertEqual(60 + 80 + 60 + 60 + 90 + many.extra * 5, 360, accuracy: 0.001)
+        XCTAssertEqual(fill([50, 50], min: 60, from: 6, more: true).extra, 120)
+        XCTAssertEqual(fill([], min: 60, from: 6).count, 0)
+        XCTAssertEqual(fill([400], min: 60, from: 6).count, 0)
+    }
 }

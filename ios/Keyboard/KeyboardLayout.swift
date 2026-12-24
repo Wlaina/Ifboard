@@ -933,10 +933,12 @@ enum KeyboardLayout {
             }, row: 1, isRight: true, startWeight: max(0, 1.0 - w1R * CGFloat(r1Right.count)))
 
             // Row 2: B 在左 (Shift + Z X C V B)，N 在右 (N M , . Backspace)
-            let r2LeftCount = (r2.count == 7) ? 5 : (r2.count + 1) / 2
+            // 两边都有 V 时和安卓一样：左边 Z X C V，右边 V B N M，逗号句号挪到最下面一排
+            let vTwin = twins && r2.count == 7 && r2[3].letter == "v"
+            let r2LeftCount = vTwin ? 4 : (r2.count == 7) ? 5 : (r2.count + 1) / 2
             let r2Left = Array(r2.prefix(r2LeftCount))
             var r2Right = Array(r2.dropFirst(r2LeftCount))
-            if twins, let v = r2Left.first(where: { $0.letter == "v" }) { r2Right.insert(v, at: 0) }
+            if vTwin { r2Right.insert(r2[3], at: 0) }
             let shiftW: CGFloat = 0.20
             let w2L = (1.0 - shiftW) / CGFloat(max(1, r2Left.count))
             var row2LeftSpecs: [Spec] = [Spec(kind: .shift, weight: shiftW, variant: .alternative)]
@@ -946,13 +948,15 @@ enum KeyboardLayout {
             placeHalf(row2LeftSpecs, row: 2, isRight: false, startWeight: 0)
 
             let bsW: CGFloat = 0.24
-            let punctW: CGFloat = r2Right.count > 2 ? 0.12 : 0.16
+            let punctW: CGFloat = vTwin ? 0 : 0.16
             let w2R = max(0.14, (1.0 - bsW - 2 * punctW) / CGFloat(max(1, r2Right.count)))
             var row2RightSpecs: [Spec] = r2Right.map { pair in
                 Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w2R, variant: .normal, textSize: 22)
             }
-            row2RightSpecs.append(Spec(kind: .punct(",", isComma: true), weight: punctW, variant: .alternative, textSize: 22))
-            row2RightSpecs.append(Spec(kind: .punct(".", isComma: false), weight: punctW, variant: .alternative, textSize: 22))
+            if !vTwin {
+                row2RightSpecs.append(Spec(kind: .punct(",", isComma: true), weight: punctW, variant: .alternative, textSize: 22))
+                row2RightSpecs.append(Spec(kind: .punct(".", isComma: false), weight: punctW, variant: .alternative, textSize: 22))
+            }
             row2RightSpecs.append(Spec(kind: .backspace, weight: bsW, variant: .alternative))
             placeHalf(row2RightSpecs, row: 2, isRight: true, startWeight: 0)
 
@@ -975,10 +979,19 @@ enum KeyboardLayout {
             }
             placeHalf(row3LeftSpecs, row: 3, isRight: false, startWeight: 0)
 
-            placeHalf([
-                Spec(kind: .space, weight: 0.64, variant: .normal, textSize: 12),
-                Spec(kind: .ret, weight: 0.36, variant: .accent, isPill: true),
-            ], row: 3, isRight: true, startWeight: 0)
+            if vTwin {
+                placeHalf([
+                    Spec(kind: .space, weight: 0.36, variant: .normal, textSize: 12),
+                    Spec(kind: .punct(",", isComma: true), weight: 0.16, variant: .alternative, textSize: 22),
+                    Spec(kind: .punct(".", isComma: false), weight: 0.16, variant: .alternative, textSize: 22),
+                    Spec(kind: .ret, weight: 0.32, variant: .accent, isPill: true),
+                ], row: 3, isRight: true, startWeight: 0)
+            } else {
+                placeHalf([
+                    Spec(kind: .space, weight: 0.64, variant: .normal, textSize: 12),
+                    Spec(kind: .ret, weight: 0.36, variant: .accent, isPill: true),
+                ], row: 3, isRight: true, startWeight: 0)
+            }
 
         case .symbols1:
             let r0L = ["1", "2", "3", "4", "5"]

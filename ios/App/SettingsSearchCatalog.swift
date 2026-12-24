@@ -1201,7 +1201,7 @@ enum SettingsSearchCatalog {
             id: "expandedCandidateStyle",
             category: .candidates,
             sectionTitle: "候选栏",
-            title: "展开候选样式",
+            title: "展开候选词样式",
             subtitle: "表格，或者按词的长短排",
             keywords: "展开 候选 样式 表格 zk hx"
         ),
@@ -1209,8 +1209,8 @@ enum SettingsSearchCatalog {
             id: "candidateFill",
             category: .candidates,
             sectionTitle: "候选栏",
-            title: "横向候选栏样式",
-            subtitle: "词少时要不要填满整行",
+            title: "横向候选词样式",
+            subtitle: "从不、按需或总是填满整行",
             keywords: "候选栏 横向 填满 hx"
         ),
         SearchableSettingItem(

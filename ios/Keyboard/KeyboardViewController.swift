@@ -751,7 +751,8 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.splitTwins = s.splitTwins
         if GboardFont.use(s.keyFont) { keyboard.fontDidChange() }
         candidateGrid.style = s.expandedCandidateStyle
-        candidateBar.fillsRow = s.candidateFill == .auto
+        candidateBar.fill = s.candidateFill
+        candidateBar.fillSpan = keyboard.layoutMetrics.isLandscape ? s.expandedCandidateGridSpanLandscape : s.expandedCandidateGridSpanPortrait
         keyboard.letterScalePercent = s.letterScalePercent
         keyboard.landscapeSplitGapPercent = s.landscapeSplit ? s.landscapeSplitGap : 0
         keyboard.keyBorder = s.keyBorder

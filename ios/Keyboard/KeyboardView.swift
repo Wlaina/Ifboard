@@ -268,7 +268,7 @@ final class KeyboardView: UIView {
     }
 
     /// 左右分开后，G 和 V 两边都有
-    var splitTwins = false {
+    var splitTwins = true {
         didSet { if oldValue != splitTwins { relayout() } }
     }
 
@@ -784,6 +784,7 @@ final class KeyboardView: UIView {
                ascii >= 97 && ascii <= 122,
                key.frame.width > 0 {
                 let idx = Int(ascii - 97)
+                if present[idx] { continue } // 分开后右半边重复的 G、V：以左边那个为准
                 cx[idx] = Float(key.frame.midX)
                 cy[idx] = Float(key.frame.midY)
                 present[idx] = true
@@ -803,6 +804,13 @@ final class KeyboardView: UIView {
         )
         cachedGlideGeometry = geom
         return geom
+    }
+
+    /// 点在右半边重复的字母上时，换算成点在左边原来那个键的同一处，免得纠错以为按偏了很远
+    private func untwinned(_ p: CGPoint) -> CGPoint {
+        guard layer_ == .letters, let i = letterKeyIndex(at: p), let c = Self.asciiLetter(keys[i].kind),
+              let left = keys.first(where: { Self.asciiLetter($0.kind) == c }) else { return p }
+        return CGPoint(x: p.x + left.frame.midX - keys[i].frame.midX, y: p.y)
     }
 
     func clearGlideGeometryCache() {
@@ -1379,6 +1387,8 @@ final class KeyboardView: UIView {
         case .none: return nil
         case .topRight: return key.cornerHint
         case .topRightAll, .bottom:
+            // 底部只在竖屏显示：横屏的键矮，放不下
+            if punctuationPosition == .bottom && layoutMetrics.isLandscape { return nil }
             // 五笔、仓颉键下面已经写了字根
             if punctuationPosition == .bottom && key.note != nil { return key.cornerHint }
             return key.cornerHint ?? (swipe.isEmpty ? nil : swipe)
@@ -2251,13 +2261,16 @@ final class KeyboardView: UIView {
             .filter { if case .normal = $0.mode { return true } else { return false } }
             .sorted { $0.startTime < $1.startTime }
             .compactMap { Self.asciiLetter($0.keyKind) }
+        let at = untwinned(p)
         let want = SmartTarget.resolve(
-            hit: Int(hit.asciiValue! - 97), x: Float(p.x), y: Float(p.y), geometry: g,
+            hit: Int(hit.asciiValue! - 97), x: Float(at.x), y: Float(at.y), geometry: g,
             typed: context.typed + String(held), model: model, tuning: tuning
         )
         let letter = Character(UnicodeScalar(UInt8(want + 97)))
         guard letter != hit else { return idx }
-        return keys.firstIndex { Self.asciiLetter($0.kind) == letter } ?? idx
+        // 有两个一样的字母时挑离手指近的
+        return keys.indices.filter { Self.asciiLetter(keys[$0].kind) == letter }
+            .min { abs(keys[$0].frame.midX - p.x) < abs(keys[$1].frame.midX - p.x) } ?? idx
     }
 
     /// 按下的键能不能开始「左右滑选候选词」：空格总可以；整个键盘时字母键也行，但开着滑行输入就让给滑行
@@ -2823,7 +2836,7 @@ final class KeyboardView: UIView {
 
         switch effectiveKind {
         case .letter(let ch, _):
-            delegate?.keyboardView(self, didTapLetter: displayLetter(ch), rawPoint: state.startPoint, geometry: currentGlideGeometry(), hit: state.hitLetter)
+            delegate?.keyboardView(self, didTapLetter: displayLetter(ch), rawPoint: untwinned(state.startPoint), geometry: currentGlideGeometry(), hit: state.hitLetter)
         case .code(let cap, let key, _):
             if key.isEmpty {
                 delegate?.keyboardView(self, didCommitDirect: cap)

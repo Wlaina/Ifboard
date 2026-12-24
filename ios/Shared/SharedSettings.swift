@@ -1832,10 +1832,10 @@ enum PunctuationPosition: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .topRight: return "右上，只显示数字（默认）"
-        case .topRightAll: return "右上，全部显示"
-        case .bottom: return "底部，全部显示"
-        case .none: return "不显示"
+        case .topRight: return "右上（只显示数字）"
+        case .topRightAll: return "右上"
+        case .bottom: return "底部（仅限竖屏）"
+        case .none: return "无"
         }
     }
 }

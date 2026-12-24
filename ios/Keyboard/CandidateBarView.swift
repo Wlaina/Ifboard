@@ -145,8 +145,12 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         isStatusPanelOpen || isClipboardPanelOpen || extendedBarMode != .none
     }
 
-    var fillsRow = false {
-        didSet { if oldValue != fillsRow { collectionView.collectionViewLayout.invalidateLayout() } }
+    /// 第一排要不要拉宽填满；`fillSpan` 是展开候选时每行放几个，每个词至少占这么一格
+    var fill: CandidateFill = .auto {
+        didSet { if oldValue != fill { collectionView.collectionViewLayout.invalidateLayout() } }
+    }
+    var fillSpan = 6 {
+        didSet { if oldValue != fillSpan { collectionView.collectionViewLayout.invalidateLayout() } }
     }
 
     var expandToolbar: Bool = true {
@@ -1283,15 +1287,22 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             rawWidth: rawWidth,
             containerWidth: collectionView.bounds.width
         )
-        // 词少、一行放得下时，把剩下的地方平分给每个词
-        if fillsRow, !hasMoreCandidates, candidates.count <= 8, cachedCandidateWidths.count == candidates.count {
-            let widths = cachedCandidateWidths.map {
-                KeyboardLayoutMetrics.candidateBarItemWidth(rawWidth: $0, containerWidth: collectionView.bounds.width)
-            }
-            let spare = collectionView.bounds.width - 8 - widths.reduce(0, +)
-            if spare > 0 { return CGSize(width: clamped + floor(spare / CGFloat(candidates.count)), height: KeyStyle.candidateBarHeight) }
+        guard fill != .never, indexPath.item < cachedCandidateWidths.count else {
+            return CGSize(width: clamped, height: KeyStyle.candidateBarHeight)
         }
-        return CGSize(width: clamped, height: KeyStyle.candidateBarHeight)
+        let whole = collectionView.bounds.width
+        let row = whole - 8 // 左右各留 4
+        let minWidth = fill == .auto ? floor(row / CGFloat(max(1, fillSpan))) : 0
+        // 第一排放得下的词最多十几个，后面的不用算
+        let first = cachedCandidateWidths.prefix(24).map {
+            KeyboardLayoutMetrics.candidateBarItemWidth(rawWidth: $0, containerWidth: whole)
+        }
+        let fit = KeyboardLayoutMetrics.candidateRowFill(widths: first, available: row, minWidth: minWidth,
+                                                         fillFrom: fill == .auto ? fillSpan : 0,
+                                                         hasMore: hasMoreCandidates || cachedCandidateWidths.count > first.count)
+        let extra = indexPath.item < fit.count ? fit.extra : 0
+        // 往下取到半点，免得加起来超出一点点、最后一个词被挤到后面
+        return CGSize(width: floor((max(clamped, minWidth) + extra) * 2) / 2, height: KeyStyle.candidateBarHeight)
     }
 }
 

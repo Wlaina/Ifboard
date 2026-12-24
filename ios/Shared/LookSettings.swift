@@ -7,7 +7,7 @@ enum LetterKeyShape: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .gboard: return "圆角（默认）"
+        case .gboard: return "圆角（Gboard 样式）"
         case .square: return "方角"
         case .round: return "大圆角"
         case .custom: return "自定义"
@@ -23,7 +23,7 @@ enum GridKeyShape: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .square: return "方角"
-        case .rounded: return "圆角（默认）"
+        case .rounded: return "圆角"
         case .round: return "大圆角"
         }
     }
@@ -42,7 +42,7 @@ enum KeyFontChoice: String, CaseIterable, Identifiable {
     case system
 
     var id: String { rawValue }
-    var displayName: String { self == .builtIn ? "自带（和安卓一样）" : "手机系统字体" }
+    var displayName: String { self == .builtIn ? "自带（圆润）" : "系统字体" }
 }
 
 enum BeamTint: String, CaseIterable, Identifiable {
@@ -63,15 +63,21 @@ enum ExpandedCandidateStyle: String, CaseIterable, Identifiable {
     case grid, flow
 
     var id: String { rawValue }
-    var displayName: String { self == .grid ? "表格（对齐成列）" : "按词的长短排" }
+    var displayName: String { self == .grid ? "表格" : "按词的长短排" }
 }
 
-/// 候选词少的时候，要不要拉宽填满整行
+/// 候选栏第一排要不要拉宽填满（和安卓 `HorizontalCandidateMode` 一样）
 enum CandidateFill: String, CaseIterable, Identifiable {
-    case never, auto
+    case never, auto, always
 
     var id: String { rawValue }
-    var displayName: String { self == .never ? "不拉宽" : "词少时填满整行" }
+    var displayName: String {
+        switch self {
+        case .never: return "从不填充宽度"
+        case .auto: return "按需填充宽度"
+        case .always: return "总是填充宽度"
+        }
+    }
 }
 
 private enum LookKey {
@@ -133,7 +139,7 @@ extension SharedSettings {
     }
 
     var gridKeyShape: GridKeyShape {
-        get { choice(LookKey.gridShape, .rounded) }
+        get { choice(LookKey.gridShape, .square) }
         set { defaults.set(newValue.rawValue, forKey: LookKey.gridShape) }
     }
 
@@ -185,7 +191,7 @@ extension SharedSettings {
     }
 
     var candidateFill: CandidateFill {
-        get { choice(LookKey.candidateFill, .never) }
+        get { choice(LookKey.candidateFill, .auto) }
         set { defaults.set(newValue.rawValue, forKey: LookKey.candidateFill) }
     }
 
@@ -202,7 +208,7 @@ extension SharedSettings {
 
     /// 左右分开后，G 和 V 两边都有
     var splitTwins: Bool {
-        get { flag(LookKey.twins, false) }
+        get { flag(LookKey.twins, true) }
         set { defaults.set(newValue, forKey: LookKey.twins) }
     }
 
@@ -231,8 +237,8 @@ extension SettingDescriptions {
     static let keyMargin = "键盘总高度不变，间距大了按键就小一点"
     static let borderBeam = "键盘边缘走一圈淡淡的光。关闭过渡动画时不显示"
     static let expandedCandidateStyle = "按 ↓ 或往下滑展开以后的排法"
-    static let candidateFill = "候选词不够一行时怎么摆"
+    static let candidateFill = "按需：词多时每排拉满，词少时靠左"
     static let clipboardShowsLink = "剪贴板最上面显示同步连着哪台设备"
-    static let splitTwins = "习惯用另一只手按 G 和 V 时打开"
+    static let splitTwins = "中间的字母左右手都够得着"
     static let autoCheckUpdate = "每天看一次有没有新版本，有的话在「关于与帮助」里提示"
 }

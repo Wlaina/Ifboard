@@ -40,6 +40,12 @@ final class KeyboardUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
 
+    /// 同名的键全部列出来，从左到右（分开后有两个 G、两个 V）
+    private func keys(_ name: String) -> [XCUIElement] {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
+            .sorted { $0.frame.minX < $1.frame.minX }
+    }
+
     private func tap(_ names: String...) {
         for n in names {
             let k = key(n)
@@ -297,6 +303,21 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertGreaterThan(key("y").frame.minX - key("t").frame.maxX, 80, "中间要空出来")
         type("nihao ")
         expect("你好", "横屏分开打字")
+        // 两边都有 G 和 V，按哪个都一样
+        var words: [String] = []
+        for side in 0..<2 {
+            open("ifboard.kb.landscape_split=true|ifboard.ipad.split_keyboard=true|ifboard.kb.smart_target=strong")
+            let all = keys("g")
+            XCTAssertEqual(all.count, 2, "左右各一个 G")
+            XCTAssertEqual(keys("v").count, 2, "左右各一个 V")
+            guard all.count == 2 else { return }
+            all[side].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            type("uo ")
+            usleep(500_000)
+            words.append(text)
+        }
+        XCTAssertEqual(words[0], words[1], "左右两个 G 打出来要一样")
+        XCTAssertNil(words[0].range(of: "[a-z]", options: .regularExpression), "要打出字来：\(words[0])")
         open()
         shot("横屏")
         XCTAssertLessThan(key("y").frame.minX - key("t").frame.maxX, 30, "默认不分开")

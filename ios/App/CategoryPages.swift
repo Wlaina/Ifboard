@@ -591,10 +591,10 @@ struct CandidatesSettingsView: View {
                 }
                 .settingAnchor("expandedCandidateGridSpan", highlightedId: highlightedId)
 
-                PickerRow(title: "展开候选样式", note: SettingDescriptions.expandedCandidateStyle, selection: $store.expandedCandidateStyle, options: ExpandedCandidateStyle.allCases.map { ($0, $0.displayName) })
+                PickerRow(title: "展开候选词样式", note: SettingDescriptions.expandedCandidateStyle, selection: $store.expandedCandidateStyle, options: ExpandedCandidateStyle.allCases.map { ($0, $0.displayName) })
                     .settingAnchor("expandedCandidateStyle", highlightedId: highlightedId)
 
-                PickerRow(title: "横向候选栏样式", note: SettingDescriptions.candidateFill, selection: $store.candidateFill, options: CandidateFill.allCases.map { ($0, $0.displayName) })
+                PickerRow(title: "横向候选词样式", note: SettingDescriptions.candidateFill, selection: $store.candidateFill, options: CandidateFill.allCases.map { ($0, $0.displayName) })
                     .settingAnchor("candidateFill", highlightedId: highlightedId)
 
                 SettingToggleRow(
