@@ -137,7 +137,7 @@ object SettingNotes {
         "ifb_webdav_sync_now" to "上传本机的词频和设置，并合并别的设备的",
         "ifb_gram_status" to "约 400 MB，整句输入更准",
         "ifb_check_update" to "到 GitHub 检查 Ifboard 是否有新版本",
-        "ifb_auto_check_update" to "打开设置时在后台检查一次",
+        "ifb_auto_check_update" to "在后台检查，点了「以后再说」三天内不再提醒这一版",
         // ---- Fcitx 常见全局选项（若插件未自带说明则补充）
         "Hotkey" to "外接实体键盘时，用于中英文或状态切换的快捷键组合",
         "Behavior" to "候选翻页、默认输入状态、空格或回车行为等基础习惯",

@@ -2072,7 +2072,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.About,
             sectionTitle = "版本与更新",
             title = "自动检查更新",
-            subtitle = "打开主界面时自动在后台检查新版本",
+            subtitle = "在后台检查，点了「以后再说」三天内不再提醒这一版",
             targetKey = "ifb_auto_check_update",
             keywords = "自动更新 检查更新 auto update zdgx"
         ),

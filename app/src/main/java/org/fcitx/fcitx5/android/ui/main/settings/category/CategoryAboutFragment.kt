@@ -43,7 +43,7 @@ class CategoryAboutFragment : CategoryPreferenceFragment() {
             addPreference(SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_auto_check_update"
                 title = "自动检查更新"
-                summary = "每次打开主界面时自动在后台检查一次新版本"
+                summary = "在后台检查，点了「以后再说」三天内不再提醒这一版"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 setDefaultValue(true)

@@ -12,14 +12,43 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import java.util.Locale
 
+/**
+ * 自动检查更新什么时候查、什么时候弹窗。首页每次返回都会重新创建，不能一回来就再弹一次。
+ * 手动点「检查更新」不受这里限制。
+ */
+internal object UpdateReminder {
+    const val CHECK_INTERVAL_MS = 60 * 60 * 1000L
+    const val SNOOZE_MS = 3 * 24 * 60 * 60 * 1000L
+
+    /** 一小时内查过就不再查。时间往回调过时当作没查过 */
+    fun shouldCheck(lastCheckAt: Long, now: Long): Boolean =
+        lastCheckAt <= 0 || now < lastCheckAt || now - lastCheckAt >= CHECK_INTERVAL_MS
+
+    /** 关掉过这一版的提醒，三天内不再弹；出了更新的版本照样提醒 */
+    fun shouldRemind(version: String, snoozedVersion: String?, snoozedAt: Long, now: Long): Boolean =
+        version != snoozedVersion || now < snoozedAt || now - snoozedAt >= SNOOZE_MS
+}
+
 object UpdateUi {
+    private const val PREFS = "ifb_update_reminder"
+    private const val KEY_VERSION = "snoozed_version"
+    private const val KEY_AT = "snoozed_at"
+
+    /** 上次自动检查成功的时间，只在这次运行里记 */
+    private var lastAutoCheckAt = 0L
+    private var autoCheckRunning = false
+
+    private fun reminderPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
     private fun formatReleaseNotes(raw: String): String {
         val cleaned = raw.lines().mapNotNull { line ->
             val s = line.trimEnd()
@@ -40,11 +69,19 @@ object UpdateUi {
         return if (cleaned.length > 900) cleaned.take(900).trimEnd() + "\n..." else cleaned
     }
 
-    /** 检查 GitHub Releases 新版本 */
-    fun checkUpdate(activity: AppCompatActivity, verbose: Boolean) {
+    /** 检查 GitHub Releases 新版本；verbose 为 false 是自动检查，没有新版本或者刚关掉过提醒时什么都不显示 */
+    fun checkUpdate(activity: AppCompatActivity, verbose: Boolean): Job =
         activity.lifecycleScope.launch {
             runCatching { IfboardSync.checkUpdate() }
                 .onSuccess { rel ->
+                    if (!verbose) {
+                        lastAutoCheckAt = System.currentTimeMillis()
+                        val sp = reminderPrefs(activity)
+                        if (rel != null && !UpdateReminder.shouldRemind(
+                                rel.version, sp.getString(KEY_VERSION, null), sp.getLong(KEY_AT, 0), lastAutoCheckAt
+                            )
+                        ) return@onSuccess
+                    }
                     if (rel == null) {
                         if (verbose) Toast.makeText(activity, "已是最新版本（${BuildConfig.VERSION_NAME}）", Toast.LENGTH_SHORT).show()
                         return@onSuccess
@@ -56,6 +93,13 @@ object UpdateUi {
                             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.apkUrl ?: rel.url)))
                         }
                         .setNegativeButton("以后再说", null)
+                        // 点按钮、点外面、按返回都算看过了
+                        .setOnDismissListener {
+                            reminderPrefs(activity).edit {
+                                putString(KEY_VERSION, rel.version)
+                                putLong(KEY_AT, System.currentTimeMillis())
+                            }
+                        }
                         .create()
                         .showWarm()
                 }
@@ -63,11 +107,13 @@ object UpdateUi {
                     if (verbose) Toast.makeText(activity, it.message ?: "检查更新失败", Toast.LENGTH_SHORT).show()
                 }
         }
-    }
 
     fun autoCheck(activity: AppCompatActivity) {
         val sp = PreferenceManager.getDefaultSharedPreferences(activity)
-        if (sp.getBoolean("ifb_auto_check_update", true)) checkUpdate(activity, verbose = false)
+        if (!sp.getBoolean("ifb_auto_check_update", true)) return
+        if (autoCheckRunning || !UpdateReminder.shouldCheck(lastAutoCheckAt, System.currentTimeMillis())) return
+        autoCheckRunning = true
+        checkUpdate(activity, verbose = false).invokeOnCompletion { autoCheckRunning = false }
     }
 
     /** 判断当前是否处于移动流量 / 计费网络 */
