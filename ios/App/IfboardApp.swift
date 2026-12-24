@@ -50,6 +50,19 @@ private enum AppRoute: Hashable {
     case transfer
 }
 
+/// 系统默认在竖屏时把侧栏收起来，一打开只看到某一页，找不到首页；这里竖屏也并排显示
+@available(iOS 16.0, *)
+private struct PadSplit<Sidebar: View, Detail: View>: View {
+    let sidebar: Sidebar
+    let detail: Detail
+    @State private var columns = NavigationSplitViewVisibility.all
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columns) { sidebar } detail: { detail }
+            .navigationSplitViewStyle(.balanced)
+    }
+}
+
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -134,15 +147,7 @@ struct ContentView: View {
     @ViewBuilder
     private var padSplitBody: some View {
         if #available(iOS 16.0, *) {
-            NavigationSplitView {
-                padSidebar
-            } detail: {
-                NavigationStack {
-                    padDetail
-                }
-                .id(selectedPadRoute)
-            }
-            .navigationSplitViewStyle(.balanced)
+            PadSplit(sidebar: padSidebar, detail: NavigationStack { padDetail }.id(selectedPadRoute))
         } else if horizontalSizeClass == .compact {
             // 分屏或侧拉时太窄，放不下两栏
             legacyStack(padSidebar, route: $selectedPadRoute)

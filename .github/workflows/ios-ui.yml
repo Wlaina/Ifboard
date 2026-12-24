@@ -30,8 +30,12 @@ jobs:
           - device: iPad Pro 11-inch
             os: ''
             only: testPinyin testT9 testLooks testMoreLooks testSendKey testPanels testSettingsPages testAccentAndSearch testLandscapeSplit testPadLayout testHomeSearch testTurnedOffSchemaStaysOff
+          # 老 iPad 停在 iPadOS 15，系统要另外装
+          - device: iPad Air 2
+            os: '15'
+            only: testPinyin testPadLayout testHomeSearch testPanels testSettingsPages testTurnedOffSchemaStaysOff
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -56,6 +60,14 @@ jobs:
             -derivedDataPath build-ui ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
             -IDEBuildingContinueBuildingAfterErrors=YES \
             build-for-testing | grep -E 'error:|TEST BUILD|BUILD'
+
+      - name: Install iOS 15.5 runtime
+        if: matrix.os == '15'
+        run: |
+          # 必须等编译完再装：安装运行时会重启模拟器服务，正在编译的图标会失败
+          sudo rm -rf /Applications/Xcode_26* /Applications/Xcode_16.[0-3]* /Applications/Xcode_16.app
+          brew install xcodes > /dev/null
+          sudo "$(which xcodes)" runtimes install "iOS 15.5" --no-color | tail -3
 
       - name: Enable the keyboard and run
         run: |
