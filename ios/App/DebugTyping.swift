@@ -10,6 +10,8 @@ enum DebugTyping {
 
     static func applySettings() {
         guard kind != nil else { return }
+        // 上一项用例改过的设置、切到的英文都不能带到这一项
+        SharedSettings.shared.debugReset()
         for pair in (ProcessInfo.processInfo.environment["IFB_SET"] ?? "").split(separator: "|") {
             guard let eq = pair.firstIndex(of: "=") else { continue }
             let key = String(pair[..<eq]), raw = String(pair[pair.index(after: eq)...])

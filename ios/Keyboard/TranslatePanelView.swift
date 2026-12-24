@@ -504,7 +504,7 @@ final class TranslatePanelView: UIView {
                 self.showTranslation(text, for: query, commitImmediately: commitImmediately)
             case .failed(let error):
                 guard self.stillWanted(query, commitImmediately) else { return }
-                self.statusHint = error.needsSetup ? error.message + "，去 Ifboard 设置的「翻译」里填" : error.message
+                self.statusHint = error.needsSetup ? error.message + "，到设置里填" : error.message
                 self.updateInputDisplay()
             case nil:
                 break

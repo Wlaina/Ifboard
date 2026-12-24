@@ -1410,7 +1410,7 @@ final class KeyboardView: UIView {
             let text = drawnLetter(ch)
             let isUpper = keepLettersUppercase || (shift != .off)
             let baseLetterSize: CGFloat = key.textSize ?? 25
-            let font: UIFont
+            var font: UIFont
             if r.height < 40 {
                 let compactRatio = max(0.74, min(1.0, r.height / 42.0))
                 let sz = (isUpper ? min(baseLetterSize - 2.5, 21.5) : baseLetterSize) * compactRatio
@@ -1419,6 +1419,9 @@ final class KeyboardView: UIView {
                 let normal = isUpper ? KeyStyle.uppercaseLetterFont : KeyStyle.letterFont
                 font = letterScalePercent == 100 ? normal : GboardFont.font(ofSize: normal.pointSize * letterScale)
             }
+            // 放大后最宽的 m 放不下时，所有字母一起缩到刚好放下，不能只有 m 变小
+            let widest = font.pointSize * (isUpper ? KeyStyle.widestUppercaseRatio : KeyStyle.widestLowercaseRatio)
+            if widest > r.width - 1 { font = GboardFont.font(ofSize: font.pointSize * (r.width - 1) / widest) }
             // 五笔键名写在字母下面，字母让出一点位置
             let noteLift: CGFloat = key.note == nil ? 0 : -min(5, r.height * 0.11)
             if let note = key.note { drawNote(note, in: r, color: theme.candidateComment) }
@@ -1426,7 +1429,7 @@ final class KeyboardView: UIView {
                 // 对齐安卓 AltTextKeyView.setHint(text, action = true)：动作名放右上角小字，主字母下移避免压字
                 let actionText = customAction.short
                 let yOff = key.note == nil ? min(5.5, r.height * 0.13) : 0
-                drawText(text, in: r, font: font, color: fg, yOffset: yOff)
+                drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 1)
                 var hintFont = KeyStyle.actionHintFont
                 var hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: hintFont,
@@ -1446,7 +1449,7 @@ final class KeyboardView: UIView {
             } else if let hint = key.cornerHint, punctuationPosition != .none {
                 // 对齐安卓 AltTextKeyView：第 1 行右上角 10.5pt 数字提示（或微软/搜狗/紫光 L 键 ; 提示），主字母略下移
                 let yOff = key.note == nil ? min(2.5, r.height * 0.06) : noteLift
-                drawText(text, in: r, font: font, color: fg, yOffset: yOff)
+                drawText(text, in: r, font: font, color: fg, yOffset: yOff, inset: 1)
                 let hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: KeyStyle.topRowHintFont,
                     .foregroundColor: theme.candidateComment,
@@ -1455,7 +1458,7 @@ final class KeyboardView: UIView {
                 let hp = CGPoint(x: r.maxX - hintSize.width - 4, y: r.minY + 1.5)
                 (hint as NSString).draw(at: hp, withAttributes: hintAttrs)
             } else {
-                drawText(text, in: r, font: font, color: fg, yOffset: noteLift)
+                drawText(text, in: r, font: font, color: fg, yOffset: noteLift, inset: 1)
             }
 
         case .code(let cap, _, _):
@@ -1607,11 +1610,12 @@ final class KeyboardView: UIView {
         return c.lowercased()
     }
 
-    private func drawText(_ s: String, in r: CGRect, font: UIFont, color: UIColor, yOffset: CGFloat = 0) {
+    /// inset：文字放不下时两边一共至少留多少
+    private func drawText(_ s: String, in r: CGRect, font: UIFont, color: UIColor, yOffset: CGFloat = 0, inset: CGFloat = 5) {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         var size = (s as NSString).size(withAttributes: attrs)
-        if size.width > r.width - 5 {
-            let scale = max(0.62, (r.width - 5) / size.width)
+        if size.width > r.width - inset + 0.01 {
+            let scale = max(0.62, (r.width - inset) / size.width)
             let scaledFont = GboardFont.font(ofSize: font.pointSize * scale)
             let scaledAttrs: [NSAttributedString.Key: Any] = [.font: scaledFont, .foregroundColor: color]
             size = (s as NSString).size(withAttributes: scaledAttrs)

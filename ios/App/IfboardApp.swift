@@ -470,10 +470,12 @@ struct ContentView: View {
                         )
                     }
                     HStack(spacing: 8) {
-                        Label(
-                            isKeyboardEnabled ? "键盘已启用" : "待启用键盘",
-                            systemImage: isKeyboardEnabled ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
-                        )
+                        // 不用 Label：在列表里它会给图标留一整列，对勾和文字隔得很远
+                        HStack(spacing: 4) {
+                            Image(systemName: isKeyboardEnabled ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                .accessibilityHidden(true)
+                            Text(isKeyboardEnabled ? "键盘已启用" : "待启用键盘")
+                        }
                         .font(.caption)
                         .foregroundStyle(isKeyboardEnabled ? AppTheme.sage : AppTheme.amber)
 

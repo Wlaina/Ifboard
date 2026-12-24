@@ -208,6 +208,7 @@ final class KeyboardUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         sleep(1)
         open("ifboard.kb.landscape_split=true")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height, "没有横过来，后面等于没测")
         shot("横屏分开")
         XCTAssertGreaterThan(key("y").frame.minX - key("t").frame.maxX, 80, "中间要空出来")
         type("nihao ")
@@ -260,6 +261,6 @@ final class KeyboardUITests: XCTestCase {
         app.staticTexts["翻译栏里的语言"].firstMatch.tap()
         usleep(900_000)
         shot("设置-语言")
-        XCTAssertTrue(app.staticTexts["匈牙利语"].exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '匈牙利语'")).firstMatch.exists)
     }
 }

@@ -227,6 +227,9 @@ enum KeyStyle {
     // ---- 安卓对齐的字体（Google Sans Regular，首次访问后全局常驻缓存，避免每帧查表） ----
     static let letterFont: UIFont = GboardFont.font(ofSize: 25)
     static let uppercaseLetterFont: UIFont = GboardFont.font(ofSize: 21.5)
+    /// 最宽的字母占字号的几成：小写是 m，大写是 W
+    static let widestLowercaseRatio: CGFloat = ("m" as NSString).size(withAttributes: [.font: letterFont]).width / 25
+    static let widestUppercaseRatio: CGFloat = ("W" as NSString).size(withAttributes: [.font: letterFont]).width / 25
     static let topRowHintFont: UIFont = GboardFont.font(ofSize: 10.5)
     static let actionHintFont: UIFont = GboardFont.font(ofSize: 8.5)
     static let symbolFont: UIFont = GboardFont.font(ofSize: 26)

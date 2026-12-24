@@ -140,6 +140,13 @@ struct ManualClipSyncCard: View {
 
 /// 长按桌面图标的快捷操作（所有系统版本都有）
 final class IfboardAppDelegate: NSObject, UIApplicationDelegate {
+    #if DEBUG
+    /// App 在 iPhone 上只有竖屏；云端测试要让输入框横过来，才看得到横屏键盘
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        DebugTyping.kind != nil || UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+    }
+    #endif
+
     func application(
         _ application: UIApplication,
         configurationForConnecting connectingSceneSession: UISceneSession,
