@@ -110,11 +110,10 @@ final class BorderBeamView: UIView {
             a.fillMode = .forwards
             a.isRemovedOnCompletion = false
         }
-        let mode = mode
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, self.playing, self.generation == now else { return }
-            mode == .once ? self.stop() : self.cruise(from: BeamMath.laps(intro, mode), turn: turn)
+            self.mode == .once ? self.stop() : self.cruise(from: BeamMath.laps(intro, self.mode), turn: turn)
         }
         wheel.add(spin, forKey: "spin")
         layer.add(glow, forKey: "glow")
