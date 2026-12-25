@@ -392,6 +392,68 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertGreaterThan(key("退格").frame.minY, key("p").frame.maxY, "关掉开关还是手机那样排")
     }
 
+    /// 收起以后，点输入框或重开应用，键盘都要回得来
+    func testHideAndReturn() {
+        open()
+        var notes: [String] = []
+        func hide(_ note: String) {
+            tap("收起键盘")
+            sleep(1)
+            if ours.exists { notes.append("\(note)：没收起来"); XCTFail("\(note)：没收起来") }
+        }
+        for round in 1...6 {
+            hide("第 \(round) 次")
+            field.tap()
+            let back = ours.waitForExistence(timeout: 8)
+            notes.append("点输入框 \(round)：\(back)")
+            if !back { shot("点了没回来-\(round)") }
+            XCTAssertTrue(back, "第 \(round) 次收起后，点输入框没弹回来")
+            usleep(600_000)
+        }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        for round in 1...4 {
+            if pad {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                sleep(2)
+                XCUIDevice.shared.orientation = .portrait
+                sleep(1)
+            }
+            hide("重开 \(round)")
+            app.terminate()
+            app.launch()
+            let auto = ours.waitForExistence(timeout: 15)
+            var back = auto
+            if !auto {
+                shot("重开没自动弹出-\(round)")
+                field.tap()
+                back = ours.waitForExistence(timeout: 8)
+                if !back { shot("重开后点了没弹出-\(round)") }
+            }
+            notes.append("重开 \(round)：自动 \(auto)，点过以后 \(back)")
+            XCTAssertTrue(back, "第 \(round) 次重开应用，点了输入框也没弹出来")
+            usleep(600_000)
+        }
+        // 对照：密码框里系统只给自带键盘，看它收起后重开会不会自己出来。只记录，不算对错
+        if pad {
+            for round in 1...4 {
+                app.terminate()
+                app.launchEnvironment = ["IFB_TYPING": "password", "IFB_SET": ""]
+                app.launch()
+                let shown = app.keyboards.firstMatch.waitForExistence(timeout: 15)
+                let hideKey = app.keyboards.buttons.matching(NSPredicate(format: "label IN {'Hide keyboard', 'Dismiss', '隐藏键盘', '收起键盘'}")).firstMatch
+                let canHide = hideKey.exists
+                if canHide { hideKey.tap(); sleep(1) }
+                notes.append("自带键盘 \(round)：出来 \(shown)，点了收起 \(canHide)")
+                if round == 1 || !shown { shot("自带键盘-\(round)") }
+            }
+        }
+        let a = XCTAttachment(string: notes.joined(separator: "\n"))
+        a.name = "收起与弹回"
+        a.lifetime = .keepAlways
+        add(a)
+        print("收起与弹回\n" + notes.joined(separator: "\n"))
+    }
+
     /// 主屏幕下拉搜索里也要能用 Ifboard
     func testHomeSearch() {
         open()
