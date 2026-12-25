@@ -3,6 +3,7 @@
  */
 package org.fcitx.fcitx5.android.ifboard
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,5 +32,13 @@ class UpdateReminderTest {
     @Test
     fun newerVersionIsRemindedAtOnce() {
         assertTrue(UpdateReminder.shouldRemind("1.7.3", "1.7.2", now, now + 1))
+    }
+
+    @Test
+    fun releaseNotesShowLinkTextOnly() {
+        assertEquals(
+            "【1.7.2】\n这是对 1.6.2 的补充，见 #1。\n• 新功能",
+            UpdateUi.formatReleaseNotes("## 1.7.2\n**这是对 [1.6.2](https://github.com/a/b/releases/tag/v1.6.2) 的补充**，见 [#1](https://github.com/a/b/issues/1)。\n- `新功能`")
+        )
     }
 }

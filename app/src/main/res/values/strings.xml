@@ -123,6 +123,7 @@
     <string name="punctuation_pos_bottom">Bottom (Portrait only)</string>
     <string name="punctuation_pos_top_right">Top Right</string>
     <string name="punctuation_pos_none">None</string>
+    <string name="ifb_export_current_theme">Export the current theme to a file</string>
     <string name="expand_toolbar_by_default">Expand toolbar by default</string>
     <string name="popup_on_key_press">Popup on key press</string>
     <string name="disable_animation">Disable animation</string>
@@ -288,6 +289,7 @@
     <string name="ifb_candidate_slide_space">在空格上滑</string>
     <string name="ifb_candidate_slide_keyboard">在整个键盘上滑</string>
     <string name="space_swipe_move_cursor">Swipe on space key to move cursor</string>
+    <string name="ifb_glide_floating">Glide typing when floating</string>
     <string name="glide_typing">Glide typing</string>
     <string name="ifb_glide_delete_word">Backspace deletes the whole glided word</string>
     <string name="glide_typing_trail">Show glide trail</string>

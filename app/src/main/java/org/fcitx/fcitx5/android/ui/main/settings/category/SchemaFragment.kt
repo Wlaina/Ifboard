@@ -43,6 +43,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.ifboard.RimeSchemas
+import org.fcitx.fcitx5.android.ifboard.ZhuyinScript
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.collectCalmly
 import org.fcitx.fcitx5.android.ui.common.showWarm
@@ -386,7 +387,7 @@ class SchemaFragment : Fragment() {
     private fun zhuyinScriptRow(box: LinearLayout) {
         val ctx = requireContext()
         val dir = RimeSchemas.userDir(ctx)
-        val simplified = org.fcitx.fcitx5.android.ifboard.Bootstrap.zhuyinSimplified(dir) ?: return
+        val simplified = ZhuyinScript.simplified(dir) ?: return
         box.addView(SwitchCompat(ctx).apply {
             text = "打出简体字"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -395,8 +396,26 @@ class SchemaFragment : Fragment() {
             WarmPaperUi.styleSwitch(this)
             setPadding(0, dp(8f), 0, 0)
             setOnClickListener {
-                if (org.fcitx.fcitx5.android.ifboard.Bootstrap.setZhuyinSimplified(dir, this.isChecked)) dirty = true
+                if (ZhuyinScript.set(dir, this.isChecked, ZhuyinScript.form(ctx))) dirty = true
                 else this.isChecked = !this.isChecked
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
+        val forms = ZhuyinScript.Form.entries
+        box.addView(TextView(ctx).apply {
+            text = "繁体字形：${ZhuyinScript.form(ctx).label}"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(palette.textSecondary)
+            setPadding(0, dp(12f), 0, dp(4f))
+            setOnClickListener {
+                AlertDialog.Builder(ctx)
+                    .setTitle("繁体字形")
+                    .setSingleChoiceItems(forms.map { it.label }.toTypedArray(), forms.indexOf(ZhuyinScript.form(ctx))) { d, i ->
+                        d.dismiss()
+                        ZhuyinScript.saveForm(ctx, forms[i])
+                        text = "繁体字形：${forms[i].label}"
+                        if (ZhuyinScript.simplified(dir) == false && ZhuyinScript.set(dir, false, forms[i])) dirty = true
+                    }
+                    .setNegativeButton("取消", null).create().showWarm()
             }
         }, LinearLayout.LayoutParams(-1, -2))
     }

@@ -509,7 +509,7 @@ object WarmPaperUi {
         }
         // 按钮离弹窗的边和圆角远一点，和上面的内容对齐
         (getButton(AlertDialog.BUTTON_POSITIVE)?.parent as? View)?.updatePadding(
-            left = dp(context, 20f), right = dp(context, 20f), bottom = dp(context, 14f)
+            left = dp(context, 20f), top = dp(context, 14f), right = dp(context, 20f), bottom = dp(context, 14f)
         )
         listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).forEach { which ->
             getButton(which)?.apply {

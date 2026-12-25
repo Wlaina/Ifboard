@@ -88,4 +88,13 @@ class BorderBeamTest {
         assertTrue(!BorderBeam.colorful(0xffffffff.toInt()))
         assertTrue(BorderBeam.colorful(0xff2f6fe0.toInt()))
     }
+
+    @Test
+    fun cornerFollowsTheScreen() {
+        assertEquals(134, BorderBeam.cornerAbove(134, 0))
+        assertEquals("直角屏", 0, BorderBeam.cornerAbove(0, 0))
+        assertEquals("手势条垫高一点", 74, BorderBeam.cornerAbove(134, 60))
+        assertEquals("三键导航栏在下面", 0, BorderBeam.cornerAbove(100, 144))
+        assertEquals("键盘还没排好时位置可能是负的", 134, BorderBeam.cornerAbove(134, -20))
+    }
 }

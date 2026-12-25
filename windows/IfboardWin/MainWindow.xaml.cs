@@ -239,6 +239,8 @@ public partial class MainWindow : Window
             BracketPageCheck.IsChecked = _rimePrefs.BracketPageFlip;
             ArrowsHorizontalRadio.IsChecked = _rimePrefs.ArrowsSelectHorizontally;
             ArrowsVerticalRadio.IsChecked = !_rimePrefs.ArrowsSelectHorizontally;
+            ExpandCandidatesCheck.IsChecked = _rimePrefs.ExpandCandidates;
+            ExpandCandidatesRow.IsEnabled = _rimePrefs.ArrowsSelectHorizontally;
             SemicolonSelectCheck.IsChecked = _rimePrefs.SemicolonQuoteSelect;
             KeepHighlightCheck.IsChecked = _rimePrefs.KeepHighlightOnBack;
             EnableCorrectionCheck.IsChecked = _rimePrefs.EnableCorrection;
@@ -922,6 +924,7 @@ public partial class MainWindow : Window
         MinusEqualPageFlip = MinusEqualPageCheck.IsChecked == true,
         CommaPeriodPageFlip = CommaPeriodPageCheck.IsChecked == true,
         BracketPageFlip = BracketPageCheck.IsChecked == true,
+        ExpandCandidates = ExpandCandidatesCheck.IsChecked == true,
         ArrowsSelectHorizontally = ArrowsVerticalRadio.IsChecked != true,
         SemicolonQuoteSelect = SemicolonSelectCheck.IsChecked == true,
         KeepHighlightOnBack = KeepHighlightCheck.IsChecked == true,
@@ -964,6 +967,7 @@ public partial class MainWindow : Window
             ShowToast("请先下载语法模型", isError: false);
             return;
         }
+        ExpandCandidatesRow.IsEnabled = ArrowsVerticalRadio.IsChecked != true; // 按 ↓ 展开只在左右键选词时有
         UpdateSkinPreview(); // 候选个数会影响预览
         _rimePending = true;
         _rimeApplyTimer.Stop();

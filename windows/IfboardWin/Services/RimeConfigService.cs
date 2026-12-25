@@ -22,6 +22,7 @@ public static class RimeConfigService
             prefs.MinusEqualPageFlip = !text.Contains("accept: equal, send: equal", StringComparison.Ordinal);
             prefs.BracketPageFlip = text.Contains("accept: bracketright, send: Page_Down", StringComparison.Ordinal);
             prefs.SemicolonQuoteSelect = text.Contains("accept: semicolon, send: 2", StringComparison.Ordinal);
+            prefs.ExpandCandidates = !text.Contains(ExpandCandidatesKey + ": false", StringComparison.Ordinal);
             ReadHotkeys(text, prefs);
             ReadShiftSwitch(text, prefs);
             foreach (var raw in lines)
@@ -174,6 +175,8 @@ public static class RimeConfigService
         ApplyPreferences(prefs);
     }
 
+    /// <summary>引擎自己读的开关，不是 Rime 原有的</summary>
+    private const string ExpandCandidatesKey = "ifboard/expand_candidates";
     private const string LinearArrowsKey = "ifboard/linear_arrows";
     private const string KeepHighlightKey = "ifboard/keep_highlight_on_back";
 
@@ -319,6 +322,21 @@ public static class RimeConfigService
         !File.Exists(path) || File.ReadAllText(path, Encoding.UTF8).Replace("\r\n", "\n") != content;
 
     /// <summary>
+    /// 官方注音方案打简体时，会在每个词后面再写一遍繁体（「这个〔這個〕」），只留一种。返回有没有改
+    /// </summary>
+    internal static bool QuietBopomofo(string rimeDir)
+    {
+        var path = Path.Combine(rimeDir, "bopomofo.schema.yaml");
+        if (!File.Exists(path)) return false;
+        var text = File.ReadAllText(path, Encoding.UTF8);
+        var quiet = System.Text.RegularExpressions.Regex.Replace(
+            text, @"(\nzh_hans:\r?\n(?:  .*\n)*?  tips: )all(?=\r?\n)", "$1none");
+        if (quiet == text) return false;
+        File.WriteAllText(path, quiet, new UTF8Encoding(false));
+        return true;
+    }
+
+    /// <summary>
     /// 启动时自愈：Lua 文件缺失 / 过期就重写；方案补丁里没有这个处理器就在 patch: 下补一行。
     /// 返回 true 表示改动了方案补丁，需要重新部署。
     /// </summary>
@@ -342,6 +360,7 @@ public static class RimeConfigService
             luaChanged = true;
         }
         LearnLua.EnsureCompletionsPlaceholder();
+        if (QuietBopomofo(Paths.RimeUserDir)) luaChanged = true;
         // 英文模式自动空格的脚本也要和自学习配合（吞掉的字母要告诉它）：已经装了的就更新
         var autoSpacePath = Path.Combine(luaDir, "ifb_ascii_autospace.lua");
         if (File.Exists(autoSpacePath) && FileDiffers(autoSpacePath, AsciiAutoSpaceLua.Source.Replace("\r\n", "\n")))
@@ -477,6 +496,10 @@ public static class RimeConfigService
             sb.AppendLine($"    - schema: {id}");
         sb.AppendLine();
         sb.AppendLine($"  menu/page_size: {Math.Clamp(prefs.PageSize, 5, 9)}");
+        sb.AppendLine();
+
+        sb.AppendLine("  # 横排候选按 ↓：展开后面几页，还是翻页");
+        sb.AppendLine($"  {ExpandCandidatesKey}: {(prefs.ExpandCandidates ? "true" : "false")}");
         sb.AppendLine();
 
         sb.AppendLine("  # 单按 Shift 切换中英文：noop = 不切换");

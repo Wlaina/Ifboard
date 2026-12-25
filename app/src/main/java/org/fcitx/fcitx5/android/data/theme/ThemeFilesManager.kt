@@ -117,10 +117,11 @@ object ThemeFilesManager {
                     val extracted = zipStream.extract(tempDir)
                     val jsonFile = extracted.find { it.extension == "json" }
                         ?: errorRuntime(R.string.exception_theme_json)
-                    val (decoded, migrated) = Json.decodeFromString(
+                    val (raw, migrated) = Json.decodeFromString(
                         CustomThemeSerializer.WithMigrationStatus,
                         jsonFile.readText()
                     )
+                    val decoded = plainNames(raw)
                     if (ThemeManager.BuiltinThemes.find { it.name == decoded.name } != null)
                         errorRuntime(R.string.exception_theme_name_clash)
                     val oldTheme = ThemeManager.getTheme(decoded.name) as? Theme.Custom
@@ -161,4 +162,13 @@ object ThemeFilesManager {
             }
         }
 
+}
+
+/** 皮肤包可能是别人给的：里面写的名字和图片路径只留最后一截，不能写到皮肤文件夹外面去 */
+internal fun plainNames(theme: Theme.Custom): Theme.Custom {
+    fun last(path: String) = path.substringAfterLast('/').substringAfterLast('\\')
+        .also { require(it.isNotBlank() && it != "." && it != "..") }
+    return theme.copy(name = last(theme.name), backgroundImage = theme.backgroundImage?.let {
+        it.copy(croppedFilePath = last(it.croppedFilePath), srcFilePath = last(it.srcFilePath))
+    })
 }

@@ -85,7 +85,7 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
 
     private fun refreshGlide() {
         // 没开滑行输入时，这两项没有意义
-        val on = glideTyping.getValue()
+        val on = AppPrefs.getInstance().keyboard.glideEver
         findPreference<Preference>(GlideLearner.PREF)?.isEnabled = on
         clearGlidePref?.isEnabled = on
         val app = context?.applicationContext ?: return

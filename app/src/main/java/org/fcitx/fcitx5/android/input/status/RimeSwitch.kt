@@ -36,9 +36,8 @@ object RimeSwitch {
                 now.any { it in "繁漢傳" }.let { two("简繁", it, "繁体", "简体", if (it) "繁" else "简") }
             "simplification", "zh_simp" ->
                 now.any { it in "简汉" }.let { two("简繁", !it, "繁体", "简体", if (it) "简" else "繁") }
-            // 一组里选一个的字形开关，引擎给的就是现在用的那种（注音、朙月等官方方案）
-            "zh_hant", "zh_hans", "zh_cn", "zh_tw", "zh_hant_hk", "zh_hant_tw" ->
-                Look("简繁", if (now.isEmpty()) "简繁" else "简繁 · $now", StatusAreaEntry.firstGlyph(now.ifEmpty { "繁" }), false)
+            // 一组里选一个的字形开关，引擎给的就是现在用的那种（注音、朙月等官方方案）。和拼音的简繁长一个样
+            in scripts -> now.none { it in "简汉" }.let { two("简繁", it, "繁体", "简体", if (it) "繁" else "简") }
             "emoji", "emoji_suggestion" ->
                 // 雾凇词库用骷髅头表示关
                 (now.none { it in "关无" } && "\uD83D\uDC80" !in now).let { two("表情候选", it, "开", "关", "表") }
@@ -46,5 +45,25 @@ object RimeSwitch {
             "im" -> Look("输入方案", now.ifEmpty { "输入方案" }, StatusAreaEntry.firstGlyph(now.ifEmpty { "方" }), false)
             else -> null
         }
+    }
+
+    private val simplified = setOf("zh_hans", "zh_cn")
+    private val scripts = simplified + setOf("zh_hant", "zh_tw", "zh_hant_hk", "zh_hant_tw")
+
+    /**
+     * 注音这类方案的简繁是四选一（傳統漢字、简化字、香港字形、臺灣字形）。点一下就在简体和繁体之间换，
+     * 和拼音一样；繁体用哪种字形在「输入方案」里定
+     * @param now 现在这一项的字
+     * @param items 每一项的动作名和字
+     * @param form 繁体用哪种字形
+     * @return 该换成第几项；null 表示不是简繁，照旧弹菜单
+     */
+    fun nextScript(now: String, items: List<Pair<String, String>>, form: String): Int? {
+        val options = items.map { it.first.substringAfterLast('-') }
+        if (options.any { it !in scripts }) return null
+        val simple = options.indexOfFirst { it in simplified }
+        val traditional = options.indexOf(form).takeIf { it >= 0 } ?: options.indexOfFirst { it !in simplified }
+        if (simple < 0 || traditional < 0) return null
+        return if (items.indexOfFirst { it.second == now } == simple) traditional else simple
     }
 }

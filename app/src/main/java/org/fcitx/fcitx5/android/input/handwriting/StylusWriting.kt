@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.DeleteGesture
 import android.view.inputmethod.HandwritingGesture
 import android.view.inputmethod.InputConnection
@@ -77,6 +78,14 @@ class StylusWriting(private val service: FcitxInputMethodService, private val on
         w.onPlaced = ::leaveSoon
         w.onSingle = { single(view, it) }
         window.setContentView(view, ViewGroup.LayoutParams(-1, -1))
+        // 输入法的主题按弹窗算，窗口只有弹窗那么宽（平板上 580dp），两边写得上却看不见笔迹。
+        // 系统在这之前已经把窗口加上去了，光改参数没用，要再通知一次
+        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        window.decorView.let { d ->
+            if (d.parent != null) runCatching {
+                service.getSystemService(WindowManager::class.java).updateViewLayout(d, window.attributes)
+            }.onFailure { Timber.w(it, "ink window could not be resized") }
+        }
         ink = view
         writer = w
         first = true

@@ -55,7 +55,10 @@ import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.broadcast.PunctuationComponent
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
+import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
+import org.fcitx.fcitx5.android.input.keyboard.KeyAction
+import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.SideInsets
 import org.fcitx.fcitx5.android.input.keyboard.KeyView
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics
@@ -234,7 +237,10 @@ class InputView(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) HostAppearance.onTouch()
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> HostAppearance.onTouch(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> HostAppearance.onTouch(false)
+        }
         return super.dispatchTouchEvent(ev)
     }
 
@@ -309,6 +315,20 @@ class InputView(
 
     /** 长按空格、字母键滑动动作：和点麦克风按钮一样 */
     fun startVoiceInput() = kawaiiBar.startVoice()
+
+    /** 小米底部功能条上的按键 */
+    fun onMiuiBottomBar(function: MiuiBottomBar.Function) {
+        when (function) {
+            MiuiBottomBar.Function.Clipboard ->
+                if (windowManager.isAttached(keyboardWindow)) windowManager.attachWindow(ClipboardWindow())
+                else windowManager.attachWindow(KeyboardWindow)
+            MiuiBottomBar.Function.Voice -> startVoiceInput()
+            MiuiBottomBar.Function.Language ->
+                commonKeyActionListener.listener.onKeyAction(KeyAction.LangSwitchAction, KeyActionListener.Source.Keyboard)
+            MiuiBottomBar.Function.Layout ->
+                commonKeyActionListener.listener.onKeyAction(KeyAction.ShowInputMethodPickerAction, KeyActionListener.Source.Keyboard)
+        }
+    }
 
     /** 键盘收起 / 销毁时彻底停止语音识别，释放麦克风（未创建过语音条时不触发懒加载） */
     fun stopInlineVoice() {
@@ -618,6 +638,7 @@ class InputView(
         val from = captureKeyboardRect()
         updateKeyboardSize()
         service.updateFloatingWindowState()
+        keyboardWindow.refreshGlide()
         if (from != null) animateKeyboardFrom(from)
     }
 
@@ -695,20 +716,11 @@ class InputView(
 
     /** 顶上两个角是圆的；用户可以在设置里关掉 */
     private val rounded = ThemeManager.prefs.panelCorners.getValue()
-    private var cornersOverlap = HostAppearance.overlapCorners
     private var cornerPlate = ThemeManager.hostLook.plate
 
-    /** 应用的画面往键盘下面多铺多高，让圆角外面露出应用自己的内容 */
-    val cornerOverlap: Int
-        get() = if (rounded && cornersOverlap && !isFloating && keyboardView.isVisible) dp(PanelCorners.OVERLAP_DP) else 0
-
-    /** 换了输入框：圆角外面的画面从哪来可能不一样，圆角本身不变 */
+    /** 换了输入框：圆角外面的颜色可能不一样，圆角本身不变 */
     fun refreshCorners() {
         cornerPlate = ThemeManager.hostLook.plate
-        if (cornersOverlap != HostAppearance.overlapCorners) {
-            cornersOverlap = !cornersOverlap
-            requestLayout()
-        }
         invalidate()
     }
 
@@ -718,10 +730,9 @@ class InputView(
      */
     fun recolorCorners(plate: Plate): Boolean {
         val old = cornerPlate
-        if (old != null && PlateColor.near(old.left, plate.left, 1) && PlateColor.near(old.right, plate.right, 1)) return false
         cornerPlate = plate
         invalidate()
-        return true
+        return old == null || !PlateColor.near(old.left, plate.left, 1) || !PlateColor.near(old.right, plate.right, 1)
     }
 
     private val beam by lazy { if (BorderBeam.enabled) BorderBeam(keyboardView, windowManager.view, theme.isDark) else null }
@@ -740,12 +751,10 @@ class InputView(
 
     override fun dispatchDraw(canvas: Canvas) {
         if (rounded && !isFloating && keyboardView.isVisible) {
-            if (cornersOverlap) PanelCorners.drawRemainder(canvas, keyboardView, theme.backgroundColor, outsidePaint)
-            else {
-                (cornerPlate ?: HostAppearance.likelyPage(theme.isDark))?.let {
+            HostAppearance.edges?.let { PanelCorners.drawOutside(canvas, keyboardView, it, outsidePaint) }
+                ?: (cornerPlate ?: HostAppearance.likelyPage(theme.isDark))?.let {
                     PanelCorners.drawOutside(canvas, keyboardView, it.left, it.right, outsidePaint)
                 }
-            }
         }
         super.dispatchDraw(canvas)
     }
@@ -933,9 +942,10 @@ class InputView(
             return
         }
         floatingHandleBar.visibility = GONE
-        val edgeToEdge = window?.extendBehindNavBar == true
+        // 小米的底部条上有按钮，列表不能铺到它下面
+        val edgeToEdge = window?.extendBehindNavBar == true && MiuiBottomBar.height == 0
         val bottomBand = bottomAreaInsetPx()
-        if (edgeToEdge) {
+        if (edgeToEdge && window != null) {
             bottomPaddingSpace.visibility = GONE
             windowManager.view.updateLayoutParams<LayoutParams> {
                 bottomToTop = unset
@@ -944,6 +954,7 @@ class InputView(
             }
             window.onBottomInsetChanged(bottomBand)
         } else {
+            if (window?.extendBehindNavBar == true) window.onBottomInsetChanged(0)
             bottomPaddingSpace.visibility = VISIBLE
             bottomPaddingSpace.updateLayoutParams<LayoutParams> {
                 height = keyboardBottomPaddingPx

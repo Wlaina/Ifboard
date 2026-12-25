@@ -6,6 +6,59 @@ package org.fcitx.fcitx5.android.data.theme
 
 object ThemePreset {
 
+    /** 浅灰底、所有键一个颜色的素净样子，和小米自带输入法接近 */
+    val PlainLight = Theme.Builtin(
+        name = "PlainLight",
+        isDark = false,
+        backgroundColor = 0xffe2e3e7,
+        barColor = 0xffe2e3e7,
+        keyboardColor = 0xffe2e3e7,
+        keyBackgroundColor = 0xfff7f7f7,
+        keyTextColor = 0xff1b1b1d,
+        candidateTextColor = 0xff1b1b1d,
+        candidateLabelColor = 0xff6b6d73,
+        candidateCommentColor = 0xff85878d,
+        altKeyBackgroundColor = 0xfff7f7f7,
+        altKeyTextColor = 0xff55575d,
+        accentKeyBackgroundColor = 0xfff7f7f7,
+        accentKeyTextColor = 0xff1b1b1d,
+        keyPressHighlightColor = 0x1f000000,
+        keyShadowColor = 0xffcfd0d5,
+        popupBackgroundColor = 0xffffffff,
+        popupTextColor = 0xff1b1b1d,
+        spaceBarColor = 0xffd3d4d9,
+        dividerColor = 0x1f000000,
+        clipboardEntryColor = 0xfff7f7f7,
+        genericActiveBackgroundColor = 0xff3a7bf0,
+        genericActiveForegroundColor = 0xffffffff
+    )
+
+    val PlainDark = Theme.Builtin(
+        name = "PlainDark",
+        isDark = true,
+        backgroundColor = 0xff1b1b1e,
+        barColor = 0xff1b1b1e,
+        keyboardColor = 0xff1b1b1e,
+        keyBackgroundColor = 0xff333337,
+        keyTextColor = 0xfff2f2f4,
+        candidateTextColor = 0xfff2f2f4,
+        candidateLabelColor = 0xffa5a6ac,
+        candidateCommentColor = 0xff93949a,
+        altKeyBackgroundColor = 0xff333337,
+        altKeyTextColor = 0xffc4c5ca,
+        accentKeyBackgroundColor = 0xff333337,
+        accentKeyTextColor = 0xfff2f2f4,
+        keyPressHighlightColor = 0x33ffffff,
+        keyShadowColor = 0xff121214,
+        popupBackgroundColor = 0xff44444a,
+        popupTextColor = 0xffffffff,
+        spaceBarColor = 0xff3d3d42,
+        dividerColor = 0x1fffffff,
+        clipboardEntryColor = 0xff333337,
+        genericActiveBackgroundColor = 0xff4d8bf5,
+        genericActiveForegroundColor = 0xffffffff
+    )
+
     val MaterialLight = Theme.Builtin(
         name = "MaterialLight",
         isDark = false,

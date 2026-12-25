@@ -13,6 +13,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -321,18 +322,45 @@ object ClipboardImages {
         }
     }.onFailure { Timber.w(it, "thumbnail decode failed") }.getOrNull()
 
-    /** Copy [src] into our own FileProvider so the target app can be granted access. */
-    private fun shareableUri(ctx: Context, src: Uri, mime: String): Uri {
+    /** 复制一份给别的应用读，类型照文件内容来：来源应用报的常常只写 image 加星号，有的还是错的 */
+    private fun shareable(ctx: Context, src: Uri, claimed: String): Pair<Uri, String> {
         val dir = File(ctx.cacheDir, "clip_images").apply { mkdirs() }
         val expire = System.currentTimeMillis() - 24L * 60 * 60 * 1000
         dir.listFiles()?.forEach { if (it.lastModified() < expire) it.delete() }
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-        val file = File(dir, "image_${System.currentTimeMillis()}.$ext")
+        val name = "image_${System.currentTimeMillis()}"
+        val raw = File(dir, name)
         ctx.contentResolver.openInputStream(src)!!.use { input ->
-            file.outputStream().use { input.copyTo(it) }
+            raw.outputStream().use { input.copyTo(it) }
         }
-        return FileProvider.getUriForFile(ctx, "${ctx.packageName}.clipimage", file)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(raw.path, bounds)
+        var mime = bounds.outMimeType ?: claimed.takeIf { '*' !in it } ?: "image/png"
+        if (mime in PHONE_ONLY_TYPES && toJpeg(raw, bounds)) mime = "image/jpeg"
+        val file = File(dir, "$name.${MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"}")
+        if (!raw.renameTo(file)) error("rename failed")
+        return FileProvider.getUriForFile(ctx, "${ctx.packageName}.clipimage", file) to mime
     }
+
+    /** 手机相册自己用的格式，网页和很多应用的服务器不认 */
+    private val PHONE_ONLY_TYPES = setOf("image/heic", "image/heif", "image/avif")
+
+    /** 就地转成 JPEG；太大的缩小一些，免得内存不够 */
+    private fun toJpeg(file: File, bounds: BitmapFactory.Options): Boolean = runCatching {
+        var sample = 1
+        while (bounds.outWidth.toLong() * bounds.outHeight / (sample * sample) > MAX_JPEG_PIXELS) sample *= 2
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        // 用它解码会照拍摄方向摆正
+        val upright = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { d, _, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            d.setTargetSampleSize(sample)
+        }
+        val tmp = File(file.path + ".tmp")
+        val ok = tmp.outputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        upright.recycle()
+        ok && tmp.renameTo(file)
+    }.onFailure { Timber.w(it, "Failed to convert image") }.getOrDefault(false)
+
+    private const val MAX_JPEG_PIXELS = 25_000_000L
 
     /**
      * Send image to the current editor like Gboard does (commitContent);
@@ -340,8 +368,8 @@ object ClipboardImages {
      */
     fun send(service: FcitxInputMethodService, scope: CoroutineScope, image: ClipboardImage, onDone: () -> Unit) {
         scope.launch {
-            val uri = runCatching {
-                withContext(Dispatchers.IO) { shareableUri(service, image.uri, image.mime) }
+            val (uri, mime) = runCatching {
+                withContext(Dispatchers.IO) { shareable(service, image.uri, image.mime) }
             }.getOrElse {
                 Timber.w(it, "Failed to copy image")
                 Toast.makeText(service, "无法读取这张图片", Toast.LENGTH_SHORT).show()
@@ -350,10 +378,14 @@ object ClipboardImages {
             val info = service.currentInputEditorInfo
             val ic = service.currentInputConnection
             val accepted = info != null && EditorInfoCompat.getContentMimeTypes(info)
-                .any { ClipDescription.compareMimeTypes(image.mime, it) }
+                .any { ClipDescription.compareMimeTypes(mime, it) }
+            // 随图片附带的授权要对方来申请，放手就失效；上传慢的应用读到一半会失败，所以直接给它这一张的读取权
+            if (accepted) runCatching {
+                service.grantUriPermission(info!!.packageName, uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             val committed = accepted && ic != null && InputConnectionCompat.commitContent(
                 ic, info,
-                InputContentInfoCompat(uri, ClipDescription("image", arrayOf(image.mime)), null),
+                InputContentInfoCompat(uri, ClipDescription("image", arrayOf(mime)), null),
                 InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null
             )
             if (!committed) {

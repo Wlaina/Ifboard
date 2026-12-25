@@ -27,7 +27,7 @@ class CategoryTabletFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
             addManaged(kb, "ifb_side_pad", "ifb_side_pad_width", "ifb_side_pad_order")
         }
         screen.addSection("滑行输入") {
-            addManaged(kb, "glide_typing", "glide_sensitivity")
+            addManaged(kb, "glide_typing", "ifb_glide_floating", "glide_sensitivity")
         }
     }
 }

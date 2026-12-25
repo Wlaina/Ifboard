@@ -331,6 +331,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private var inputViewStarted = false
 
     private fun replaceInputView(theme: Theme): InputView {
+        // 键盘窗口加上去以后系统会把语言换回系统语言，建键盘前再固定一次
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         val oldInputView = inputView
         val newInputView = InputView(this, fcitx, theme)
         setInputView(newInputView)
@@ -463,6 +465,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 SubtypeManager.syncWith(enabledIme())
             }
         }
+        MiuiBottomBar.prepare(this)
+        MiuiBottomBar.listen(this) { inputView?.onMiuiBottomBar(it) }
         super.onCreate()
         decorView = window.window!!.decorView
         contentView = decorView.findViewById(android.R.id.content)
@@ -662,6 +666,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 handleDeleteSurrounding(before, after)
             }
             is FcitxEvent.IMChangeEvent -> {
+                rememberInputMethod(event.data.uniqueName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     val im = event.data.uniqueName
                     val subtype = SubtypeManager.subtypeOf(im) ?: return
@@ -1294,6 +1299,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         HostAppearance.onWindowVisible(true)
         ExactColorKeeper.check(this)
         evaluateNavbar()
+        inputView?.let { MiuiBottomBar.applyTheme(it.theme) }
         // 键盘重新显示时也确认一次边距（锁屏 / 分屏切换后可能是旧值）
         inputView?.requestApplyInsets()
         if (!penBarOn) inputView?.playBeam()
@@ -1325,6 +1331,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         view.updateLayoutParams<ViewGroup.LayoutParams> {
             height = ViewGroup.LayoutParams.MATCH_PARENT
         }
+        MiuiBottomBar.attach(contentView.findViewById(android.R.id.inputArea)) {
+            inputView?.let {
+                it.requestApplyInsets()
+                MiuiBottomBar.applyTheme(it.theme)
+            }
+        }
+        (view as? InputView)?.let { MiuiBottomBar.applyTheme(it.theme) }
         fillWidth()
     }
 
@@ -1395,17 +1408,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 // 悬浮 ⇄ 停靠过渡动画期间键盘带着平移量：按最终位置算，免得应用区域被临时压缩露出黑底
                 inputViewLocation[1] -= kv.translationY.toInt()
             }
-            val overlap = view?.cornerOverlap ?: 0
-            HostAppearance.onInsets()
             outInsets.apply {
-                contentTopInsets = inputViewLocation[1] + overlap
-                visibleTopInsets = inputViewLocation[1] + overlap
+                contentTopInsets = inputViewLocation[1]
+                visibleTopInsets = inputViewLocation[1]
                 touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
-                if (overlap > 0) {
-                    // 多铺的那一窄条看着是键盘，点上去也得是键盘
-                    touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-                    touchableRegion.set(0, inputViewLocation[1], decorView.width, decorView.height)
-                }
             }
         } else {
             val n = decorView.findViewById<View>(android.R.id.navigationBarBackground)?.height ?: 0
@@ -1512,6 +1518,17 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private var firstBindInput = true
 
+    /** 上次进程结束前在用的键盘，要在引擎启动后报来它自己的默认键盘之前读 */
+    private val inputMethodBefore = AppPrefs.getInstance().internal.lastInputMethod.getValue()
+
+    private fun rememberInputMethod(im: String) {
+        // 还没恢复之前报来的是引擎的默认键盘；密码框里会临时换成英文。都不是用户选的
+        if (firstBindInput) return
+        if (CapabilityFlags.fromEditorInfo(currentInputEditorInfo).has(CapabilityFlag.Password)) return
+        val saved = AppPrefs.getInstance().internal.lastInputMethod
+        if (saved.getValue() != im) saved.setValue(im)
+    }
+
     override fun onBindInput() {
         val uid = currentInputBinding.uid
         val pkgName = pkgNameCache.forUid(uid)
@@ -1527,12 +1544,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             //    everytime would ruin `ShareInputState=Program`
             // 2. im from subtype should be read once, when user changes input method from other
             //    app to a subtype of ours via system input method picker (on 34+)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val subtype = inputMethodManager.currentInputMethodSubtype ?: return
-                val im = SubtypeManager.inputMethodOf(subtype)
-                postFcitxJob {
-                    activateIme(im)
-                }
+            val chosen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                inputMethodManager.currentInputMethodSubtype?.let(SubtypeManager::inputMethodOf)
+            } else null
+            // 刚升级过，系统把登记的清掉了；安卓 13 及更早本来就没有登记
+            val im = chosen ?: inputMethodBefore.ifEmpty { null } ?: return
+            postFcitxJob {
+                if (enabledIme().any { it.uniqueName == im }) activateIme(im)
             }
         }
     }
@@ -1549,7 +1567,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onCurrentInputMethodSubtypeChanged(newSubtype: InputMethodSubtype) {
         super.onCurrentInputMethodSubtypeChanged(newSubtype)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val im = SubtypeManager.inputMethodOf(newSubtype)
+            val im = SubtypeManager.inputMethodOf(newSubtype) ?: return
             Timber.d("onCurrentInputMethodSubtypeChanged: im=$im")
             // don't change input method if this "subtype change" was our notify to system
             // see [^1]
@@ -1604,6 +1622,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         Timber.d("onStartInputView: restarting=$restarting")
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         ensureSmsObserverRegistered()
         org.fcitx.fcitx5.android.ifboard.IfboardSync.maybeAutoSync(applicationContext)
         // 剪贴板同步：弹出键盘时连上电脑并取回电脑最新复制的内容（未开启时不做任何事）
@@ -1652,6 +1671,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     ) {
         // onUpdateSelection can left behind when user types quickly enough, eg. long press backspace
         cursorUpdateIndex += 1
+        HostAppearance.lookSoon()
         Timber.d("onUpdateSelection: old=[$oldSelStart,$oldSelEnd] new=[$newSelStart,$newSelEnd] cand=[$candidatesStart,$candidatesEnd]")
         handleCursorUpdate(
             newSelStart,
@@ -1975,6 +1995,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenStateReceiver) }
+        MiuiBottomBar.unlisten(this)
         inputView?.stopInlineVoice()
         screenshotDebounceJob?.cancel()
         mediaScreenshotObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }

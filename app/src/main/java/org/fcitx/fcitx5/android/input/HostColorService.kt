@@ -32,8 +32,9 @@ class HostColorService : AccessibilityService() {
          * @param plate null 表示页面禁止截屏或看不出颜色
          * @param own 玻璃面板在画面上的颜色；底板不透明、或按键挡住了量不到时为 null
          * @param picture 玻璃后面透着壁纸、图片这种真实画面
+         * @param edges 两个角正上方的颜色；整条上沿一个颜色时用不着，为 null
          */
-        data class Sampled(val plate: Plate?, val own: Int? = null, val picture: Boolean = false) : Result
+        class Sampled(val plate: Plate?, val own: Int? = null, val picture: Boolean = false, val edges: Edges? = null) : Result
 
         /** 键盘还没停稳，或者截得太频繁：过一会儿再试 */
         data object NotReady : Result
@@ -70,11 +71,16 @@ class HostColorService : AccessibilityService() {
      * @param onResult 在后台线程回调
      */
     @RequiresApi(Build.VERSION_CODES.R)
-    fun sampleAbove(keyboard: Rect, panel: Int, glass: Float?, sheen: Float, seams: List<Int>?, onResult: (Result) -> Unit) = capture(onResult) { bmp ->
+    fun sampleAbove(keyboard: Rect, panel: Int?, glass: Float?, sheen: Float, seams: List<Int>?, onResult: (Result) -> Unit) = capture(onResult) { bmp ->
         val top = keyboard.top
         if (top < 120 || top + SLACK_BELOW + 4 >= bmp.height) return@capture Result.Sampled(null)
         val left = keyboard.left.coerceIn(0, bmp.width - 1)
         val right = keyboard.right.coerceIn(left + 1, bmp.width)
+        // 图片皮肤：认不出哪里是键盘，动画走完以后照算出来的位置读
+        if (panel == null) return@capture if (bmp.isBlank(top)) Result.Sampled(null) else {
+            val plate = bmp.plateAbove(top, left, right)
+            Result.Sampled(plate, edges = bmp.edges(plate, top, left, right))
+        }
         // 键盘最上面这一条应该就是底板的颜色，不是就说明还没滑到位或正在换色
         val row = bmp.row(top + SLACK_BELOW, left, right)
         val own = PlateColor.dominant(row) ?: if (glass != null) PlateColor.median(row) else return@capture Result.NotReady
@@ -94,11 +100,35 @@ class HostColorService : AccessibilityService() {
             }?.plus(1) ?: top // 上下几乎一个颜色
         }
         val edge = PlateColor.aboveRim(jump) { PlateColor.median(bmp.row(it, left, right)) }
-        // 多取几行，躲开应用自己画的分隔线
-        Result.Sampled(PlateColor.plateOf(listOf(2, 6, 12).map { bmp.row(edge - it, left, right) }, side = cornerSide()) {
-            (2 until edge / 4 step 16).fold(IntArray(0)) { acc, dy -> acc + bmp.row(edge - dy, left, right) }
-        }, glass?.let { bmp.glassColor(keyboard, panel, it, seams) }, glass != null && bmp.picture(keyboard, panel, glass, seams))
+        val plate = bmp.plateAbove(edge, left, right)
+        Result.Sampled(plate, glass?.let { bmp.glassColor(keyboard, panel, it, seams) }, glass != null && bmp.picture(keyboard, panel, glass, seams), bmp.edges(plate, edge, left, right))
     }
+
+    /**
+     * 两个角正上方那一行的颜色，从左到右每个像素一个
+     * 页面是图片、渐变时，一整块纯色补在圆角外面看得出来，照着这一行往下延就接得上
+     */
+    private fun Bitmap.edges(plate: Plate, edge: Int, left: Int, right: Int): Edges? {
+        val w = (PanelCorners.RADIUS_DP * resources.displayMetrics.density).toInt()
+        if (plate.solid || edge < EDGE_ROWS.last() || right - left < w * 2) return null
+        fun strip(x: Int): IntArray {
+            val rows = EDGE_ROWS.map { dy -> IntArray(w).also { getPixels(it, 0, w, x, edge - dy, w, 1) } }
+            return IntArray(w) { i -> PlateColor.median(IntArray(rows.size) { rows[it][i] }) }
+        }
+        return Edges(strip(left), strip(right - w))
+    }
+
+    /** @param left 左上角 @param right 右上角，都是从左到右 */
+    class Edges(left: IntArray, right: IntArray) {
+        val left: Bitmap by lazy { Bitmap.createBitmap(left, left.size, 1, Bitmap.Config.ARGB_8888) }
+        val right: Bitmap by lazy { Bitmap.createBitmap(right, right.size, 1, Bitmap.Config.ARGB_8888) }
+    }
+
+    /** [edge] 这一行上面的颜色；多取几行，躲开应用自己画的分隔线 */
+    private fun Bitmap.plateAbove(edge: Int, left: Int, right: Int) =
+        PlateColor.plateOf(listOf(2, 6, 12).map { row(edge - it, left, right) }, side = cornerSide()) {
+            (2 until edge / 4 step 16).fold(IntArray(0)) { acc, dy -> acc + row(edge - dy, left, right) }
+        }
 
     /**
      * 键盘还没露面时先截一次，猜它弹出后上沿外面会是什么颜色
@@ -112,9 +142,10 @@ class HostColorService : AccessibilityService() {
             fun at(y: Int): Plate? {
                 if (y < bmp.height / 3 || y > bmp.height || bmp.isBlank(y)) return null
                 return PlateColor.plateOf(listOf(3, 8, 14).map { bmp.row(y - it, 0, bmp.width) }, framed = false, side = cornerSide())
-                    .takeIf { it.solid }
             }
-            guess = Guess(at(bmp.height - navBar), at(line))
+            val bottom = at(bmp.height - navBar)
+            val under = at(line)
+            guess = Guess(bottom?.takeIf { it.solid }, under?.takeIf { it.solid }, listOfNotNull(under, bottom))
             Result.Sampled(guess.bottom)
         }
     }
@@ -122,8 +153,9 @@ class HostColorService : AccessibilityService() {
     /**
      * @param bottom 屏幕最底下的颜色：聊天输入栏会被键盘顶上来，多半就是它
      * @param line 键盘上沿将要停的地方的颜色：画面不动、键盘直接盖上去的应用是它
+     * @param looks 这两处看到的样子，是图片也算；没截到为空。用来看记住的颜色在不在这一页里
      */
-    data class Guess(val bottom: Plate?, val line: Plate?)
+    data class Guess(val bottom: Plate?, val line: Plate?, val looks: List<Plate> = listOfNotNull(line, bottom))
 
     /** 圆角的外半边在 [row] 里是几个像素 */
     private fun cornerSide() = (PanelCorners.RADIUS_DP * resources.displayMetrics.density / 2 / ROW_STEP).toInt().coerceAtLeast(4)
@@ -224,6 +256,9 @@ class HostColorService : AccessibilityService() {
 
         /** 离键盘左右边缘这么多像素，还在按键外面 */
         private const val EDGE_GAP = 3
+
+        /** 两个角的颜色取键盘上面这几行的中间值，躲开应用自己画的分隔线 */
+        private val EDGE_ROWS = listOf(2, 5, 8)
         private const val SLACK_ABOVE = 40
 
         @Volatile

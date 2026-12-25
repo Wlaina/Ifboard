@@ -43,13 +43,16 @@ object UiLanguage {
         }.onFailure { Timber.w(it, "ui language") }
     }
 
-    /** Android 12 及更早：把这份资源的语言改成简体（13 起由系统处理，不做任何事） */
+    internal fun isSimplified(l: Locale) =
+        l.language == "zh" && l.script != "Hant" && (l.script == "Hans" || l.country !in setOf("TW", "HK", "MO"))
+
+    /** 把这份资源的语言改成简体。13 起页面由系统处理，但键盘服务拿到的仍是系统语言，也要改；已经是简体就不动 */
     fun legacyApply(res: Resources) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
         runCatching {
             @Suppress("DEPRECATION")
             val current = res.configuration.locale
             if (current == LOCALE) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isSimplified(current)) return
             val c = Configuration(res.configuration)
             c.setLocale(LOCALE)
             @Suppress("DEPRECATION")

@@ -347,8 +347,8 @@ abstract class BaseKeyboard(
     private fun wantedSplitGap(widthPx: Int): Float {
         val kb = prefs.keyboard
         if (!wideEnough(widthPx)) return 0f
-        if (DeviceType.isTablet) return if (kb.tabletSplit.getValue()) kb.tabletSplitGap.getValue() / 100f else 0f
-        return if (kb.landscapeSplit.getValue()) kb.landscapeGap.getValue() / 100f else 0f
+        val (on, gap) = if (DeviceType.isTablet) kb.tabletSplit to kb.tabletSplitGap else kb.landscapeSplit to kb.landscapeGap
+        return if (on.getValue()) SplitLayout.limitGap(gap.getValue() / 100f, widthPx / resources.displayMetrics.density) else 0f
     }
 
     /** 分开后中间的字母（G、V）要不要两边都放 */
@@ -839,7 +839,6 @@ abstract class BaseKeyboard(
 
     private enum class GlideState { Idle, Tracking, Gliding, Rejected }
 
-    private val glideTyping = prefs.keyboard.glideTyping
     private val glideTrail by prefs.keyboard.glideTypingTrail
     private val glideSensitivity by prefs.keyboard.glideSensitivity
 
@@ -1111,7 +1110,7 @@ abstract class BaseKeyboard(
     private fun handleBoardSlide(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val gliding = glideMode != null && !isSplit && glideTyping.getValue()
+                val gliding = glideMode != null && !isSplit && prefs.keyboard.glideNow
                 boardSlide = candidateSlideArea == CandidateSlideArea.Keyboard && !gliding &&
                     candidateSlider?.available() == true && slidableAt(ev.x, ev.y)
                 if (boardSlide) candidateSlide.down(ev.x, ev.y)
@@ -1248,7 +1247,7 @@ abstract class BaseKeyboard(
             }
         }
         val mode = glideMode
-        if (mode == null || (glideState != GlideState.Gliding && (isSplit || !glideTyping.getValue()))) {
+        if (mode == null || (glideState != GlideState.Gliding && (isSplit || !prefs.keyboard.glideNow))) {
             return toKeys(ev)
         }
         when (ev.actionMasked) {

@@ -16,9 +16,9 @@
     <AssemblyTitle>Ifboard</AssemblyTitle>
     <RootNamespace>IfboardWin</RootNamespace>
     <StartupObject>IfboardWin.Program</StartupObject>
-    <Version>1.7.1</Version>
-    <AssemblyVersion>1.7.1.0</AssemblyVersion>
-    <FileVersion>1.7.1.0</FileVersion>
+    <Version>1.7.2</Version>
+    <AssemblyVersion>1.7.2.0</AssemblyVersion>
+    <FileVersion>1.7.2.0</FileVersion>
     <Company>Ifboard</Company>
     <Product>Ifboard</Product>
     <Description>Ifboard 控制中心（设置、词库、皮肤和多设备同步）</Description>

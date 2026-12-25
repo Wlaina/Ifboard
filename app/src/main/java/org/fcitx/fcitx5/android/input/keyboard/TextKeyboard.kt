@@ -579,7 +579,8 @@ class TextKeyboard(
         }
     }
 
-    private fun prepareGlide() {
+    /** 能不能滑行变了也要叫一次：词典只在用得上时才加载 */
+    fun prepareGlide() {
         val dictCode = LanguagePacks.dictCodeForIme(imeName)
         if (dictCode != null && LanguagePacks.installed(context, dictCode)) {
             LanguagePacks.prepareDict(context, dictCode)
@@ -589,7 +590,7 @@ class TextKeyboard(
         val latinDict = activeLatinGlideDict()
         val kb = AppPrefs.getInstance().keyboard
         if (latinDict != null) {
-            if (kb.glideTyping.getValue()) GlideTyping.prepareLanguage(context, latinDict)
+            if (kb.glideNow) GlideTyping.prepareLanguage(context, latinDict)
             else GlideTyping.releaseLanguagesExcept(null)
             return
         }
@@ -599,7 +600,7 @@ class TextKeyboard(
             TypoCorrector.prepare(context, mode)
         }
         // 盲打纠正和滑行输入用同一份词典，两个都关了才不用加载
-        if (!kb.glideTyping.getValue() && kb.smartTarget.getValue() == SmartTargetLevel.Off) return
+        if (!kb.glideNow && kb.smartTarget.getValue() == SmartTargetLevel.Off) return
         mode?.let { GlideTyping.prepare(context, it) }
     }
 

@@ -35,6 +35,8 @@ object ThemeManager {
     }
 
     val BuiltinThemes = listOf(
+        ThemePreset.PlainLight,
+        ThemePreset.PlainDark,
         ThemePreset.MaterialLight,
         ThemePreset.MaterialDark,
         ThemePreset.PixelLight,
@@ -94,8 +96,8 @@ object ThemeManager {
         val before = _activeTheme
         hostLook = look
         activeTheme = evaluateActiveTheme()
-        // 面板颜色凑巧一样，但圆角外面要补的页面颜色变了
-        if (plateChanged && before == _activeTheme && (before is Theme.Monet || prefs.panelCorners.getValue())) fireChange()
+        // 面板颜色凑巧一样，但圆角外面要补的页面颜色变了。固定皮肤只用重涂两个角，由 [HostAppearance] 去做，不重建键盘
+        if (plateChanged && before == _activeTheme && before is Theme.Monet) fireChange()
     }
 
     private val onChangeListeners = WeakHashSet<OnThemeChangeListener>()
@@ -162,7 +164,7 @@ object ThemeManager {
             if (base is Theme.Monet) return base.onPlate(plate, keepKeys)
         }
         return if (prefs.followSystemDayNightTheme.getValue()) {
-            val dark = if (followHost) hostLook.dark ?: isDarkMode else isDarkMode
+            val dark = if (followHost) plate?.let { PlateColor.isDark(it.color, hostLook.dark) } ?: hostLook.dark ?: isDarkMode else isDarkMode
             if (dark) prefs.darkModeTheme else prefs.lightModeTheme
         } else {
             prefs.normalModeTheme

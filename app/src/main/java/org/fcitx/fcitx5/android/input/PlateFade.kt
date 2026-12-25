@@ -7,9 +7,12 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
@@ -91,9 +94,6 @@ object PlateFade {
 object PanelCorners {
     const val RADIUS_DP = 24f
 
-    /** 不补颜色时，应用的画面往键盘下面多铺这么高，圆角外面露出的就是应用自己 */
-    const val OVERLAP_DP = 20
-
     private fun radius(view: View) = RADIUS_DP * view.resources.displayMetrics.density
 
     /** 下面两个角推到视图外面，只留上面的圆角 */
@@ -101,6 +101,18 @@ object PanelCorners {
         override fun getOutline(view: View, outline: Outline) {
             val r = radius(view)
             outline.setRoundRect(0, 0, view.width, view.height + r.toInt(), r)
+        }
+    }
+
+    /** 投影用：上面两个角是圆的，下面是直的，和键盘的样子一致 */
+    object TopShadow : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            val r = radius(view)
+            val shape = Path().apply {
+                addRoundRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f), Path.Direction.CW)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) outline.setPath(shape)
+            else @Suppress("DEPRECATION") outline.setConvexPath(shape)
         }
     }
 
@@ -124,14 +136,19 @@ object PanelCorners {
         }
     }
 
-    /** 应用多铺的那一条以下，圆角外还剩一像素宽的一丝，露的是窗口底色，用键盘自己的颜色盖上 */
-    fun drawRemainder(canvas: Canvas, keyboard: View, color: Int, paint: Paint) {
+    /** 真的看到过时，照键盘正上方那一行往下延：页面是图片、渐变，或者角上正好有个按钮，都接得上 */
+    fun drawOutside(canvas: Canvas, keyboard: View, edges: HostColorService.Edges, paint: Paint) {
         val r = radius(keyboard)
         canvas.withTranslation(keyboard.left.toFloat(), keyboard.top.toFloat()) {
-            clipRect(0f, OVERLAP_DP * keyboard.resources.displayMetrics.density, keyboard.width.toFloat(), r)
-            paint.color = color
-            drawPath(outside(r, 0f, r), paint)
-            drawPath(outside(r, keyboard.width.toFloat(), keyboard.width - r), paint)
+            fun side(row: Bitmap, from: Float, path: Path) {
+                paint.shader = BitmapShader(row, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    .apply { setLocalMatrix(Matrix().apply { setTranslate(from, 0f) }) }
+                drawPath(path, paint)
+            }
+            paint.color = Color.BLACK
+            side(edges.left, 0f, outside(r, 0f, r))
+            side(edges.right, (keyboard.width - edges.right.width).toFloat(), outside(r, keyboard.width.toFloat(), keyboard.width - r))
+            paint.shader = null
         }
     }
 

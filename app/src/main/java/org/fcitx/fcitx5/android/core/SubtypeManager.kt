@@ -18,17 +18,17 @@ object SubtypeManager {
 
     private const val MODE_KEYBOARD = "keyboard"
 
-    private const val IM_KEYBOARD = "keyboard-us"
-
     private val knownSubtypes: HashMap<String, InputMethodSubtype> = hashMapOf()
 
     fun subtypeOf(inputMethod: String): InputMethodSubtype? {
         return knownSubtypes[inputMethod]
     }
 
-    fun inputMethodOf(subtype: InputMethodSubtype): String {
-        return subtype.extraValue.ifEmpty { IM_KEYBOARD }
-    }
+    /**
+     * 这个子类型对应哪种输入法；清单里那个不带信息的返回 null，表示保持现在的输入法。
+     * 安卓 14 起每次升级应用，系统都会清掉登记过的子类型，第一次弹出键盘拿到的就是它，当成英文的话升级后总会变成英文键盘。
+     */
+    fun inputMethodOf(subtype: InputMethodSubtype): String? = subtype.extraValue.ifEmpty { null }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     fun syncWith(inputMethods: Array<InputMethodEntry>) {

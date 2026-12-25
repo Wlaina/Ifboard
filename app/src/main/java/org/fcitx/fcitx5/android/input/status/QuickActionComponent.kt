@@ -34,6 +34,7 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
+import org.fcitx.fcitx5.android.ifboard.ZhuyinScript
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.input.HostAppearance
@@ -130,6 +131,10 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
         val actions = action.menu
         if (actions.isNullOrEmpty()) {
             activateAction(action)
+            return
+        }
+        RimeSwitch.nextScript(action.shortText, actions.map { it.name to it.shortText }, ZhuyinScript.form(context).option)?.let {
+            activateAction(actions[it])
             return
         }
         val menuContext = context.keyboardMenuContext()

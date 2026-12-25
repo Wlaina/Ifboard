@@ -15,15 +15,13 @@ import kotlin.math.roundToInt
  * 键盘上沿外面的颜色
  * @param color 上沿外面的颜色；是图片或渐变时为中位数
  * @param corners 两头和 [color] 不一样时，紧挨着左、右两个角的颜色，用来补圆角外面
- * @param pureCorners [corners] 都是干净的一个颜色，不是图片
  */
-data class Plate(val color: Int, val corners: Pair<Int, Int>? = null, val pureCorners: Boolean = false) {
-
-    /** 圆角外面补一个颜色就能和页面接上 */
-    val cleanSides get() = solid || pureCorners
+data class Plate(val color: Int, val corners: Pair<Int, Int>? = null) {
 
     /** 整条上沿连同两头都是 [color] */
     val solid get() = corners == null
+
+    val vivid get() = PlateColor.vivid(color) || PlateColor.vivid(left) || PlateColor.vivid(right)
 
     val left get() = corners?.first ?: color
     val right get() = corners?.second ?: color
@@ -38,15 +36,15 @@ data class Plate(val color: Int, val corners: Pair<Int, Int>? = null, val pureCo
             PlateColor.near(left, other.left, tolerance) && PlateColor.near(right, other.right, tolerance)
     }
 
-    fun encode() = listOfNotNull(color, corners?.first, corners?.second, 1.takeIf { pureCorners }).joinToString(",") { Integer.toHexString(it) }
+    fun encode() = listOfNotNull(color, corners?.first, corners?.second).joinToString(",") { Integer.toHexString(it) }
 
     companion object {
         fun decode(s: String): Plate? = runCatching {
             val c = s.split(',').map { it.toLong(16).toInt() }
             when (c.size) {
                 1 -> Plate(c[0])
-                3 -> Plate(c[0], c[1] to c[2])
-                4 -> Plate(c[0], c[1] to c[2], true)
+                // 1.7.1 以前后面还有第 4 个，记两头是不是图片
+                3, 4 -> Plate(c[0], c[1] to c[2])
                 else -> null
             }
         }.getOrNull()
@@ -68,6 +66,9 @@ object PlateColor {
         (v / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
 
     fun luminance(c: Int) = 0.2126 * linear(r(c)) + 0.7152 * linear(g(c)) + 0.0722 * linear(b(c))
+
+    /** 鲜艳得不像页面底色：品牌绿、品牌红这种。米色、浅粉、深蓝灰都不算 */
+    fun vivid(c: Int) = Lab.of(c).let { hypot(it.a, it.b) } > VIVID
 
     /** 从 [from] 往 [to] 走 [ratio] */
     fun blend(from: Int, to: Int, ratio: Double): Int {
@@ -94,6 +95,7 @@ object PlateColor {
         return Lab(toward(k.l, p.l, SETTLE / 2), toward(k.a, p.a, ratio), toward(k.b, p.b, ratio)).toColor()
     }
 
+    private const val VIVID = 0.06
     private const val SETTLE = 0.25
     private const val SETTLE_CLASH = 0.2
     private const val RIM_ROWS = 6
@@ -297,7 +299,7 @@ object PlateColor {
         val right = pureRight ?: median(rightPixels)
         if (color != null && near(left, color, 2) && near(right, color, 2)) return Plate(color)
         if (framed && pureLeft != null && pureRight != null && near(pureLeft, pureRight, 2)) return Plate(pureLeft)
-        return Plate(median(around().takeIf { it.isNotEmpty() } ?: all), left to right, pureLeft != null && pureRight != null)
+        return Plate(median(around().takeIf { it.isNotEmpty() } ?: all), left to right)
     }
 
     /** 深浅 [dark] 的字放在 [plate] 上看不看得清 */

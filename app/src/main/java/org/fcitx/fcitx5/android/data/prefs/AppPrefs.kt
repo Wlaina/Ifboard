@@ -41,6 +41,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val lastPickerType = string("last_picker_type", PickerWindow.Key.Emoji.name)
         /** 上次用的数字键盘：符号页（GbSymbol1）或九宫格数字（Number） */
         val lastNumberLayout = string("ifb_last_number_layout", "GbSymbol1")
+        /** 最后在用的键盘。引擎只在正常退出时存盘，被升级、省电管理杀掉后会退回更早的那个 */
+        val lastInputMethod = string("ifb_last_input_method", "")
         val verboseLog = bool("verbose_log", false)
         val pid = int("pid", 0)
         val editorInfoInspector = bool("editor_info_inspector", false)
@@ -277,19 +279,27 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val swipeDistance = enumList(R.string.ifb_swipe_distance, "key_swipe_distance", SwipeDistance.Standard)
         val smartTarget = enumList(R.string.ifb_smart_target, "ifb_smart_target", SmartTargetLevel.Standard)
         val glideTyping = switch(R.string.glide_typing, "glide_typing", DeviceType.glideDefault())
+        /** 平板停靠着的时候键太宽，滑行默认关；缩成悬浮键盘就和手机一样大，照样能滑 */
+        val glideFloating = switch(R.string.ifb_glide_floating, "ifb_glide_floating", true) { !glideTyping.getValue() }
+
+        /** 有没有哪种情况下能滑行 */
+        val glideEver get() = glideTyping.getValue() || glideFloating.getValue() && DeviceType.isTablet
+
+        /** 现在这样能不能滑行 */
+        val glideNow get() = glideTyping.getValue() || floatingKeyboard.getValue() && glideEver
         val glideSensitivity = enumList(R.string.ifb_glide_sensitivity, "glide_sensitivity", GlideSensitivity.Standard) {
-            glideTyping.getValue()
+            glideEver
         }
         // 平板特色：手机上不出现
         val tabletCursorPad = switch(R.string.ifb_tablet_cursor_pad, "ifb_tablet_cursor_pad", true)
         val tabletSplit = switch(R.string.ifb_tablet_split, "ifb_tablet_split", false)
         val tabletSplitGesture = switch(R.string.ifb_tablet_split_gesture, "ifb_tablet_split_gesture", true)
-        val tabletSplitGap = int(R.string.ifb_tablet_split_gap, "ifb_tablet_split_gap", 24, 12, 44, "%", 2)
+        val tabletSplitGap = int(R.string.ifb_tablet_split_gap, "ifb_tablet_split_gap", 24, 12, 70, "%", 2)
         // 手机横屏（平板用上面的分体设置）
         val splitTwins = switch(R.string.ifb_split_twins, "ifb_split_twins", true)
         val landscapeSplit = switch(R.string.ifb_landscape_split, "ifb_landscape_split", false)
         val landscapeSplitGesture = switch(R.string.ifb_landscape_split_gesture, "ifb_landscape_split_gesture", true)
-        val landscapeGap = int(R.string.ifb_tablet_split_gap, "ifb_landscape_gap", 34, 16, 56, "%", 2)
+        val landscapeGap = int(R.string.ifb_tablet_split_gap, "ifb_landscape_gap", 34, 16, 64, "%", 2)
 
         // 字母旁边的数字区：手机横屏和平板共用
         val sidePad = enumList(
@@ -320,10 +330,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             R.string.ifb_two_finger_sensitivity, "ifb_two_finger_sensitivity", TwoFingerSensitivity.Standard
         )
         val glideTypingTrail = switch(R.string.glide_typing_trail, "glide_typing_trail", true) {
-            glideTyping.getValue()
+            glideEver
         }
         val glideDeleteWord = switch(R.string.ifb_glide_delete_word, "ifb_glide_delete_word", true) {
-            glideTyping.getValue()
+            glideEver
         }
         init {
             // 邻键纠错学到的触摸习惯：查看与重置（不是普通的偏好值，数据在 TypoCorrector 里）

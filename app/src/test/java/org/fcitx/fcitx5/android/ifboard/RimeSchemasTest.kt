@@ -111,13 +111,13 @@ class RimeSchemasTest {
     fun zhuyinCommitsOnTapUnlessUserHasOwnConfig() {
         val dir = tmp.newFolder()
         val patch = java.io.File(dir, "bopomofo.custom.yaml")
-        assertFalse(Bootstrap.ensureZhuyinCommits(dir))
+        assertFalse(ZhuyinScript.ensurePatch(dir))
         assertFalse(patch.exists())
         java.io.File(dir, "bopomofo.schema.yaml").writeText(schema("bopomofo", "注音"))
-        assertTrue(Bootstrap.ensureZhuyinCommits(dir))
+        assertTrue(ZhuyinScript.ensurePatch(dir))
         assertTrue("express_editor" in patch.readText())
         patch.writeText("patch:\n  mine: 1\n")
-        assertFalse(Bootstrap.ensureZhuyinCommits(dir))
+        assertFalse(ZhuyinScript.ensurePatch(dir))
         assertEquals("patch:\n  mine: 1\n", patch.readText())
     }
 
@@ -127,23 +127,30 @@ class RimeSchemasTest {
         val dir = tmp.newFolder()
         val schema = java.io.File(dir, "bopomofo.schema.yaml")
         val patch = java.io.File(dir, "bopomofo.custom.yaml")
-        assertEquals(null, Bootstrap.zhuyinSimplified(dir))
+        assertEquals(null, ZhuyinScript.simplified(dir))
         schema.writeText("schema:\n  schema_id: bopomofo\n\nswitches:\n  - name: ascii_mode\n    reset: 0\n  - name: full_shape\n" +
             "  - options:\n      - zh_hant\n      - zh_hans\n    states:\n      - 傳統漢字\n      - 简化字\n  - name: ascii_punct\n\nengine:\n")
-        assertEquals(false, Bootstrap.zhuyinSimplified(dir))
-        assertTrue(Bootstrap.ensureZhuyinCommits(dir))
-        assertTrue(Bootstrap.setZhuyinSimplified(dir, true))
-        assertEquals(true, Bootstrap.zhuyinSimplified(dir))
+        assertEquals(false, ZhuyinScript.simplified(dir))
+        assertTrue(ZhuyinScript.ensurePatch(dir))
+        assertTrue(ZhuyinScript.set(dir, true, ZhuyinScript.Form.Common))
+        assertEquals(true, ZhuyinScript.simplified(dir))
         assertTrue("express_editor" in patch.readText() && "switches/@2/reset" in patch.readText())
-        assertTrue(Bootstrap.setZhuyinSimplified(dir, false))
-        assertEquals(false, Bootstrap.zhuyinSimplified(dir))
+        assertTrue(ZhuyinScript.set(dir, false, ZhuyinScript.Form.Common))
+        assertEquals(false, ZhuyinScript.simplified(dir))
         assertTrue("\"switches/@2/reset\": 0" in patch.readText()) // 写明回到繁体，引擎才不会留着简体
+        assertTrue(ZhuyinScript.set(dir, false, ZhuyinScript.Form.Taiwan))
+        assertTrue("\"switches/@2/reset\": 3" in patch.readText())
+        // 1.7.1 写的那份没有去掉简体后面的繁体对照，升级后要补上，选的字形不变
+        patch.writeText(patch.readText().replace("  \"zh_hans/tips\": none\n", ""))
+        assertTrue(ZhuyinScript.ensurePatch(dir))
+        assertTrue("zh_hans/tips" in patch.readText() && "\"switches/@2/reset\": 3" in patch.readText())
+        assertFalse(ZhuyinScript.ensurePatch(dir))
         patch.writeText("patch:\n  mine: 1\n")
-        assertFalse(Bootstrap.setZhuyinSimplified(dir, true))
+        assertFalse(ZhuyinScript.set(dir, true, ZhuyinScript.Form.Common))
         assertEquals("patch:\n  mine: 1\n", patch.readText())
         patch.delete()
         schema.writeText("switches:\n  - name: ascii_mode\n\nengine:\n")
-        assertEquals(null, Bootstrap.zhuyinSimplified(dir))
+        assertEquals(null, ZhuyinScript.simplified(dir))
     }
 
     @Test

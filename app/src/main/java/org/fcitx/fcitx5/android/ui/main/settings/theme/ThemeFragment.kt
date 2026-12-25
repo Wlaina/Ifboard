@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.input.PanelCorners
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
@@ -99,7 +100,7 @@ class ThemeFragment : Fragment() {
         ThemeManager.addOnChangedListener(onThemeChangeListener)
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val keyboard = previewUi.root.apply {
-            outlineProvider = ViewOutlineProvider.BOUNDS
+            outlineProvider = if (ThemeManager.prefs.panelCorners.getValue()) PanelCorners.TopShadow else ViewOutlineProvider.BOUNDS
             elevation = dp(4f)
         }
 

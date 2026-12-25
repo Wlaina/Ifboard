@@ -1114,9 +1114,9 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Appearance,
             sectionTitle = "键盘皮肤",
             title = "皮肤",
-            subtitle = "浏览预设皮肤、动态取色（Monet）与自定义背景皮肤",
+            subtitle = "换皮肤、用自己的图片做皮肤，点加号可以导入和导出",
             targetKey = "ifb_look_theme_gallery",
-            keywords = "皮肤 主题 配色 颜色 种子色 背景 图片 自定义主题 monet 陶土 暖橙 theme skin color pf zt ps ys pifu zhuti"
+            keywords = "皮肤 主题 导入 导出 分享 import export 配色 颜色 种子色 背景 图片 自定义主题 monet 陶土 暖橙 theme skin color pf zt ps ys pifu zhuti"
         ),
         SearchableSettingItem(
             id = "look_follow_dark",
@@ -1676,6 +1676,15 @@ object SettingsSearchCatalog {
             subtitle = "两半键盘之间的距离",
             targetKey = "ifb_tablet_split_gap",
             keywords = "平板 分体 宽度 间距 gap pb"
+        ),
+        SearchableSettingItem(
+            id = "tablet_glide_floating",
+            category = SettingsCategory.Tablet,
+            sectionTitle = "滑行输入",
+            title = "悬浮时可以滑行",
+            subtitle = "键盘缩成悬浮的小键盘时能滑行",
+            targetKey = "ifb_glide_floating",
+            keywords = "平板 悬浮 小键盘 滑行 glide floating pb hx"
         ),
         SearchableSettingItem(
             id = "device_type",

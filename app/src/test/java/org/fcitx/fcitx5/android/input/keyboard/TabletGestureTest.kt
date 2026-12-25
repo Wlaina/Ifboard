@@ -70,6 +70,9 @@ class TabletGestureTest {
     @Test
     fun split_falls_between_t_and_y() {
         assertEquals(5, SplitLayout.splitIndex(FloatArray(10) { 0.1f }))
+        assertEquals("大平板横屏想空多宽都行", 0.7f, SplitLayout.limitGap(0.7f, 1280f), 1e-3f)
+        assertEquals("竖屏两半也不会比手机窄", 0.6f, SplitLayout.limitGap(0.7f, 800f), 1e-3f)
+        assertEquals(0.24f, SplitLayout.limitGap(0.24f, 800f), 1e-3f)
         assertEquals(5, SplitLayout.splitIndex(FloatArray(9) { 0.1f })) // A S D F G | H J K L
         assertEquals(5, SplitLayout.splitIndex(floatArrayOf(.15f, .1f, .1f, .1f, .1f, .1f, .1f, .1f, .15f))) // ⇧ Z X C V | B N M ⌫
         assertEquals(-1, SplitLayout.splitIndex(floatArrayOf(.15f, .1f, .1f, 0f, .1f, .15f)))

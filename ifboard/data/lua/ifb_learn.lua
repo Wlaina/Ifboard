@@ -114,6 +114,8 @@ end
 
 local function close_db()
   if M.db then
+    -- 查询留下的游标要赶在关库之前回收掉。关了库再回收，游标会去碰已经没了的数据库，整个输入法跟着闪退
+    collectgarbage()
     pcall(function() if M.db:loaded() then M.db:close() end end)
   end
   M.db = nil

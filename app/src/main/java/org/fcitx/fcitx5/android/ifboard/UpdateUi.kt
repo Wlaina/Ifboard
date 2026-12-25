@@ -49,7 +49,7 @@ object UpdateUi {
 
     private fun reminderPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun formatReleaseNotes(raw: String): String {
+    internal fun formatReleaseNotes(raw: String): String {
         val cleaned = raw.lines().mapNotNull { line ->
             val s = line.trimEnd()
             val t = s.trim()
@@ -59,6 +59,7 @@ object UpdateUi {
                 t.startsWith("# ") -> "【${t.removePrefix("# ").trim()}】"
                 t == "---" || t == "***" -> null
                 else -> s
+                    .replace(Regex("""!?\[([^\]]*)]\([^)\s]*\)"""), "$1") // 弹窗里点不了链接，只留文字
                     .replace(Regex("""\*\*(.+?)\*\*"""), "$1")
                     .replace(Regex("""`([^`]+)`"""), "$1")
                     .let { if (it.startsWith("- ")) "• " + it.removePrefix("- ") else it }

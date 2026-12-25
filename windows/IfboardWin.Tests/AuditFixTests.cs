@@ -224,5 +224,35 @@ public class AuditFixTests
         Assert.Contains("accept: minus, send: minus", on); // 原样送回 = 取消雾凇自带的翻页
         Assert.Contains("Control+d", on);
         Assert.DoesNotContain("Control+d", RimeConfigService.BuildDefaultCustomYaml(new RimePreferences()));
+        Assert.Contains("ifboard/expand_candidates: true", RimeConfigService.BuildDefaultCustomYaml(new RimePreferences()));
+        Assert.Contains("ifboard/expand_candidates: false",
+            RimeConfigService.BuildDefaultCustomYaml(new RimePreferences { ExpandCandidates = false }));
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void BopomofoShowsOneScriptOnly(string nl)
+    {
+        var dir = Directory.CreateTempSubdirectory("ifb").FullName;
+        try
+        {
+            Assert.False(RimeConfigService.QuietBopomofo(dir));
+            var file = Path.Combine(dir, "bopomofo.schema.yaml");
+            File.WriteAllText(file, "reverse_lookup:\n  tips: all\n\nzh_hans:\n  option_name: zh_hans\n  tips: all\n  x: 1\n\nzh_hant_hk:\n  tips: none\n".Replace("\n", nl));
+            Assert.True(RimeConfigService.QuietBopomofo(dir));
+            Assert.Equal("reverse_lookup:\n  tips: all\n\nzh_hans:\n  option_name: zh_hans\n  tips: none\n  x: 1\n\nzh_hant_hk:\n  tips: none\n".Replace("\n", nl), File.ReadAllText(file));
+            Assert.False(RimeConfigService.QuietBopomofo(dir));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    /// 关学习库之前必须先回收查询游标，否则打字途中同步会让整个输入法闪退
+    [Fact]
+    public void LearnDbReleasesCursorsBeforeClosing()
+    {
+        var body = LearnLua.Source[LearnLua.Source.IndexOf("local function close_db()", StringComparison.Ordinal)..];
+        var gc = body.IndexOf("collectgarbage()", StringComparison.Ordinal);
+        Assert.InRange(gc, 0, body.IndexOf("M.db:close()", StringComparison.Ordinal));
     }
 }

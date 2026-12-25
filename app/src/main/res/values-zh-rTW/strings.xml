@@ -123,6 +123,7 @@
     <string name="punctuation_pos_bottom">底部（僅限直向）</string>
     <string name="punctuation_pos_top_right">右上</string>
     <string name="punctuation_pos_none">無</string>
+    <string name="ifb_export_current_theme">匯出現在用的皮膚</string>
     <string name="expand_toolbar_by_default">預設展開工具列</string>
     <string name="popup_on_key_press">按鍵時彈出顯示字元</string>
     <string name="disable_animation">停用動畫</string>
@@ -337,6 +338,7 @@
     <string name="ifb_inline_suggestions_place">自動填入圖示取代哪個按鈕</string>
     <string name="ifb_autofill_place_next_to_voice">語音鍵左邊第一個</string>
     <string name="ifb_autofill_place_voice_key">語音鍵</string>
+    <string name="ifb_glide_floating">懸浮時可以滑行</string>
     <string name="glide_typing">滑行輸入</string>
     <string name="ifb_glide_delete_word">退格刪掉整個滑行詞</string>
     <string name="glide_typing_trail">顯示滑行軌跡</string>

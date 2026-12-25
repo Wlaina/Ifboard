@@ -380,13 +380,16 @@
                             <TextBlock Text="选词与翻页" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="方向键" Hint="左右选词：← → 换候选，↑ ↓ 翻页，停在第一个词再按 ← 才移动光标。上下选词：↑ ↓ 换候选，← → 移动光标。" Keywords="方向键 左右 上下 箭头 选词 光标 分割 候选栏">
+                                    <theme:SettingRow Title="方向键" Hint="左右选词：← → 换候选，停在第一个词再按 ← 才移动光标。上下选词：↑ ↓ 换候选，← → 移动光标。" Keywords="方向键 左右 上下 箭头 选词 光标 分割 候选栏">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="ArrowsHorizontalRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ArrowMode" Content="左右选词" Checked="RimeControl_Changed" />
                                                 <RadioButton x:Name="ArrowsVerticalRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ArrowMode" Content="上下选词" Checked="RimeControl_Changed" />
                                             </StackPanel>
                                         </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="ExpandCandidatesRow" Title="按 ↓ 展开更多候选词" Hint="一次显示好几行，再用上下左右选，数字键选高亮那一行，Esc 收起。关闭后 ↑ ↓ 用来翻页。选「上下选词」时没有这一项。" Keywords="展开 更多 候选 网格 多行 下键 方向键 翻页 微信">
+                                        <CheckBox x:Name="ExpandCandidatesCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="翻页键" Hint="PageUp / PageDown 始终可用。Tab 往后翻，Shift+Tab 往前翻；选了 [ ] 后，它们不再用来取词的首字和末字。" Keywords="翻页 tab 减号 等号 逗号 句号 中括号 上一页 下一页" Stacked="True">
                                         <WrapPanel>

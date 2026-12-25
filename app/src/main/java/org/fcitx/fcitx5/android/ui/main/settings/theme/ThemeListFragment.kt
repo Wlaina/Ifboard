@@ -83,7 +83,7 @@ class ThemeListFragment : Fragment() {
                 lifecycleScope.withLoadingDialog(ctx) {
                     val name = cr.queryFileName(uri) ?: return@withLoadingDialog
                     val ext = name.substringAfterLast('.')
-                    if (ext != "zip") {
+                    if (!ext.equals("zip", ignoreCase = true)) {
                         ctx.importErrorDialog(R.string.exception_theme_filename, ext)
                         return@withLoadingDialog
                     }
@@ -155,15 +155,21 @@ class ThemeListFragment : Fragment() {
         val actions = arrayOf(
             getString(R.string.choose_image),
             getString(R.string.import_from_file),
-            getString(R.string.duplicate_builtin_theme)
+            getString(R.string.duplicate_builtin_theme),
+            getString(R.string.ifb_export_current_theme)
         )
         AlertDialog.Builder(ctx)
-            .setTitle(R.string.new_theme)
+            .setTitle("新增、导入和导出")
             .setNegativeButton(android.R.string.cancel, null)
             .setItems(actions) { _, i ->
                 when (i) {
                     0 -> imageLauncher.launch(null)
                     1 -> importLauncher.launch("application/zip")
+                    3 -> when (val theme = host?.current() ?: ThemeManager.activeTheme) {
+                        is Theme.Custom -> exportTheme(theme)
+                        is Theme.Monet -> exportTheme(theme.toCustom())
+                        is Theme.Builtin -> exportTheme(theme.deriveCustomNoBackground(UUID.randomUUID().toString()))
+                    }
                     2 -> {
                         val view = ResponsiveThemeListView(ctx).apply {
                             // force AlertDialog's customPanel to grow
@@ -202,7 +208,8 @@ class ThemeListFragment : Fragment() {
 
     private fun exportTheme(theme: Theme.Custom) {
         beingExported = theme
-        exportLauncher.launch(theme.name + ".zip")
+        // 自己做的皮肤名字是一长串编号，只取开头几位分得开就行
+        exportLauncher.launch("Ifboard-皮肤-${theme.name.take(8)}.zip")
     }
 
     override fun onDestroy() {

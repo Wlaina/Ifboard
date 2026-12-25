@@ -123,6 +123,7 @@
     <string name="punctuation_pos_bottom">底部（仅限竖屏）</string>
     <string name="punctuation_pos_top_right">右上</string>
     <string name="punctuation_pos_none">无</string>
+    <string name="ifb_export_current_theme">导出现在用的皮肤</string>
     <string name="expand_toolbar_by_default">默认展开菜单栏</string>
     <string name="popup_on_key_press">按键时弹出显示字符</string>
     <string name="disable_animation">禁用动画</string>
@@ -145,7 +146,7 @@
     <string name="follow_system_day_night_theme_summary">手机切换深色或浅色时，键盘主题跟着换</string>
     <string name="light_mode_theme">亮色模式主题</string>
     <string name="dark_mode_theme">暗色模式主题</string>
-    <string name="new_theme">新增主题</string>
+    <string name="new_theme">新增、导入和导出</string>
     <string name="skip">跳过</string>
     <string name="horizontal_candidate_growth">拉伸横向候选词以填充宽度</string>
     <string name="none">无</string>
@@ -283,6 +284,7 @@
     <string name="open_rime_user_data_dir">即将打开应用数据目录。 RIME 用户数据目录位于“data/rime”。</string>
     <string name="restart_to_apply_settings">应用将重启以应用新设置。继续吗？</string>
     <string name="space_swipe_move_cursor">划动空格键以移动光标</string>
+    <string name="ifb_glide_floating">悬浮时可以滑行</string>
     <string name="glide_typing">滑行输入</string>
     <string name="ifb_glide_delete_word">退格删掉整个滑行词</string>
     <string name="glide_typing_trail">显示滑行轨迹</string>

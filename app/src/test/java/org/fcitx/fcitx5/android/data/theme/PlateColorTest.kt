@@ -175,13 +175,12 @@ class PlateColorTest {
     }
 
     @Test
-    fun cornersKnowWhetherOneColorIsEnough() {
+    fun cornersKeepTheirOwnColors() {
         val two = IntArray(1200) { if (it < 600) c(0xffffffff) else c(0xff304050) }
         val plate = PlateColor.plateOf(listOf(two))
-        assertTrue(plate.cleanSides && !plate.solid)
+        assertEquals(c(0xffffffff) to c(0xff304050), plate.left to plate.right)
         assertEquals(plate, Plate.decode(plate.encode()))
-        val stripes = IntArray(1200) { listOf(0xffee3333, 0xffffdd33, 0xff33aa55, 0xff2266cc).map(::c)[it / 7 % 4] }
-        assertFalse(PlateColor.plateOf(listOf(stripes)).cleanSides)
+        assertEquals("以前多记的一项不影响", plate, Plate.decode(plate.encode() + ",1"))
     }
 
     @Test
@@ -191,7 +190,6 @@ class PlateColorTest {
         val plate = PlateColor.plateOf(listOf(row, row, row), side = 9)
         assertEquals(c(0xff1e1d1a), plate.left)
         assertEquals(c(0xff181715), plate.right)
-        assertTrue(plate.cleanSides)
         // 竖屏卡片离屏幕边 36 像素：两头都是页面，就认页面
         val card = IntArray(270) { if (it in 9..260) c(0xff282623) else c(0xff181715) }
         assertEquals(Plate(c(0xff181715)), PlateColor.plateOf(listOf(card, card, card), side = 9))

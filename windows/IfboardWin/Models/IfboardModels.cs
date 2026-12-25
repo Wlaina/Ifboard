@@ -188,7 +188,9 @@ public sealed class RimePreferences
     /// <summary>打到一半按 Shift：commit_code 字母上屏，commit_text 选中的词上屏，clear 清空</summary>
     public string ShiftComposing { get; set; } = "commit_code";
     public bool TabPageFlip { get; set; } = true;
-    /// <summary>候选栏方向键：true = ← → 选词、↑ ↓ 翻页；false = ↑ ↓ 选词、← → 移动光标（旧方式）</summary>
+    /// <summary>左右选词时按 ↓：true = 展开后面几页，再用上下左右选；false = 翻页</summary>
+    public bool ExpandCandidates { get; set; } = true;
+    /// <summary>候选栏方向键：true = ← → 选词、↑ ↓ 展开或翻页；false = ↑ ↓ 选词、← → 移动光标（旧方式）</summary>
     public bool ArrowsSelectHorizontally { get; set; } = true;
     /// <summary>确认一个词后按退格改选：true = 高亮停在原来那个词；false = 回到第一个候选</summary>
     public bool KeepHighlightOnBack { get; set; }

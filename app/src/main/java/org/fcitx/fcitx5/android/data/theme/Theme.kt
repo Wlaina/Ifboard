@@ -58,6 +58,9 @@ sealed class Theme : Parcelable {
     /** 强调色直接当文字用时的颜色 */
     val accentTextColor: Int get() = PlateColor.legible(genericActiveBackgroundColor, barColor, keyTextColor)
 
+    /** 面板最上面那一条（菜单栏）的颜色；背景是图片时没有固定的颜色，为 null */
+    open fun topColor(keyBorder: Boolean): Int? = if (keyBorder) backgroundColor else barColor
+
     open fun backgroundDrawable(keyBorder: Boolean = false): Drawable {
         return ColorDrawable(if (keyBorder) backgroundColor else keyboardColor)
     }
@@ -111,6 +114,8 @@ sealed class Theme : Parcelable {
                 }
             }
         }
+
+        override fun topColor(keyBorder: Boolean) = if (backgroundImage != null) null else super.topColor(keyBorder)
 
         override fun backgroundDrawable(keyBorder: Boolean): Drawable {
             return backgroundImage?.toDrawable() ?: super.backgroundDrawable(keyBorder)

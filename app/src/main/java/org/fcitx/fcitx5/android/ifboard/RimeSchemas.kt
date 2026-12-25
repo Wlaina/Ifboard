@@ -260,7 +260,7 @@ object RimeSchemas {
             try {
                 val on = withContext(Dispatchers.IO) {
                     downloadAndInstall(app, entry)
-                    if (autoPatch(app)) Bootstrap.ensureZhuyinCommits(userDir(app))
+                    if (autoPatch(app)) ZhuyinScript.ensurePatch(userDir(app))
                     // 下载完自动加入已启用列表，离开页面或立即触发部署
                     val now = enabled(app)
                     entry.id in now || setEnabled(app, (now + entry.id).distinct())

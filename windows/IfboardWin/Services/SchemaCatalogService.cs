@@ -441,6 +441,7 @@ public static class SchemaCatalogService
                 swap.Apply(beforeMoveTarget);
                 swap.Commit();
             }
+            RimeConfigService.QuietBopomofo(targetRimeDir);
 
             var rec = new InstalledSchemaRecord
             {

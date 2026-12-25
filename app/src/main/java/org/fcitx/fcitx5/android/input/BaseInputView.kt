@@ -109,6 +109,8 @@ abstract class BaseInputView(
     private val navbarBackground by ThemeManager.prefs.navbarBackground
 
     protected fun getNavBarBottomInset(windowInsets: WindowInsets): Int {
+        // 小米系统的底部条盖在键盘上，手势条也算在它里面
+        MiuiBottomBar.height.let { if (it > 0) return it }
         val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val full = navbarBackground == ThemePrefs.NavbarBackground.Full
         // vivo 横屏的小白条不管导航栏选哪种背景都画在键盘上，照样要让开

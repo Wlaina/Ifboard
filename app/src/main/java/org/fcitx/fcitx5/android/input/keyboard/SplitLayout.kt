@@ -5,6 +5,12 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 internal object SplitLayout {
+    /** 两半加起来至少这么宽，一排十个字母才不会比手机上的还窄 */
+    private const val MIN_KEYS_DP = 320f
+
+    /** 中间最多空多宽：屏幕小的时候拉到头，按键也不会窄得按不准 */
+    fun limitGap(gap: Float, widthDp: Float) = gap.coerceAtMost((1f - MIN_KEYS_DP / widthDp).coerceAtLeast(0f))
+
     /**
      * 分开后右半边开头重复哪个字母：一排字母是奇数个时，正中间那个两边都放（G、V），
      * 左右手谁去按都不用跨过去。[letters] 是这一排每个键的字母，不是字母的为 null

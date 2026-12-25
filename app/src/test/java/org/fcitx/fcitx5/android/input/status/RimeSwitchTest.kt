@@ -38,9 +38,23 @@ class RimeSwitchTest {
     /** 注音等官方方案：几种字形里选一个 */
     @Test
     fun scriptGroup() {
-        val l = RimeSwitch.lookOf("fcitx-rime-bopomofo-select-zh_hant", "简化字")!!
-        assertEquals("简", l.glyph)
-        assertEquals("简繁 · 简化字", l.label)
+        fun l(text: String) = RimeSwitch.lookOf("fcitx-rime-bopomofo-select-zh_hant", text)!!
+        assertEquals("简", l("简化字").glyph)
+        assertEquals("和拼音的叫法一样", look("traditionalization", "简 → 繁").label, l("简化字").label)
+        assertEquals("简繁 · 繁体", l("臺灣字形").label)
+        assertEquals("简繁 · 繁体", l("傳統漢字").label)
+    }
+
+    @Test
+    fun oneTapSwapsSimplifiedAndTraditional() {
+        val items = listOf("zh_hant" to "傳統漢字", "zh_hans" to "简化字", "zh_hant_hk" to "香港字形", "zh_hant_tw" to "臺灣字形")
+            .map { (o, t) -> "fcitx-rime-bopomofo-$o" to t }
+        assertEquals(1, RimeSwitch.nextScript("傳統漢字", items, "zh_hant"))
+        assertEquals(1, RimeSwitch.nextScript("臺灣字形", items, "zh_hant"))
+        assertEquals(0, RimeSwitch.nextScript("简化字", items, "zh_hant"))
+        assertEquals(3, RimeSwitch.nextScript("简化字", items, "zh_hant_tw"))
+        assertEquals("方案没有这种字形就用头一种繁体", 0, RimeSwitch.nextScript("简化字", items.take(2), "zh_hant_tw"))
+        assertNull("别的多选一照旧弹菜单", RimeSwitch.nextScript("甲", listOf("fcitx-rime-x-a" to "甲", "fcitx-rime-x-b" to "乙"), "zh_hant"))
     }
 
     @Test

@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.input
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
@@ -16,12 +18,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.SweepGradient
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.Display
 import android.view.RoundedCorner
 import android.view.View
 import android.view.animation.AnimationUtils
@@ -80,13 +84,34 @@ class BorderBeam(private val view: View, private val content: View, private val 
     /** @param floating 悬浮时四个角都是 [top]；贴底时下面两个角跟着屏幕的圆角走 */
     fun setCorners(top: Float, floating: Boolean) {
         topRadius = top
+        this.floating = floating
         bottomRadius = if (floating) top else screenCorner()
         light.reshape()
     }
 
+    private var floating = false
+
+    /** 屏幕圆角切到键盘下边的那一截。直角屏、键盘下面还有导航栏时是 0，光走直角 */
     private fun screenCorner(): Float {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0f
-        return view.display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f
+        val display = view.display ?: return 0f
+        val radius = reportedCorner(display)
+        if (radius <= 0) return 0f
+        val size = Point().also { @Suppress("DEPRECATION") display.getRealSize(it) }
+        val at = IntArray(2).also(view::getLocationOnScreen)
+        return cornerAbove(radius, size.y - at[1] - view.height).toFloat()
+    }
+
+    @SuppressLint("DiscouragedApi", "InternalInsetResource")
+    private fun reportedCorner(display: Display): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.let { if (it > 0) return it }
+        }
+        // 安卓 11 及以下没有接口，厂家把数值写在系统资源里；写了 0 就是直角屏
+        return listOf("rounded_corner_radius_bottom", "rounded_corner_radius").firstNotNullOfOrNull { name ->
+            Resources.getSystem().run {
+                getIdentifier(name, "dimen", "android").takeIf { it != 0 }?.let(::getDimensionPixelSize)?.takeIf { it > 0 }
+            }
+        } ?: 0
     }
 
     /** 从头播一次 */
@@ -101,6 +126,12 @@ class BorderBeam(private val view: View, private val content: View, private val 
         if (startedAt == 0L || !Motion.enabled || !ValueAnimator.areAnimatorsEnabled()) return
         if (mode == Mode.Once && from >= DURATION_MS) return
         stop()
+        if (!floating) screenCorner().let {
+            if (it != bottomRadius) {
+                bottomRadius = it
+                light.reshape()
+            }
+        }
         light.setBounds(0, 0, view.width, view.height)
         view.addOnLayoutChangeListener(follow)
         view.overlay.add(light)
@@ -316,6 +347,9 @@ class BorderBeam(private val view: View, private val content: View, private val 
                 (ms - DURATION_MS).coerceAtLeast(0f) / mode.lapMs
             return laps * 360f
         }
+
+        /** 键盘离屏幕底边 [gap] 时，半径 [radius] 的屏幕圆角还剩多少切到它；导航栏把键盘垫高后就用不着圆角了 */
+        fun cornerAbove(radius: Int, gap: Int): Int = (radius - gap.coerceAtLeast(0)).coerceAtLeast(0)
 
         fun colorful(@ColorInt color: Int): Boolean {
             val rgb = intArrayOf(color ushr 16 and 0xff, color ushr 8 and 0xff, color and 0xff)

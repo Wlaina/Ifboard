@@ -6,6 +6,7 @@ package org.fcitx.fcitx5.android.input
 import org.fcitx.fcitx5.android.data.theme.Plate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,6 +55,20 @@ class HostAppearanceTest {
         assertEquals("底部工具栏会被键盘盖住", white, pick(null, null, line = white, bottom = black))
         assertEquals("聊天气泡挡住时看输入栏", gray, pick(null, null, line = null, bottom = gray))
         assertEquals("和字色配不上的不要", black, pick(null, null, line = white, bottom = black, text = true))
+    }
+
+    @Test
+    fun vividColourFromAnotherPageIsDropped() {
+        val green = Plate(0xff07c160.toInt())
+        assertEquals(white, pick(null, green, line = white, bottom = white))
+        assertEquals(white, pick(HostAppearance.GUESS_NONE, green, line = white, bottom = white))
+        assertNull("这页真的是绿的", pick(null, green, line = green, bottom = green))
+        assertEquals("输入栏和页面不一个颜色", white, pick(null, green, line = white, bottom = gray))
+        val picture = Plate(0xffaabbcc.toInt(), 0xff889988.toInt() to 0xffccaaaa.toInt())
+        fun look(vararg p: Plate) = HostAppearance.pickGuess(null, green, HostColorService.Guess(null, null, p.toList()), null)
+        assertEquals("新页面是图片", picture, look(picture))
+        assertNull("绿的那条就在屏幕底下，会被顶上来", look(picture, green))
+        assertNull("没截到，看不准", look())
     }
 
     @Test

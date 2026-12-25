@@ -484,6 +484,11 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         currentKeyboard?.onReturnDrawableUpdate(resourceId)
     }
 
+    /** 停靠、悬浮切换以后，能不能滑行可能不一样 */
+    fun refreshGlide() {
+        (currentKeyboard as? TextKeyboard)?.prepareGlide()
+    }
+
     /** 上次排版时用的设置：分不分开、数字区放哪 */
     private var layoutSettings: List<Any>? = null
 
