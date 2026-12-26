@@ -55,7 +55,9 @@ import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.State.Enab
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.State.Normal
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.TransitionEvent.ClipboardDbUpdated
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.TransitionEvent.ClipboardListeningUpdated
+import org.fcitx.fcitx5.android.input.InputView
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
+import org.fcitx.fcitx5.android.input.dependency.inputView
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
@@ -73,6 +75,7 @@ import splitties.views.dsl.core.withTheme
 class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     private val service: FcitxInputMethodService by manager.inputMethodService()
+    private val inputView: InputView by manager.inputView()
     private val windowManager: InputWindowManager by manager.must()
     private val quickActions: org.fcitx.fcitx5.android.input.status.QuickActionComponent by manager.must()
     private val theme by manager.theme()
@@ -317,6 +320,11 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                 service.lifecycleScope.launch { ClipboardManager.unpin(id) }
             }
 
+            override fun onCopy(entry: ClipboardEntry) {
+                val ok = ClipboardManager.copyEntry(entry)
+                Toast.makeText(context, if (ok) "已复制" else "复制失败", Toast.LENGTH_SHORT).show()
+            }
+
             override fun onEdit(id: Int) {
                 AppUtil.launchClipboardEdit(context, id)
             }
@@ -354,6 +362,9 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                 ClipboardImages.send(service, service.lifecycleScope, image) {
                     if (clipboardReturnAfterPaste) windowManager.attachWindow(KeyboardWindow)
                 }
+            },
+            onCopy = { image ->
+                ClipboardImages.copyToClipboard(context, service.lifecycleScope, image)
             },
             onDelete = { image -> dismissSingleImageWithUndo(image) }
         )
@@ -428,6 +439,9 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
             listeningSwitch.isChecked = clipboardEnabledPref.getValue()
             listeningSwitch.setOnCheckedChangeListener { _, checked ->
                 if (!ignoreSwitchChange) clipboardEnabledPref.setValue(checked)
+            }
+            searchButton.setOnClickListener {
+                inputView.openClipboardSearch()
             }
             deleteAllButton.setOnClickListener {
                 service.lifecycleScope.launch {

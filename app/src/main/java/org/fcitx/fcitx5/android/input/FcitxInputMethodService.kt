@@ -1962,6 +1962,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         resetComposingState()
         // 收起键盘时必须停止语音识别，否则识别器会自动续听并一直占用麦克风
         inputView?.stopInlineVoice()
+        inputView?.closeClipboardSearch()
         inputView?.showInkCandidates(emptyList())
         penBar?.show(emptyList())
         org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onKeyboardHidden()
@@ -1997,6 +1998,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         runCatching { unregisterReceiver(screenStateReceiver) }
         MiuiBottomBar.unlisten(this)
         inputView?.stopInlineVoice()
+        inputView?.closeClipboardSearch()
         screenshotDebounceJob?.cancel()
         mediaScreenshotObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
         smsOtpObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }

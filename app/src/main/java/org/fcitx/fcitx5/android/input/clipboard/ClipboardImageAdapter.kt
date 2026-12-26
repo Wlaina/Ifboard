@@ -396,6 +396,30 @@ object ClipboardImages {
             onDone()
         }
     }
+
+    /** 将图片写入系统剪贴板并主动触发剪贴板同步（用于长按菜单「复制」） */
+    fun copyToClipboard(ctx: Context, scope: CoroutineScope, image: ClipboardImage) {
+        scope.launch {
+            val (uri, mime) = runCatching {
+                withContext(Dispatchers.IO) { shareable(ctx, image.uri, image.mime) }
+            }.getOrElse {
+                Timber.w(it, "Failed to copy image to clipboard")
+                Toast.makeText(ctx, "无法读取这张图片", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val copied = runCatching {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "image", uri))
+            }.onFailure { Timber.w(it, "setPrimaryClip image failed") }.isSuccess
+            if (!copied) {
+                Toast.makeText(ctx, "复制失败", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            // shareable 产出的 clipimage URI 会被 ClipboardManager 忽略，这里主动触发一次同步，避免双发也不会回传
+            org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onLocalImage(uri, mime, force = true)
+            Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
+        }
+    }
 }
 
 class ClipboardImageAdapter(
@@ -403,6 +427,7 @@ class ClipboardImageAdapter(
     private val radius: Float,
     private val scope: CoroutineScope,
     private val onClick: (ClipboardImage) -> Unit,
+    private val onCopy: (ClipboardImage) -> Unit,
     private val onDelete: (ClipboardImage) -> Unit
 ) : RecyclerView.Adapter<ClipboardImageAdapter.ViewHolder>() {
 
@@ -467,11 +492,14 @@ class ClipboardImageAdapter(
         return ViewHolder(view)
     }
 
-    private fun showDeletePopup(view: View, item: ClipboardImage) {
+    private fun showItemPopup(view: View, item: ClipboardImage) {
         val ctx = view.context
         val menuContext = ctx.keyboardMenuContext()
         val popup = KeyboardPopupMenu(ctx, view)
         val iconTint = menuContext.styledColorCompat(android.R.attr.colorControlNormal)
+        popup.menu.item(android.R.string.copy, R.drawable.ic_baseline_content_copy_24, iconTint) {
+            onCopy(item)
+        }
         popup.menu.item(R.string.delete, R.drawable.ic_baseline_delete_24, iconTint) {
             onDelete(item)
         }
@@ -493,7 +521,7 @@ class ClipboardImageAdapter(
         view.contentDescription = if (item.fromClipboard) "已复制的图片" else "屏幕截图"
         view.setOnClickListener { onClick(item) }
         view.setOnLongClickListener {
-            showDeletePopup(view, item)
+            showItemPopup(view, item)
             true
         }
         loadJobs.remove(view)?.cancel()
