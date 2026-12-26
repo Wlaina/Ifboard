@@ -161,11 +161,30 @@ if find "${STAGING_DIR}/build" -name 'double_pinyin*_exp*.prism.bin' | grep -q .
   exit 1
 fi
 
+echo "=== 4b. Precompile the wanxiang dictionary (same schemas, different word list) ==="
+# 方案和雾凇完全一样，只有词典不同：只留万象自己的词典文件，其余由引擎回头去 build/ 里找
+WANXIANG_DIR="${WORK_DIR}/wanxiang"
+cp -R "$STAGING_DIR" "$WANXIANG_DIR"
+rm -rf "${WANXIANG_DIR}/build"
+mkdir -p "${WANXIANG_DIR}/build"
+python3 "${SCRIPT_DIR}/fetch-wanxiang.py" "$CACHE_DIR" "$WANXIANG_DIR"
+DYLD_LIBRARY_PATH="${DEPLOYER_LIB_DIR}:${DYLD_LIBRARY_PATH:-}" \
+  "$DEPLOYER_BIN" --build "$WANXIANG_DIR" "$WANXIANG_DIR" "${WANXIANG_DIR}/build"
+for f in "${WANXIANG_DIR}"/build/*; do
+  # 英文、部件、五笔等词典两边一样（两次编译的字节会有出入，不能拿来比）
+  [[ "$(basename "$f")" =~ ^(rime_ice|double_pinyin|t9|ifb_pinyin_1[48]).*\.bin$ ]] || rm -f "$f"
+done
+ls -lh "${WANXIANG_DIR}/build"
+for req in rime_ice.table.bin rime_ice.prism.bin rime_ice_f011.prism.bin double_pinyin_flypy.prism.bin t9.prism.bin; do
+  test -f "${WANXIANG_DIR}/build/${req}" || { echo "Missing wanxiang artifact: ${req}" >&2; exit 1; }
+done
+
 echo "=== 5. Assemble appex RimeSharedData (without raw *.dict.yaml or *.gram) ==="
 rm -rf "$SHARED_DATA_OUT"
 mkdir -p "$SHARED_DATA_OUT/en_dicts"
 
 cp -R "${STAGING_DIR}/build" "$SHARED_DATA_OUT/"
+cp -R "${WANXIANG_DIR}/build" "$SHARED_DATA_OUT/build_wanxiang"
 cp -R "${STAGING_DIR}/lua" "$SHARED_DATA_OUT/"
 cp -R "${STAGING_DIR}/opencc" "$SHARED_DATA_OUT/"
 cp "${STAGING_DIR}"/en_dicts/cn_en*.txt "$SHARED_DATA_OUT/en_dicts/"
@@ -283,6 +302,14 @@ static std::string read_file_all(const fs::path& p) {
   std::ostringstream oss;
   oss << ifs.rdbuf();
   return oss.str();
+}
+
+/// iOS 按这个数给键盘限内存（没改过的映射文件不算在里面）
+static double footprint_mb() {
+  task_vm_info_data_t info;
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return 0;
+  return info.phys_footprint / 1048576.0;
 }
 
 static void init_traits(RimeTraits& traits, const std::string& shared_dir, const std::string& user_dir, const std::string& build_dir) {
@@ -707,6 +734,84 @@ int main(int argc, char** argv) {
       return 1;
     }
     api->destroy_session(jsid);
+    api->finalize();
+  }
+
+  // Test 8: 万象。引擎先看 build_wanxiang，没有的回头找 build；学过的词两份词库共用
+  {
+    std::string wx_dir = shared_dir + "/build_wanxiang";
+    auto restart = [&](const std::string& staging) {
+      RIME_STRUCT(RimeTraits, t);
+      init_traits(t, shared_dir, user_dir, build_dir);
+      t.staging_dir = staging.c_str();
+      api->initialize(&t);
+      api->deployer_initialize(&t);
+      return api->create_session();
+    };
+    auto first = [&](RimeSessionId s, const char* schema, const char* keys) {
+      if (!api->select_schema(s, schema)) return std::string("select_schema failed");
+      api->clear_composition(s);
+      api->simulate_key_sequence(s, keys);
+      auto c = get_candidates(api, s, 8);
+      return c.empty() ? std::string() : c[0];
+    };
+    struct Want { const char* schema; const char* keys; const char* text; };
+    const Want wants[] = {
+      {"rime_ice", "nananpudun", "南安普顿"}, {"rime_ice", "nihao", "你好"},
+      {"rime_ice_f011", "renzheng", "认真"}, {"double_pinyin_flypy", "nihc", "你好"},
+      {"double_pinyin_flypy_exp", "ksjm", "空间"}, {"t9", "64426", "你好"},
+    };
+    double before = footprint_mb();
+    RimeSessionId s8 = restart(wx_dir);
+    for (const auto& w : wants) {
+      std::string got = first(s8, w.schema, w.keys);
+      printf("Wanxiang %s '%s' -> [%s]\n", w.schema, w.keys, got.c_str());
+      if (w.text == std::string("认真") || w.text == std::string("空间")) {
+        if (!contains(get_candidates(api, s8, 8), w.text)) { fprintf(stderr, "FAIL: wanxiang %s\n", w.text); return 1; }
+      } else if (got != w.text) {
+        fprintf(stderr, "FAIL: wanxiang expected [%s]\n", w.text);
+        return 1;
+      }
+    }
+    first(s8, "rime_ice", "ceshi");
+    int rank = index_of(get_candidates(api, s8, 8), learned_word);
+    if (rank < 0 || rank > 1) {
+      fprintf(stderr, "FAIL: learned word [%s] lost after switching to wanxiang (rank=%d)\n", learned_word.c_str(), rank);
+      return 1;
+    }
+    printf("Footprint with wanxiang: %.1f MB (before start %.1f MB)\n", footprint_mb(), before);
+    api->destroy_session(s8);
+    api->finalize();
+
+    // Test 9: 语法模型。只读映射的文件不该算进键盘的内存（键盘大约只有几十 MB 可用）
+    if (const char* gram = getenv("RIME_TEST_GRAMMAR")) {
+      const char* sentence = "womenmingtianyiqiquchifanba";
+      s8 = restart(wx_dir);
+      std::string plain = first(s8, "rime_ice", sentence);
+      double without = footprint_mb();
+      api->destroy_session(s8);
+      api->finalize();
+      fs::path link = fs::path(user_dir) / "wanxiang-lts-zh-hans.gram";
+      fs::create_symlink(gram, link);
+      s8 = restart(wx_dir);
+      std::string got;
+      for (const char* keys : {"jintiantianqizhenhao", "zheshiyigehenchangdejuzi", sentence}) {
+        got = first(s8, "rime_ice", keys);
+        printf("Grammar '%s' -> [%s]\n", keys, got.c_str());
+      }
+      double with = footprint_mb();
+      printf("Without grammar -> [%s]\n", plain.c_str());
+      printf("Footprint: without grammar %.1f MB, with grammar %.1f MB, RSS %.1f MB\n", without, with, current_rss_mb());
+      api->destroy_session(s8);
+      api->finalize();
+      fs::remove(link);
+      if (got != "我们明天一起去吃饭吧") { fprintf(stderr, "FAIL: grammar sentence\n"); return 1; }
+      if (with - without > 15) { fprintf(stderr, "FAIL: grammar model costs %.1f MB\n", with - without); return 1; }
+    }
+    // 换回雾凇也得正常
+    s8 = restart(build_dir);
+    if (first(s8, "rime_ice", "nihao") != "你好") { fprintf(stderr, "FAIL: back to rime-ice\n"); return 1; }
+    api->destroy_session(s8);
     api->finalize();
   }
 

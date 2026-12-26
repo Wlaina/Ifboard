@@ -168,6 +168,7 @@ final class KeyboardViewController: UIInputViewController,
         let traditionalization: Bool
         let emoji: Bool
         let searchSingleChar: Bool
+        let engineData: String
     }
     private var lastSyncedRimeOptions: RimeOptionsSignature?
 
@@ -437,6 +438,7 @@ final class KeyboardViewController: UIInputViewController,
             }
             self.refreshPasswordNumberRow()
             self.keyboard.refreshReturnKey()
+            self.updateGrammarModel()
         }
         keyboard.showGlobe = needsInputModeSwitchKey
         autoSpaceEngine.reset()
@@ -506,6 +508,7 @@ final class KeyboardViewController: UIInputViewController,
             KeyboardLayoutDiagnostics.record(controller: self, reason: "appear+0.6")
         }
         startPasteboardPoll()
+        updateGrammarModel()
         borderBeam.play(dark: keyboard.isDark)
         disableSystemEdgeTouchDelay()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
@@ -569,6 +572,7 @@ final class KeyboardViewController: UIInputViewController,
         super.viewWillDisappear(animated)
         KeyboardLaunchTrace.mark("hidden")
         KeyboardPresence.hide(self)
+        GrammarModelKeeper.engineIsFine()
         SettingsBridge.shared.syncInBackground()
         stopPasteboardPoll()
         borderBeam.stop()
@@ -767,6 +771,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.keyCornerRadiusOverride = s.effectiveKeyRadius
         keyboard.keyPillShape = s.effectiveKeyPill
         keyboard.gridCornerRadius = s.gridKeyShape.radius
+        keyboard.numberPadWidePunct = s.numberPadWidePunct
         keyboard.splitTwins = s.splitTwins
         if GboardFont.use(s.keyFont) { keyboard.fontDidChange() }
         candidateGrid.style = s.expandedCandidateStyle
@@ -1417,8 +1422,28 @@ final class KeyboardViewController: UIInputViewController,
 
     // MARK: Rime 初始化与状态同步
 
-    /// 引擎当前装载的词库版本（主 App 同步完词库会加一）。整个进程共用一个引擎，所以是静态的；只在 rimeQueue 上读写
-    private static var loadedReloadToken: Int?
+    /// 引擎当前装载的是哪份数据。整个进程共用一个引擎，所以是静态的；只在 rimeQueue 上读写
+    private static var loadedEngineData: String?
+
+    /// 同步过词库、换了雾凇或万象、装了或删了语法模型，都要重启引擎才生效
+    private static func engineDataStamp(_ s: SharedSettings) -> String {
+        "\(s.rimeDataReloadToken)|\(s.pinyinDict.rawValue)|\(GrammarModel.stamp(in: s.rimeUserDataDirectory()))"
+    }
+
+    /// 免费签名：App 里点了下载语法模型，由键盘自己下；进度短暂显示在候选栏，正在打字就不打扰
+    private func updateGrammarModel() {
+        GrammarModelKeeper.update(
+            hasFullAccess: hasFullAccess,
+            onText: { [weak self] text in
+                guard let self, !self.isComposingCached else { return }
+                self.candidateBar.showToast(text, duration: 2)
+            },
+            onChange: { [weak self] in
+                guard let self, self.isViewLoaded, !self.isComposingCached else { return }
+                self.syncSchemaAndOptionsToEngine(force: false)
+            }
+        )
+    }
 
     private static func optionMap(_ o: RimeOptionsSignature) -> [String: NSNumber] {
         var map: [String: NSNumber] = [
@@ -1449,7 +1474,7 @@ final class KeyboardViewController: UIInputViewController,
             return
         }
         let desired = currentDesiredRimeOptions()
-        let token = SharedSettings.shared.rimeDataReloadToken
+        let overlay = SharedSettings.shared.pinyinDict.overlay
         isEngineInitializing = true
         engineReady = false
         let dropsStale = dropsStaleComposition
@@ -1465,17 +1490,19 @@ final class KeyboardViewController: UIInputViewController,
         Self.rimeQueue.async { [weak self] in
             let queuedMs = (CACurrentMediaTime() - begin) * 1000.0
             let bridge = RimeBridge.sharedInstance()
-            let warm = bridge.isReady && Self.loadedReloadToken == token
+            let warm = bridge.isReady && Self.loadedEngineData == desired.engineData
             if !warm { bridge.shutdown() } else if dropsStale { bridge.clearComposition() }
             bridge.configureSchema(desired.resolvedSchemaId, options: Self.optionMap(desired))
             var ok = true
             if !warm {
                 _ = RimeDictSyncManager.shared.ensureInstallationId()
+                GrammarModelKeeper.engineWillStart()
+                bridge.overlayDirName = overlay
                 ok = bridge.start(
                     withSharedDataDir: sharedDir,
                     userDataDir: SharedSettings.shared.rimeUserDataDirectory().path
                 )
-                Self.loadedReloadToken = ok ? token : nil
+                Self.loadedEngineData = ok ? desired.engineData : nil
             }
             let elapsedMs = (CACurrentMediaTime() - begin) * 1000.0
             DispatchQueue.main.async {
@@ -1536,7 +1563,8 @@ final class KeyboardViewController: UIInputViewController,
             fullShape: s.rimeFullShape,
             traditionalization: s.outputsTraditional(s.selectedSchema),
             emoji: s.rimeEmoji,
-            searchSingleChar: s.rimeSearchSingleChar
+            searchSingleChar: s.rimeSearchSingleChar,
+            engineData: Self.engineDataStamp(s)
         )
     }
 

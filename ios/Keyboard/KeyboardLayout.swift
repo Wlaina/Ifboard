@@ -145,8 +145,8 @@ enum KeyboardPresets {
     /// 显示为 "−" 时实际提交 ASCII "-"
     static let numberStripItems: [(display: String, commit: String)] = [
         ("+", "+"), ("−", "-"), ("*", "*"), ("/", "/"),
-        ("(", "("), (")", ")"), (",", ","), (":", ":"),
-        ("=", "="), ("#", "#"), ("^", "^"), ("~", "~"),
+        ("%", "%"), ("=", "="), ("(", "("), (")", ")"),
+        (",", ","), (":", ":"), ("#", "#"), ("^", "^"), ("~", "~"),
         ("!", "!"), ("×", "×"), ("÷", "÷"),
     ]
 
@@ -236,6 +236,7 @@ enum KeyboardLayout {
         splitGapRatio: CGFloat = 0,
         splitTwins: Bool = false,
         padNative: Bool = false,
+        widePunct: Bool = true,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
@@ -654,38 +655,73 @@ enum KeyboardLayout {
 
         case .numbers:
             // NumberKeyboard：左侧 0.15 为跨 3 行的可滚动符号条（由 NumberStripView 承载）
-            let digitW: CGFloat = 0.70 / 3.0
-            placeRow([
-                Spec(kind: .commit("1"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .commit("2"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .commit("3"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .commit("%"), weight: 0.15, variant: .alternative, textSize: 26),
-            ], row: 0, startWeight: 0.15)
+            if widePunct {
+                // 右边一列加宽，中间三列平分剩下的；退格放最上面，不挨着句号和回车
+                let sideW: CGFloat = 0.18
+                let digitW: CGFloat = (1 - 0.15 - sideW) / 3.0
+                placeRow([
+                    Spec(kind: .commit("1"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("2"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("3"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .backspace, weight: sideW, variant: .alternative),
+                ], row: 0, startWeight: 0.15)
 
-            placeRow([
-                Spec(kind: .commit("4"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .commit("5"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .commit("6"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .miniSpace, weight: 0.15, variant: .alternative),
-            ], row: 1, startWeight: 0.15)
+                placeRow([
+                    Spec(kind: .commit("4"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("5"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("6"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .miniSpace, weight: sideW, variant: .alternative),
+                ], row: 1, startWeight: 0.15)
 
-            placeRow([
-                Spec(kind: .commit("7"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .commit("8"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .commit("9"), weight: digitW, variant: .normal, textSize: 30),
-                Spec(kind: .backspace, weight: 0.15, variant: .alternative),
-            ], row: 2, startWeight: 0.15)
+                placeRow([
+                    Spec(kind: .commit("7"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("8"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("9"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .layer(.symbols1, label: "!?#"), weight: sideW, variant: .alternative, textSize: 19.5),
+                ], row: 2, startWeight: 0.15)
 
-            // 第 4 行：返回(0.15, pill) ,(0.10, alt) !?#(0.13333, altFg) 0(0.23334) =(0.13333, altFg) .(0.10, alt) Return(0.15, pill+accent)
-            placeRow([
-                Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
-                Spec(kind: .commit(","), weight: 0.10, variant: .alternative, textSize: 26),
-                Spec(kind: .layer(.symbols1, label: "!?#"), weight: 0.13333, variant: .altForeground, textSize: 19.5),
-                Spec(kind: .commit("0"), weight: 0.23334, variant: .normal, textSize: 30),
-                Spec(kind: .commit("="), weight: 0.13333, variant: .altForeground, textSize: 26),
-                Spec(kind: .commit("."), weight: 0.10, variant: .alternative, textSize: 26),
-                Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
-            ], row: 3, startWeight: 0)
+                // 第 4 行：逗号、句号和数字键一样宽，上下对齐
+                placeRow([
+                    Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
+                    Spec(kind: .commit(","), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("0"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("."), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .ret, weight: sideW, variant: .accent, isPill: true),
+                ], row: 3, startWeight: 0)
+            } else {
+                // Gboard 的排法：底排多放「!?#」和「=」，逗号句号窄一些
+                let digitW: CGFloat = 0.70 / 3.0
+                placeRow([
+                    Spec(kind: .commit("1"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("2"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("3"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("%"), weight: 0.15, variant: .alternative, textSize: 26),
+                ], row: 0, startWeight: 0.15)
+
+                placeRow([
+                    Spec(kind: .commit("4"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("5"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("6"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .miniSpace, weight: 0.15, variant: .alternative),
+                ], row: 1, startWeight: 0.15)
+
+                placeRow([
+                    Spec(kind: .commit("7"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("8"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("9"), weight: digitW, variant: .normal, textSize: 30),
+                    Spec(kind: .backspace, weight: 0.15, variant: .alternative),
+                ], row: 2, startWeight: 0.15)
+
+                placeRow([
+                    Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
+                    Spec(kind: .commit(","), weight: 0.10, variant: .alternative, textSize: 26),
+                    Spec(kind: .layer(.symbols1, label: "!?#"), weight: 0.13333, variant: .altForeground, textSize: 19.5),
+                    Spec(kind: .commit("0"), weight: 0.23334, variant: .normal, textSize: 30),
+                    Spec(kind: .commit("="), weight: 0.13333, variant: .altForeground, textSize: 26),
+                    Spec(kind: .commit("."), weight: 0.10, variant: .alternative, textSize: 26),
+                    Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
+                ], row: 3, startWeight: 0)
+            }
         }
 
         // 走到这里的非全键盘只有五笔：字母照旧（混打拼音也要用），下面加上键名字

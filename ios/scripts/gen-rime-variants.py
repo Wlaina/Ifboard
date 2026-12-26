@@ -93,7 +93,27 @@ def patch_double_pinyin(base_text, base_id, schema_id, prism_name, raw_preedit, 
         text = text.replace(anchor, anchor + "\n".join(rules) + "\n", 1)
     return text
 
-rime_ice_base = read_text("rime_ice.schema.yaml")
+# 万象语法模型的参数，和安卓 stage-data.sh 一致。没下载模型时引擎会跳过打分，照常能打字
+GRAMMAR = """grammar:
+  language: wanxiang-lts-zh-hans
+  collocation_max_length: 6
+  collocation_min_length: 3
+  collocation_penalty: -14
+  non_collocation_penalty: -6
+  weak_collocation_penalty: -100
+  rear_penalty: -20
+
+"""
+
+def with_grammar(text, sid):
+    text, n = re.subn(r"^translator:\n(?:  .*\n)*?  dictionary: rime_ice\b.*\n",
+                      lambda m: GRAMMAR + m[0] + "  max_homophones: 8\n", text, count=1, flags=re.MULTILINE)
+    if n != 1:
+        raise RuntimeError(f"Failed to add grammar to {sid}")
+    return text
+
+rime_ice_base = with_grammar(read_text("rime_ice.schema.yaml"), "rime_ice")
+write_text("rime_ice.schema.yaml", rime_ice_base)
 default_yaml = read_text("default.yaml")
 
 combos = [
@@ -120,7 +140,7 @@ for zh, en, inn in combos:
 # 2. All double-pinyin schemas: each generates 8 raw preedit + 8 expanded preedit variants
 #    (16 per schema, sharing 8 .prism.bin files and the single rime_ice.table.bin + rime_ice.userdb)
 for base_id in DOUBLE_PINYIN_BASES:
-    dp_base = read_text(f"{base_id}.schema.yaml")
+    dp_base = with_grammar(read_text(f"{base_id}.schema.yaml"), base_id)
     # 2a. raw preedit variants (default base_id itself is patched to raw)
     for zh, en, inn in combos:
         suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
@@ -144,6 +164,7 @@ for base_id in DOUBLE_PINYIN_BASES:
 # 3. 九键与 14 / 18 键：几个字母合在一个键上，模糊音要赶在合键之前生效
 for base_id in ["t9", "ifb_pinyin_14", "ifb_pinyin_18"]:
     base = re.sub(r"^  packs:.*\n", "", read_text(f"{base_id}.schema.yaml"), flags=re.MULTILINE)
+    base = with_grammar(base, base_id)
     for zh, en, inn in combos:
         suffix = "" if (zh, en, inn) == (0, 0, 0) else f"_f{zh}{en}{inn}"
         sid = base_id + suffix

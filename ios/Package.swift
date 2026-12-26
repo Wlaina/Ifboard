@@ -51,6 +51,7 @@ let package = Package(
                 "EmojiModifier.swift",
                 "EnglishLayout.swift",
                 "FileTransferProtocol.swift",
+                "GrammarModel.swift",
                 "InputUndoManager.swift",
                 "KeySwipeActions.swift",
                 "KeyboardCatalog.swift",

@@ -217,6 +217,8 @@ public enum BackupPolicy {
     ]
 
     public static let forbiddenPreferenceKeys: Set<String> = [
+        "ifboard.rime.grammar_wanted",
+        "ifboard.rime.grammar_progress",
         "ifboard.clip.device_id",
         "ifboard.clip.dev_app",
         "ifboard.clip.dev_kb",

@@ -316,6 +316,22 @@ enum SettingsSearchCatalog {
             keywords: "学到的词 自学习 词库 中文词 英文词 删除 屏蔽 xddc zxx"
         ),
         SearchableSettingItem(
+            id: "pinyinDict",
+            category: .dictionary,
+            sectionTitle: "拼音词库",
+            title: "当前拼音词库",
+            subtitle: "在雾凇拼音和万象拼音之间切换",
+            keywords: "词库 雾凇 万象 拼音 切换 ck ws wx"
+        ),
+        SearchableSettingItem(
+            id: "grammarModel",
+            category: .dictionary,
+            sectionTitle: "拼音词库",
+            title: "万象语法模型",
+            subtitle: "让长句更准，约 384 MB，按需下载",
+            keywords: "语法 模型 整句 长句 万象 下载 yf mx"
+        ),
+        SearchableSettingItem(
             id: "personalCompletions",
             category: .dictionary,
             sectionTitle: "联想与短语",
@@ -1161,9 +1177,17 @@ enum SettingsSearchCatalog {
             id: "gridKeyShape",
             category: .keyStyle,
             sectionTitle: "形状",
-            title: "九键和九宫格数字按键形状",
-            subtitle: "九键、数字键盘的圆角",
-            keywords: "九键 数字 形状 圆角 jj sz"
+            title: "九键按键形状",
+            subtitle: "九键的圆角，从九键打开的数字键盘也用它",
+            keywords: "九键 数字 形状 圆角 方角 jj sz"
+        ),
+        SearchableSettingItem(
+            id: "numberPadWidePunct",
+            category: .keyStyle,
+            sectionTitle: "数字键盘",
+            title: "逗号、句号和数字键一样宽",
+            subtitle: "九宫格数字键盘的排法，关掉就窄一些",
+            keywords: "数字键盘 九宫格 小键盘 逗号 句号 小数点 宽 大 退格 布局 排列 sz szjp dh jh"
         ),
         SearchableSettingItem(
             id: "keyHorizontalMargin",

@@ -20,7 +20,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ios/.rime-cache
-          key: rime-prebuilt-1.18.0-pack.0.0.0-v1
+          key: rime-prebuilt-1.18.0-pack.0.0.0-v2
 
       - name: Prepare data and project
         run: |

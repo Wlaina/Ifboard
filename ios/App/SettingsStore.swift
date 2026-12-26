@@ -23,6 +23,7 @@ final class SettingsStore: ObservableObject {
     @Published var rimeAsciiPunct: Bool { didSet { settings.rimeAsciiPunct = rimeAsciiPunct } }
     @Published var rimeFullShape: Bool { didSet { settings.rimeFullShape = rimeFullShape } }
     @Published var rimeTraditionalization: Bool { didSet { settings.setOutputsTraditional(rimeTraditionalization, for: schema) } }
+    @Published var pinyinDict: PinyinDict { didSet { settings.pinyinDict = pinyinDict } }
     @Published var rimeEmoji: Bool { didSet { settings.rimeEmoji = rimeEmoji } }
     @Published var rimeSearchSingleChar: Bool { didSet { settings.rimeSearchSingleChar = rimeSearchSingleChar } }
 
@@ -111,6 +112,7 @@ final class SettingsStore: ObservableObject {
     @Published var ipadTwoFingerCursorEnabled: Bool { didSet { settings.ipadTwoFingerCursorEnabled = ipadTwoFingerCursorEnabled } }
     @Published var letterKeyShape: LetterKeyShape { didSet { settings.letterKeyShape = letterKeyShape } }
     @Published var gridKeyShape: GridKeyShape { didSet { settings.gridKeyShape = gridKeyShape } }
+    @Published var numberPadWidePunct: Bool { didSet { settings.numberPadWidePunct = numberPadWidePunct } }
     @Published var keyFont: KeyFontChoice { didSet { settings.keyFont = keyFont } }
     @Published var keyHorizontalMargin: Int { didSet { settings.keyHorizontalMargin = keyHorizontalMargin } }
     @Published var keyVerticalMargin: Int { didSet { settings.keyVerticalMargin = keyVerticalMargin } }
@@ -255,6 +257,7 @@ final class SettingsStore: ObservableObject {
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
         rimeTraditionalization = settings.outputsTraditional(settings.selectedSchema)
+        pinyinDict = settings.pinyinDict
         rimeEmoji = settings.rimeEmoji
         rimeSearchSingleChar = settings.rimeSearchSingleChar
 
@@ -309,6 +312,7 @@ final class SettingsStore: ObservableObject {
         ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
         letterKeyShape = settings.letterKeyShape
         gridKeyShape = settings.gridKeyShape
+        numberPadWidePunct = settings.numberPadWidePunct
         keyFont = settings.keyFont
         keyHorizontalMargin = settings.keyHorizontalMargin
         keyVerticalMargin = settings.keyVerticalMargin
@@ -393,6 +397,7 @@ final class SettingsStore: ObservableObject {
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
         rimeTraditionalization = settings.outputsTraditional(settings.selectedSchema)
+        pinyinDict = settings.pinyinDict
         rimeEmoji = settings.rimeEmoji
         rimeSearchSingleChar = settings.rimeSearchSingleChar
 
@@ -447,6 +452,7 @@ final class SettingsStore: ObservableObject {
         ipadTwoFingerCursorEnabled = settings.ipadTwoFingerCursorEnabled
         letterKeyShape = settings.letterKeyShape
         gridKeyShape = settings.gridKeyShape
+        numberPadWidePunct = settings.numberPadWidePunct
         keyFont = settings.keyFont
         keyHorizontalMargin = settings.keyHorizontalMargin
         keyVerticalMargin = settings.keyVerticalMargin

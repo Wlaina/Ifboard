@@ -65,10 +65,10 @@ struct PrivacyView: View {
             ("只有这些时候会联网", [
                 .init(title: "词库、设置和剪贴板同步", text: "只有您自己设置了同步才会联网，连的是您自己的 Cloudflare、WebDAV 服务器或 OneDrive。剪贴板和文件在发出前就已加密，别人看不到内容。"),
                 .init(title: "翻译", text: "只有打开翻译栏打字时，那句话才会发给您选的翻译服务。填了自己的接口才会连那个接口。"),
-                .init(title: "检查更新与下载词典", text: "向 GitHub 检查新版本、下载语言词典，不带任何设备标识。"),
+                .init(title: "检查更新与下载词典", text: "向 GitHub 检查新版本、下载语言词典；语法模型从 GitHub 或作者的国内镜像下载。都不带任何设备标识。"),
             ]),
             ("源代码公开", [
-                .init(title: "任何人都能检查", text: "Ifboard 的全部源代码都公开在 GitHub（Wlaina/Ifboard），使用 LGPL-2.1 协议。词库来自雾凇拼音（GPL-3.0）。"),
+                .init(title: "任何人都能检查", text: "Ifboard 的全部源代码都公开在 GitHub（Wlaina/Ifboard），使用 LGPL-2.1 协议。词库来自雾凇拼音（GPL-3.0）和万象拼音（CC BY 4.0）。"),
             ]),
         ])
     }

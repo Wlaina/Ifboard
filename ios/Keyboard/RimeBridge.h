@@ -40,6 +40,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)startWithSharedDataDir:(NSString *)sharedDataDir
                    userDataDir:(NSString *)userDataDir;
 
+/// sharedDataDir 里盖在 build 上面的目录名（万象词库用），nil 就只用 build；下次启动引擎时生效
+@property (nonatomic, copy, nullable) NSString *overlayDirName;
+
 /// 引擎和会话是否已就绪
 @property (nonatomic, readonly) BOOL isReady;
 

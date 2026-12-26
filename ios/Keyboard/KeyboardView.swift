@@ -261,13 +261,23 @@ final class KeyboardView: UIView {
             relayout()
         }
     }
-    /// 九键、九宫格数字的圆角：0 跟着屏幕宽度变，-1 方角（默认方角，对齐安卓 GridKeyShape.Square）
+    /// 九键的圆角：0 跟着屏幕宽度变，-1 方角（默认方角，对齐安卓 GridKeyShape.Square）
     var gridCornerRadius: Int = -1 {
         didSet {
             guard oldValue != gridCornerRadius else { return }
-            numberStrip.cornerRadiusOverride = gridCornerRadius
+            syncStripCorner()
             invalidateStaticKeys()
         }
+    }
+
+    /// 数字键盘从九键打开时跟九键的形状，从字母键盘打开时跟字母键盘
+    private func syncStripCorner() {
+        numberStrip.cornerRadiusOverride = board == .t9 ? gridCornerRadius : keyCornerRadiusOverride
+    }
+
+    /// 数字键盘：逗号、句号和数字键一样宽
+    var numberPadWidePunct = true {
+        didSet { if oldValue != numberPadWidePunct { relayout() } }
     }
 
     /// 左右分开后，G 和 V 两边都有
@@ -348,6 +358,7 @@ final class KeyboardView: UIView {
     var keyCornerRadiusOverride: Int = 0 {
         didSet {
             guard oldValue != keyCornerRadiusOverride else { return }
+            syncStripCorner()
             invalidateStaticKeys()
         }
     }
@@ -623,7 +634,7 @@ final class KeyboardView: UIView {
         layer.addSublayer(glideTrailLayer)
 
         numberStrip.isHidden = true
-        numberStrip.cornerRadiusOverride = gridCornerRadius
+        syncStripCorner()
         numberStrip.onPressDown = { [weak self] in
             guard let self else { return }
             self.delegate?.keyboardViewDidPressDown(self, kind: .commit(""))
@@ -711,6 +722,7 @@ final class KeyboardView: UIView {
     private var lastLayoutSize: CGSize = .zero
 
     private func updateStripItems() {
+        syncStripCorner()
         if !showsT9 {
             numberStrip.setItems(KeyboardPresets.numberStripItems)
         } else if syllables.isEmpty {
@@ -746,6 +758,7 @@ final class KeyboardView: UIView {
             splitGapRatio: splitRatio,
             splitTwins: splitTwins,
             padNative: isPadDevice && ipadNativeLayout,
+            widePunct: numberPadWidePunct,
             metrics: layoutMetrics
         )
         if layer_ == .numbers || showsT9 {
@@ -1330,7 +1343,7 @@ final class KeyboardView: UIView {
     }
 
     private func baseCornerRadius(for key: Key) -> CGFloat {
-        let surface: KeyboardLayoutMetrics.KeyCornerSurface = showsT9 ? .t9 : (layer_ == .numbers ? .numbers : .regular)
+        let surface: KeyboardLayoutMetrics.KeyCornerSurface = showsT9 ? .t9 : (layer_ == .numbers && board == .t9 ? .numbers : .regular)
         return KeyboardLayoutMetrics.keyCornerRadius(
             surface: surface,
             isPill: key.isPill,

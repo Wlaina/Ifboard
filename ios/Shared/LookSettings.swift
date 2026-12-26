@@ -15,7 +15,7 @@ enum LetterKeyShape: String, CaseIterable, Identifiable {
     }
 }
 
-/// 九键、九宫格数字的按键形状
+/// 九键的按键形状。数字键盘从九键打开时跟它，从字母键盘打开时跟字母键盘
 enum GridKeyShape: String, CaseIterable, Identifiable {
     case square, rounded, round
 
@@ -83,6 +83,7 @@ enum CandidateFill: String, CaseIterable, Identifiable {
 private enum LookKey {
     static let letterShape = "ifboard.theme.letter_key_shape"
     static let gridShape = "ifboard.theme.grid_key_shape"
+    static let numberPadWidePunct = "ifboard.theme.number_pad_wide_punct"
     static let font = "ifboard.theme.key_font"
     static let hMargin = "ifboard.theme.key_h_margin"
     static let vMargin = "ifboard.theme.key_v_margin"
@@ -142,6 +143,12 @@ extension SharedSettings {
     var gridKeyShape: GridKeyShape {
         get { choice(LookKey.gridShape, .square) }
         set { defaults.set(newValue.rawValue, forKey: LookKey.gridShape) }
+    }
+
+    /// 数字键盘：逗号、句号和数字键一样宽
+    var numberPadWidePunct: Bool {
+        get { flag(LookKey.numberPadWidePunct, true) }
+        set { defaults.set(newValue, forKey: LookKey.numberPadWidePunct) }
     }
 
     var keyFont: KeyFontChoice {
@@ -246,7 +253,8 @@ extension SharedSettings {
 
 extension SettingDescriptions {
     static let letterKeyShape = "26 键、符号页等。选「自定义」后可以调圆角和胶囊形"
-    static let gridKeyShape = "九键和九宫格数字"
+    static let gridKeyShape = "数字键盘从九键打开时用这个，从字母键盘打开时和字母键盘一样"
+    static let numberPadWidePunct = "好按，不容易按错；退格在右上角。关掉就是窄一些的逗号、句号，底排多放「!?#」和「=」"
     static let keyFont = "换成系统字体后，粗细和样子跟手机一致"
     static let keyMargin = "键盘总高度不变，间距大了按键就小一点"
     static let borderBeam = "键盘边缘走一圈淡淡的光。关闭过渡动画时不显示"

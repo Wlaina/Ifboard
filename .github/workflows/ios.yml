@@ -30,10 +30,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ios/.rime-cache
-          key: rime-prebuilt-1.18.0-pack.0.0.0-v1
+          key: rime-prebuilt-1.18.0-pack.0.0.0-v2
 
       - name: Prepare librime and precompile rime-ice data
-        run: bash ios/scripts/prepare-rime.sh
+        run: |
+          # 语法模型只用来测内存和长句，不进安装包；下不到就跳过那一项
+          GRAM="$RUNNER_TEMP/wanxiang.gram"
+          if curl -fsSL --retry 3 -o "$GRAM" https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram; then
+            export RIME_TEST_GRAMMAR="$GRAM"
+          fi
+          bash ios/scripts/prepare-rime.sh
 
       - name: Render app icon from Android launcher icon
         run: |
@@ -145,6 +151,7 @@ jobs:
           du -sh "$APPEX/RimeSharedData"/*
           echo "Appex RimeSharedData/build files:"
           ls -lh "$APPEX/RimeSharedData/build"
+          ls -lh "$APPEX/RimeSharedData/build_wanxiang"
 
       - uses: actions/upload-artifact@v4
         with:

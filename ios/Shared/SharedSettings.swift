@@ -25,6 +25,18 @@ enum LetterBoard: Equatable {
 }
 
 /// 中文输入方案（默认全拼）
+/// 全拼、双拼、九键共用的中文词库。两份都编译好随安装包带着，切换只是换引擎读的目录，学过的词不变
+enum PinyinDict: String, CaseIterable, Identifiable {
+    case ice, wanxiang
+
+    var id: String { rawValue }
+
+    var displayName: String { self == .wanxiang ? "万象拼音" : "雾凇拼音" }
+
+    /// `RimeSharedData` 里盖在 `build` 上面的目录；雾凇就是 `build` 本身
+    var overlay: String? { self == .wanxiang ? "build_wanxiang" : nil }
+}
+
 enum RimeSchema: String, CaseIterable, Identifiable {
     case rimeIce = "rime_ice"
     case t9
@@ -95,7 +107,7 @@ enum RimeSchema: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .rimeIce: return "全拼（雾凇拼音）"
+        case .rimeIce: return "全拼（\(statusLabel)）"
         case .doublePinyinAbc: return "智能 ABC 双拼"
         case .lunaPinyin: return "明月拼音（繁体）"
         default: return statusLabel
@@ -116,7 +128,7 @@ enum RimeSchema: String, CaseIterable, Identifiable {
     /// 状态面板磁贴与主 App 概览里显示的方案名称（对齐安卓 Rime status area）
     var statusLabel: String {
         switch self {
-        case .rimeIce: return "雾凇拼音"
+        case .rimeIce: return SharedSettings.shared.pinyinDict.displayName
         case .t9: return "中文九键"
         case .pinyin14: return "14 键拼音"
         case .pinyin18: return "18 键拼音"
@@ -357,6 +369,7 @@ enum SettingDescriptions {
     static let asciiPunct = "逗号、句号打成「,」「.」。和键盘面板里的「标点」是同一个开关"
     static let fullShape = "字母和标点打成全角。和键盘面板里的开关是同一个"
     static let traditionalization = "拼音、双拼默认出简体，打开后候选转成繁体；明月拼音、仓颉、速成、注音、粤语默认就是繁体，关掉后转成简体。键盘菜单里也能切换。"
+    static let pinyinDict = "全拼、双拼和九键都用它，学过的词换了也在。万象词多，配上下面的语法模型打长句更准"
     static let emoji = "打字时候选里带上对应的表情。和键盘面板里的开关是同一个"
     static let searchSingleChar = "用部件拆字查词时，单字排在前面"
 
@@ -409,6 +422,9 @@ final class SharedSettings {
         static let fullShape = "ifboard.rime.full_shape"
         static let traditionalization = "ifboard.rime.traditionalization"
         static let emoji = "ifboard.rime.emoji"
+        static let pinyinDict = "ifboard.rime.pinyin_dict"
+        static let grammarWanted = "ifboard.rime.grammar_wanted"
+        static let grammarProgress = "ifboard.rime.grammar_progress"
         static let searchSingleChar = "ifboard.rime.search_single_char"
 
         static let autoSpaceAfterPeriod = "ifboard.kb.auto_space_after_period"
@@ -962,6 +978,23 @@ final class SharedSettings {
     var rimeEmoji: Bool {
         get { bool(forKey: Key.emoji, default: true) }
         set { defaults.set(newValue, forKey: Key.emoji) }
+    }
+
+    var pinyinDict: PinyinDict {
+        get { defaults.string(forKey: Key.pinyinDict).flatMap(PinyinDict.init(rawValue:)) ?? .ice }
+        set { defaults.set(newValue.rawValue, forKey: Key.pinyinDict) }
+    }
+
+    /// 免费签名时 App 下的文件键盘看不到：App 里记下「要」或「不要」，键盘照着自己下载或删除
+    var grammarWanted: Bool {
+        get { bool(forKey: Key.grammarWanted, default: false) }
+        set { defaults.set(newValue, forKey: Key.grammarWanted) }
+    }
+
+    /// 键盘那边做到哪一步了，写给 App 显示：空、「done」，或一句说明
+    var grammarProgress: String {
+        get { defaults.string(forKey: Key.grammarProgress) ?? "" }
+        set { defaults.set(newValue, forKey: Key.grammarProgress) }
     }
 
     /// 辅码单字优先：false = 正常（正常 → 单字），true = 单字（单字 → 正常）；默认 false
@@ -1880,6 +1913,7 @@ extension SettingDescriptions {
     static let featureTransferEnabled = "在手机和电脑之间互相发送文件与照片。关闭后不发也不收，相关入口会隐藏"
     static let featureSyncEnabled = "关掉后停止一切同步，相关按钮也会收起。填好的内容会留着"
     static let ipadTwoFingerCursor = "两根手指在键盘上一起滑，光标跟着走"
+    static let accentScope = "只管设置界面和键盘菜单里的开关，不改按键。想换按键颜色，用上面的「皮肤」"
     static let accentOnKeyboard = "菜单里打开的磁贴、开关用上面选的颜色。自己挑了键盘颜色时不变"
     static let ipadNativeLayout = "退格在第一行末尾，回车在第二行末尾，两边都有大写键，右下角收起键盘。关掉就是放大的手机排法"
     static let ipadSplitKeyboard = "双手拿平板时用拇指打字。也可以在键盘上双指左右拉开，捏拢合回去"
@@ -3043,6 +3077,8 @@ extension SharedSettings {
     /// 导出可备份的偏好设置字典（严格排除设备号、配对密钥、密码、登录令牌与同步进度，规格 D）
     func exportBackupPreferences() -> [String: Any] {
         let excludedExact: Set<String> = [
+            "ifboard.rime.grammar_wanted",
+            "ifboard.rime.grammar_progress",
             "ifboard.clip.device_id",
             "ifboard.clip.dev_app",
             "ifboard.clip.dev_kb",
@@ -3094,6 +3130,8 @@ extension SharedSettings {
     @discardableResult
     func applyBackupPreferences(_ dict: [String: Any], hasLocalSyncCredentials: Bool = false) -> Int {
         let protectedKeys: Set<String> = [
+            "ifboard.rime.grammar_wanted",
+            "ifboard.rime.grammar_progress",
             "ifboard.clip.device_id",
             "ifboard.clip.dev_app",
             "ifboard.clip.dev_kb",

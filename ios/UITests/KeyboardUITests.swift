@@ -392,6 +392,29 @@ final class KeyboardUITests: XCTestCase {
         shot("方角-数字")
     }
 
+    /// 数字键盘：从字母键盘打开跟字母键盘的圆角，从九键打开跟九键；逗号、句号的宽度可以换回去
+    func testNumberPad() {
+        let t9 = "ifboard.rime.schema_id=t9|ifboard.theme.grid_key_shape="
+        for (set, label) in [("", "从26键"), (t9 + "square", "从九键-方角"), (t9 + "rounded", "从九键-圆角")] {
+            open(set)
+            tap("符号", "数字键盘")
+            usleep(400_000)
+            shot("数字键盘-\(label)")
+            tap("3", ".", "5", "0", "退格", "空格", "8")
+            expect("3.5 8", "\(label)：数字、句号、退格、空格都在")
+            // 逗号、句号和数字键一样宽，好按
+            XCTAssertEqual(key(".").frame.width, key("9").frame.width, accuracy: 1)
+            XCTAssertLessThan(key("退格").frame.maxY, key(".").frame.minY - 40, "退格要离句号远一点")
+        }
+        open("ifboard.theme.number_pad_wide_punct=false")
+        tap("符号", "数字键盘")
+        usleep(400_000)
+        shot("数字键盘-窄标点")
+        tap("3", ".", "5", "0", "退格", "=", "8")
+        expect("3.5=8", "关掉开关后底排有等号")
+        XCTAssertLessThan(key(".").frame.width, key("9").frame.width * 0.6)
+    }
+
     /// 按键形状、间距、角标、流光、候选样式、藏起来的磁贴
     func testMoreLooks() {
         open("ifboard.theme.letter_key_shape=round|ifboard.theme.grid_key_shape=square|ifboard.theme.key_h_margin=1|ifboard.theme.key_v_margin=3|ifboard.theme.punctuation_position=top_right_all|ifboard.theme.key_font=system|ifboard.theme.beam=true|ifboard.theme.beam_mode=always|ifboard.theme.beam_color=rainbow|ifboard.kb.candidate_fill=auto|ifboard.kb.expanded_candidate_style=flow")

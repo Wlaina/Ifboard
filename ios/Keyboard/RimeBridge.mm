@@ -115,6 +115,7 @@ static void IfboardRimeNotificationHandler(void *context_object,
     std::string _sharedDir;
     std::string _userDir;
     std::string _prebuiltDir;
+    std::string _stagingDir;
     // 想要的方案与开关：会话重建（词库同步会清掉全部会话）后照着恢复
     NSString *_wantedSchema;
     NSMutableDictionary<NSString *, NSNumber *> *_wantedOptions;
@@ -276,8 +277,16 @@ static void IfboardRimeNotificationHandler(void *context_object,
             traits.shared_data_dir = _sharedDir.c_str();
             traits.user_data_dir = _userDir.c_str();
             traits.prebuilt_data_dir = _prebuiltDir.c_str();
-            // staging_dir 也指向预编译目录，避免扩展读取不到 build/ 或尝试重新部署
-            traits.staging_dir = _prebuiltDir.c_str();
+            // 引擎先看 staging_dir，没有的再看 prebuilt_data_dir：万象只带自己的词典文件，其余共用 build。
+            // 平时两个都指向 build，避免扩展读取不到或尝试重新部署
+            _stagingDir = _prebuiltDir;
+            if (_overlayDirName.length > 0) {
+                NSString *overlay = [sharedDataDir stringByAppendingPathComponent:_overlayDirName];
+                if ([[NSFileManager defaultManager] fileExistsAtPath:overlay]) {
+                    _stagingDir = overlay.UTF8String;
+                }
+            }
+            traits.staging_dir = _stagingDir.c_str();
             traits.distribution_name = "Ifboard";
             traits.distribution_code_name = "Ifboard";
             traits.distribution_version = "0.7.0";

@@ -21,6 +21,9 @@ struct AccentPickerRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("主色")
                 .foregroundColor(AppTheme.text)
+            Text(SettingDescriptions.accentScope)
+                .font(.footnote)
+                .foregroundColor(AppTheme.muted)
             if expanded {
                 ForEach(AppAccent.Group.allCases) { group in
                     let list = AppAccent.allCases.filter { $0.group == group }

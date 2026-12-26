@@ -62,7 +62,7 @@ struct CategoryDetailRouter: View {
     private var inputContent: some View {
         switch route.category {
         case .languages: LanguagesSettingsView(store: store, highlightedId: highlightedId)
-        case .dictionary: DictionarySettingsView(dictSyncVM: dictSyncVM, highlightedId: highlightedId)
+        case .dictionary: DictionarySettingsView(store: store, dictSyncVM: dictSyncVM, highlightedId: highlightedId)
         case .candidates: CandidatesSettingsView(store: store, highlightedId: highlightedId)
         case .translate: TranslateSettingsView(store: store, highlightedId: highlightedId)
         case .gestures: GesturesSettingsView(store: store, highlightedId: highlightedId)
@@ -482,11 +482,25 @@ struct FuzzySettingsView: View {
 // MARK: - 词库与联想
 
 struct DictionarySettingsView: View {
+    @ObservedObject var store: SettingsStore
     @ObservedObject var dictSyncVM: DictSyncViewModel
     let highlightedId: String?
 
     var body: some View {
         Form {
+            Section(header: SectionTitle("拼音词库")) {
+                PickerRow(
+                    title: "当前拼音词库",
+                    note: SettingDescriptions.pinyinDict,
+                    selection: $store.pinyinDict,
+                    options: PinyinDict.allCases.map { ($0, $0 == .ice ? "雾凇拼音（默认）" : $0.displayName) }
+                )
+                .settingAnchor("pinyinDict", highlightedId: highlightedId)
+
+                GrammarModelRow()
+                    .settingAnchor("grammarModel", highlightedId: highlightedId)
+            }
+
             Section(header: SectionTitle("联想与短语")) {
                 NavigationLink {
                     PersonalCompletionsView()
@@ -1333,8 +1347,17 @@ struct KeyStyleSettingsView: View {
                 .settingAnchor("keyPillShape", highlightedId: highlightedId)
                 }
 
-                PickerRow(title: "九键和九宫格数字按键形状", note: SettingDescriptions.gridKeyShape, selection: $store.gridKeyShape, options: GridKeyShape.allCases.map { ($0, $0.displayName) })
+                PickerRow(title: "九键按键形状", note: SettingDescriptions.gridKeyShape, selection: $store.gridKeyShape, options: GridKeyShape.allCases.map { ($0, $0.displayName) })
                     .settingAnchor("gridKeyShape", highlightedId: highlightedId)
+            }
+
+            Section(header: SectionTitle("数字键盘")) {
+                SettingToggleRow(
+                    title: "逗号、句号和数字键一样宽",
+                    note: SettingDescriptions.numberPadWidePunct,
+                    isOn: $store.numberPadWidePunct
+                )
+                .settingAnchor("numberPadWidePunct", highlightedId: highlightedId)
             }
 
             Section(header: SectionTitle("边框与间距")) {
@@ -2291,6 +2314,7 @@ struct AboutSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("输入引擎：Rime / librime（BSD-3-Clause）")
                     Text("词库与方案：雾凇拼音 rime-ice（全拼、多种双拼与英文混输）")
+                    Text("词库：万象拼音 rime-wanxiang（amzxyz，CC BY 4.0，已去掉声调）")
                     Text("五笔、仓颉、速成、注音、笔画、明月拼音：Rime 官方方案（LGPL-3.0）")
                     Text("粤语拼音：rime-cantonese（CC BY 4.0）；墨奇音形：墨奇码")
                     Text("动态配色：Material Color Utilities HCT 色板算法")
