@@ -443,8 +443,12 @@ final class KeyboardUITests: XCTestCase {
         let red = redness("ifboard.theme.unified_color=true|ifboard.theme.accent=berry", "同一个颜色-莓紫")
         let green = redness("ifboard.theme.unified_color=true|ifboard.theme.accent=green", "同一个颜色-松绿")
         XCTAssertGreaterThan(red, green + 8, "换了主色，按键没跟着变")
-        let apart = redness("ifboard.theme.unified_color=false|ifboard.theme.style=native_neutral|ifboard.theme.accent=berry", "分开-无色")
-        XCTAssertLessThan(abs(apart), 6, "关掉以后按键还带着主色")
+        // 系统自带的灰本来就偏蓝，不能和 0 比：两种主色下按键一样，才是真的分开了
+        let split = "ifboard.theme.unified_color=false|ifboard.theme.style=native_neutral|ifboard.theme.accent="
+        let apartRed = redness(split + "berry", "分开-无色-莓紫")
+        let apartGreen = redness(split + "green", "分开-无色-松绿")
+        XCTAssertEqual(apartRed, apartGreen, accuracy: 1, "关掉以后按键还跟着主色变")
+        XCTAssertLessThan(apartRed, red - 8, "关掉以后按键还带着主色")
     }
 
     /// 聊天软件里的样子：回车键换成发送箭头
