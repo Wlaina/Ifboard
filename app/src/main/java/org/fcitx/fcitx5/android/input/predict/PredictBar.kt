@@ -68,6 +68,12 @@ class PredictBar(
         scroll.scrollTo(0, 0)
     }
 
+    /** 去掉一个，别的留着；一个都不剩时返回 false */
+    fun drop(s: NextWords.Suggestion): Boolean {
+        show(list.filter { it.word != s.word })
+        return list.isNotEmpty()
+    }
+
     private fun chip(i: Int) = TextView(context).apply {
         textSize = 18f
         gravity = Gravity.CENTER

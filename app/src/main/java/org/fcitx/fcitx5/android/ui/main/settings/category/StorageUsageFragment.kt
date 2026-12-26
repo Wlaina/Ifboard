@@ -411,7 +411,8 @@ class StorageUsageFragment : Fragment() {
             typeface = WarmPaperUi.MEDIUM
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             setTextColor(p.text)
-        })
+            isSingleLine = true
+        }, LinearLayout.LayoutParams(-2, -2))
         buildCategoryAction(usage)?.let { btn ->
             rightCol.addView(btn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6f) })
         }

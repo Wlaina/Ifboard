@@ -451,11 +451,11 @@ class InputView(
             menu.add(s.word).isEnabled = false
             if (s.learned) menu.item("忘掉这个接法") {
                 NextWords.forget(context, s)
-                endPredict()
+                if (!predictBarLazy.value.drop(s)) endPredict()
             }
             menu.item("以后不再显示") {
                 NextWords.hide(context, s.word)
-                endPredict()
+                if (!predictBarLazy.value.drop(s)) endPredict()
             }
             menu.item("关掉自动联想") {
                 NextWords.setEnabled(context, false)
