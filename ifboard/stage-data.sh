@@ -86,6 +86,12 @@ for f in $R/rime_ice.schema.yaml $R/double_pinyin*.schema.yaml; do
   grep -q 'lua_filter@\*ifb_codes' "$f" || sed -i '0,/^    - simplifier@emoji/s//    - lua_filter@*ifb_codes\n    - simplifier@emoji/' "$f"
   grep -q 'lua_filter@\*ifb_codes' "$f" || { echo "ifb_codes not added to $f" >&2; exit 1; }
 done
+# 点拼音栏改前面的拼音（ifb_caret.lua）：放在最前面，键盘发来的键值别的处理器不认识
+for f in $R/rime_ice.schema.yaml $R/double_pinyin*.schema.yaml $R/t9.schema.yaml; do
+  [ -f "$f" ] || continue
+  grep -q 'lua_processor@\*ifb_caret' "$f" || sed -i '0,/^  processors:.*$/s//&\n    - lua_processor@*ifb_caret/' "$f"
+  grep -q 'lua_processor@\*ifb_caret' "$f" || { echo "ifb_caret not added to $f" >&2; exit 1; }
+done
 # 墨奇音形（小鹤双拼 + 开源形码，四码上屏）
 mkdir -p $R/lua/sbxlm
 cp ifboard/data/schemas/moqi/*.yaml $R/

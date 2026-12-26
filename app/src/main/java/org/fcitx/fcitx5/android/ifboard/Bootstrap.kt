@@ -21,6 +21,9 @@ object Bootstrap {
         try {
             importOnUpdate(ctx, ext)
         } finally {
+            moveEnginePreedit(File(ext, "config/conf/rime.conf")) {
+                org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().keyboard.preeditInline.setValue(true)
+            }
             // 自学习新词 / 个人补全词条（ifb_learn.lua）：每次启动都检查（在首次导入之后，
             // 免得抢先建出只有一行的补丁文件），同步回来的配置缺了也会补上
             if (RimeSchemas.autoPatch(ctx)) {
@@ -50,6 +53,21 @@ object Bootstrap {
             }
             marker.writeText(stamp)
         }.onFailure { Timber.w(it, "Ifboard bootstrap failed") }
+    }
+
+    /**
+     * 引擎自己也有一个「编码显示模式」，选成写进输入框后，和设置里的「拼音显示在光标处」正好打架：
+     * 开关开着，光标处反而没有，关掉才有。只留设置里那一个；引擎里改过的人，照他的意思把开关打开。
+     */
+    internal fun moveEnginePreedit(conf: File, turnOn: () -> Unit) {
+        runCatching {
+            if (!conf.isFile) return
+            val old = conf.readText()
+            val line = Regex("(?m)^PreeditMode=\"?Composing text\"?[ \\t]*(\\r?)$")
+            if (!line.containsMatchIn(old)) return
+            turnOn()
+            SettingsSync.writeAtomically(conf, line.replace(old, "PreeditMode=\"Do not show\"$1").toByteArray(), System.currentTimeMillis())
+        }.onFailure { Timber.w(it, "move engine preedit failed") }
     }
 
     private const val CORRECTION_DROPPED = ".ifboard_correction_v2"

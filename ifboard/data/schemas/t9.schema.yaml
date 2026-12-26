@@ -43,6 +43,7 @@ engine:
     - lua_translator@*calc_translator
     - lua_translator@*force_gc
   filters:
+    - lua_filter@*ifb_spell                       # 把数字换成真正的拼音，拼音栏和光标处都看得懂
     - simplifier@emoji
     - simplifier@traditionalize
     - uniquifier

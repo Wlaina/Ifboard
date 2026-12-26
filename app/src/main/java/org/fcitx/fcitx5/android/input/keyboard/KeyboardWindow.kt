@@ -103,6 +103,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             textKeyboards.getOrPut(textLayout) { TextKeyboard.createForLayoutKey(context, theme, textLayout) }
         } else keyboards[currentKeyboardName]
 
+    /** 正在用的九键键盘，别的键盘时是 null */
+    val t9Keyboard: T9Keyboard? get() = currentKeyboard as? T9Keyboard
+
     /** 切换输入法或 Rime 方案后，换成对应的文字/九键/多键布局 */
     private fun syncTextLayout(ime: InputMethodEntry) {
         if (currentKeyboardName != TextKeyboard.Name || textLayoutFor(ime) == textLayout) return

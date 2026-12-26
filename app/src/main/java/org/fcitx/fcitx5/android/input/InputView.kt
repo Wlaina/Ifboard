@@ -867,7 +867,8 @@ class InputView(
             }
             if (!isDraggingFloating) {
                 (keyboardView.layoutParams as? LayoutParams)?.let { lp ->
-                    val (cx, cy) = clampFloatingPosition(lp.leftMargin, lp.bottomMargin)
+                    // 以拖好的位置为准：键盘临时变高被挤开后，变回来还回到原处
+                    val (cx, cy) = currentClampedFloatingPosition(floatingWidthPx)
                     if (cx != lp.leftMargin || cy != lp.bottomMargin) {
                         keyboardView.post {
                             if (isFloating && !isDraggingFloating && keyboardView.isAttachedToWindow) {
@@ -883,6 +884,7 @@ class InputView(
         windowManager.onWindowAttachedListener = { applyBottomInsetMode(it) }
 
         preedit.ui.roomWidth = { keyboardView.right - preedit.ui.root.left }
+        preedit.onTap = ::editPreedit
         add(preedit.ui.root, lParams(wrapContent, wrapContent) {
             above(keyboardView)
             startToStartOf(keyboardView)
@@ -1113,8 +1115,7 @@ class InputView(
                     endToEnd = unset
                     startOfParent()
                     bottomOfParent()
-                    leftMargin = nx
-                    bottomMargin = ny
+                    setFloatingMargins(nx, ny)
                 }
             } else {
                 keyboardView.updateLayoutParams<LayoutParams> {
@@ -1291,6 +1292,24 @@ class InputView(
         return x.coerceIn(pad, maxX) to y.coerceIn(minY, maxY)
     }
 
+    /** 点了拼音的第 [offset] 个字符：九键换这个音节的拼法，别的键盘把光标放过去 */
+    fun editPreedit(offset: Int, preeditText: String) {
+        val t9 = keyboardWindow.t9Keyboard
+        if (t9 != null) {
+            val syllable = org.fcitx.fcitx5.android.input.preedit.PreeditEdit.syllableAt(preeditText, offset)
+            t9.onEditingChanged = { s -> preedit.ui.mark(s?.let { it.start until it.end }) }
+            t9.editSyllable(syllable)
+            return
+        }
+        service.postFcitxJob {
+            if (inputMethodEntryCached.uniqueName != "rime") return@postFcitxJob
+            val at = preeditText.codePointCount(0, offset.coerceIn(0, preeditText.length))
+            val key = if (offset >= preeditText.length) org.fcitx.fcitx5.android.input.preedit.PreeditEdit.caretToEnd()
+            else org.fcitx.fcitx5.android.input.preedit.PreeditEdit.caret(at)
+            sendKey(key, org.fcitx.fcitx5.android.core.KeyStates.Virtual)
+        }
+    }
+
     private fun currentClampedFloatingPosition(cardW: Int): Pair<Int, Int> {
         val rawX = floatingXPref.getValue()
         val rawY = floatingYPref.getValue()
@@ -1301,11 +1320,17 @@ class InputView(
         return clampFloatingPosition(targetX, targetY, cardW)
     }
 
+    /** startOfParent() 会写 marginStart，重新排版时它盖掉 leftMargin，悬浮键盘就跑回最左边；两个一起写 */
+    private fun LayoutParams.setFloatingMargins(x: Int, y: Int) {
+        marginStart = x
+        leftMargin = x
+        bottomMargin = y
+    }
+
     private fun applyFloatingMargins(x: Int, y: Int) {
         val lp = keyboardView.layoutParams as? LayoutParams ?: return
         if (lp.leftMargin != x || lp.bottomMargin != y) {
-            lp.leftMargin = x
-            lp.bottomMargin = y
+            lp.setFloatingMargins(x, y)
             keyboardView.layoutParams = lp
             Glass.invalidateBlur(keyboardView)
             if (preedit.ui.root.isShown) {
@@ -1352,6 +1377,13 @@ class InputView(
                 Region.Op.UNION
             )
         }
+        collectPreeditRegion(region)
+        popup.collectTouchableRegions(region)
+    }
+
+    val preeditShown: Boolean get() = preedit.ui.root.isShown
+
+    fun collectPreeditRegion(region: Region) {
         val preeditRoot = preedit.ui.root
         if (preeditRoot.isShown && preeditRoot.width > 0 && preeditRoot.height > 0) {
             preeditRoot.getLocationInWindow(touchLoc)
@@ -1363,7 +1395,6 @@ class InputView(
                 Region.Op.UNION
             )
         }
-        popup.collectTouchableRegions(region)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

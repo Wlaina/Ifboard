@@ -39,6 +39,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Variant
 import org.fcitx.fcitx5.android.input.popup.PopupAction
+import org.fcitx.fcitx5.android.input.preedit.PreeditEdit
 import splitties.dimensions.dp
 import splitties.views.imageResource
 
@@ -127,6 +128,7 @@ class T9Keyboard(
     }
 
     override fun onAttach() {
+        editing = null
         pendingDigits.setLength(0)
         rebuildLeftStrip()
     }
@@ -148,6 +150,7 @@ class T9Keyboard(
     }
 
     override fun onAction(action: KeyAction, source: KeyActionListener.Source) {
+        editSyllable(null)
         when (action) {
             is KeyAction.FcitxKeyAction -> {
                 val ch = action.act.singleOrNull()
@@ -194,21 +197,52 @@ class T9Keyboard(
         super.onAction(action, source)
     }
 
-    /** 点音节时会先退掉旧编码再打新的，中间那一下「变空」不算打完 */
-    private var ignoreEmptyUntil = 0L
+    /** 正在改前面的哪个音节（点了拼音栏）；左侧列出它的其他拼法 */
+    private var editing: PreeditEdit.Syllable? = null
+
+    /** 改完或打了别的键，拼音栏上的底色要去掉 */
+    var onEditingChanged: ((PreeditEdit.Syllable?) -> Unit)? = null
+
+    /** 点了拼音栏里的一个音节；再点同一个就不改了 */
+    fun editSyllable(syllable: PreeditEdit.Syllable?) {
+        val next = syllable?.takeIf { it != editing }
+        if (next == editing) return
+        editing = next
+        onEditingChanged?.invoke(next)
+        rebuildLeftStrip()
+    }
+
+    private fun send(keys: List<KeySym>) = keys.forEach {
+        super.onAction(KeyAction.SymAction(it, KeyStates.Virtual), KeyActionListener.Source.Keyboard)
+    }
 
     /** 还有没有没上屏的编码。候选点掉、上屏以后左侧的音节就过时了，留着再点会删到已经上屏的字 */
     private var composing = false
 
     fun onCompositionState(active: Boolean) {
         composing = active
-        if (active || pendingDigits.isEmpty() || SystemClock.uptimeMillis() < ignoreEmptyUntil) return
+        if (!active) editSyllable(null)
+        if (active || pendingDigits.isEmpty()) return
         pendingDigits.setLength(0)
         rebuildLeftStrip()
     }
 
-    /** 点击左侧音节：退掉当前未锁定数字串，发送选中的精确拼音 + 分词符 + 剩余数字 */
+    /** 左侧点了一种拼法：换掉正在改的那个音节，后面没锁定的照样能接着选 */
+    private fun replaceEditing(target: PreeditEdit.Syllable, syllable: String) {
+        val rest = syllableToDigits(target.text).substring(syllable.length)
+        send(PreeditEdit.replaceAt(target.start, if (rest.isEmpty()) syllable else "$syllable'$rest"))
+        if (target.lettersAfter < pendingDigits.length) {
+            val tail = pendingDigits.substring(pendingDigits.length - target.lettersAfter)
+            pendingDigits.setLength(0)
+            pendingDigits.append(rest).append(tail)
+        }
+        editSyllable(null)
+        rebuildLeftStrip()
+    }
+
+    /** 点击左侧音节：把还没锁定的数字换成选中的精确拼音 + 分词符 + 剩余数字，一次换完 */
     private fun pickSyllable(syllable: String) {
+        editing?.let { return replaceEditing(it, syllable) }
         val raw = pendingDigits.toString()
         if (raw.isEmpty() || syllable.length > raw.length) return
         if (!composing) {
@@ -216,23 +250,8 @@ class T9Keyboard(
             rebuildLeftStrip()
             return
         }
-        ignoreEmptyUntil = SystemClock.uptimeMillis() + 400L
         val remainder = raw.substring(syllable.length)
-        repeat(raw.length) {
-            super.onAction(
-                KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_BackSpace), KeyStates.Virtual),
-                KeyActionListener.Source.Keyboard
-            )
-        }
-        for (c in syllable) {
-            super.onAction(KeyAction.FcitxKeyAction(c.toString()), KeyActionListener.Source.Keyboard)
-        }
-        if (remainder.isNotEmpty()) {
-            super.onAction(KeyAction.FcitxKeyAction("'"), KeyActionListener.Source.Keyboard)
-            for (d in remainder) {
-                super.onAction(KeyAction.FcitxKeyAction(d.toString()), KeyActionListener.Source.Keyboard)
-            }
-        }
+        send(PreeditEdit.replaceTail(raw.length, if (remainder.isEmpty()) syllable else "$syllable'$remainder"))
         pendingDigits.setLength(0)
         pendingDigits.append(remainder)
         rebuildLeftStrip()
@@ -241,7 +260,7 @@ class T9Keyboard(
     private fun rebuildLeftStrip() {
         stripColumn.removeAllViews()
         val cellH = (strip.height / 4.3f).toInt().coerceAtLeast(dp(38))
-        val digits = pendingDigits.toString()
+        val digits = editing?.let { syllableToDigits(it.text) } ?: pendingDigits.toString()
         val syllables = if (digits.isNotEmpty()) matchSyllables(digits) else emptyList()
         if (syllables.isNotEmpty()) {
             for (syl in syllables) {

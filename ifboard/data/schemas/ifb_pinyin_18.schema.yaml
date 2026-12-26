@@ -15,10 +15,26 @@ schema:
   description: |
     18 键全拼布局（Q WE RT Y U IO P / A SD FG H JK L / Z XC V BN M），兼顾大键帽与低重码，共用 rime_ice 词库
 
+engine:
+  # 滤镜照抄雾凇，只在最前面加一个：把代表字母换成真正的拼音（要赶在别的滤镜改掉注释之前）
+  filters:
+    - lua_filter@*ifb_spell
+    - lua_filter@*corrector
+    - reverse_lookup_filter@radical_reverse_lookup
+    - lua_filter@*autocap_filter
+    - lua_filter@*v_filter
+    - lua_filter@*pin_cand_filter
+    - lua_filter@*long_word_filter
+    - lua_filter@*reduce_english_filter
+    - simplifier@emoji
+    - simplifier@traditionalize
+    - lua_filter@*search@radical_pinyin
+    - uniquifier
+
 translator:
   dictionary: rime_ice
   prism: ifb_pinyin_18
-  spelling_hints: 8
+  spelling_hints: 100
   comment_format: []
 
 speller:

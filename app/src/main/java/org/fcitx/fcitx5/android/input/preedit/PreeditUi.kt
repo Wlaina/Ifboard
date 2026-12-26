@@ -10,6 +10,7 @@ import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.RectShape
 import android.text.Spanned
 import android.text.SpannedString
+import android.text.style.BackgroundColorSpan
 import android.text.style.DynamicDrawableSpan
 import android.view.View
 import android.widget.LinearLayout
@@ -96,7 +97,47 @@ open class PreeditUi(
         view.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    /** 现在显示的拼音（不含光标和前面的提示），给点按定位用 */
+    private var shownPreedit = ""
+    private var shownPrefix = 0
+    private var shownCursor = -1
+
+    /** 正在改的音节在拼音里的范围，加个底色 */
+    private var marked: IntRange? = null
+
+    /**
+     * 手指点在拼音栏的 [x]（相对 [root]）：返回对应拼音的第几个字符；点在最后面的空白处返回拼音的长度。
+     * 没有拼音（只有提示文字、滑行预览）时返回 null
+     */
+    fun offsetAt(x: Float, y: Float): Int? {
+        if (shownPreedit.isEmpty() || upView.visibility != View.VISIBLE) return null
+        var i = upView.getOffsetForPosition(x - upView.left, (y - upView.top).coerceIn(0f, upView.height - 1f))
+        if (shownCursor in 0 until i) i--
+        return (i - shownPrefix).coerceIn(0, shownPreedit.length)
+    }
+
+    fun preeditText(): String = shownPreedit
+
+    /** 给第 [range] 个字符加底色，null 是去掉 */
+    fun mark(range: IntRange?) {
+        if (marked == range) return
+        marked = range
+        val text = android.text.SpannableString(upView.text)
+        text.getSpans(0, text.length, MarkSpan::class.java).forEach(text::removeSpan)
+        if (range != null) {
+            fun shift(i: Int) = (shownPrefix + i).let { if (shownCursor in 0 until it) it + 1 else it }
+            val a = shift(range.first).coerceIn(0, text.length)
+            val b = shift(range.last + 1).coerceIn(a, text.length)
+            text.setSpan(MarkSpan(theme.genericActiveBackgroundColor), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        upView.text = text
+    }
+
+    private class MarkSpan(color: Int) : BackgroundColorSpan(androidx.core.graphics.ColorUtils.setAlphaComponent(color, 96))
+
     fun updateOverride(text: String) {
+        shownPreedit = ""
+        marked = null
         visible = text.isNotEmpty()
         updateTextView(upView, text, visible)
         updateTextView(downView, "", false)
@@ -120,6 +161,10 @@ open class PreeditUi(
             }
         }
         val downString = inputPanel.auxDown.toSpannedString(activeBkg)
+        shownPreedit = inputPanel.preedit.toString()
+        shownPrefix = if (inputPanel.auxUp.isEmpty()) 0 else inputPanel.auxUp.length
+        shownCursor = if (upCursor < 0 || upCursor == upString.length) -1 else upCursor
+        marked = null
         val hasUp = upString.isNotEmpty()
         val hasDown = downString.isNotEmpty()
         visible = hasUp || hasDown

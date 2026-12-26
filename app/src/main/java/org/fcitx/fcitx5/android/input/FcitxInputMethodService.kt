@@ -1411,7 +1411,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             outInsets.apply {
                 contentTopInsets = inputViewLocation[1]
                 visibleTopInsets = inputViewLocation[1]
-                touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
+                // 拼音栏浮在键盘上边，要能点；没有拼音时键盘上面的点按照旧都给应用
+                if (view?.preeditShown == true) {
+                    touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+                    touchableRegion.set(0, inputViewLocation[1], decorView.width, decorView.height)
+                    view.collectPreeditRegion(touchableRegion)
+                } else {
+                    touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
+                }
             }
         } else {
             val n = decorView.findViewById<View>(android.R.id.navigationBarBackground)?.height ?: 0
@@ -1790,6 +1797,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             if (position != composingText.cursor) {
                 // cursor in InvokeActionEvent counts by "UTF-8 characters"
                 val codePointPosition = composingText.codePointCountUntil(position)
+                if (inlinePreedit()) {
+                    // 拼音写在输入框里时，点它和点拼音栏一样
+                    inputView?.editPreedit(position, composingText.toString())
+                    return
+                }
                 postFcitxJob {
                     if (updateIndex != cursorUpdateIndex) return@postFcitxJob
                     Timber.d("handleCursorUpdate: move fcitx cursor to $codePointPosition")

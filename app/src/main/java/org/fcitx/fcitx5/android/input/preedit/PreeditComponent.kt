@@ -56,6 +56,7 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
                 }
             }
             root.clipToOutline = true
+            installTap(root)
             root.visibility = View.INVISIBLE
             root.addOnLayoutChangeListener { v, l, t, r, b, oldL, oldT, oldR, oldB ->
                 if (l == oldL && t == oldT && r == oldR && b == oldB) return@addOnLayoutChangeListener
@@ -64,6 +65,29 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
                     Glass.invalidateBlur(v)
                 }
             }
+        }
+    }
+
+    /** 点了拼音栏的第几个字符；第二个参数是整段拼音 */
+    var onTap: ((Int, String) -> Unit)? = null
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun installTap(root: View) {
+        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        var downX = 0f
+        var moved = false
+        root.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { downX = ev.x; moved = false }
+                android.view.MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(ev.x - downX) > slop) moved = true
+                android.view.MotionEvent.ACTION_UP -> if (!moved && !glidePreviewing) {
+                    ui.offsetAt(ev.x, ev.y)?.let { i ->
+                        org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(root)
+                        onTap?.invoke(i, ui.preeditText())
+                    }
+                }
+            }
+            true
         }
     }
 

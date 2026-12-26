@@ -30,6 +30,12 @@ class AddonConfigFragment : FcitxPreferenceFragment() {
                 )
             }
         }
+        // 拼音写在哪儿由「候选与标点」里的「拼音显示在光标处」管，这里再放一个会互相打架；选了「上屏预览」的还能改回来
+        if (addon == "rime" && raw.findByName("cfg")?.findByName("PreeditMode")?.value != "Commit preview") {
+            raw.findByName("desc")?.subItems?.forEach { group ->
+                group.subItems = group.subItems?.filterNot { it.name == "PreeditMode" || it.name == "PreeditCursorPositionAtBeginning" }?.toTypedArray()
+            }
+        }
         return raw
     }
 
