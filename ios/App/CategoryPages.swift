@@ -1368,7 +1368,7 @@ struct KeyStyleSettingsView: View {
 
             Section(header: SectionTitle("数字键盘")) {
                 SettingToggleRow(
-                    title: "逗号、句号和数字键一样宽",
+                    title: "九宫格数字键盘：逗号、句号加宽",
                     note: SettingDescriptions.numberPadWidePunct,
                     isOn: $store.numberPadWidePunct
                 )

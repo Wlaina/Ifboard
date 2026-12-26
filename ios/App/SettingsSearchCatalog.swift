@@ -1193,8 +1193,8 @@ enum SettingsSearchCatalog {
             id: "numberPadWidePunct",
             category: .keyStyle,
             sectionTitle: "数字键盘",
-            title: "逗号、句号和数字键一样宽",
-            subtitle: "九宫格数字键盘的排法，关掉就窄一些",
+            title: "九宫格数字键盘：逗号、句号加宽",
+            subtitle: "打数字的九宫格，逗号、句号和数字键一样宽，默认关",
             keywords: "数字键盘 九宫格 小键盘 逗号 句号 小数点 宽 大 退格 布局 排列 sz szjp dh jh"
         ),
         SearchableSettingItem(

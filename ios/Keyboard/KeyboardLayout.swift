@@ -236,7 +236,7 @@ enum KeyboardLayout {
         splitGapRatio: CGFloat = 0,
         splitTwins: Bool = false,
         padNative: Bool = false,
-        widePunct: Bool = true,
+        widePunct: Bool = false,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }

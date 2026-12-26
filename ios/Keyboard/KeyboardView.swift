@@ -276,7 +276,7 @@ final class KeyboardView: UIView {
     }
 
     /// 数字键盘：逗号、句号和数字键一样宽
-    var numberPadWidePunct = true {
+    var numberPadWidePunct = false {
         didSet { if oldValue != numberPadWidePunct { relayout() } }
     }
 

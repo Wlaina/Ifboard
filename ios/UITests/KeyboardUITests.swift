@@ -396,7 +396,7 @@ final class KeyboardUITests: XCTestCase {
     func testNumberPad() {
         let t9 = "ifboard.rime.schema_id=t9|ifboard.theme.grid_key_shape="
         for (set, label) in [("", "从26键"), (t9 + "square", "从九键-方角"), (t9 + "rounded", "从九键-圆角")] {
-            open(set)
+            open(set + "|ifboard.theme.number_pad_wide_punct=true")
             tap("符号", "数字键盘")
             usleep(400_000)
             shot("数字键盘-\(label)")
@@ -406,12 +406,13 @@ final class KeyboardUITests: XCTestCase {
             XCTAssertEqual(key(".").frame.width, key("9").frame.width, accuracy: 1)
             XCTAssertLessThan(key("退格").frame.maxY, key(".").frame.minY - 40, "退格要离句号远一点")
         }
-        open("ifboard.theme.number_pad_wide_punct=false")
+        // 默认不加宽
+        open()
         tap("符号", "数字键盘")
         usleep(400_000)
         shot("数字键盘-窄标点")
         tap("3", ".", "5", "0", "退格", "=", "8")
-        expect("3.5=8", "关掉开关后底排有等号")
+        expect("3.5=8", "默认的底排有等号")
         XCTAssertLessThan(key(".").frame.width, key("9").frame.width * 0.6)
     }
 
