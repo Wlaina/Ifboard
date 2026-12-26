@@ -632,6 +632,17 @@ final class SharedSettings {
         cachedAppGroupContainerURL = containerURL
         resolvedDefaults = suite
         cacheLock.unlock()
+        decideUnifiedColor(suite, appGroup: available)
+    }
+
+    /// 只在还没定过时写一次；要赶在别的设置写进去之前，所以跟着存储位置一起定
+    private func decideUnifiedColor(_ d: UserDefaults, appGroup: Bool) {
+        // 启动参数里带的不算存过
+        let passed = d.volatileDomain(forName: UserDefaults.argumentDomain)
+        let keys = Set(d.dictionaryRepresentation().keys).subtracting(passed.keys)
+        guard !keys.contains(UnifiedColorRule.key) else { return }
+        let shared = appGroup ? [:] : SettingsBridge.shared.sharedValues()
+        d.set(UnifiedColorRule.initialValue(localKeys: keys, shared: shared), forKey: UnifiedColorRule.key)
     }
 
     var defaults: UserDefaults {
@@ -911,9 +922,9 @@ final class SharedSettings {
         set { defaults.set(Int(newValue), forKey: PolishSettingsKey.appAccentCustom) }
     }
 
-    /// 软件和键盘用同一个颜色。没动过这个开关的：自己挑过键盘颜色就保持分开，不改掉人家选好的
+    /// 软件和键盘用同一个颜色。新装的开着，从旧版更新上来的关着，见 `decideUnifiedColor`
     var unifiedColor: Bool {
-        get { defaults.object(forKey: PolishSettingsKey.unifiedColor) as? Bool ?? (themeStyle == .nativeNeutral) }
+        get { defaults.object(forKey: PolishSettingsKey.unifiedColor) as? Bool ?? true }
         set { defaults.set(newValue, forKey: PolishSettingsKey.unifiedColor) }
     }
 
@@ -1939,10 +1950,10 @@ extension SettingDescriptions {
     static let featureTransferEnabled = "在手机和电脑之间互相发送文件与照片。关闭后不发也不收，相关入口会隐藏"
     static let featureSyncEnabled = "关掉后停止一切同步，相关按钮也会收起。填好的内容会留着"
     static let ipadTwoFingerCursor = "两根手指在键盘上一起滑，光标跟着走"
-    static let accentScope = "只管设置界面和键盘菜单里的开关，不改按键。想换按键颜色，用下面的「皮肤」"
+    static let accentScope = "设置界面用的颜色。键盘的颜色在下面的「键盘皮肤」里换"
     static let accentScopeAll = "设置界面和整块键盘都用它"
-    static let unifiedColor = "选一次主色，两边一起变。关掉后，键盘可以单独选皮肤，也能选和 iPhone 自带键盘一样的无色"
-    static let accentOnKeyboard = "菜单里打开的磁贴、开关用上面选的颜色。自己挑了键盘颜色时不变"
+    static let unifiedColor = "打开：换主色，键盘跟着变。关掉：键盘用下面选的皮肤，也能选和 iPhone 自带键盘一样的无色"
+    static let accentOnKeyboard = "菜单里打开的磁贴和开关用主色。自己挑了键盘颜色时不变"
     static let ipadNativeLayout = "退格在第一行末尾，回车在第二行末尾，两边都有大写键，右下角收起键盘。关掉就是放大的手机排法"
     static let ipadSplitKeyboard = "双手拿平板时用拇指打字。也可以在键盘上双指左右拉开，捏拢合回去"
     static let ipadSplitGap = "占整个键盘的比例"
@@ -1988,7 +1999,7 @@ private enum PolishSettingsKey {
     static let appAccent = "ifboard.theme.accent"
     static let appAccentCustom = "ifboard.theme.accent_custom"
     static let accentOnKeyboard = "ifboard.theme.accent_on_keyboard"
-    static let unifiedColor = "ifboard.theme.unified_color"
+    static let unifiedColor = UnifiedColorRule.key
     static let ipadNativeLayout = "ifboard.ipad.native_layout"
     static let letterScalePercent = "ifboard.kb.letter_scale"
     static let hapticStyle = "ifboard.kb.haptic_style"
@@ -3201,6 +3212,8 @@ extension SharedSettings {
             defaults.set(v, forKey: k)
             applied += 1
         }
+        // 旧版的备份里没有这一项：按旧版的样子恢复，不拿主色盖掉备份里的键盘颜色
+        if effective[UnifiedColorRule.key] == nil { unifiedColor = false }
         reloadHotCache()
         reloadPolishHotCache()
         return applied

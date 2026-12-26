@@ -1202,15 +1202,6 @@ struct AppearanceSettingsView: View {
                     isOn: $store.unifiedColor
                 )
                 .settingAnchor("unifiedColor", highlightedId: highlightedId)
-
-                if !store.unifiedColor {
-                SettingToggleRow(
-                    title: "键盘也用这个颜色",
-                    note: SettingDescriptions.accentOnKeyboard,
-                    isOn: $store.accentOnKeyboard
-                )
-                .settingAnchor("accentOnKeyboard", highlightedId: highlightedId)
-                }
             }
 
             Section(header: SectionTitle("键盘皮肤")) {
@@ -1219,6 +1210,12 @@ struct AppearanceSettingsView: View {
                     seedARGB: store.unifiedColor ? store.accentSeedARGB : store.customSeedARGB
                 )
                 .warmCardRow()
+
+                if store.unifiedColor {
+                    Text("键盘现在跟着主色，上面是预览。想单独选皮肤，先关掉「软件和键盘用同一个颜色」")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                }
 
                 if !store.unifiedColor {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1287,6 +1284,13 @@ struct AppearanceSettingsView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
                 .warmCardRow()
+
+                SettingToggleRow(
+                    title: "键盘菜单用主色",
+                    note: SettingDescriptions.accentOnKeyboard,
+                    isOn: $store.accentOnKeyboard
+                )
+                .settingAnchor("accentOnKeyboard", highlightedId: highlightedId)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {

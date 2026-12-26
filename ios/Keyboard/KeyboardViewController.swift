@@ -4198,10 +4198,11 @@ final class KeyboardViewController: UIInputViewController,
 
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle) {
         triggerKeyPressFeedback()
+        let followed = SharedSettings.shared.unifiedColor
         SharedSettings.shared.themeStyle = style
         SharedSettings.shared.unifiedColor = false // 自己挑了键盘颜色，就是要和软件分开
         updateAppearance(force: true)
-        candidateBar.showToast("主题配色：\(style.displayName)")
+        candidateBar.showToast("主题配色：\(style.displayName)" + (followed ? "，不再跟着主色" : ""))
     }
 
     func statusPanel(_ panel: StatusPanelView, didSelectCustomSeedARGB argb: UInt32, silent: Bool) {

@@ -137,6 +137,9 @@ final class SettingsBridge {
         return changedLocally
     }
 
+    /// 另一侧留在钥匙串里的设置，只看不合并
+    func sharedValues() -> [String: Any] { readRemote().compactMapValues { $0.value } }
+
     // MARK: 钥匙串读写
 
     private struct Entry { let value: Any?; let ts: Double }

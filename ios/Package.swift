@@ -68,6 +68,7 @@ let package = Package(
                 "SyncInvite.swift",
                 "T9Syllables.swift",
                 "Translate.swift",
+                "UnifiedColorRule.swift",
                 "WordLearner.swift",
             ]
         ),

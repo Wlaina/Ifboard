@@ -1,0 +1,56 @@
+name: iOS update from 1.7.3
+
+# 全新安装和从 1.7.3 覆盖更新，各装一遍看键盘颜色；只在动到这条规则时跑
+on:
+  push:
+    branches: ["ios-*"]
+    paths:
+      - 'ios/Shared/UnifiedColorRule.swift'
+      - 'ios/scripts/update-test.sh'
+      - '.github/workflows/ios-update.yml'
+
+concurrency:
+  group: ios-update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      OLD: 1b1542feed0b31d9f7ce0c68f09fdd5d853b9537 # iOS 1.7.3（build 29）
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.OLD }}
+          path: old
+      - uses: actions/cache@v4
+        with:
+          path: ios/.rime-cache
+          key: rime-prebuilt-1.18.0-pack.0.0.0-v2
+      - name: Build both versions
+        run: |
+          set -o pipefail
+          brew install xcodegen librsvg > /dev/null
+          pip3 install --break-system-packages -q pillow
+          mkdir -p ios/.rime-cache && cp -R ios/.rime-cache old/ios/.rime-cache
+          for d in old .; do (
+            cd $d
+            bash ios/scripts/prepare-rime.sh > prepare.log 2>&1 || { tail -40 prepare.log; exit 1; }
+            python3 ios/scripts/android-icon-to-svg.py app/src/main/res ios/build-icon.svg
+            rsvg-convert -w 1024 -h 1024 -b '#D97757' ios/build-icon.svg -o ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+            cd ios && xcodegen generate
+            xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ui ARCHS=$(uname -m) \
+              CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build-for-testing | grep -E 'error:|TEST BUILD|BUILD'
+          ) || exit 1; done
+      - name: Install and compare
+        run: |
+          P=ios/build-ui/Build/Products/Debug-iphonesimulator/Ifboard.app
+          bash ios/scripts/update-test.sh old/$P $P shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-shots
+          path: shots

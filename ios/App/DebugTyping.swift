@@ -10,7 +10,8 @@ enum DebugTyping {
     static let kind = ProcessInfo.processInfo.environment["IFB_TYPING"]
 
     static func applySettings() {
-        guard kind != nil else { return }
+        // IFB_KEEP：上一个版本留下的设置原样用，看更新后变没变
+        guard kind != nil, ProcessInfo.processInfo.environment["IFB_KEEP"] == nil else { return }
         // 上一项用例改过的设置、切到的英文都不能带到这一项
         SharedSettings.shared.debugReset()
         for pair in (ProcessInfo.processInfo.environment["IFB_SET"] ?? "").split(separator: "|") {

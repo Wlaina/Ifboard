@@ -1130,15 +1130,15 @@ enum SettingsSearchCatalog {
             category: .appearance,
             sectionTitle: "颜色",
             title: "软件和键盘用同一个颜色",
-            subtitle: "选一次主色，两边一起变；关掉后分开选",
+            subtitle: "换主色，键盘跟着变；关掉后键盘单独选皮肤",
             keywords: "同步 统一 合并 分开 主题色 键盘颜色 软件颜色 主色 皮肤 theme color sync tb zts"
         ),
         SearchableSettingItem(
             id: "accentOnKeyboard",
             category: .appearance,
-            sectionTitle: "颜色",
-            title: "键盘也用这个颜色",
-            subtitle: "键盘上打开的磁贴、开关用主色",
+            sectionTitle: "键盘皮肤",
+            title: "键盘菜单用主色",
+            subtitle: "菜单里打开的磁贴和开关用主色",
             keywords: "主色 键盘 颜色 accent zs"
         ),
         SearchableSettingItem(
