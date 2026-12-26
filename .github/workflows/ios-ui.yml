@@ -36,15 +36,22 @@ jobs:
             only: testPinyin testHideAndReturn testPadLayout testHomeSearch testPanels testSettingsPages testTurnedOffSchemaStaysOff
     runs-on: macos-15
     timeout-minutes: 100
+    env:
+      # 提交说明里写 [只测 testA testB]：只在 iPhone 13 mini 上跑这几项，查问题时不用等全套
+      MSG: ${{ github.event.head_commit.message }}
+      RUN: ${{ !contains(github.event.head_commit.message, '[只测 ') || matrix.device == 'iPhone 13 mini' }}
     steps:
       - uses: actions/checkout@v4
+        if: env.RUN == 'true'
 
       - uses: actions/cache@v4
+        if: env.RUN == 'true'
         with:
           path: ios/.rime-cache
           key: rime-prebuilt-1.18.0-pack.0.0.0-v1
 
       - name: Prepare data and project
+        if: env.RUN == 'true'
         run: |
           bash ios/scripts/prepare-rime.sh > prepare.log 2>&1 || { tail -40 prepare.log; exit 1; }
           brew install xcodegen librsvg > /dev/null
@@ -53,6 +60,7 @@ jobs:
           cd ios && xcodegen generate
 
       - name: Build for simulator
+        if: env.RUN == 'true'
         run: |
           set -o pipefail
           cd ios && xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests \
@@ -62,7 +70,7 @@ jobs:
             build-for-testing | grep -E 'error:|TEST BUILD|BUILD'
 
       - name: Install iOS 15.5 runtime
-        if: matrix.os == '15'
+        if: matrix.os == '15' && env.RUN == 'true'
         run: |
           # 必须等编译完再装：安装运行时会重启模拟器服务，正在编译的图标会失败
           sudo rm -rf /Applications/Xcode_26* /Applications/Xcode_16.[0-3]* /Applications/Xcode_16.app
@@ -70,6 +78,7 @@ jobs:
           sudo "$(which xcodes)" runtimes install "iOS 15.5" --no-color | tail -3
 
       - name: Enable the keyboard and run
+        if: env.RUN == 'true'
         run: |
           set +e
           APP=ios/build-ui/Build/Products/Debug-iphonesimulator/Ifboard.app
@@ -86,7 +95,8 @@ jobs:
           ")
           echo "device: $TYPE on $R"
           DEV=$(xcrun simctl create kb "$TYPE" "$R") || exit 1
-          ONLY=(); for t in ${{ matrix.only }}; do ONLY+=("-only-testing:KeyboardUITests/KeyboardUITests/$t"); done
+          LIST="${{ matrix.only }}"; case "$MSG" in *'[只测 '*) LIST="${MSG#*\[只测 }"; LIST="${LIST%%]*}";; esac
+          ONLY=(); for t in $LIST; do ONLY+=("-only-testing:KeyboardUITests/KeyboardUITests/$t"); done
           boot() { xcrun simctl boot $DEV; xcrun simctl bootstatus $DEV -b > /dev/null; }
           boot
           xcrun simctl install $DEV "$APP"
@@ -130,7 +140,7 @@ jobs:
           exit $CODE
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && env.RUN == 'true'
         with:
           name: keyboard-shots-${{ matrix.device }}
           path: ios/shots

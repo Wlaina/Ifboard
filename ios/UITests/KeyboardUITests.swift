@@ -218,6 +218,56 @@ final class KeyboardUITests: XCTestCase {
         key(name).coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
     }
 
+    /// 按住空格移过光标以后，接着打拼音，候选栏要照常出来、点得上
+    func testCandidatesAfterCursorPad() {
+        func pad(_ dx: CGFloat, dy: CGFloat = 0, hold: TimeInterval = 0.9) {
+            let a = key("空格").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            a.press(forDuration: hold, thenDragTo: a.withOffset(CGVector(dx: dx, dy: dy)))
+            usleep(500_000)
+        }
+        func check(_ note: String, _ word: String = "你") {
+            usleep(700_000)
+            shot(note)
+            print("光标后候选 \(note)：输入框=\(text)")
+            let c = app.staticTexts[word].firstMatch
+            XCTAssertTrue(c.waitForExistence(timeout: 3) && c.isHittable, "\(note)：候选栏里没有「\(word)」")
+        }
+        for schema in ["", "ifboard.rime.schema_id=double_pinyin_flypy"] {
+            let tag = schema.isEmpty ? "全拼" : "小鹤"
+            // 没在打字时移光标
+            open(schema)
+            type(schema.isEmpty ? "nihao " : "nihc ")
+            pad(-40)
+            type("ni")
+            check("\(tag) 移到中间再打")
+            // 按住了但没滑
+            open(schema)
+            type("ni ")
+            pad(0)
+            type("ni")
+            check("\(tag) 只按住不滑")
+            // 正在打字时移光标
+            open(schema)
+            type("ni")
+            pad(-14)
+            check("\(tag) 打字中左移一点")
+            type("ni")
+            check("\(tag) 打字中左移一点再打")
+            open(schema)
+            type("ni")
+            pad(-120)
+            shot("\(tag) 打字中一直左移")
+            type("ni")
+            check("\(tag) 打字中一直左移再打")
+            // 不按住，直接在空格上划
+            open(schema)
+            type("nini ")
+            pad(-40, hold: 0.03)
+            type("ni")
+            check("\(tag) 直接划空格再打")
+        }
+    }
+
     func testSlideOnSpacePicksCandidate() {
         open("ifboard.kb.candidate_slide=space")
         type("nihao")
