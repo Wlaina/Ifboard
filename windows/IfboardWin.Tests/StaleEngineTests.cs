@@ -23,6 +23,7 @@ public class StaleEngineTests
         Assert.Equal(["微信", "Google Chrome", "记事本", "Excel", "QQ"], names);
         Assert.Equal("微信、Google Chrome、记事本、Excel 等 5 个程序", StaleEngine.Describe(names));
         Assert.Equal("微信", StaleEngine.Describe(["微信"]));
+        Assert.Equal(["Claude", "微信"], StaleEngine.Names(["claude.exe", "微信", "ifboardengine.exe"]));
     }
 
     [Fact]

@@ -37,8 +37,17 @@ public static class StaleEngine
 
     /// <summary>Ifboard 自己不算；系统的后台程序说不出名字也关不掉，合成一句「重启电脑」由界面写</summary>
     internal static IReadOnlyList<string> Names(IEnumerable<string> raw) =>
-        raw.Select(n => n.Trim()).Where(n => n.Length > 0 && !n.StartsWith("Ifboard", StringComparison.OrdinalIgnoreCase))
+        raw.Select(Tidy).Where(n => n.Length > 0 && !n.StartsWith("Ifboard", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    /// <summary>没写名字的程序只有文件名：claude.exe 显示成 Claude</summary>
+    private static string Tidy(string name)
+    {
+        name = name.Trim();
+        if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return name;
+        name = name[..^4];
+        return name.Length > 0 ? char.ToUpper(name[0]) + name[1..] : name;
+    }
 
     /// <summary>「Chrome、微信、记事本」，多了就写「等 9 个」</summary>
     public static string Describe(IReadOnlyList<string> names, int show = 4) =>
