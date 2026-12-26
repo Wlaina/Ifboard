@@ -111,4 +111,21 @@
     <string name="ifb_key_font_system">System font and weight</string>
     <string name="ifb_beam_dim">Always very faint</string>
     <string name="ifb_beam_level">Light brightness</string>
+    <string name="ifb_floating_opacity">Floating keyboard opacity</string>
+    <string name="ifb_landscape_floating">Float automatically in landscape</string>
+    <string name="ifb_landscape_floating_remember">Remember last landscape state</string>
+    <string name="ifb_toolbar_end_button">Rightmost toolbar button</string>
+    <string name="ifb_toolbar_end_voice">Voice input</string>
+    <string name="ifb_toolbar_end_hide">Hide keyboard</string>
+    <string name="ifb_lang_key_right">Language key next to Return</string>
+    <string name="ifb_lang_key_words">Show 中/英 on the language key</string>
+    <string name="ifb_split_symbol_key">Separate symbol and number keys</string>
+    <string name="ifb_return_long_press">Long-press Return</string>
+    <string name="ifb_return_newline">New line</string>
+    <string name="ifb_return_floating">Toggle floating keyboard</string>
+    <string name="ifb_voice_hold_keep">Keep listening after releasing space</string>
+    <string name="ifb_hold_voice_release">Release to finish</string>
+    <string name="ifb_hold_voice_up">Slide up to cancel</string>
+    <string name="ifb_hold_voice_cancel">Release to cancel</string>
+    <string name="ifb_hold_voice_back">Slide back to continue</string>
 </resources>

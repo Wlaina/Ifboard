@@ -69,7 +69,7 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
 
     protected fun isLandscapeFor(orientation: Int = resources.configuration.orientation): Boolean =
         orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                !AppPrefs.getInstance().keyboard.floatingKeyboard.getValue()
+                !AppPrefs.getInstance().keyboard.floatingNow
 
     protected val isLandscapeMode: Boolean
         get() = isLandscapeFor()

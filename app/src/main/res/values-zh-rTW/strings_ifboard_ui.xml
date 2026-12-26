@@ -104,4 +104,21 @@
     <string name="ifb_key_font_system">系統字體（跟隨粗細）</string>
     <string name="ifb_beam_dim">一直很淡</string>
     <string name="ifb_beam_level">流光的亮度</string>
+    <string name="ifb_floating_opacity">懸浮鍵盤的不透明度</string>
+    <string name="ifb_landscape_floating">橫屏自動懸浮</string>
+    <string name="ifb_landscape_floating_remember">記住上次橫屏的樣子</string>
+    <string name="ifb_toolbar_end_button">最右邊的按鈕</string>
+    <string name="ifb_toolbar_end_voice">語音輸入</string>
+    <string name="ifb_toolbar_end_hide">收起鍵盤</string>
+    <string name="ifb_lang_key_right">地球鍵放到右邊</string>
+    <string name="ifb_lang_key_words">地球鍵顯示「中/英」</string>
+    <string name="ifb_split_symbol_key">符號和數字分成兩個鍵</string>
+    <string name="ifb_return_long_press">長按 Enter</string>
+    <string name="ifb_return_newline">換行</string>
+    <string name="ifb_return_floating">開關懸浮鍵盤</string>
+    <string name="ifb_voice_hold_keep">放開空白鍵後繼續聽</string>
+    <string name="ifb_hold_voice_release">放開結束</string>
+    <string name="ifb_hold_voice_up">上滑取消</string>
+    <string name="ifb_hold_voice_cancel">放開取消</string>
+    <string name="ifb_hold_voice_back">滑回來繼續說</string>
 </resources>

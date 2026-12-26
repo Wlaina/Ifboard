@@ -26,6 +26,9 @@ import org.fcitx.fcitx5.android.ifboard.UpdateCenterActivity
 import org.fcitx.fcitx5.android.ifboard.UpdateUi
 import org.fcitx.fcitx5.android.ifboard.UserDicts
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
+import org.fcitx.fcitx5.android.ifboard.predict.NextWords
+import org.fcitx.fcitx5.android.ifboard.predict.PredictAmount
+import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
@@ -40,6 +43,10 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
     private var wanxiangUpdatePref: Preference? = null
     private var gramStatusPref: Preference? = null
     private var gramDeletePref: Preference? = null
+    private var predictAmount: Preference? = null
+    private var predictLearn: Preference? = null
+    private var predictHidden: Preference? = null
+    private var predictClear: Preference? = null
     private var checkingRimeIce = false
     private var checkingWanxiang = false
 
@@ -126,7 +133,18 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             }
         }
 
-        screen.addSection("联想与短语") {
+        screen.addSection("自动联想") {
+            addPreference(switch(NextWords.PREF, "猜下一个词", "打完一个词，菜单栏上接着给出可能的下一个词。前面没有字时不出；全在手机上算，不联网", false) {
+                if (it) NextWords.prepare(ctx) else NextWords.release()
+                renderPredict(it)
+            })
+            predictAmount = addKeyedPreference(NextWords.PREF_AMOUNT, "出多少") { choosePredictAmount() }
+            predictLearn = switch(NextWords.PREF_LEARN, "记住你常接的词", "同样的两个词连着打过两次，下次就排在前面", true) {}.also { addPreference(it) }
+            predictHidden = addKeyedPreference("ifb_predict_hidden", "不再显示的词") { editPredictHidden() }
+            predictClear = addKeyedPreference("ifb_predict_clear", "清空联想记录") { clearPredict() }
+        }
+
+        screen.addSection("补全与短语") {
             addKeyedPreference(
                 key = "ifb_dict_completions",
                 title = "个人补全词条",
@@ -480,6 +498,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
     override fun onResume() {
         super.onResume()
         renderAll()
+        renderPredict()
         refreshDisk()
     }
 
@@ -577,5 +596,71 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 }
                 .onFailure { if (it !is kotlinx.coroutines.CancellationException) Toast.makeText(ctx, it.message ?: "检查失败", Toast.LENGTH_SHORT).show() }
         }
+    }
+
+    // ---------------------------------------------------------------- 自动联想
+
+    private fun switch(key: String, title: String, summary: String, default: Boolean, onChange: (Boolean) -> Unit) =
+        androidx.preference.SwitchPreferenceCompat(requireContext()).apply {
+            this.key = key
+            this.title = title
+            this.summary = summary
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            setDefaultValue(default)
+            setOnPreferenceChangeListener { _, v -> onChange(v == true); true }
+        }
+
+    private fun renderPredict(on: Boolean = context?.let(NextWords::enabled) == true) {
+        val ctx = context ?: return
+        listOf(predictAmount, predictLearn, predictHidden, predictClear).forEach { it?.isVisible = on }
+        predictAmount?.summary = NextWords.amount(ctx).let { "${it.title}：${it.summary}" }
+        val app = ctx.applicationContext
+        lifecycleScope.launch {
+            val (hidden, learned) = withContext(Dispatchers.IO) { NextWords.hidden(app).size to NextWords.learnedCount(app) }
+            predictHidden?.summary = if (hidden == 0) "长按联想出来的词，可以让它以后不再出现" else "$hidden 个，点按可以放回来"
+            predictClear?.summary = if (learned == 0) "还没有记录" else "记了 $learned 种接法，点按清空"
+            predictClear?.isEnabled = learned > 0
+        }
+    }
+
+    private fun choosePredictAmount() {
+        val ctx = requireContext()
+        val all = PredictAmount.entries
+        AlertDialog.Builder(ctx)
+            .setTitle("联想出多少？")
+            .setSingleChoiceItems(all.map { WarmPaperUi.choice(ctx, it.title, it.summary) }.toTypedArray(), all.indexOf(NextWords.amount(ctx))) { d, i ->
+                d.dismiss()
+                androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx).edit().putString(NextWords.PREF_AMOUNT, all[i].key).apply()
+                renderPredict()
+            }
+            .setNegativeButton("取消", null).create().showWarm()
+    }
+
+    private fun editPredictHidden() {
+        val ctx = requireContext()
+        val words = NextWords.hidden(ctx)
+        if (words.isEmpty()) return
+        val picked = BooleanArray(words.size)
+        AlertDialog.Builder(ctx)
+            .setTitle("把哪些词放回来？")
+            .setMultiChoiceItems(words.toTypedArray(), picked) { _, i, on -> picked[i] = on }
+            .setPositiveButton("放回来") { _, _ ->
+                NextWords.unhide(ctx, words.filterIndexed { i, _ -> picked[i] })
+                renderPredict()
+            }
+            .setNegativeButton("取消", null).create().showWarm()
+    }
+
+    private fun clearPredict() {
+        val ctx = requireContext()
+        AlertDialog.Builder(ctx)
+            .setTitle("清空联想记录？")
+            .setMessage("只忘掉你常接着打的词，打字学到的词和不再显示的词都不受影响。")
+            .setPositiveButton("清空") { _, _ ->
+                NextWords.clearLearned(ctx)
+                renderPredict()
+            }
+            .setNegativeButton("取消", null).create().showWarm(destructive = true)
     }
 }

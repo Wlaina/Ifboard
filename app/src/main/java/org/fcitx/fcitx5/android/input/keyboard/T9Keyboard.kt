@@ -27,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.Keep
+import androidx.core.view.allViews
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
@@ -47,7 +48,7 @@ import splitties.views.imageResource
 class T9Keyboard(
     context: Context,
     theme: Theme
-) : BaseKeyboard(context, theme, Layout.also {
+) : BaseKeyboard(context, theme, BottomRow.apply(Layout, BottomRow.current()).also {
     KeyMarginOverride.dp = 2.4f
     KeyMarginOverride.noPill = true
     KeyMarginOverride.radiusDp = ThemeManager.prefs.gridKeyRadiusDp().toFloat()
@@ -147,6 +148,29 @@ class T9Keyboard(
         rebuildLeftStrip()
         space.mainText.text = TextKeyboard.spaceLabel(ime)
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
+        lang.showLanguage(ime, theme)
+        shownIme = ime
+        updatePunct()
+    }
+
+    private var shownIme: InputMethodEntry? = null
+    private var chinesePunct = false
+
+    /** 逗号、句号写成真正打出来的样子 */
+    private fun updatePunct() {
+        chinesePunct = shownIme?.let(PunctCaps::chinese) == true
+        punctKeys.forEach { PunctCaps.show(it, PunctCaps.of((it.def as KeyDef.Appearance.Text).displayText, chinesePunct)) }
+    }
+
+    private val punctKeys by lazy {
+        allViews.filterIsInstance<TextKeyView>().filter { (it.def as? KeyDef.Appearance.Text)?.displayText in setOf(",", ".") }.toList()
+    }
+
+    @Keep
+    private val punctListener = ManagedPreference.OnChangeListener<Boolean> { _, _ -> updatePunct() }
+
+    init {
+        AppPrefs.getInstance().internal.punctEnglish.registerOnChangeListener(punctListener)
     }
 
     override fun onAction(action: KeyAction, source: KeyActionListener.Source) {

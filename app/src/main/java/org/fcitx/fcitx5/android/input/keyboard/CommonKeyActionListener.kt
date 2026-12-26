@@ -274,9 +274,12 @@ class CommonKeyActionListener :
                     }
                 }
                 is KeyAction.FloatingKeyboardToggleAction -> ContextCompat.getMainExecutor(service).execute {
-                    val pref = org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().keyboard.floatingKeyboard
-                    pref.setValue(!pref.getValue())
+                    kbdPrefs.setFloating(!kbdPrefs.floatingNow)
                     windowManager.attachWindow(KeyboardWindow)
+                }
+                is KeyAction.NewlineAction -> service.postFcitxJob {
+                    commitAndReset()
+                    service.lifecycleScope.launch { service.commitNewline() }
                 }
                 is KeyAction.KeySwipeCommandAction -> runSwipeCommand(action.command)
                 is KeyAction.UndoAction -> service.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true)

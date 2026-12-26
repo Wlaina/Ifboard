@@ -33,7 +33,9 @@ class TextKeyboard(
     private val layoutSpec: KeyboardLayoutSpec = KeyboardCatalog.defaultEnglish,
     customKeys: List<List<KeyDef>>? = null,
     private val fixedLayoutId: String? = null
-) : BaseKeyboard(context, theme, customKeys ?: KeyboardCatalog.buildKeyLayout(layoutSpec)) {
+) : BaseKeyboard(
+    context, theme, BottomRow.apply(customKeys ?: KeyboardCatalog.buildKeyLayout(layoutSpec), BottomRow.current())
+) {
 
     constructor(
         context: Context,
@@ -607,6 +609,24 @@ class TextKeyboard(
     private var punctuationMapping: Map<String, String> = mapOf()
     private fun transformPunctuation(p: String) = if (signKeys) p else punctuationMapping.getOrDefault(p, p)
 
+    /** 逗号、句号键现在打出来的是不是中文标点 */
+    private var chinesePunct = false
+    private var shownIme: InputMethodEntry? = null
+
+    @Keep
+    private val punctListener = ManagedPreference.OnChangeListener<Boolean> { _, _ -> shownIme?.let(::updatePunct) }
+
+    init {
+        AppPrefs.getInstance().internal.punctEnglish.registerOnChangeListener(punctListener)
+    }
+
+    private fun updatePunct(ime: InputMethodEntry) {
+        val on = PunctCaps.chinese(ime)
+        if (on == chinesePunct) return
+        chinesePunct = on
+        updatePunctuationKeys()
+    }
+
     override fun onAction(action: KeyAction, source: KeyActionListener.Source) {
         // any key typed after a glide: its runner-up words are no longer relevant
         GlideAlternates.clear()
@@ -722,6 +742,9 @@ class TextKeyboard(
         space.mainText.text = spaceLabel(ime)
         // subtle terracotta dot, only noticeable when looking closely
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
+        shownIme = ime
+        updatePunct(ime)
+        lang.showLanguage(ime, theme)
         if (capsState != CapsState.None) {
             switchCapsState()
         }
@@ -730,7 +753,7 @@ class TextKeyboard(
     private fun transformPopupPreview(c: String): String {
         if (c.length != 1) return c
         if (c[0].isLetter()) return transformAlphabet(c)
-        return transformPunctuation(c)
+        return PunctCaps.of(transformPunctuation(c), chinesePunct)
     }
 
     /** 滑动能打出来的，长按菜单里也放一份：键帽上的小符号、用户自己设的文字 */
@@ -873,10 +896,9 @@ class TextKeyboard(
                 }
             } else {
                 it.def as KeyDef.Appearance.Text
-                it.mainText.text = it.def.displayText.let { str ->
-                    if (str.length != 1 || str[0].run { isLetter() || isWhitespace() }) return@forEach
-                    transformPunctuation(str)
-                }
+                val str = it.def.displayText
+                if (str.length != 1 || str[0].run { isLetter() || isWhitespace() }) return@forEach
+                PunctCaps.show(it, PunctCaps.of(transformPunctuation(str), chinesePunct))
             }
         }
     }

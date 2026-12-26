@@ -23,5 +23,8 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
         screen.addSection("按键") {
             addManaged(kb, "keyboard_long_press_delay", "keep_keyboard_letters_uppercase", "ifb_caps_separator")
         }
+        screen.addSection("最下面一排") {
+            addManaged(kb, "ifb_split_symbol_key", "ifb_return_long_press")
+        }
     }
 }

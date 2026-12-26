@@ -38,8 +38,10 @@ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.status.QuickActionLayout
+import org.fcitx.fcitx5.android.input.bar.ToolbarEndButton
 import org.fcitx.fcitx5.android.input.keyboard.DeviceType
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
+import org.fcitx.fcitx5.android.ifboard.predict.NextWords
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
@@ -551,6 +553,11 @@ class SetupGuideFragment : Fragment() {
         ui.label(this, "打字")
         switch("滑行输入", "手指划过字母就能打字，适合英文和小鹤双拼", kb.glideTyping)
         switch("英文自动纠正", "按空格时改正拼错的单词", kb.englishAutoCorrect)
+        val next = ui.toggle(this, "自动联想", "打完一个词，接着猜下一个词。全在手机上算，不联网", NextWords.enabled(requireContext())) {
+            NextWords.setEnabled(requireContext(), it)
+            if (it) NextWords.prepare(requireContext()) else NextWords.release()
+        }
+        habitRefresh += { context?.let { c -> next.show(NextWords.enabled(c)) } }
         ui.label(this, "键盘上显示什么")
         toolbarCard = card("菜单栏和磁贴", "") {
             openSettings(SettingsRoute.QuickActions)
@@ -579,8 +586,14 @@ class SetupGuideFragment : Fragment() {
         switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols, more)
         switch("英文句首大写", "句子开头自动切到大写", kb.englishAutoCapitalize, more)
         switch("双击空格输入句号", "只在英文键盘里有效", kb.englishDoubleSpacePeriod, more)
+        switch("符号和数字分成两个键", "「?123」变成「符」和「123」，各去各的键盘", kb.splitSymbolKey, more)
         switch("地球键", "点一下切换中英文。常用的不止两种时，可以在「输入方案与语言」里改成只在最近两种之间切", kb.showLangSwitchKey, more)
-        switch("语音按钮", "菜单栏右边的麦克风", kb.showVoiceInputButton, more)
+        val endVoice = ui.toggle(
+            more, "语音按钮", "菜单栏最右边放麦克风；关掉就换成「收起键盘」",
+            kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice
+        ) { kb.toolbarEndButton.setValue(if (it) ToolbarEndButton.Voice else ToolbarEndButton.HideKeyboard) }
+        habitRefresh += { endVoice.show(kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice) }
+        if (!DeviceType.isTablet) switch("横屏自动悬浮", "玩游戏、发弹幕时，键盘变成小窗口，少挡画面", kb.landscapeFloating, more)
         switch("边框流光", "键盘弹出时，边缘走一圈淡淡的光。想一直亮着、换个颜色，到「主题与颜色」里选", ThemeManager.prefs.borderBeam, more)
     }
 
@@ -661,7 +674,7 @@ class SetupGuideFragment : Fragment() {
             kb.spaceSwipeMoveCursor.getValue() -> card("在空格上左右滑", "左右移动光标")
         }
         card("从删除键向左滑 / 向上滑", "选中删除 / 清空输入框")
-        card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 字母键上滑 / 下滑」里打开")
+        card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 按键上滑 / 下滑」里打开")
         // 只说现在真的能用的
         val candidateGestures = listOfNotNull(
             ("左右拖" to "看后面的词").takeIf { kb.candidateBarScroll.getValue() },

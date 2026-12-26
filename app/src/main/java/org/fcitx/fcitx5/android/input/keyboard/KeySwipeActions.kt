@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 字母键上滑 / 下滑的自定义动作。没有设置的键照旧输入符号。
+ * Ifboard: 按键上滑 / 下滑的自定义动作。没有设置的字母键照旧输入符号。
  * 保存为一段文本：每行「字母=动作」；上下都能滑时，上滑单独记成「字母^=动作」（旧版本不认识就跳过）。
+ * 字母以外的键用大写代号，见 [SwipeKey]，上滑和下滑总是分开记。
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
@@ -114,6 +115,10 @@ object KeySwipeActions {
         else -> resolve(all()[letter], restSilent)
     }
 
+    /** 字母以外的键；null 是没设过，照旧 */
+    fun get(key: SwipeKey, up: Boolean): KeySwipeBinding? =
+        if (!enabled) null else (if (up) allUp() else all())[key.code]
+
     /** 给这个键设过的文字，长按菜单里也放一份。滑动关着时也算 */
     fun textsOf(letter: Char): List<String> = if (!enabled) emptyList() else
         listOfNotNull(all()[letter], allUp()[letter]).filterIsInstance<KeySwipeBinding.Text>().map { it.text }.distinct()
@@ -143,7 +148,7 @@ object KeySwipeActions {
         val sep = if (up) "^=" else "="
         for (line in raw.lineSequence()) {
             // 不认识的动作（例如更新版本写的）直接跳过，这个键回到默认的符号
-            if (line.length < sep.length + 2 || line[0] !in 'a'..'z' || !line.startsWith(sep, 1)) continue
+            if (line.length < sep.length + 2 || !known(line[0]) || !line.startsWith(sep, 1)) continue
             val value = line.substring(1 + sep.length)
             out[line[0]] = if (value.startsWith(TEXT_PREFIX)) {
                 val text = unescape(value.substring(TEXT_PREFIX.length))
@@ -155,6 +160,8 @@ object KeySwipeActions {
         }
         return out
     }
+
+    private fun known(c: Char) = c in 'a'..'z' || SwipeKey.ofCode(c) != null
 
     private fun unescape(s: String): String = buildString {
         var i = 0

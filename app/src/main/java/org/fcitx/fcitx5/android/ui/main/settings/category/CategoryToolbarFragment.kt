@@ -26,13 +26,13 @@ class CategoryToolbarFragment : CategoryPreferenceFragment(AppPrefs.getInstance(
             ) {
                 navigateWithAnim(SettingsRoute.QuickActions)
             }
-            addManaged(kb, "expand_toolbar_by_default")
+            addManaged(kb, "ifb_toolbar_end_button", "expand_toolbar_by_default")
         }
         screen.addSection("面板") {
             addManaged(kb, "ifb_panel_back_right", "ifb_remember_number_pad", "reset_keyboard_on_focus_change")
         }
         screen.addSection("键盘形态") {
-            addManaged(kb, "floating_keyboard")
+            addManaged(kb, "floating_keyboard", "ifb_floating_opacity", "ifb_landscape_floating", "ifb_landscape_floating_remember")
         }
     }
 }

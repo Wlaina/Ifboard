@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.ai.AiEndpoint
+import org.fcitx.fcitx5.android.ifboard.voice.DoubaoVoice
 import org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr
 import org.fcitx.fcitx5.android.ifboard.voice.OfflineVoiceModel
 import org.fcitx.fcitx5.android.ifboard.voice.PreciseVoiceModel
@@ -46,6 +47,11 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
     private var enabledPref: Preference? = null
     private var preciseSwitch: Preference? = null
     private var hotwordsPref: Preference? = null
+    private var doubaoSwitch: Preference? = null
+    private var doubaoKey: Preference? = null
+    private var doubaoResource: Preference? = null
+    private var doubaoTest: Preference? = null
+    private var doubaoClear: Preference? = null
     private var aiCategory: PreferenceCategory? = null
     private var aiPref: Preference? = null
     private var aiSetupPref: Preference? = null
@@ -56,8 +62,8 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
     override fun highlightTargetKey(): String? = args.highlightKey
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
-        screen.addSection("语音按钮") {
-            addManaged(AppPrefs.getInstance().keyboard, "show_voice_input_button", "preferred_voice_input")
+        screen.addSection("语音输入时") {
+            addManaged(AppPrefs.getInstance().keyboard, "preferred_voice_input")
             addSwitch(SchemeChip.PREF_VOICE, "说话时显示当前方案", "菜单栏上的小标签，写着在用离线、AI 还是手机系统的识别")
         }
         screen.addSection("离线识别") {
@@ -77,6 +83,13 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
             hotwordsPref = addSwitch(
                 VoiceHotwords.PREF, "认识你常用的词", "打字时学到的人名、术语，说话时也更容易认对。只在手机上用"
             ) { reload() }
+        }
+        screen.addSection("豆包语音（可以不用）") {
+            doubaoSwitch = addSwitch(DoubaoVoice.PREF_ENABLED, "优先用豆包识别", "说中文和英文时用它，要联网。连不上时自动换成离线或系统识别") { renderSaved() }
+            doubaoKey = addKeyedPreference("ifb_voice_doubao_key", "豆包密钥") { editDoubao() }
+            doubaoResource = addKeyedPreference(DoubaoVoice.PREF_RESOURCE, "开通的是哪一种") { chooseDoubaoResource() }
+            doubaoTest = addKeyedPreference("ifb_voice_doubao_test", "试着连一下", "发半秒静音过去，看密钥能不能用") { testDoubao() }
+            doubaoClear = addKeyedPreference("ifb_voice_doubao_clear", "删掉豆包密钥") { clearDoubao() }
         }
         aiCategory = screen.addSection("AI（可以不用）") {
             aiPref = addKeyedPreference(VoiceAi.PREF, "让 AI 改准") { chooseAi() }
@@ -139,6 +152,7 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
         super.onResume()
         refreshDisk()
         VoiceRefiner.resetAi()
+        DoubaoVoice.resetPause()
         render()
     }
 
@@ -166,6 +180,11 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
         precisePref?.isVisible = base || precise || PreciseVoiceModel.busy
         preciseSwitch?.isVisible = base && precise
         hotwordsPref?.isVisible = base && precise
+        val doubao = DoubaoVoice.configured(ctx)
+        listOf(doubaoSwitch, doubaoResource, doubaoTest, doubaoClear).forEach { it?.isVisible = doubao }
+        doubaoKey?.summary = if (doubao) "已保存，只存在这台手机上"
+        else "火山引擎官方的语音识别，认得很准。要在它的控制台开通「豆包流式语音识别」，把密钥填到这里。说的话会发给它，费用由它收取"
+        doubaoResource?.summary = DoubaoVoice.resource(ctx).title
         // AI 是接在离线识别后面的，没有离线识别就用不上
         aiCategory?.isVisible = base
         // 改用手机系统的识别时，后面这几步都不会走到
@@ -211,6 +230,69 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
                 .setPositiveButton("下载") { _, _ -> m.start(ctx) }
                 .setNegativeButton("以后再说", null).create().showWarm()
         }
+    }
+
+    private fun editDoubao() {
+        val ctx = requireContext()
+        formDialog(
+            ctx, "豆包密钥",
+            "打开火山引擎控制台的「豆包语音」，新版控制台复制 API Key，只填第一格。旧版控制台把 Access Token 填第一格、APP ID 填第二格。加密后只存在这台手机上"
+        ) { ui, box ->
+            val had = DoubaoVoice.configured(ctx)
+            val key = ui.edit(box, if (had) "已保存，留空则不改" else "API Key 或 Access Token", secret = true)
+            val app = ui.edit(box, "APP ID（新版控制台不用填）", if (had) DoubaoVoice.appId(ctx) else "")
+            val save = save@{
+                val k = key.text.toString().trim()
+                val a = app.text.toString().trim()
+                if ((k + a).any { it.code !in 33..126 }) return@save "里面有空格或中文，再检查一下"
+                if (k.isEmpty() && !had) return@save "还没填密钥"
+                DoubaoVoice.save(ctx, k.ifEmpty { DoubaoVoice.key(ctx) }, a)
+                render()
+                testDoubao()
+                null
+            }
+            save
+        }
+    }
+
+    private fun chooseDoubaoResource() {
+        val ctx = requireContext()
+        val all = DoubaoVoice.Resource.entries
+        AlertDialog.Builder(ctx)
+            .setTitle("开通的是哪一种？")
+            .setSingleChoiceItems(all.map { "豆包流式语音识别 " + it.title }.toTypedArray(), all.indexOf(DoubaoVoice.resource(ctx))) { d, i ->
+                d.dismiss()
+                sp.edit().putString(DoubaoVoice.PREF_RESOURCE, all[i].name).apply()
+                DoubaoVoice.resetPause()
+                render()
+                testDoubao()
+            }
+            .setNegativeButton("取消", null).create().showWarm()
+    }
+
+    private var testingDoubao = false
+
+    private fun testDoubao() {
+        val ctx = context ?: return
+        if (testingDoubao) return
+        testingDoubao = true
+        doubaoTest?.summary = "正在连接…"
+        DoubaoVoice.check(ctx) { why ->
+            testingDoubao = false
+            doubaoTest?.summary = if (why == null) "能用，对着键盘说话试试" else "没成功：$why"
+        }
+    }
+
+    private fun clearDoubao() {
+        val ctx = requireContext()
+        AlertDialog.Builder(ctx)
+            .setTitle("删掉豆包密钥？")
+            .setMessage("语音输入会改用离线识别或手机系统的识别。")
+            .setPositiveButton("删掉") { _, _ ->
+                DoubaoVoice.save(ctx, "", "")
+                render()
+            }
+            .setNegativeButton("取消", null).create().showWarm(destructive = true)
     }
 
     private fun chooseAi() {

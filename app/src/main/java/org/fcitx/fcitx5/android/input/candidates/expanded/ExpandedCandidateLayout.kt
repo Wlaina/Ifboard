@@ -125,7 +125,7 @@ class ExpandedCandidateLayout(context: Context, theme: Theme) : ConstraintLayout
         id = R.id.expanded_candidate_view
 
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                !AppPrefs.getInstance().keyboard.floatingKeyboard.getValue()
+                !AppPrefs.getInstance().keyboard.floatingNow
         val inset = dp(if (landscape) keyVerticalMarginLandscape else keyVerticalMargin)
         tabsContainer.background =
             singleSideBorderDrawable(dp(1), theme.dividerColor, Gravity.RIGHT, inset)

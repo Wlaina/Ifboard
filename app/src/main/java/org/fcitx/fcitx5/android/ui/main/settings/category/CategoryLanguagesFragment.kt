@@ -97,6 +97,8 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             addManaged(
                 kb,
                 "show_lang_switch_key",
+                "ifb_lang_key_words",
+                "ifb_lang_key_right",
                 "lang_switch_key_behavior"
             )
         }

@@ -18,6 +18,7 @@ import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesOrientation
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
+import org.fcitx.fcitx5.android.input.bar.ToolbarEndButton
 import org.fcitx.fcitx5.android.input.keyboard.LangSwitchBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.ui.common.AppAccent
@@ -71,6 +72,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val punctEnglish = bool("punct_english", false)
         /** 刚在设置里改过，等键盘出来时告诉引擎 */
         val punctPending = bool("punct_pending", false)
+
+        /** 开着「横屏自动悬浮」时，横屏里手动停靠了 */
+        val landscapeDocked = bool("ifb_landscape_docked", false)
     }
 
     inner class Advanced : ManagedPreferenceCategory(R.string.advanced, sharedPreferences) {
@@ -229,12 +233,58 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             summary = R.string.floating_keyboard_summary
         )
 
-        val showVoiceInputButton =
-            switch(R.string.show_voice_input_button, "show_voice_input_button", true)
+        /** 悬浮时能透出多少后面的内容：100 是不透明 */
+        val floatingOpacity: ManagedPreference.PInt
+        val floatingOpacityLandscape: ManagedPreference.PInt
+
+        init {
+            val (primary, secondary) = twinInt(
+                R.string.ifb_floating_opacity,
+                R.string.portrait, "ifb_floating_opacity", 100,
+                R.string.landscape, "ifb_floating_opacity_landscape", 100,
+                40, 100, "%", 5
+            )
+            floatingOpacity = primary
+            floatingOpacityLandscape = secondary
+        }
+
+        /** 手机横过来就变成悬浮键盘，不挡游戏和视频 */
+        val landscapeFloating = switch(R.string.ifb_landscape_floating, "ifb_landscape_floating", false)
+
+        /** 开着：上次横屏是悬浮还是停靠，这次还那样。关着：每次横过来都先悬浮 */
+        val landscapeFloatingRemember =
+            switch(R.string.ifb_landscape_floating_remember, "ifb_landscape_floating_remember", false) { landscapeFloating.getValue() }
+
+        private val landscapeNow
+            get() = org.fcitx.fcitx5.android.utils.appContext.resources.configuration.orientation ==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+        /** 现在是不是悬浮着：自己打开的，或者横过来自动变的 */
+        val floatingNow: Boolean
+            get() = if (landscapeFloating.getValue() && landscapeNow) !internal.landscapeDocked.getValue()
+            else floatingKeyboard.getValue()
+
+        /** 开着「横屏自动悬浮」时，横屏和竖屏各记各的 */
+        fun setFloating(on: Boolean) {
+            if (landscapeFloating.getValue() && landscapeNow) internal.landscapeDocked.setValue(!on)
+            else floatingKeyboard.setValue(on)
+        }
+
+        /** 菜单栏最右边放麦克风还是「收起键盘」。以前是「显示语音按钮」开关，关掉就是收起键盘 */
+        val toolbarEndButton = enumList(
+            R.string.ifb_toolbar_end_button, "ifb_toolbar_end_button",
+            if (sharedPreferences.getBoolean("show_voice_input_button", true)) ToolbarEndButton.Voice
+            else ToolbarEndButton.HideKeyboard
+        )
         // 收起麦克风以后，长按空格和磁贴照样能说话，所以不跟着变灰
         val preferredVoiceInput = voiceInputPreference(
             R.string.preferred_voice_input, "preferred_voice_input", ""
         )
+
+        /** 长按空格说话：默认松手就停，打开后松手接着听，要自己点停止 */
+        val voiceHoldKeep = switch(R.string.ifb_voice_hold_keep, "ifb_voice_hold_keep", false) {
+            spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.Voice
+        }
 
         val expandKeypressArea =
             switch(R.string.expand_keypress_area, "expand_keypress_area", false)
@@ -286,7 +336,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val glideEver get() = glideTyping.getValue() || glideFloating.getValue() && DeviceType.isTablet
 
         /** 现在这样能不能滑行 */
-        val glideNow get() = glideTyping.getValue() || floatingKeyboard.getValue() && glideEver
+        val glideNow get() = glideTyping.getValue() || floatingNow && glideEver
         val glideSensitivity = enumList(R.string.ifb_glide_sensitivity, "glide_sensitivity", GlideSensitivity.Standard) {
             glideEver
         }
@@ -352,6 +402,18 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             switch(R.string.ifb_auto_pair, "ifb_auto_pair", false)
         val showLangSwitchKey =
             switch(R.string.show_lang_switch_key, "show_lang_switch_key", true)
+        /** 地球键放到右边，挨着回车 */
+        val langKeyRight = switch(R.string.ifb_lang_key_right, "ifb_lang_key_right", false) { showLangSwitchKey.getValue() }
+
+        /** 地球图标换成「中/英」两个字，看得出现在打的是哪种 */
+        val langKeyWords = switch(R.string.ifb_lang_key_words, "ifb_lang_key_words", false) { showLangSwitchKey.getValue() }
+
+        /** 「?123」拆成「符」和「123」：一个去符号页，一个去九宫格数字 */
+        val splitSymbolKey = switch(R.string.ifb_split_symbol_key, "ifb_split_symbol_key", false)
+        val returnLongPress = enumList(
+            R.string.ifb_return_long_press, "ifb_return_long_press",
+            org.fcitx.fcitx5.android.input.keyboard.ReturnLongPress.Newline
+        )
         val langSwitchKeyBehavior = enumList(
             R.string.lang_switch_key_behavior,
             "lang_switch_key_behavior",

@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「字母键上滑 / 下滑」设置页 —— 往哪边滑、滑多远，以及给每个字母键指定滑动时做什么。
+ * Ifboard: 「按键上滑 / 下滑」设置页 —— 往哪边滑、滑多远，以及给每个键指定滑动时做什么。
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
@@ -17,6 +17,7 @@ import org.fcitx.fcitx5.android.input.keyboard.AlphabetKey
 import org.fcitx.fcitx5.android.input.keyboard.KeySwipeActions
 import org.fcitx.fcitx5.android.input.keyboard.KeySwipeBinding
 import org.fcitx.fcitx5.android.input.keyboard.KeySwipeCommand
+import org.fcitx.fcitx5.android.input.keyboard.SwipeKey
 import org.fcitx.fcitx5.android.input.keyboard.SwipeSymbolDirection
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
@@ -26,6 +27,7 @@ import org.fcitx.fcitx5.android.ui.main.modified.MySwitchPreference
 class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyboard) {
 
     private val letterPrefs = LinkedHashMap<Char, Preference>()
+    private val keyPrefs = LinkedHashMap<SwipeKey, Preference>()
     private val sections = ArrayList<Preference>()
     private val rowSections = ArrayList<Pair<String, Preference>>()
     private val directionPref = AppPrefs.getInstance().keyboard.swipeSymbolDirection
@@ -60,7 +62,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             addPreference(MySwitchPreference(context).apply {
                 key = "key_swipe_enabled"
                 isPersistent = false
-                title = "给字母键指定动作"
+                title = "给按键指定动作"
                 summary = "每个键可以改成复制、粘贴，或你自己的文字"
                 isIconSpaceReserved = false
                 isChecked = KeySwipeActions.enabled
@@ -73,8 +75,8 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             restPref = MySwitchPreference(context).apply {
                 key = "key_swipe_rest_silent"
                 isPersistent = false
-                title = "没指定动作的键不起作用"
-                summary = "关着时，没指定的键照旧滑出符号"
+                title = "没指定动作的字母键不起作用"
+                summary = "关着时，没指定的字母键照旧滑出符号"
                 isIconSpaceReserved = false
                 isChecked = KeySwipeActions.restSilent
                 setOnPreferenceChangeListener { _, on ->
@@ -128,6 +130,12 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             sections += section
             rowSections += row to section
         }
+        keyPrefs.clear()
+        sections += screen.addSection("其他按键 · 上滑和下滑") {
+            for (k in SwipeKey.entries) keyPrefs[k] = addKeyedPreference(key = "ifb_swipe_key_${k.code}", title = k.label) {
+                if (k.up) chooseSide(k.code) else choose(k.code)
+            }
+        }
         render()
     }
 
@@ -139,16 +147,19 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
     /** 原来只往上滑，现在两边都能滑：已设的动作跟着留在上滑；改回只往上滑时再放回来 */
     private fun moveBindings(from: SwipeSymbolDirection, to: SwipeSymbolDirection) {
         val both = SwipeSymbolDirection.Both
-        val main = KeySwipeActions.all()
-        val up = KeySwipeActions.allUp()
-        if (from == SwipeSymbolDirection.Up && to == both && up.isEmpty()) KeySwipeActions.save(emptyMap(), main)
-        else if (from == both && to == SwipeSymbolDirection.Up && main.isEmpty()) KeySwipeActions.save(up, emptyMap())
+        // 字母以外的键一直是上下分开设的，不用搬
+        val (main, mainKeys) = KeySwipeActions.all().entries.partition { it.key.isLowerCase() }.toList().map { e -> e.associate { it.toPair() } }
+        val (up, upKeys) = KeySwipeActions.allUp().entries.partition { it.key.isLowerCase() }.toList().map { e -> e.associate { it.toPair() } }
+        if (from == SwipeSymbolDirection.Up && to == both && up.isEmpty()) KeySwipeActions.save(mainKeys, main + upKeys)
+        else if (from == both && to == SwipeSymbolDirection.Up && main.isEmpty()) KeySwipeActions.save(up + mainKeys, upKeys)
     }
 
     private val both get() = directionPref.getValue() == SwipeSymbolDirection.Both
 
-    private fun labelOf(c: Char, binding: KeySwipeBinding?) = 
-        binding?.label ?: if (KeySwipeActions.restSilent) "无动作" else "输入 ${symbols[c].orEmpty()}"
+    private fun nameOf(c: Char) = SwipeKey.ofCode(c)?.label ?: "${c.uppercase()} 键"
+
+    private fun labelOf(c: Char, binding: KeySwipeBinding?, up: Boolean = false) =
+        binding?.label ?: SwipeKey.ofCode(c)?.let { (if (up) it.upNote else null) ?: "无动作" } ?: if (KeySwipeActions.restSilent) "无动作" else "输入 ${symbols[c].orEmpty()}"
 
     private fun render() {
         val all = KeySwipeActions.all()
@@ -158,6 +169,11 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             SwipeSymbolDirection.Down -> "按住向下滑"
             SwipeSymbolDirection.Both -> "上滑和下滑"
             SwipeSymbolDirection.Disabled -> "滑动已关（在上面选方向）"
+        }
+        keyPrefs.forEach { (k, pref) ->
+            val down = "下滑：${labelOf(k.code, all[k.code])}"
+            pref.summary = if (k.up) "上滑：${labelOf(k.code, allUp[k.code], true)}\n$down" else down
+            pref.isVisible = k != SwipeKey.Numbers || AppPrefs.getInstance().keyboard.splitSymbolKey.getValue()
         }
         rowSections.forEach { (row, section) -> section.title = "$dir · ${row.uppercase()}" }
         sections.forEach { it.isVisible = KeySwipeActions.enabled }
@@ -170,10 +186,10 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
 
     private fun chooseSide(c: Char) {
         AlertDialog.Builder(requireContext())
-            .setTitle("${c.uppercase()} 键")
+            .setTitle(nameOf(c))
             .setItems(
                 arrayOf(
-                    "上滑：${labelOf(c, KeySwipeActions.allUp()[c])}",
+                    "上滑：${labelOf(c, KeySwipeActions.allUp()[c], true)}",
                     "下滑：${labelOf(c, KeySwipeActions.all()[c])}"
                 )
             ) { _, which -> choose(c, up = which == 0) }
@@ -183,19 +199,19 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
     }
 
     private fun choose(c: Char, up: Boolean = false) {
-        val how = if (!both) "滑动" else if (up) "上滑" else "下滑"
+        val how = if (SwipeKey.ofCode(c) == null && !both) "滑动" else if (up) "上滑" else "下滑"
         val commands = KeySwipeCommand.entries.filter {
             it != KeySwipeCommand.Clipboard || Features.clipboardAvailable
         }
         val current = (if (up) KeySwipeActions.allUp() else KeySwipeActions.all())[c]
-        val items = listOf("默认：${labelOf(c, null)}", "输入自定义文字或符号…") + commands.map { it.label }
+        val items = listOf("默认：${labelOf(c, null, up)}", "输入自定义文字或符号…") + commands.map { it.label }
         val checked = when (current) {
             null -> 0
             is KeySwipeBinding.Text -> 1
             is KeySwipeBinding.Command -> 2 + commands.indexOf(current.command)
         }
         AlertDialog.Builder(requireContext())
-            .setTitle("${c.uppercase()} 键${how}时")
+            .setTitle("${nameOf(c)}${how}时")
             .setSingleChoiceItems(items.toTypedArray(), checked) { dialog, which ->
                 dialog.dismiss()
                 when (which) {
@@ -212,7 +228,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
     }
 
     private fun editText(c: Char, text: String, up: Boolean) {
-        val how = if (!both) "滑动" else if (up) "上滑" else "下滑"
+        val how = if (SwipeKey.ofCode(c) == null && !both) "滑动" else if (up) "上滑" else "下滑"
         val ctx = requireContext()
         val editor = EditText(ctx).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -227,7 +243,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             addView(editor)
         }
         AlertDialog.Builder(ctx)
-            .setTitle("${c.uppercase()} 键${how}时输入")
+            .setTitle("${nameOf(c)}${how}时输入")
             .setView(box)
             .setPositiveButton("保存") { _, _ ->
                 val value = editor.text.toString()

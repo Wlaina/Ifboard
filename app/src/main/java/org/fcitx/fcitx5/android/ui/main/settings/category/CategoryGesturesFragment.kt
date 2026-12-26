@@ -49,14 +49,14 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
             addManaged(kb, "ifb_candidate_bar_scroll", "ifb_candidate_pull", "ifb_candidate_slide")
         }
         screen.addSection("空格键") {
-            addManaged(kb, "space_long_press_behavior", "space_swipe_move_cursor")
+            addManaged(kb, "space_long_press_behavior", "ifb_voice_hold_keep", "space_swipe_move_cursor")
         }
-        screen.addSection("字母键") {
+        screen.addSection("按键滑动") {
             // 「往哪边滑」和「每个键滑出什么」在同一页里调
             addKeyedPreference(
                 key = "ifb_keys_swipe_actions",
-                title = "字母键上滑 / 下滑",
-                summary = "滑出符号，或改成复制、粘贴、自己的文字"
+                title = "按键上滑 / 下滑",
+                summary = "字母键滑出符号，也能给每个键指定动作或文字"
             ) {
                 navigateWithAnim(SettingsRoute.KeySwipe)
             }

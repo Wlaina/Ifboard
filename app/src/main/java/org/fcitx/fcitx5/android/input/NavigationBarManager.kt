@@ -21,7 +21,7 @@ class NavigationBarManager {
 
     private val keyBorder by ThemeManager.prefs.keyBorder
     private val navbarBackground by ThemeManager.prefs.navbarBackground
-    private val floatingKeyboard by AppPrefs.getInstance().keyboard.floatingKeyboard
+    private val keyboardPrefs = AppPrefs.getInstance().keyboard
 
     private var shouldUpdateNavbarForeground = false
     private var shouldUpdateNavbarBackground = false
@@ -97,7 +97,7 @@ class NavigationBarManager {
     fun evaluate(window: Window, isVirtualKeyboard: Boolean, overlay: Boolean = false) {
         // 允许输入法窗口横屏时延伸到刘海/挖孔区域，保证背景与键位对称覆盖全宽
         window.allowDisplayCutout()
-        if (overlay || isVirtualKeyboard && floatingKeyboard) {
+        if (overlay || isVirtualKeyboard && keyboardPrefs.floatingNow) {
             // Floating keyboard does not dock against the navbar: keep it completely transparent
             shouldUpdateNavbarForeground = false
             shouldUpdateNavbarBackground = false

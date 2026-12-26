@@ -127,6 +127,8 @@ printf '%s\n' '[Behavior]' 'ShowInputMethodInformation=False' \
   'ShowInputMethodInformationWhenFocusIn=False' 'ShowFirstInputMethodInformation=False' > $U/config/config
 # 一键部署用的 Cloudflare 中转脚本（ifboard/clipsync/RelayDeployer.kt 上传它）
 cp cloudflare/relay/src/index.js $U/relay.js
+# 自动联想的数据（ifboard/predict/make-predict.py 生成）
+cp ifboard/predict/predict.dat $U/predict.dat
 # 日语：边打边给候选，第一次按空格就列出全部候选
 printf '%s\n' '[General]' 'NTriggersToShowCandWin=1' 'PredictOnInput=True' > $U/config/conf/anthy.conf
 printf 'EnableWordHint=True\nPageSize=5\nInsertSpace=True\n' > $U/config/conf/androidkeyboard.conf

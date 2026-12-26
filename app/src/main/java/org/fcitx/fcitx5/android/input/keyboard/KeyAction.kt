@@ -61,6 +61,9 @@ sealed class KeyAction {
 
     data object SpaceLongPressAction : KeyAction()
 
+    /** 换行：回车键在聊天软件里是「发送」时，也能另起一行 */
+    data object NewlineAction : KeyAction()
+
     /** Ifboard: 长按回车 → 悬浮键盘 / 停靠键盘切换 */
     data object FloatingKeyboardToggleAction : KeyAction()
 

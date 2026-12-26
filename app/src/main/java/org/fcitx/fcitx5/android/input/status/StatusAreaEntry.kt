@@ -46,6 +46,8 @@ sealed class StatusAreaEntry(
             // 直接在键盘上拖着调高度
             Resize,
             Handwriting,
+            HideKeyboard,
+            Phrases,
             // 磁贴页末尾固定的「编辑」格子（不参与排序，也不能放到菜单栏）
             EditLayout
         }

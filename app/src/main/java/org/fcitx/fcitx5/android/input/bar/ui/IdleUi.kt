@@ -245,7 +245,7 @@ class IdleUi(
             hideKeyboardButton.setCircleBackground(theme.keyBackgroundColor)
             hideKeyboardButton.contentDescription = ctx.getString(R.string.switch_to_voice_input)
         } else {
-            hideKeyboardButton.setIcon(R.drawable.ic_baseline_arrow_drop_down_24)
+            hideKeyboardButton.setIcon(R.drawable.ic_baseline_keyboard_arrow_down_24)
             hideKeyboardButton.setCircleBackground(null)
             hideKeyboardButton.contentDescription = ctx.getString(R.string.hide_keyboard)
         }

@@ -339,7 +339,7 @@ abstract class BaseKeyboard(
     /** 手机只在横屏时分开 */
     private val phoneLandscape: Boolean
         get() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
-            !prefs.keyboard.floatingKeyboard.getValue()
+            !prefs.keyboard.floatingNow
 
     /** 现在双指拉开能不能分成两半；不能时手势不起作用，也不改开关 */
     val canSplit: Boolean get() = wideEnough(width)
@@ -431,6 +431,22 @@ abstract class BaseKeyboard(
     /** 由 KeyboardWindow 提供：在这个键上方弹出可滑选的键盘列表 */
     var imeSlidePicker: ((KeyView) -> Unit)? = null
     private var imeSlideKey: KeyView? = null
+
+    /** 按住空格说话 */
+    var holdVoice: org.fcitx.fcitx5.android.input.inline.HoldVoice? = null
+    private var holdingVoice = false
+
+    private fun endHoldVoice() {
+        if (!holdingVoice) return
+        holdingVoice = false
+        holdVoice?.end()
+    }
+
+    override fun onDetachedFromWindow() {
+        // 说着话键盘换了一套（切语言、开面板），不会再收到松手
+        endHoldVoice()
+        super.onDetachedFromWindow()
+    }
     private var imeSlideMoved = false
 
     /** 列表还没弹出来手指就松开了，就不用再弹 */
@@ -483,7 +499,7 @@ abstract class BaseKeyboard(
         val density = resources.displayMetrics.density
         val landscape =
             resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
-                    !prefs.keyboard.floatingKeyboard.getValue()
+                    !prefs.keyboard.floatingNow
         val prefs = org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs
         val hMarginPrefDp =
             (if (landscape) prefs.keyHorizontalMarginLandscape else prefs.keyHorizontalMargin).getValue().toFloat()
@@ -558,7 +574,10 @@ abstract class BaseKeyboard(
                             if (slideArmed) candidateSlide.down(event.x, event.y)
                             false
                         }
-                        GestureType.Move -> if (slideArmed && !(view as CustomGestureView).dragAfterLongPress) {
+                        GestureType.Move -> if (holdingVoice) {
+                            holdVoice?.move(-event.y)
+                            true
+                        } else if (slideArmed && !(view as CustomGestureView).dragAfterLongPress) {
                             if (candidateSlide.move(event.x, event.y)) {
                                 view.cancelPendingLongPress()
                                 slideStep(event.x)
@@ -581,7 +600,11 @@ abstract class BaseKeyboard(
                             view as CustomGestureView
                             if (finishCandidateSlide(view.lastGestureCancelled)) return@OnGestureListener true
                             slideArmed = false
-                            if (view.dragAfterLongPress) {
+                            if (holdingVoice) {
+                                endHoldVoice()
+                                // 同下：等这次触摸处理完再关
+                                view.post { view.dragAfterLongPress = false }
+                            } else if (view.dragAfterLongPress) {
                                 // resetState() 还要用这个标记清计数，等这次触摸处理完再关
                                 view.post {
                                     view.dragAfterLongPress = false
@@ -651,6 +674,12 @@ abstract class BaseKeyboard(
                                 v.dragAfterLongPress = true
                                 cursorPad.start(v.lastTouchX, v.lastTouchY)
                                 setCursorPad(true)
+                            } else if (def is SpaceKey && spaceLongPressBehavior == SpaceLongPressBehavior.Voice &&
+                                !prefs.keyboard.voiceHoldKeep.getValue() && holdVoice != null
+                            ) {
+                                // 开不了（密码框、改用别的语音输入法、正在听着）就到此为止，start() 里已经处理
+                                holdingVoice = holdVoice?.start() == true
+                                (v as CustomGestureView).dragAfterLongPress = holdingVoice
                             } else if (it.action is KeyAction.ShowInputMethodPickerAction && imeSlidePicker != null) {
                                 // 长按地球键：弹出键盘列表，不松手上下滑选，松手切换
                                 v as KeyView
@@ -717,7 +746,8 @@ abstract class BaseKeyboard(
                         setOnLongClickListener { view ->
                             view as KeyView
                             // 关掉的功能不出现在长按菜单里
-                            val menu = if (org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) it
+                            val menu = if (def is ReturnKey) prefs.keyboard.returnLongPress.getValue().menu()
+                            else if (org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) it
                             else KeyDef.Popup.Menu(it.items.filter { m -> m.action !is KeyAction.ClipboardAction }.toTypedArray())
                             onPopupAction(PopupAction.ShowMenuAction(view.id, menu, view.bounds))
                             // do not consume this LongClick gesture
@@ -809,7 +839,66 @@ abstract class BaseKeyboard(
                     }
                 }
             }
+            SwipeKey.of(def)?.let { attachKeySwipe(this, it) }
         }
+    }
+
+    /** 字母以外的键：在设置里指定了动作时，上滑、下滑去做那件事 */
+    private fun attachKeySwipe(key: KeyView, swipe: SwipeKey) {
+        if (!key.swipeEnabled) {
+            key.swipeEnabled = true
+            // 距离在这里自己算，别让手指轻微晃动就取消长按
+            key.swipeThresholdX = disabledSwipeThreshold
+            key.swipeThresholdY = disabledSwipeThreshold
+        }
+        val old = key.onGestureListener ?: OnGestureListener.Empty
+        var downX = 0f
+        var downY = 0f
+        fun bindingAt(x: Float, y: Float): KeySwipeBinding? {
+            val dy = y - downY
+            if (kotlin.math.abs(dy) < inputSwipeThreshold || kotlin.math.abs(dy) < kotlin.math.abs(x - downX) * 1.2f) return null
+            return KeySwipeActions.get(swipe, up = dy < 0)
+        }
+        key.onGestureListener = OnGestureListener { view, event ->
+            view as CustomGestureView
+            when (event.type) {
+                GestureType.Down -> {
+                    downX = event.x
+                    downY = event.y
+                    old.onGesture(view, event)
+                }
+                GestureType.Move -> {
+                    // 已经在滑了，就别再弹长按菜单、别开始连删
+                    if (!event.consumed && !view.held && bindingAt(event.x, event.y) != null) view.cancelPendingLongPress()
+                    old.onGesture(view, event)
+                }
+                GestureType.Up -> {
+                    val free = !event.consumed && !view.lastGestureCancelled && !view.held && !view.dragAfterLongPress
+                    val binding = if (free) bindingAt(event.x, event.y) else null
+                    // 删除键上滑原本是清空，指定了别的就不清空
+                    if (binding != null && swipe == SwipeKey.Backspace) {
+                        runSwipe(binding)
+                        true
+                    } else if (old.onGesture(view, event)) true
+                    else if (binding != null) {
+                        runSwipe(binding)
+                        true
+                    } else false
+                }
+            }
+        }
+    }
+
+    private fun runSwipe(binding: KeySwipeBinding) = when (binding) {
+        is KeySwipeBinding.Command -> onAction(KeyAction.KeySwipeCommandAction(binding.command))
+        is KeySwipeBinding.Text -> onAction(KeyAction.CommitAction(binding.text))
+    }
+
+    /** 从「?123」「123」往下滑：指定了动作就去做，返回 true */
+    fun swipeDownFrom(key: SwipeKey, dx: Float, dy: Float): Boolean {
+        if (dy < inputSwipeThreshold || dy < kotlin.math.abs(dx) * 1.2f) return false
+        runSwipe(KeySwipeActions.get(key, up = false) ?: return false)
+        return true
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

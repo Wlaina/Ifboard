@@ -1,0 +1,5 @@
+predict.dat 由 make-predict.py 生成：
+- 统计数据来自 librime-predict 的 data-1.0（https://github.com/rime/librime-predict，BSD-3-Clause）
+- 用雾凇拼音词库（https://github.com/iDvel/rime-ice，GPL-3.0）筛选常用词、补充现代词
+- 简繁转换用 OpenCC（https://github.com/BYVoid/OpenCC，Apache-2.0）
+- daily.txt 是手写的日常接法

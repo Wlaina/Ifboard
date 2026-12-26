@@ -67,7 +67,7 @@ class HorizontalCandidateComponent :
     private val maxSpanCountPref
         get() = AppPrefs.getInstance().keyboard.run {
             if (context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT ||
-                floatingKeyboard.getValue()
+                floatingNow
             ) {
                 expandedCandidateGridSpanCount
             } else {

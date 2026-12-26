@@ -67,7 +67,6 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
     private val commonKeyActionListener: CommonKeyActionListener by manager.must()
 
     private val prefs = AppPrefs.getInstance()
-    private val floatingKeyboard = prefs.keyboard.floatingKeyboard
     private val autoSpaceAfterPeriod = prefs.keyboard.autoSpaceAfterPeriod
     private val oneHandedMode = prefs.internal.oneHandedMode
 
@@ -193,6 +192,8 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             Type.Settings -> AppUtil.launchMain(context)
             Type.TextEditing -> windowManager.attachWindow(TextEditingWindow())
             Type.Handwriting -> windowManager.attachWindow(HandwritingWindow())
+            Type.Phrases -> windowManager.attachWindow(org.fcitx.fcitx5.android.input.phrase.PhraseWindow())
+            Type.HideKeyboard -> service.requestHideSelf(0)
             Type.EditLayout -> windowManager.attachWindow(QuickActionEditWindow())
             Type.OneHanded -> {
                 OneHanded.toggle(context)
@@ -217,9 +218,9 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             }
             Type.ThemeList -> AppUtil.launchMainToThemeList(context)
             Type.FloatingKeyboard -> {
-                val on = !floatingKeyboard.getValue()
+                val on = !prefs.keyboard.floatingNow
                 if (on && oneHandedMode.getValue() != OneHanded.OFF) oneHandedMode.setValue(OneHanded.OFF)
-                floatingKeyboard.setValue(on)
+                prefs.keyboard.setFloating(on)
                 windowManager.attachWindow(KeyboardWindow)
             }
             Type.ClipSync -> {
@@ -315,8 +316,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             val prefs = AppPrefs.getInstance()
             val mode = prefs.internal.oneHandedMode
             if (mode.getValue() != OFF) return mode.setValue(OFF)
-            val floating = prefs.keyboard.floatingKeyboard
-            if (floating.getValue()) floating.setValue(false)
+            if (prefs.keyboard.floatingNow) prefs.keyboard.setFloating(false)
             mode.setValue(prefs.internal.oneHandedLastSide.getValue().takeIf { it == LEFT } ?: RIGHT)
         }
     }

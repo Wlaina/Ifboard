@@ -35,6 +35,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import org.fcitx.fcitx5.android.utils.item
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
@@ -42,6 +43,7 @@ import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.InputFeedbacks
+import org.fcitx.fcitx5.android.ifboard.predict.NextWords
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
@@ -116,6 +118,8 @@ class InputView(
         private const val ONE_HANDED_ANIM_MS = 260L
         private const val FLOATING_HANDLE_HEIGHT_DP = 28
         private const val DOUBLE_TAP_TIMEOUT_MS = 280L
+        /** 联想出来后没理它，多久收起 */
+        private const val PREDICT_STAY_MS = 8000L
     }
 
     private val keyBorder by ThemeManager.prefs.keyBorder
@@ -353,8 +357,158 @@ class InputView(
         }
     }
 
+    // ---------------------------------------------------------------- 自动联想
+
+    private val predictBarLazy = lazy {
+        org.fcitx.fcitx5.android.input.predict.PredictBar(
+            themedContext, theme, ::pickPredicted, ::showPredictMenu
+        ) { endPredict() }.apply {
+            isVisible = false
+            val bar = this
+            keyboardView.apply {
+                add(bar, lParams(matchParent, currentBarHeightPx()) {
+                    topToTopOf(kawaiiBar.view)
+                    centerHorizontally()
+                })
+            }
+        }
+    }
+    private val predicting get() = predictBarLazy.isInitialized() && predictBarLazy.value.isVisible
+
+    /** 联想出来时光标的位置；光标到了别处就收起 */
+    private var predictAt = -1
+    /** 上一个上屏的词，用来记住常接着打的词。点了别处、删了字就断开 */
+    private var lastCommitted = ""
+    private var predictAllowed = false
+    private var predictLearns = false
+    private val predictTimeout = Runnable { endPredict() }
+
+    /** 一个词上屏了：猜下一个 */
+    fun onCommitted(text: String) {
+        val previous = lastCommitted
+        endPredict()
+        if (!predictAllowed || !NextWords.enabled(context) || service.textInterceptor != null) return
+        if (voiceBarLazy.isInitialized() && voiceBar.active) return
+        lastCommitted = text
+        val before = textBefore() ?: return
+        // 中间挪过光标的话，两个词并不挨着
+        if (predictLearns && previous.isNotEmpty() && before.endsWith(previous + text)) NextWords.onTyped(context, previous, text)
+        predictAfter(text, before)
+    }
+
+    /** 长句子不用全读回来，够查前文就行 */
+    private fun textBefore() = service.currentInputConnection?.getTextBeforeCursor(8, 0)?.toString()
+
+    private fun predictAfter(text: String, before: String) {
+        if (!windowManager.isAttached(keyboardWindow)) return
+        val list = NextWords.suggest(context, before, text)
+        if (list.isEmpty()) return
+        val bar = predictBarLazy.value
+        bar.show(list)
+        bar.translationY = kawaiiBar.view.translationY
+        bar.updateLayoutParams<LayoutParams> { height = currentBarHeightPx() }
+        predictAt = service.currentInputSelection.start
+        if (!bar.isVisible) {
+            bar.isVisible = true
+            bar.alpha = 0f
+            bar.animate().alpha(1f).setDuration(120).start()
+        }
+        kawaiiBar.view.animate().cancel()
+        kawaiiBar.view.alpha = 0f
+        // 半天没理它，就把菜单栏还回来
+        removeCallbacks(predictTimeout)
+        postDelayed(predictTimeout, PREDICT_STAY_MS)
+    }
+
+    /** 接着打字：联想让开，但记着上一个词，下个词上屏时好学 */
+    private fun hidePredictKeepingWord() {
+        val word = lastCommitted
+        endPredict()
+        lastCommitted = word
+    }
+
+    /** 收起联想；没在联想时什么也不做 */
+    fun endPredict() {
+        lastCommitted = ""
+        if (!predicting) return
+        removeCallbacks(predictTimeout)
+        predictBarLazy.value.run { animate().cancel(); isVisible = false }
+        if (!(voiceBarLazy.isInitialized() && voiceBar.active)) kawaiiBar.view.alpha = 1f
+    }
+
+    private fun pickPredicted(s: NextWords.Suggestion) {
+        endPredict()
+        service.commitText(s.word)
+        if (predictLearns) NextWords.onPicked(context, s)
+        lastCommitted = s.word
+        predictAfter(s.word, textBefore() ?: return)
+    }
+
+    private fun showPredictMenu(s: NextWords.Suggestion, anchor: View) {
+        InputFeedbacks.hapticFeedback(anchor, longPress = true)
+        removeCallbacks(predictTimeout)
+        KeyboardPopupMenu(service, anchor).apply {
+            menu.add(s.word).isEnabled = false
+            if (s.learned) menu.item("忘掉这个接法") {
+                NextWords.forget(context, s)
+                endPredict()
+            }
+            menu.item("以后不再显示") {
+                NextWords.hide(context, s.word)
+                endPredict()
+            }
+            menu.item("关掉自动联想") {
+                NextWords.setEnabled(context, false)
+                endPredict()
+            }
+            setOnDismissListener { if (predicting) postDelayed(predictTimeout, PREDICT_STAY_MS) }
+            show()
+        }
+    }
+
     /** 长按空格、字母键滑动动作：和点麦克风按钮一样 */
     fun startVoiceInput() = kawaiiBar.startVoice()
+
+    private val holdVoiceCard by lazy {
+        org.fcitx.fcitx5.android.input.inline.HoldVoiceCard(themedContext, theme).also { card ->
+            keyboardView.apply {
+                add(card, lParams(0, 0) {
+                    topToTopOf(windowManager.view)
+                    bottomToBottom = windowManager.view.id
+                    startToStartOf(windowManager.view)
+                    endToEndOf(windowManager.view)
+                })
+            }
+        }
+    }
+
+    /** 按住空格说话：卡片盖住字母区，空格那一排露着 */
+    val holdVoice = object : org.fcitx.fcitx5.android.input.inline.HoldVoice {
+        override fun start(): Boolean {
+            voiceBar.onLevel = { holdVoiceCard.level(it) }
+            voiceBar.onHoldEnd = { holdVoiceCard.hide() }
+            if (!kawaiiBar.startHeldVoice()) return false
+            val h = windowManager.view.height
+            holdVoiceCard.updateLayoutParams<LayoutParams> {
+                val m = dp(6)
+                setMargins(m, m, m, h / 4 + m)
+            }
+            holdVoiceCard.show()
+            return true
+        }
+
+        override fun move(above: Float) {
+            // 上滑超过半排键算取消，回来一点就恢复，边上不来回跳
+            val on = above > if (holdVoiceCard.cancelling) dp(16) else dp(36)
+            if (voiceBar.held && holdVoiceCard.setCancelling(on)) InputFeedbacks.hapticFeedback(holdVoiceCard, true)
+        }
+
+        override fun end() {
+            val cancel = holdVoiceCard.cancelling
+            holdVoiceCard.hide()
+            voiceBar.release(cancel)
+        }
+    }
 
     /** 小米底部功能条上的按键 */
     fun onMiuiBottomBar(function: MiuiBottomBar.Function) {
@@ -404,9 +558,19 @@ class InputView(
 
     private val focusChangeResetKeyboard by keyboardPrefs.focusChangeResetKeyboard
 
-    private val floatingKeyboardPref = keyboardPrefs.floatingKeyboard
+    private val floatingPrefs = listOf(
+        keyboardPrefs.floatingKeyboard, keyboardPrefs.landscapeFloating, AppPrefs.getInstance().internal.landscapeDocked
+    )
+
+    /** 悬浮时能透出多少后面的内容；停靠时不透 */
+    private val restAlpha: Float
+        get() = if (!isFloating) 1f else
+            (if (isLandscape) keyboardPrefs.floatingOpacityLandscape else keyboardPrefs.floatingOpacity).getValue() / 100f
+
+    private val onOpacityChangedListener = ManagedPreference.OnChangeListener<Int> { _, _ -> keyboardView.alpha = restAlpha }
+
     val isFloating: Boolean
-        get() = floatingKeyboardPref.getValue()
+        get() = keyboardPrefs.floatingNow
 
     private val keyboardHeightPercent = keyboardPrefs.keyboardHeightPercent
     private val keyboardHeightPercentLandscape = keyboardPrefs.keyboardHeightPercentLandscape
@@ -673,8 +837,17 @@ class InputView(
         v.translationX = l - to[0]
     }
 
-    @Keep
+    init {
+        // 转回竖屏了：没让记住的话，下次横过来又先悬浮
+        if (!isLandscape && !keyboardPrefs.landscapeFloatingRemember.getValue()) AppPrefs.getInstance().internal.landscapeDocked.run { if (getValue()) setValue(false) }
+    }
+
+    private var shownFloating = keyboardPrefs.floatingNow
+
     private val onFloatingChangedListener = ManagedPreference.OnChangeListener<Boolean> { _, _ ->
+        // 一次停靠可能动两个设置，只在真的变了时排版
+        if (shownFloating == isFloating) return@OnChangeListener
+        shownFloating = isFloating
         val from = captureKeyboardRect()
         updateKeyboardSize()
         service.updateFloatingWindowState()
@@ -709,14 +882,14 @@ class InputView(
                 // 输入法窗口本身也会随之改变大小：再等两帧，让位置稳定后再量终点
                 v.post { v.postOnAnimation {
                     val to = captureKeyboardRect()
-                    if (to == null) { v.alpha = 1f; return@postOnAnimation }
+                    if (to == null) { v.alpha = restAlpha; return@postOnAnimation }
                     v.pivotX = 0f
                     v.pivotY = 0f
                     v.scaleX = from.width().toFloat() / to.width()
                     v.scaleY = from.height().toFloat() / to.height()
                     v.translationX = (from.left - to.left).toFloat()
                     v.translationY = (from.top - to.top).toFloat()
-                    v.alpha = 1f
+                    v.alpha = restAlpha
                     v.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
                         .setDuration(FLOATING_SWITCH_ANIM_MS)
                         .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
@@ -736,7 +909,7 @@ class InputView(
             if (!done) {
                 done = true
                 keyboardView.removeOnLayoutChangeListener(listener)
-                keyboardView.alpha = 1f
+                keyboardView.alpha = restAlpha
             }
         }, 600)
     }
@@ -926,9 +1099,10 @@ class InputView(
         }
 
         windowManager.onWindowAttachedListener = {
+            if (it !is KeyboardWindow) endPredict()
             applyBottomInsetMode(it)
             if (it !is KeyboardWindow &&
-                it !is org.fcitx.fcitx5.android.input.candidates.expanded.window.BaseExpandedCandidateWindow
+                it !is org.fcitx.fcitx5.android.input.candidates.expanded.window.BaseExpandedCandidateWindow<*>
             ) {
                 closeClipboardSearch()
             }
@@ -956,7 +1130,9 @@ class InputView(
 
         keyboardPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
         advancedPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
-        floatingKeyboardPref.registerOnChangeListener(onFloatingChangedListener)
+        floatingPrefs.forEach { it.registerOnChangeListener(onFloatingChangedListener) }
+        listOf(keyboardPrefs.floatingOpacity, keyboardPrefs.floatingOpacityLandscape)
+            .forEach { it.registerOnChangeListener(onOpacityChangedListener) }
         oneHandedPref.registerOnChangeListener(onOneHandedChangedListener)
     }
 
@@ -1196,6 +1372,7 @@ class InputView(
 
     private fun applyFloatingChrome() {
         val floating = isFloating
+        keyboardView.alpha = restAlpha
         if (floating) {
             keyboardView.outlineProvider = floatingOutlineProvider
             keyboardView.clipToOutline = true
@@ -1246,7 +1423,7 @@ class InputView(
             contentDescription = context.getString(R.string.dock_keyboard)
             setOnClickListener {
                 InputFeedbacks.hapticFeedback(it)
-                floatingKeyboardPref.setValue(false)
+                keyboardPrefs.setFloating(false)
             }
         }
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -1477,6 +1654,9 @@ class InputView(
      * called when [InputView] is about to show, or restart
      */
     fun startInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean = false) {
+        if (!restarting) endPredict()
+        predictAllowed = !capFlags.has(CapabilityFlag.Password)
+        predictLearns = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
         broadcaster.onStartInput(info, capFlags)
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
         keyboardWindow.refreshLayoutSettings()
@@ -1509,6 +1689,8 @@ class InputView(
     override fun handleFcitxEvent(it: FcitxEvent<*>) {
         when (it) {
             is FcitxEvent.CandidateListEvent -> {
+                // 又开始打字了，候选要用这块地方
+                if (it.data.candidates.isNotEmpty() && predicting) hidePredictKeepingWord()
                 broadcaster.onCandidateUpdate(it.data)
             }
             is FcitxEvent.ClientPreeditEvent -> {
@@ -1516,6 +1698,7 @@ class InputView(
                 broadcaster.onClientPreeditUpdate(it.data)
             }
             is FcitxEvent.InputPanelEvent -> {
+                if (it.data.preedit.isNotEmpty() && predicting) hidePredictKeepingWord()
                 preeditEmptyState.updatePreeditEmptyState(preedit = it.data.preedit)
                 broadcaster.onInputPanelUpdate(it.data)
             }
@@ -1538,6 +1721,7 @@ class InputView(
 
     fun updateSelection(start: Int, end: Int) {
         broadcaster.onSelectionUpdate(start, end)
+        if (predicting && (start != end || start != predictAt)) endPredict()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -1553,7 +1737,9 @@ class InputView(
         glassAnimator?.cancel()
         beam?.stop()
         glassWatcher.stop()
-        floatingKeyboardPref.unregisterOnChangeListener(onFloatingChangedListener)
+        floatingPrefs.forEach { it.unregisterOnChangeListener(onFloatingChangedListener) }
+        listOf(keyboardPrefs.floatingOpacity, keyboardPrefs.floatingOpacityLandscape)
+            .forEach { it.unregisterOnChangeListener(onOpacityChangedListener) }
         oneHandedPref.unregisterOnChangeListener(onOneHandedChangedListener)
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)

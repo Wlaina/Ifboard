@@ -26,6 +26,7 @@ import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
 import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
+import org.fcitx.fcitx5.android.input.dependency.inputView
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.preedit.PreeditComponent
@@ -46,6 +47,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private val service by manager.inputMethodService()
     private val horizontalCandidate: org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent by manager.must()
     private val fcitx by manager.fcitx()
+    private val inputView by manager.inputView()
     private val theme by manager.theme()
     private val commonKeyActionListener: CommonKeyActionListener by manager.must()
     private val windowManager: InputWindowManager by manager.must()
@@ -349,6 +351,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             it.onCursorPad = service::setCursorPad
             it.candidateSlider = horizontalCandidate.slider
             it.imeSlidePicker = { v -> showImeSlidePicker(it, v) }
+            it.holdVoice = inputView.holdVoice
             it.popupActionListener = popupActionListener
             keyboardView.apply { add(it, lParams(matchParent, matchParent)) }
             it.onAttach()
@@ -364,10 +367,11 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     fun switchLayout(to: String, remember: Boolean = true) {
         val requested = to.ifEmpty { lastSymbolType }
         ContextCompat.getMainExecutor(service).execute {
-            var target = requested
+            // 「符」键：一定去符号页
+            var target = if (requested == BottomRow.Symbols) GboardSymbolKeyboard.Page1Name else requested
             val symbolPages = setOf(GboardSymbolKeyboard.Page1Name, GboardSymbolKeyboard.Page2Name)
             // 从字母键盘按 ?123：上次停在九宫格数字，就直接打开九宫格
-            if (target == GboardSymbolKeyboard.Page1Name && currentKeyboardName == TextKeyboard.Name &&
+            if (requested == GboardSymbolKeyboard.Page1Name && currentKeyboardName == TextKeyboard.Name &&
                 rememberNumberPad.getValue() && internalPrefs.lastNumberLayout.getValue() == NumberKeyboard.Name
             ) target = NumberKeyboard.Name
             // 只记用户自己在符号页和九宫格之间的切换（数字输入框自动弹出的九宫格不算）
@@ -494,12 +498,24 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     /** 上次排版时用的设置：分不分开、数字区放哪 */
     private var layoutSettings: List<Any>? = null
+    private var rowSettings: List<Any>? = null
 
     /**
      * 键盘视图是缓存着的，尺寸没变系统就不会重新测量。在设置里改了分开、数字区或设备类型，
      * 下次弹出要自己要求重排一遍，不然看着还是老样子
      */
     fun refreshLayoutSettings() {
+        val row = with(AppPrefs.getInstance().keyboard) { listOf(BottomRow.current(), langKeyWords.getValue()) }
+        val before = rowSettings
+        rowSettings = row
+        // 底排的键换了，字母键盘要重新建
+        if (before != null && before != row) {
+            if (currentKeyboardName == TextKeyboard.Name) {
+                detachCurrentLayout()
+                textKeyboards.clear()
+                attachLayout(TextKeyboard.Name)
+            } else textKeyboards.clear()
+        }
         val now = with(AppPrefs.getInstance().keyboard) {
             listOf(
                 DeviceType.isTablet, tabletSplit.getValue(), tabletSplitGap.getValue(),
@@ -520,6 +536,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             it.onCursorPad = service::setCursorPad
             it.candidateSlider = horizontalCandidate.slider
             it.imeSlidePicker = { v -> showImeSlidePicker(it, v) }
+            it.holdVoice = inputView.holdVoice
             it.popupActionListener = popupActionListener
             it.onAttach()
         }
@@ -591,7 +608,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
         private fun wantsSidePad(widthPx: Int): Boolean {
             val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            return (landscape || DeviceType.isTablet) && !keyboardPrefs.floatingKeyboard.getValue() &&
+            return (landscape || DeviceType.isTablet) && !keyboardPrefs.floatingNow &&
                 keyboardPrefs.sidePad.getValue() != SidePadPosition.Off &&
                 widthPx >= resources.displayMetrics.density * 560 &&
                 (currentKeyboard as? TextKeyboard)?.sidePadFits == true
@@ -668,6 +685,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
         // 按住「?123」时另一根手指点击符号键盘：单独转发给键盘的那根手指
         private var slidePointerId = -1
+        private var slideFrom = SwipeKey.Symbols
         private var chordPointerId = -1
         private var chordDownTime = 0L
         private var chorded = false
@@ -706,7 +724,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             val kb = currentKeyboard
             setPreview(kb, null)
             val i = ev.findPointerIndex(slidePointerId).coerceAtLeast(0)
-            if (moved) {
+            if (moved && released && kb?.swipeDownFrom(slideFrom, rawXOf(ev, i) - downX, rawYOf(ev, i) - downY) == true) {
+                switchLayout(TextKeyboard.Name, remember = false)
+            } else if (moved) {
                 // 滑动选符号：松手处是符号键就上屏；无论是否命中（包括滑出键盘范围、被系统取消），都回到字母键盘
                 if (released) {
                     val hit = kb?.findKeyAt(rawXOf(ev, i), rawYOf(ev, i))
@@ -810,8 +830,10 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                     // 字母键盘包括九键、多键等（不一定是 TextKeyboard 类），按名字判断
                     val hit = if (currentKeyboardName == TextKeyboard.Name) kb?.findKeyAt(ev.rawX, ev.rawY) else null
                     val act = hit?.second
-                    if (act is KeyAction.LayoutSwitchAction && act.act == GboardSymbolKeyboard.Page1Name) {
+                    val from = (act as? KeyAction.LayoutSwitchAction)?.let { SwipeKey.ofLayout(it.act) }
+                    if (from != null) {
                         sliding = true
+                        slideFrom = from
                         moved = false
                         chorded = false
                         slidePointerId = ev.getPointerId(0)
@@ -822,7 +844,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                         lineX0 = ev.rawX - loc[0]
                         lineY0 = ev.rawY - loc[1]
                         org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(hit.first)
-                        switchLayout(GboardSymbolKeyboard.Page1Name)
+                        switchLayout(act.act)
                         return true
                     }
                 }

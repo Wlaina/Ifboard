@@ -58,6 +58,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     var longPressEnabled = false
     private var longPressJob: Job? = null
 
+    /** 这次按下已经算长按（或连发）了 */
+    val held get() = longPressTriggered || repeatStarted
+
     /** 长按触发以后继续派发滑动（空格当触控板用） */
     var dragAfterLongPress = false
 

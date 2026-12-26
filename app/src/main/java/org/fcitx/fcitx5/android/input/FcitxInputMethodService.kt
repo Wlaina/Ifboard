@@ -543,8 +543,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             is FcitxEvent.CommitStringEvent -> {
                 if (event.data.cursor == -1) commitTyped(event.data.text)
                 else commitText(event.data.text, event.data.cursor)
+                if (inputDeviceMgr.isVirtualKeyboard) inputView?.onCommitted(event.data.text)
             }
             is FcitxEvent.KeyEvent -> event.data.let event@{
+                inputView?.endPredict()
                 settleInk()
                 if (it.states.virtual) {
                     // KeyEvent from virtual keyboard
@@ -1105,6 +1107,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
+    /** 另起一行。终端这类不收文字的地方还是送回车键 */
+    fun commitNewline() {
+        if (textInterceptor == null && currentInputEditorInfo?.inputType == InputType.TYPE_NULL) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        } else commitText("\n")
+    }
+
     fun commitText(text: String, cursor: Int = -1) {
         textInterceptor?.let { it.onCommit(text); return }
         settleInk()
@@ -1253,6 +1262,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) {
             org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.onLowMemory()
             HandwritingEngine.onLowMemory()
+            org.fcitx.fcitx5.android.ifboard.predict.NextWords.release()
             org.fcitx.fcitx5.android.ifboard.translate.OfflineTranslate.release()
         }
     }
@@ -1636,6 +1646,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onKeyboardShown()
         // 离线语音：后台预加载模型，按麦克风即可立即开始听（未下载模型时不做任何事）
         org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.preload(applicationContext)
+        org.fcitx.fcitx5.android.ifboard.predict.NextWords.prepare(applicationContext)
         postFcitxJob {
             focus(true)
         }
@@ -1979,6 +1990,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         penBar?.show(emptyList())
         org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onKeyboardHidden()
         org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.onKeyboardHidden()
+        inputView?.endPredict()
+        org.fcitx.fcitx5.android.ifboard.predict.NextWords.flush(applicationContext)
         postFcitxJob {
             focusOutIn()
         }

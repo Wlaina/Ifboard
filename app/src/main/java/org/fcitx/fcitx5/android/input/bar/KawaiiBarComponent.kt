@@ -55,7 +55,7 @@ import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.
 import android.content.Intent
 import android.net.Uri
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
-import org.fcitx.fcitx5.android.input.voice.VoiceInputWindow
+import org.fcitx.fcitx5.android.input.inline.VoiceBar
 import org.fcitx.fcitx5.android.input.bar.ui.CandidateUi
 import org.fcitx.fcitx5.android.input.bar.ui.IdleUi
 import org.fcitx.fcitx5.android.input.bar.ui.TitleUi
@@ -126,7 +126,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val expandedCandidateStyle by prefs.keyboard.expandedCandidateStyle
     private val expandToolbarByDefault by prefs.keyboard.expandToolbarByDefault
     private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
-    private val showVoiceInputButton by prefs.keyboard.showVoiceInputButton
+    private val toolbarEndButton by prefs.keyboard.toolbarEndButton
     private val preferredVoiceInput by prefs.keyboard.preferredVoiceInput
 
     private var clipboardTimeoutJob: Job? = null
@@ -566,6 +566,16 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 true
             }
             // 中间的功能按钮按用户编辑的布局生成，见 refreshToolbar()
+            clipboardUi.onDismiss = {
+                quickPasteOtp?.let { org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.markConsumed(context) }
+                quickPasteImage?.let { org.fcitx.fcitx5.android.input.clipboard.ClipboardImages.markQuickSuggestedUsed(it.uri) }
+                quickPasteOtp = null
+                quickPasteImage = null
+                clipboardTimeoutJob?.cancel()
+                clipboardTimeoutJob = null
+                isClipboardFresh = false
+                evalIdleUiState()
+            }
             clipboardUi.suggestionView.apply {
                 setOnClickListener {
                     val otp = quickPasteOtp
@@ -883,7 +893,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         if (now - voiceCheckedAt > VoiceRecheckMillis) {
             voiceCheckedAt = now
             service.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                val builtin = VoiceInputWindow.isAvailable(service)
+                val builtin = VoiceBar.isAvailable(service)
                 val subtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     val changed = builtin != builtinVoiceCached || (subtype == null) != (voiceInputSubtype == null)
@@ -904,7 +914,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private var lastCapFlags: CapabilityFlags? = null
 
     private fun refreshVoiceAvailabilityNow() {
-        builtinVoiceCached = VoiceInputWindow.isAvailable(service)
+        builtinVoiceCached = VoiceBar.isAvailable(service)
         voicePicked = preferredVoiceInput
         voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
         voiceCheckedAt = android.os.SystemClock.uptimeMillis()
@@ -918,12 +928,21 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         else switchToVoiceInputCallback.onClick(view)
     }
 
+    /** 按住空格说话。@return 真的开始听了；换成别的语音输入法时松手就管不着了 */
+    fun startHeldVoice(): Boolean {
+        if (lastCapFlags?.has(CapabilityFlag.Password) == true) return false
+        if (builtinVoiceCached == null) refreshVoiceAvailabilityNow()
+        if (builtinVoiceCached == true || voiceInputSubtype == null) return inputView.voiceBar.startHeld()
+        switchToVoiceInputCallback.onClick(view)
+        return false
+    }
+
     private fun applyVoiceButton(capFlags: CapabilityFlags) {
         // Gboard style: voice typing inside the keyboard via system SpeechRecognizer;
         // fall back to switching to a voice IME when no recognition service exists
         // Gboard always shows the mic; when this phone has no usable recognizer the voice bar says so
         val builtinVoice = builtinVoiceCached == true
-        val shouldShowVoiceInput = showVoiceInputButton && !capFlags.has(CapabilityFlag.Password)
+        val shouldShowVoiceInput = toolbarEndButton == ToolbarEndButton.Voice && !capFlags.has(CapabilityFlag.Password)
         idleUi.setHideKeyboardIsVoiceInput(
             shouldShowVoiceInput,
             when {
