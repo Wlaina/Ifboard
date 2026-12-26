@@ -9,6 +9,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.Action
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.Features
+import org.fcitx.fcitx5.android.ifboard.PrivateMode
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingEngine
 import org.fcitx.fcitx5.android.input.HostAppearance
@@ -52,7 +53,7 @@ object QuickActionCatalog {
             entry(
                 // 菜单里直接显示同步状态：已连电脑 / 网盘中转 / 待机 / 缺账号
                 Type.ClipSync,
-                if (ClipSync.isEnabled()) "同步·${ClipSync.shortState()}" else "剪贴板同步",
+                if (ClipSync.isEnabled()) "同步·${if (PrivateMode.active) "已暂停" else ClipSync.shortState()}" else "剪贴板同步",
                 R.drawable.ic_gb_devices,
                 ClipSync.isEnabled()
             )
@@ -71,6 +72,7 @@ object QuickActionCatalog {
         }
         add(entry(Type.Resize, "键盘大小", R.drawable.ic_gb_height))
         if (HandwritingEngine.supported) add(entry(Type.Handwriting, "手写", R.drawable.ic_ifb_handwriting))
+        add(entry(Type.Private, "隐私模式", R.drawable.ic_view_private, PrivateMode.active))
         add(entry(Type.Voice, "语音输入", R.drawable.ic_gb_mic))
         add(entry(Type.Phrases, "快捷短语", R.drawable.ic_baseline_format_quote_24))
         add(entry(Type.HideKeyboard, "收起键盘", R.drawable.ic_baseline_keyboard_arrow_down_24))

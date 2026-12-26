@@ -288,7 +288,7 @@ object WordLearner {
      * @param sentenceStart 在句首：首字母大写多半是自动加的，不能当成这个词本来的写法
      */
     fun learn(word: String, sentenceStart: Boolean = false) {
-        if (!learnable(word)) return
+        if (PrivateMode.active || !learnable(word)) return
         if (word.lowercase() in blocked) return
         handler.post {
             if (!loaded) return@post

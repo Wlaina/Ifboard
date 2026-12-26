@@ -502,6 +502,7 @@ object RimeSchemas {
         val f = File(userDir(ctx), "default.custom.yaml")
         val updated = withSchemaList(f.readTextOrEmpty(), ids) ?: return false
         writeAtomically(f, updated.toByteArray())
+        if (autoPatch(ctx)) PrivateMode.hookSchemas(userDir(ctx), ids)
         // 新启用的方案也带上已经开着的模糊音
         runCatching {
             val groups = RimeFuzzy.loadFromDir(userDir(ctx), ids)

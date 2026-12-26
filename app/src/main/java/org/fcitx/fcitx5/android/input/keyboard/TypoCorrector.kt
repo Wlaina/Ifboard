@@ -420,6 +420,7 @@ object TypoCorrector {
     }
 
     private fun learn(code: String) {
+        if (org.fcitx.fcitx5.android.ifboard.PrivateMode.active) return
         val geom = lastGeometry
         val limit = minOf(code.length, taps.size)
         var changed = false

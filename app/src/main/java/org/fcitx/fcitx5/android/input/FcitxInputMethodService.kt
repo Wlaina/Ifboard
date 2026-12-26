@@ -68,6 +68,8 @@ import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.core.ScancodeMapping
 import org.fcitx.fcitx5.android.core.SubtypeManager
 import org.fcitx.fcitx5.android.core.TextFormatFlag
+import org.fcitx.fcitx5.android.core.minus
+import org.fcitx.fcitx5.android.core.plus
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.InputFeedbacks
@@ -670,6 +672,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             }
             is FcitxEvent.IMChangeEvent -> {
                 rememberInputMethod(event.data.uniqueName)
+                currentIm = event.data.uniqueName
+                applyPrivacy()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     val im = event.data.uniqueName
                     val subtype = SubtypeManager.subtypeOf(im) ?: return
@@ -1539,6 +1543,26 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     /** 上次进程结束前在用的键盘，要在引擎启动后报来它自己的默认键盘之前读 */
     private val inputMethodBefore = AppPrefs.getInstance().internal.lastInputMethod.getValue()
 
+    private var currentIm = ""
+
+    /**
+     * 引擎自带的拼音和码表看到 Sensitive 就不记词。英文键盘本来就不在引擎里记，看到它反而会关掉补全，所以不给。
+     * Rime 不看这个标志，见 [org.fcitx.fcitx5.android.ifboard.PrivateMode]。
+     */
+    private fun CapabilityFlags.forPrivacy(): CapabilityFlags {
+        val on = org.fcitx.fcitx5.android.ifboard.PrivateMode.active && !currentIm.startsWith("keyboard-")
+        return CapabilityFlags(if (on) flags + CapabilityFlag.Sensitive else flags - CapabilityFlag.Sensitive)
+    }
+
+    /** 隐私模式开关了，或者换了输入法 */
+    fun applyPrivacy() {
+        if (currentInputEditorInfo?.isTypeNull() != false) return
+        val flags = capabilityFlags.forPrivacy()
+        if (flags == capabilityFlags) return
+        capabilityFlags = flags
+        postFcitxJob { setCapFlags(flags) }
+    }
+
     private fun rememberInputMethod(im: String) {
         // 还没恢复之前报来的是引擎的默认键盘；密码框里会临时换成英文。都不是用户选的
         if (firstBindInput) return
@@ -1642,7 +1666,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         // right cursor position, try to workaround this would simply introduce more bugs.
         selection.resetTo(attribute.initialSelStart, attribute.initialSelEnd)
         resetComposingState()
-        val flags = CapabilityFlags.fromEditorInfo(attribute)
+        org.fcitx.fcitx5.android.ifboard.PrivateMode.onField(attribute)
+        val flags = CapabilityFlags.fromEditorInfo(attribute).forPrivacy()
         capabilityFlags = flags
         // EditorInfo may change between onStartInput and onStartInputView
         inputDeviceMgr.notifyOnStartInput(attribute)
@@ -2034,6 +2059,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             focus(false)
         }
         capabilityFlags = CapabilityFlags.DefaultFlags
+        org.fcitx.fcitx5.android.ifboard.PrivateMode.onLeave()
     }
 
     override fun onUnbindInput() {

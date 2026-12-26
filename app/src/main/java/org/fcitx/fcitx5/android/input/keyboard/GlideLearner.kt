@@ -28,6 +28,7 @@ object GlideLearner {
     /** 当前输入框允许学习吗：密码、网址、无痕模式里不学 */
     @Volatile
     var allowed = true
+        get() = field && !org.fcitx.fcitx5.android.ifboard.PrivateMode.active
 
     private var pending: Gesture? = null
     private val missed = ArrayDeque<Gesture>(KEEP)

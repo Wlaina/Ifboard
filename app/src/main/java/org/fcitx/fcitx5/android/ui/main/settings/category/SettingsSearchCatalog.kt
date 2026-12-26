@@ -1949,6 +1949,24 @@ object SettingsSearchCatalog {
             keywords = "语言 键盘 下载 词典 外语 小语种 匈牙利 德语 法语 西班牙 葡萄牙 意大利 俄语 希腊 土耳其 波兰 捷克 越南 印尼 language keyboard store yy jp xzl"
         ),
         SearchableSettingItem(
+            id = "dict_private",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "隐私模式",
+            title = "隐私模式",
+            subtitle = "打开后不记词、不记剪贴板，也不同步",
+            targetKey = "ifb_private_manual",
+            keywords = "隐私 无痕 不记录 不学习 暂停 同步 剪贴板 private incognito ysms ys wh"
+        ),
+        SearchableSettingItem(
+            id = "dict_private_auto",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "隐私模式",
+            title = "无痕页面里自动打开",
+            subtitle = "Chrome 的无痕标签页等要求不记录的地方",
+            targetKey = "ifb_private_auto",
+            keywords = "隐私 无痕 自动 浏览器 chrome private incognito ysms wh"
+        ),
+        SearchableSettingItem(
             id = "dict_predict",
             category = SettingsCategory.Dictionary,
             sectionTitle = "自动联想",

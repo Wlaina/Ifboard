@@ -20,7 +20,7 @@ class PrivacyFragment : PaddingPreferenceFragment() {
                 )
                 addPreference(
                     title = "剪贴板与密码框保护",
-                    summary = "剪贴板记录仅存放在本地数据库；系统密码输入框（Password / OTP 等）中会依据配置自动隐藏敏感内容且不记录普通输入上下文。"
+                    summary = "剪贴板记录仅存放在本地数据库；系统密码输入框（Password / OTP 等）中会依据配置自动隐藏敏感内容且不记录普通输入上下文。打开「隐私模式」后不记词、不记剪贴板，也不同步；在浏览器无痕页面里会自动打开。"
                 )
             }
             addCategory("仅按需发起的网络请求") {

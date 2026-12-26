@@ -26,6 +26,7 @@ import org.fcitx.fcitx5.android.ifboard.UpdateCenterActivity
 import org.fcitx.fcitx5.android.ifboard.UpdateUi
 import org.fcitx.fcitx5.android.ifboard.UserDicts
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
+import org.fcitx.fcitx5.android.ifboard.PrivateMode
 import org.fcitx.fcitx5.android.ifboard.predict.NextWords
 import org.fcitx.fcitx5.android.ifboard.predict.PredictAmount
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
@@ -47,6 +48,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
     private var predictLearn: Preference? = null
     private var predictHidden: Preference? = null
     private var predictClear: Preference? = null
+    private var privateManual: androidx.preference.TwoStatePreference? = null
     private var checkingRimeIce = false
     private var checkingWanxiang = false
 
@@ -146,6 +148,17 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             predictClear = addKeyedPreference("ifb_predict_clear", "清空联想记录") { clearPredict() }
             // 没打开时一开始就收着，不然进页面会弹一下再收回去
             showPredict(NextWords.enabled(ctx))
+        }
+
+        screen.addSection("隐私模式") {
+            privateManual = switch(PrivateMode.PREF_MANUAL, "隐私模式", "打开后不记词、不记剪贴板和截图，也不同步，直到关掉。磁贴里也能开关", false) {
+                PrivateMode.setManual(it)
+            }.apply { isPersistent = false }.also { addPreference(it) }
+            // 加进页面时会先按默认值来一遍，所以放在后面
+            privateManual?.isChecked = PrivateMode.manual
+            addPreference(switch(PrivateMode.PREF_AUTO, "无痕页面里自动打开", "Chrome 的无痕标签页等要求不记录的地方。菜单按钮变成面具图标就是开着，点磁贴可以关掉", true) {
+                PrivateMode.setAuto(it)
+            })
         }
 
         screen.addSection("补全与短语") {
@@ -504,6 +517,8 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
         super.onResume()
         renderAll()
         renderPredict()
+        // 可能刚在键盘上点过磁贴
+        privateManual?.isChecked = PrivateMode.manual
         refreshDisk()
     }
 

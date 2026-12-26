@@ -296,6 +296,7 @@ object ClipboardImages {
     /** 媒体库变化后检查新截屏并通知工具栏（必须在非主线程调用） */
     fun checkAndNotifyScreenshot(ctx: Context, maxAgeMs: Long = 90_000L) {
         val img = queryLatestScreenshot(ctx, maxAgeMs) ?: return
+        if (org.fcitx.fcitx5.android.ifboard.PrivateMode.run { active || covers(img.timestamp) }) return
         val uriStr = img.uri.toString()
         if (lastDetectedScreenshot?.uri == img.uri || dismissedQuickUri == uriStr) return
         // 发给别的设备有自己的开关，和放不放进这台的剪贴板无关

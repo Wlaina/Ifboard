@@ -378,10 +378,11 @@ class InputView(
 
     /** 联想出来时光标的位置；光标到了别处就收起 */
     private var predictAt = -1
+    private var predictSettleBy = 0L
     /** 上一个上屏的词，用来记住常接着打的词。点了别处、删了字就断开 */
     private var lastCommitted = ""
     private var predictAllowed = false
-    private var predictLearns = false
+    private val predictLearns get() = !org.fcitx.fcitx5.android.ifboard.PrivateMode.active
     private val predictTimeout = Runnable { endPredict() }
 
     /** 一个词上屏了：猜下一个 */
@@ -410,6 +411,7 @@ class InputView(
         bar.translationY = kawaiiBar.view.translationY
         bar.updateLayoutParams<LayoutParams> { height = currentBarHeightPx() }
         predictAt = service.currentInputSelection.start
+        predictSettleBy = SystemClock.uptimeMillis() + 300
         if (!bar.isVisible) {
             bar.isVisible = true
             bar.alpha = 0f
@@ -470,6 +472,12 @@ class InputView(
 
     /** 长按空格、字母键滑动动作、磁贴：和点麦克风按钮一样。密码框里开不了，返回 false */
     fun startVoiceInput() = kawaiiBar.startVoice()
+
+    fun togglePrivate() {
+        org.fcitx.fcitx5.android.ifboard.PrivateMode.toggle()
+        service.applyPrivacy()
+        kawaiiBar.refreshPrivate()
+    }
 
     private val holdVoiceCard by lazy {
         org.fcitx.fcitx5.android.input.inline.HoldVoiceCard(themedContext, theme).also { card ->
@@ -1657,7 +1665,6 @@ class InputView(
     fun startInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean = false) {
         if (!restarting) endPredict()
         predictAllowed = !capFlags.has(CapabilityFlag.Password)
-        predictLearns = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
         broadcaster.onStartInput(info, capFlags)
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
         keyboardWindow.refreshLayoutSettings()
@@ -1728,7 +1735,10 @@ class InputView(
 
     fun updateSelection(start: Int, end: Int) {
         broadcaster.onSelectionUpdate(start, end)
-        if (predicting && (start != end || start != predictAt)) endPredict()
+        if (!predicting) return
+        // 刚转过屏时键盘不知道光标在哪，自己算的位置不对：刚出联想那一下以系统报的为准
+        if (start == end && SystemClock.uptimeMillis() < predictSettleBy) predictAt = start
+        if (start != end || start != predictAt) endPredict()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)

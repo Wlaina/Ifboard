@@ -29,6 +29,7 @@ object Bootstrap {
             if (RimeSchemas.autoPatch(ctx)) {
                 ensureLearnFilter(File(ext, "data/rime"))
                 ZhuyinScript.ensurePatch(File(ext, "data/rime"))
+                PrivateMode.hookSchemas(File(ext, "data/rime"), RimeSchemas.enabled(ctx))
                 dropEngineCorrection(File(ext, "data/rime"))
             }
         }

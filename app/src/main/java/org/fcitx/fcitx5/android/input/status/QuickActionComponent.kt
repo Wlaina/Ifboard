@@ -242,6 +242,11 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 notifyEntriesChanged()
                 toast(if (on) "已开启：输入「.」「,」后自动加空格" else "已关闭：输入「.」「,」后自动加空格")
             }
+            Type.Private -> {
+                inputView.togglePrivate()
+                notifyEntriesChanged()
+                toast(if (org.fcitx.fcitx5.android.ifboard.PrivateMode.active) "隐私模式已打开：不记词、不记剪贴板，也不同步" else "隐私模式已关闭")
+            }
             Type.PasswordManager -> openPasswordManager()
             Type.SwitchInputMethod -> windowManager.attachWindow(
                 org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow()

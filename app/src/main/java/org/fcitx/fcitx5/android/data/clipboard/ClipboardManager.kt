@@ -25,6 +25,7 @@ import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardDatabase
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
+import org.fcitx.fcitx5.android.ifboard.PrivateMode
 import org.fcitx.fcitx5.android.ifboard.clipsync.PinDoc
 import org.fcitx.fcitx5.android.ifboard.clipsync.PinSync
 import org.fcitx.fcitx5.android.utils.WeakHashSet
@@ -395,6 +396,8 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
             lastClipHash = hash
             null
         }
+        // 隐私模式里复制的不记、不同步；关掉以后弹键盘补读时也认得出来
+        if (PrivateMode.active || clipTimestamp != null && PrivateMode.covers(clipTimestamp)) return
         launch {
             mutex.withLock {
                 val entry = ClipboardEntry.fromClipData(clip, transformer, appContext)

@@ -82,6 +82,7 @@ class RecentlyUsed private constructor(val type: String, var limit: Int) {
 
     @Synchronized
     fun insert(item: String) {
+        if (org.fcitx.fcitx5.android.ifboard.PrivateMode.active) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             map.putLast(item, true)
         } else {

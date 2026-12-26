@@ -552,7 +552,15 @@ local function on_delete_last(ctx)
   ctx:refresh_non_confirmed_composition()
 end
 
+-- 隐私模式：安卓端打开时会在用户目录里放一个 ifb_private 文件（见 ifb_private.lua）
+function M.private()
+  local f = io.open(user_dir() .. "/ifb_private", "r")
+  if f then f:close() end
+  return f ~= nil
+end
+
 local function on_commit(env, ctx)
+  if M.private() then return end
   local text = ctx:get_commit_text()
   if not text or text == "" then return end
   local schema = env.engine.schema and env.engine.schema.schema_id or nil

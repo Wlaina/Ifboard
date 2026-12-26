@@ -50,6 +50,7 @@ sealed class StatusAreaEntry(
             Phrases,
             // 语音输入：菜单栏最右边换成「收起键盘」、空格长按也另有用处时，从这里说话
             Voice,
+            Private,
             // 磁贴页末尾固定的「编辑」格子（不参与排序，也不能放到菜单栏）
             EditLayout
         }

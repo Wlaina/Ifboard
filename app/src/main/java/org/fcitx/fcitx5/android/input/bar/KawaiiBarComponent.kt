@@ -911,9 +911,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 org.fcitx.fcitx5.android.input.clipboard.ClipboardImages.checkAndNotifyScreenshot(context, maxAge)
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            idleUi.privateMode(info.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
-        }
+        refreshPrivate()
         isCapabilityFlagsPassword = toolbarNumRowOnPassword && capFlags.has(CapabilityFlag.Password)
         isInlineSuggestionPresent = false
         // 同一个输入框被应用重启输入时，划走的不再弹回来
@@ -960,6 +958,9 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
         voiceCheckedAt = android.os.SystemClock.uptimeMillis()
     }
+
+    /** 菜单按钮换成隐私模式的图标 */
+    fun refreshPrivate() = idleUi.privateMode(org.fcitx.fcitx5.android.ifboard.PrivateMode.active)
 
     /** 不靠麦克风按钮，直接开始语音输入。密码框里不开，返回 false */
     fun startVoice(): Boolean {
@@ -1011,7 +1012,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         if (window is StatusAreaWindow) {
             // keep the toolbar like Gboard; grid icon becomes a close icon
             statusPanelShown = true
-            idleUi.menuButton.setIcon(R.drawable.ic_gb_close)
+            idleUi.menuOpen = true
             // opening the menu brings the normal toolbar back (the copied text is still in the clipboard panel)
             if (isClipboardFresh) {
                 isClipboardFresh = false
@@ -1039,7 +1040,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     override fun onWindowDetached(window: InputWindow) {
         if (window is StatusAreaWindow) {
             statusPanelShown = false
-            idleUi.menuButton.setIcon(R.drawable.ic_gb_grid_view)
+            idleUi.menuOpen = false
             return
         }
         barStateMachine.push(WindowDetached)
