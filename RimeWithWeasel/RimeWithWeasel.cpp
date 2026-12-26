@@ -1096,7 +1096,16 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
   if (!session_status.__synced) {
     std::wstringstream ss;
     boost::archive::text_woarchive oa(ss);
-    oa << session_status.style;
+    if (session_status.client_grid) {
+      oa << session_status.style;
+    } else {
+      // 更新后还没重开的程序里是旧版输入法文件，会把方案自带的纯白「中/英」
+      // 直接画在浅色任务栏上。不告诉它有图标，它就用自带的、会分深浅的那套
+      weasel::UIStyle style = session_status.style;
+      style.current_zhung_icon.clear();
+      style.current_ascii_icon.clear();
+      oa << style;
+    }
 
     actions.push_back("style");
     body.append(L"style=").append(ss.str()).append(L"\n");
