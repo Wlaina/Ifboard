@@ -81,7 +81,7 @@ object SettingNotes {
         "gb_double_space_period" to "连按两下空格输入句号",
         "auto_space_after_period" to "小数、网址、邮箱和密码框里不会加",
         "ifb_auto_pair" to "打「（」自动补上「）」，光标停在中间；再打右半边会跳过去，刚补上就退格会一起删",
-        "show_lang_switch_key" to "空格左边的地球键。长按后上下滑可以直接选输入法",
+        "show_lang_switch_key" to "空格旁边的地球键。长按后上下滑可以直接选输入法",
         "lang_switch_key_behavior" to "点一下地球键时做什么",
         // ---- 虚拟键盘 · 尺寸
         "keyboard_height_percent" to "27% 和 Gboard 一样高",

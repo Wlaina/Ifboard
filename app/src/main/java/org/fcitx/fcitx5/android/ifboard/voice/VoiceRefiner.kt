@@ -167,10 +167,10 @@ internal object VoiceRefiner {
             val cloud = runCatching {
                 AiEndpoint.transcribe(AiEndpoint.Config(AiEndpoint.url(ctx), VoiceAi.model(ctx), AiEndpoint.key(ctx)), samples, OfflineAsr.SAMPLE_RATE)
             }.onFailure { pauseAi(it) }.getOrNull()
-            if (!cloud.isNullOrBlank()) return OfflineAsr.tidy(cloud)
+            if (!cloud.isNullOrBlank()) return VoiceText.tidy(cloud)
         }
         val heard = if (early != null) runCatching { early.get() }.getOrNull() else precise(ctx, samples)
-        val local = heard?.let { OfflineAsr.tidy(it) }?.takeIf { it.isNotEmpty() } ?: draft
+        val local = heard?.let { VoiceText.tidy(it) }?.takeIf { it.isNotEmpty() } ?: draft
         Timber.i("IfboardVoiceT refine %dms early=%s for %.1fs audio", System.currentTimeMillis() - t0, early != null, samples.size / OfflineAsr.SAMPLE_RATE.toFloat())
         if (ai != VoiceAi.Fix || local.length < 2) return local
         val fixed = runCatching { AiEndpoint.config(ctx)?.let { AiEndpoint.chat(it, FIX_PROMPT, local, AiEndpoint.quick) } }

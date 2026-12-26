@@ -34,6 +34,7 @@ import org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr
 import org.fcitx.fcitx5.android.ifboard.voice.OfflineVoiceModel
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceAi
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceText
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.keyboard.GboardFont
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -115,7 +116,7 @@ class VoiceBar(
             Timber.i("IfboardVoiceT %s ready +%dms", mode, System.currentTimeMillis() - sessionStartMs)
         }
 
-        private fun prefixFor(text: String) = segPrefix ?: OfflineAsr.separator(
+        private fun prefixFor(text: String) = segPrefix ?: VoiceText.separator(
             waiting.lastOrNull()?.draft ?: settled.takeIf { it.isNotEmpty() }
                 ?: service.currentInputConnection?.getTextBeforeCursor(1, 0), text
         ).also { segPrefix = it }
@@ -165,8 +166,10 @@ class VoiceBar(
             stopEngine()
             val failed = mode
             listening = false
+            if (failed == Mode.Doubao && offlineFits(languageProvider()) && !message.contains("权限")) return takeOverFromDoubao()
             waiting.forEach { settled.append(it.prefix).append(it.draft) }
             waiting.clear()
+            val nothing = lastPartial.isEmpty() && settled.isEmpty()
             keepPartial()
             if (!held) settled.setLength(0)
             if (message.contains("权限")) {
@@ -174,17 +177,34 @@ class VoiceBar(
                 notice(message)
                 return
             }
-            if (finishing) return stop()
-            // 换下一种能用的：豆包连不上用离线的，离线的也不行（模型损坏、麦克风被占用等）就用手机系统的
-            mode = if (failed == Mode.Doubao && offlineFits(languageProvider())) Mode.Offline else Mode.System
-            notice(
-                when {
-                    failed == Mode.Offline -> "离线语音不可用，改用系统识别"
-                    mode == Mode.Offline -> "$message，先用离线识别"
-                    else -> "$message，先用系统识别"
-                }
-            )
+            if (finishing) {
+                if (!nothing) return stop()
+                // 一个字都没出来，得让人知道为什么
+                notice(message)
+                handler.removeCallbacks(giveUp)
+                handler.postDelayed(giveUp, 1500)
+                return
+            }
+            // 离线的不行（模型损坏、麦克风被占用等）、豆包连不上又没装离线的，就用手机系统的
+            mode = Mode.System
+            notice(if (failed == Mode.Offline) "离线语音不可用，改用系统识别" else "$message，先用系统识别")
             handler.postDelayed({ if (active && !listening) listen() }, if (failed == Mode.Doubao) 1200 else 300)
+        }
+
+        /** 豆包中途不行了：这句已经录下的交给离线识别从头听，没说完就接着听 */
+        private fun takeOverFromDoubao() {
+            val heard = DoubaoVoice.takeUnheard()
+            segPrefix = null
+            lastPartial = ""
+            showComposing("")
+            mode = Mode.Offline
+            if (finishing) {
+                handler.removeCallbacks(giveUp)
+                if (heard.isEmpty()) return stop()
+                handler.postDelayed(giveUp, FinishTimeoutMs)
+            }
+            // 等豆包那边把麦克风放开
+            handler.postDelayed({ if (active && !listening) listen(heard) }, 150)
         }
     }
 
@@ -663,7 +683,8 @@ class VoiceBar(
         else showUnavailable(error)
     }
 
-    private fun listen() {
+    /** [heard] 见 [OfflineAsr.start] */
+    private fun listen(heard: List<FloatArray> = emptyList()) {
         if (!granted()) {
             // a fresh install has no microphone permission yet: ask for it like Gboard does
             holdOver()
@@ -674,12 +695,12 @@ class VoiceBar(
         }
         if (mode != Mode.System) {
             currentLang = languageProvider()
-            say("正在准备…")
+            if (!finishing) say("正在准备…")
             ready = false
             listening = true
             lastPartial = ""
             sessionStartMs = System.currentTimeMillis()
-            if (mode == Mode.Doubao) DoubaoVoice.start(service, streamListener) else OfflineAsr.start(service, streamListener)
+            if (mode == Mode.Doubao) DoubaoVoice.start(service, streamListener) else OfflineAsr.start(service, streamListener, heard, listen = !finishing)
             return
         }
         if (services.isEmpty()) services = recognizers(service)
@@ -767,7 +788,7 @@ class VoiceBar(
         if (!listening || finishing) return stop()
         finishing = true
         // 多半一眨眼就好
-        say(lastPartial.trim(' ', ',').ifEmpty { "好了" })
+        say(lastPartial.trim(' ', ',', '，').ifEmpty { if (settled.isEmpty()) "正在识别…" else "好了" })
         pulse.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
         when (mode) {
             Mode.Offline -> OfflineAsr.finish()

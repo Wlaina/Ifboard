@@ -80,4 +80,16 @@ class DoubaoProtocolTest {
         assertTrue(DoubaoProtocol.sentences("{}").isEmpty())
         assertTrue(DoubaoProtocol.sentences("不是 JSON").isEmpty())
     }
+
+    /** 豆包中途出错时，只把还没认完的那部分交给离线识别 */
+    @Test
+    fun keepsOnlyWhatWasNotHeard() {
+        val u = DoubaoVoice.Unheard()
+        repeat(20) { i -> u.add(FloatArray(OfflineAsr.SAMPLE_RATE / 10) { i.toFloat() }) }
+        u.done(1000)
+        assertEquals(10f, u.take().first()[0])
+        repeat(5) { u.add(FloatArray(1600)) }
+        u.done(-1)
+        assertEquals(0, u.take().size)
+    }
 }

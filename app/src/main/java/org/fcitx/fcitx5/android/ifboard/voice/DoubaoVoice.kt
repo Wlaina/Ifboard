@@ -43,7 +43,7 @@ internal object DoubaoProtocol {
     class Reply(val body: String, val last: Boolean, val error: Int)
 
     /** 服务器分好的一句。[done] 表示已经用更准的模型重听过，不会再改 */
-    data class Sentence(val text: String, val done: Boolean)
+    data class Sentence(val text: String, val done: Boolean, val endMs: Long = -1)
 
     private fun gzip(b: ByteArray) = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(b) } }.toByteArray()
 
@@ -102,7 +102,7 @@ internal object DoubaoProtocol {
         val r = runCatching { JSONObject(body) }.getOrNull()?.let { it.optJSONObject("result") ?: it.optJSONArray("result")?.optJSONObject(0) } ?: return emptyList()
         val u = r.optJSONArray("utterances") ?: JSONArray()
         if (u.length() == 0) return r.optString("text").takeIf { it.isNotBlank() }?.let { listOf(Sentence(it, false)) }.orEmpty()
-        return (0 until u.length()).mapNotNull { u.optJSONObject(it) }.map { Sentence(it.optString("text"), it.optBoolean("definite")) }
+        return (0 until u.length()).mapNotNull { u.optJSONObject(it) }.map { Sentence(it.optString("text"), it.optBoolean("definite"), it.optLong("end_time", -1)) }
     }
 
     fun explain(code: Int): String = when (code) {
@@ -152,6 +152,40 @@ object DoubaoVoice {
         PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(PREF_ENABLED, true)
 
     fun resetPause() { retryAt = 0L }
+
+    /** 录下了但还没认完的声音。豆包中途不行了，就把它交给离线识别从头听，说过的话不会丢 */
+    internal class Unheard {
+        private val parts = ArrayDeque<FloatArray>()
+        /** [parts] 前面已经扔掉了多少个采样 */
+        private var dropped = 0L
+
+        @Synchronized
+        fun add(s: FloatArray) {
+            parts.addLast(s)
+            if (parts.size > MAX_PARTS) dropped += parts.removeFirst().size
+        }
+
+        /** 到 [endMs] 为止的都认完了；服务器没说时间就当录到的都认完了 */
+        @Synchronized
+        fun done(endMs: Long) {
+            val end = if (endMs < 0) Long.MAX_VALUE else endMs * OfflineAsr.SAMPLE_RATE / 1000
+            while (parts.isNotEmpty() && dropped + parts.first().size <= end) dropped += parts.removeFirst().size
+        }
+
+        @Synchronized
+        fun take(): List<FloatArray> = parts.toList().also { parts.clear() }
+
+        private companion object {
+            /** 每段 0.1 秒，最多留半分钟 */
+            const val MAX_PARTS = 300
+        }
+    }
+
+    @Volatile
+    private var unheard = Unheard()
+
+    /** 出错时拿走还没认完的声音 */
+    fun takeUnheard(): List<FloatArray> = unheard.take()
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile
@@ -213,6 +247,7 @@ object DoubaoVoice {
         val rec = OfflineAsr.Recorder(ar, { current() && finishing != gen }) { v -> post { l.onLevel(v) } }
         rec.start()
         post { l.onReady() }
+        val kept = Unheard().also { unheard = it }
         val opened = CountDownLatch(1)
         val ended = CountDownLatch(1)
         val t0 = System.currentTimeMillis()
@@ -222,6 +257,8 @@ object DoubaoVoice {
             retryAt = System.currentTimeMillis() + PAUSE_MS
             ended.countDown()
             opened.countDown()
+            // 还没来得及发出去的也留给离线识别
+            while (true) kept.add(rec.queue.pollFirst() ?: break)
             post { l.onError("豆包：$why") }
         }
 
@@ -244,12 +281,13 @@ object DoubaoVoice {
                 for (i in given until all.size) {
                     if (!all[i].done && !r.last) break
                     given = i + 1
-                    val text = OfflineAsr.tidy(all[i].text)
+                    kept.done(all[i].endMs)
+                    val text = VoiceText.tidy(all[i].text)
                     if (text.isEmpty()) continue
                     post { l.onSentence(text); l.onFinal(text) }
                 }
                 if (r.last) return end()
-                val now = OfflineAsr.tidy(all.drop(given).joinToString("") { it.text })
+                val now = VoiceText.tidy(all.drop(given).joinToString("") { it.text })
                 if (now.isNotEmpty()) post { l.onPartial(now) }
             }
 
@@ -270,10 +308,10 @@ object DoubaoVoice {
         })
         socket = ws
         try {
-            if (!opened.await(6, TimeUnit.SECONDS)) fail("连接太慢")
+            if (!opened.await(5, TimeUnit.SECONDS)) fail("连接太慢")
             val pack = ArrayList<FloatArray>(2)
             while (current() && ended.count != 0L) {
-                rec.queue.pollFirst(120, TimeUnit.MILLISECONDS)?.let(pack::add)
+                rec.queue.pollFirst(120, TimeUnit.MILLISECONDS)?.let { pack.add(it); kept.add(it) }
                 val over = rec.done && rec.queue.isEmpty()
                 // 官方建议 200 毫秒一包
                 if (pack.size >= 2 || over) {
@@ -282,7 +320,7 @@ object DoubaoVoice {
                 }
                 if (over) {
                     rec.error?.let(::fail)
-                    if (!ended.await(8, TimeUnit.SECONDS)) fail("服务器一直没有回话")
+                    if (!ended.await(5, TimeUnit.SECONDS)) fail("服务器一直没有回话")
                     break
                 }
             }
