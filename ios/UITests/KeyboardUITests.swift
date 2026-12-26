@@ -606,6 +606,43 @@ final class KeyboardUITests: XCTestCase {
     }
 
     /// 主屏幕下拉搜索里也要能用 Ifboard
+    /// 排查用：反复进出下拉搜索，看是系统没切还是键盘没起来
+    func testHomeSearchLoop() {
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let search = XCUIApplication(bundleIdentifier: "com.apple.Spotlight")
+        func ours() -> Bool {
+            search.descendants(matching: .any).matching(NSPredicate(format: "label IN {'切换到英文', '切换到中文'}")).firstMatch.exists
+        }
+        func globe() -> XCUIElement {
+            search.buttons.matching(NSPredicate(format: "identifier == 'Next keyboard' OR label IN {'Next keyboard', '下一个键盘'}")).firstMatch
+        }
+        for r in 1...6 {
+            open()
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+            home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                .press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)))
+            sleep(3)
+            var log = "进来=\(ours())"
+            for i in 1...3 where !ours() {
+                if globe().exists { globe().tap() }
+                sleep(2)
+                log += " 点\(i)=\(ours())"
+            }
+            if !ours(), globe().exists {
+                globe().press(forDuration: 1.2)
+                sleep(1)
+                shot("循环\(r)-长按")
+                let pick = [search, home].map { $0.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ifboard'")).firstMatch }.first { $0.exists }
+                log += " 菜单里有=\(pick != nil)"
+                pick?.tap()
+                sleep(3)
+                log += " 选了=\(ours())"
+            }
+            shot("循环\(r)")
+            print("下拉搜索循环 \(r)：\(log)")
+        }
+    }
     func testHomeSearch() {
         open()
         XCUIDevice.shared.press(.home)
