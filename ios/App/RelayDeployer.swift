@@ -157,6 +157,31 @@ final class RelayDeployer {
         }
     }
 
+    /// 检查一个已有的中继。`serverOnly`：只认服务器（还没填密钥），否则连同密钥一起验证
+    static func probe(url: String, serverOnly: Bool = false) async -> Bool {
+        var base = url
+        while base.hasSuffix("/") { base.removeLast() }
+        guard let target = URL(string: base + (serverOnly ? "/ifboard/health" : "/health")) else { return false }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 10
+        // 自建地址带着密钥，不跟着跳转走，免得送到别的服务器
+        let strict = serverOnly || SyncInvite.isSelfHosted(base)
+        let session = URLSession(configuration: cfg, delegate: strict ? NoRedirect() : nil, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, resp) = try? await session.data(from: target),
+              let code = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else { return false }
+        let body = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return serverOnly ? body == "ifboard relay ready" : body.hasPrefix("ifboard relay ok")
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
     // MARK: - 内部请求与构造
 
     private func resolveSubdomain(base: String) async throws -> String {

@@ -11,6 +11,22 @@ final class RelayClientTests: XCTestCase {
         XCTAssertNil(RelayClient.normalize(""))
         XCTAssertNil(RelayClient.normalize("   "))
         XCTAssertNil(RelayClient.normalize(nil))
+        XCTAssertNil(RelayClient.normalize("https://"))
+        XCTAssertNil(RelayClient.normalize("ftp://a.b"))
+        XCTAssertNil(RelayClient.normalize("https://user@a.b"))
+        XCTAssertNil(RelayClient.normalize("https://a.b?x=1"))
+        XCTAssertEqual("wss://a.b", RelayClient.normalize("Https://a.b/health"))
+    }
+
+    func testPlainAddressesAreOnlyAcceptedOnTheLan() {
+        for ok in ["http://192.168.1.20:9854", "ws://10.0.0.8:9854", "http://nas.local:9854", "http://nas:9854",
+                   "http://100.100.1.2:9854", "http://[fd00::8]:9854", "https://relay.example.com"] {
+            XCTAssertNotNil(RelayClient.normalize(ok), ok)
+        }
+        for bad in ["http://relay.example.com", "HTTP://relay.example.com:8080", "ws://relay.example.com",
+                    "http://203.0.113.5:9854", "http://3405803781:9854"] {
+            XCTAssertNil(RelayClient.normalize(bad), bad)
+        }
     }
 
     func testEndpointURL() {

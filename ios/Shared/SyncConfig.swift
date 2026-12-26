@@ -1,8 +1,9 @@
 import Foundation
 
-/// 主同步方式四选一（严格对齐三端规格 A，存储键 `ifb_sync_method`）
+/// 主同步方式五选一（严格对齐三端规格 A，存储键 `ifb_sync_method`）
 public enum SyncMethod: String, CaseIterable, Identifiable, Equatable, Hashable {
     case cloudflare = "cloudflare"
+    case selfhosted = "selfhosted"
     case webdav = "webdav"
     case onedrive = "onedrive"
     case lan = "lan"
@@ -12,6 +13,7 @@ public enum SyncMethod: String, CaseIterable, Identifiable, Equatable, Hashable 
     public var displayName: String {
         switch self {
         case .cloudflare: return "Cloudflare 中转"
+        case .selfhosted: return "自建中继服务器"
         case .webdav: return "WebDAV"
         case .onedrive: return "OneDrive"
         case .lan: return "仅局域网"
@@ -21,15 +23,20 @@ public enum SyncMethod: String, CaseIterable, Identifiable, Equatable, Hashable 
     public var shortName: String {
         switch self {
         case .cloudflare: return "Cloudflare"
+        case .selfhosted: return "自建中继"
         case .webdav: return "WebDAV"
         case .onedrive: return "OneDrive"
         case .lan: return "局域网"
         }
     }
 
+    /// 走中继的两种方式：协议相同，只是服务器不同
+    public var isRelay: Bool { self == .cloudflare || self == .selfhosted }
+
     public var subtitle: String {
         switch self {
         case .cloudflare: return "端到端加密云中转，跨网络实时同步剪贴板、词库和文件"
+        case .selfhosted: return "用自己部署的 Ifboard 中继，跨网络实时同步剪贴板、词库和文件"
         case .webdav: return "Koofr、坚果云、自己搭的 Nextcloud / 群晖等"
         case .onedrive: return "微软个人 OneDrive 应用文件夹（Ifboard），免额外服务器"
         case .lan: return "只在同一 Wi-Fi 下和电脑互传剪贴板与文件，不经云端"
@@ -72,7 +79,7 @@ public enum SyncBackupMethod: String, CaseIterable, Identifiable, Equatable, Has
             return [.none, .onedrive]
         case .onedrive:
             return [.none, .webdav]
-        case .cloudflare, .lan:
+        case .cloudflare, .selfhosted, .lan:
             return [.none, .webdav, .onedrive]
         }
     }
@@ -181,11 +188,12 @@ public enum WebDavUrlValidator {
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
             .lowercased()
         if host.isEmpty { return false }
-        if host == "localhost" || host == "::1" || host.hasSuffix(".local") || host.hasSuffix(".lan") {
-            return true
+        if host.contains(":") {
+            return host == "::1" || host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd")
         }
-        if host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd") {
-            if host.contains(":") { return true }
+        // 不带点的是本地网络里的主机名（安卓端 `isLanHost` 同）
+        if (!host.contains(".") && host.first?.isLetter == true) || [".local", ".lan", ".home", ".internal", ".home.arpa"].contains(where: { host.hasSuffix($0) }) {
+            return true
         }
         let parts = host.split(separator: ".")
         if parts.count == 4, let a = Int(parts[0]), let b = Int(parts[1]), let c = Int(parts[2]), let d = Int(parts[3]),
@@ -195,6 +203,7 @@ public enum WebDavUrlValidator {
             if a == 192 && b == 168 { return true }
             if a == 172 && (16...31).contains(b) { return true }
             if a == 169 && b == 254 { return true }
+            if a == 100 && (64...127).contains(b) { return true } // Tailscale 等
         }
         return false
     }

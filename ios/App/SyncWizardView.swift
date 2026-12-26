@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// 多设备同步设置 / 更换同步方式向导（严格对齐三端共同规格 A）：
-/// - 主同步四选一：Cloudflare / WebDAV / OneDrive / 仅局域网；
+/// - 主同步五选一：Cloudflare / 自建中继 / WebDAV / OneDrive / 仅局域网；
 /// - 换方式绝不删除另一种方式已经填好的配置（地址、账号、登录状态都保留）；
 /// - 只有「测试并保存成功」才写入 `ifb_sync_method`；点进去看看再退出什么都不变；
 /// - WebDAV 支持 Koofr、坚果云、自定义（自定义仅允许 https，局域网 http 给明文传输提醒）；
@@ -15,6 +15,8 @@ final class SyncWizardViewModel: ObservableObject {
         case joinDevice
         case chooseMethod
         case configureCloudflare
+        case configureSelfHosted
+        case configureSelfHostedKey
         case configureWebDav
         case configureOneDrive
         case configureLan
@@ -46,6 +48,12 @@ final class SyncWizardViewModel: ObservableObject {
     @Published var manualRelayUrl: String = SharedSettings.shared.clipRelayUrl
     @Published var manualRelayError: String?
     @Published var isTestingRelay: Bool = false
+
+    // 自建中继（密钥只在内存里，验证通过才保存）
+    @Published var selfHostedServer: String = ""
+    @Published var selfHostedKey: String = ""
+    @Published var selfHostedError: String?
+    @Published private(set) var verifiedServer: String?
 
     // WebDAV（Koofr / 坚果云 / 自定义）
     @Published var webDavPreset: WebDavProviderPreset = WebDavProviderPreset.detect(from: SharedSettings.shared.webDavUrl)
@@ -120,16 +128,37 @@ final class SyncWizardViewModel: ObservableObject {
 
     func submitJoinInvite() {
         let trimmed = joinInviteInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let res = ClipSyncManager.shared.setPairingInvite(trimmed) else {
+        guard let parsed = SyncInvite.parse(trimmed) else {
             joinError = "格式不对：请粘贴另一台设备的配对信息（配对码@中转地址）或 24 位配对码"
             return
         }
+        guard let relay = parsed.relay else {
+            applyJoinInvite(trimmed)
+            return
+        }
+        // 地址连得上才换，免得把正在用的同步弄丢
+        joinError = nil
+        isTestingRelay = true
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            let ok = await RelayDeployer.probe(url: relay)
+            guard !Task.isCancelled, let self else { return }
+            self.isTestingRelay = false
+            if ok {
+                self.applyJoinInvite(trimmed)
+            } else {
+                self.joinError = "连不上配对信息里的中转地址，什么都没有改。检查网络后再试一次"
+            }
+        }
+    }
+
+    private func applyJoinInvite(_ invite: String) {
+        guard let res = ClipSyncManager.shared.setPairingInvite(invite) else { return }
         SharedSettings.shared.featureSyncEnabled = true
         ClipSyncManager.shared.setEnabled(true)
         if res.relaySaved {
-            SharedSettings.shared.syncMethod = .cloudflare
             manualRelayUrl = SharedSettings.shared.clipRelayUrl
-            committedMethod = .cloudflare
+            committedMethod = SharedSettings.shared.syncMethod
             SettingsBridge.shared.sync()
             step = .done
         } else {
@@ -147,6 +176,11 @@ final class SyncWizardViewModel: ObservableObject {
         case .cloudflare:
             manualRelayUrl = SharedSettings.shared.clipRelayUrl
             step = .configureCloudflare
+        case .selfhosted:
+            verifiedServer = nil
+            selfHostedKey = ""
+            selfHostedServer = SyncInvite.splitSelfHosted(SharedSettings.shared.selfHostedRelayUrl)?.origin ?? ""
+            step = .configureSelfHosted
         case .webdav:
             webDavUrl = SharedSettings.shared.webDavUrl
             webDavPreset = WebDavProviderPreset.detect(from: webDavUrl)
@@ -222,7 +256,7 @@ final class SyncWizardViewModel: ObservableObject {
                 self.selectedAccountId = nil
                 self.isDeploying = false
                 self.deployProgress = nil
-                self.commitCloudflareMethod(url: relayUrl)
+                self.commitRelay(url: relayUrl)
             } catch is CancellationError {
                 self.isDeploying = false
                 self.deployProgress = nil
@@ -240,56 +274,96 @@ final class SyncWizardViewModel: ObservableObject {
             manualRelayError = "地址格式不对，例如 https://ifboard-relay.xxx.workers.dev"
             return
         }
+        guard !SyncInvite.isSelfHosted(wss) else {
+            manualRelayError = "这是自建中继的地址，请返回上一步选「自建中继服务器」"
+            return
+        }
         manualRelayError = nil
         isTestingRelay = true
         let httpsBase = CloudStoreAccess.httpsBase(fromRelayBase: wss)
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             guard let self else { return }
-            let ok = await Self.probeRelayHealth(httpsBase: httpsBase)
+            let ok = await RelayDeployer.probe(url: httpsBase)
             guard !Task.isCancelled else { return }
             self.isTestingRelay = false
             if ok {
                 self.clearSensitiveToken()
-                self.commitCloudflareMethod(url: trimmed)
+                self.commitRelay(url: httpsBase)
             } else {
                 self.manualRelayError = "无法连上该中转地址的 /health 接口，请检查地址或网络后重试（当前同步方式未被修改）"
             }
         }
     }
 
-    private static func probeRelayHealth(httpsBase: String) async -> Bool {
-        var base = httpsBase
-        while base.hasSuffix("/") { base.removeLast() }
-        guard let url = URL(string: "\(base)/health") else { return false }
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 8
-        cfg.timeoutIntervalForResource = 10
-        let session = URLSession(configuration: cfg)
-        defer { session.invalidateAndCancel() }
-        do {
-            let (data, resp) = try await session.data(from: url)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let body = String(data: data, encoding: .utf8) ?? ""
-            return (200...299).contains(code) && body.lowercased().contains("ok")
-        } catch {
-            return false
-        }
-    }
-
-    private func commitCloudflareMethod(url: String) {
+    /// 地址里带不带 `/ifboard/<密钥>` 决定是自建还是 Cloudflare；另一种的地址原样留着
+    private func commitRelay(url: String) {
         let s = SharedSettings.shared
         s.featureSyncEnabled = true
-        s.clipRelayUrl = url
-        s.syncMethod = .cloudflare
+        s.selectRelay(url)
         if !ClipSyncManager.shared.isPaired {
             _ = ClipSyncManager.shared.generatePairing()
         }
         ClipSyncManager.shared.setEnabled(true)
         SettingsBridge.shared.sync()
         ClipSyncManager.shared.onSyncMethodChanged()
-        committedMethod = .cloudflare
+        committedMethod = s.syncMethod
         step = .done
+    }
+
+    // MARK: - 自建中继（先验证服务器，再验证密钥，都通过才保存）
+
+    /// 这台服务器以前存过密钥，留空就接着用
+    var savedKeyForVerifiedServer: String {
+        guard let saved = SyncInvite.splitSelfHosted(SharedSettings.shared.selfHostedRelayUrl),
+              saved.origin == verifiedServer else { return "" }
+        return saved.key
+    }
+
+    func verifySelfHostedServer() {
+        guard let origin = SyncInvite.serverOrigin(selfHostedServer) else {
+            selfHostedError = "请只填写服务器域名，可带端口，不要附加路径或密钥。公网服务器必须用 HTTPS"
+            return
+        }
+        runSelfHostedCheck {
+            guard await RelayDeployer.probe(url: origin, serverOnly: true) else {
+                return "未能验证 Ifboard 中继，请检查域名、网络和服务器版本"
+            }
+            guard !Task.isCancelled else { return nil }
+            self.verifiedServer = origin
+            self.step = .configureSelfHostedKey
+            return nil
+        }
+    }
+
+    func verifySelfHostedKey() {
+        let typed = selfHostedKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let server = verifiedServer,
+              let url = SyncInvite.selfHostedUrl(origin: server, key: typed.isEmpty ? savedKeyForVerifiedServer : typed) else {
+            selfHostedError = "请输入 64 位访问密钥，只包含数字和小写字母 a 到 f"
+            return
+        }
+        runSelfHostedCheck {
+            guard await RelayDeployer.probe(url: url) else {
+                return "密钥验证失败，请检查密钥和网络（当前同步方式未被修改）"
+            }
+            guard !Task.isCancelled else { return nil }
+            self.selfHostedKey = ""
+            self.commitRelay(url: url)
+            return nil
+        }
+    }
+
+    private func runSelfHostedCheck(_ check: @escaping @MainActor () async -> String?) {
+        selfHostedError = nil
+        isTestingRelay = true
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            let error = await check()
+            guard !Task.isCancelled, let self else { return }
+            self.isTestingRelay = false
+            self.selfHostedError = error
+        }
     }
 
     // MARK: - WebDAV 配置（测试成功才切换主同步方式，不删除 Cloudflare / OneDrive 配置）
@@ -474,12 +548,14 @@ final class SyncWizardViewModel: ObservableObject {
 
     func clearSensitiveToken() {
         cfToken = ""
+        selfHostedKey = ""
     }
 
     func clearTransientMessages() {
         deployError = nil
         deployProgress = nil
         manualRelayError = nil
+        selfHostedError = nil
         webDavError = nil
         webDavStatus = nil
         oneDriveError = nil
@@ -532,6 +608,10 @@ struct SyncWizardView: View {
                     chooseMethodStepView
                 case .configureCloudflare:
                     configureCloudflareView
+                case .configureSelfHosted:
+                    configureSelfHostedView
+                case .configureSelfHostedKey:
+                    configureSelfHostedKeyView
                 case .configureWebDav:
                     configureWebDavView
                 case .configureOneDrive:
@@ -571,6 +651,8 @@ struct SyncWizardView: View {
         case .joinDevice: return "加入已有设备"
         case .chooseMethod: return "选择同步方式"
         case .configureCloudflare: return "配置 Cloudflare 中转"
+        case .configureSelfHosted: return "自建中继服务器"
+        case .configureSelfHostedKey: return "填写访问密钥"
         case .configureWebDav: return "配置 WebDAV"
         case .configureOneDrive: return "配置 OneDrive"
         case .configureLan: return "仅局域网同步"
@@ -587,8 +669,11 @@ struct SyncWizardView: View {
             vm.step = .role
         case .chooseMethod:
             vm.step = startAtMethodPicker ? .chooseMethod : .role
-        case .configureCloudflare, .configureWebDav, .configureOneDrive, .configureLan:
+        case .configureCloudflare, .configureSelfHosted, .configureWebDav, .configureOneDrive, .configureLan:
             vm.step = .chooseMethod
+        case .configureSelfHostedKey:
+            vm.selfHostedError = nil
+            vm.step = .configureSelfHosted
         case .done:
             vm.step = .chooseMethod
         }
@@ -733,11 +818,11 @@ struct SyncWizardView: View {
                     }
                     .buttonStyle(.bordered)
 
-                    Button("下一步") {
+                    Button(vm.isTestingRelay ? "正在检查…" : "下一步") {
                         vm.submitJoinInvite()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(vm.joinInviteInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(vm.isTestingRelay || vm.joinInviteInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .warmCardRow()
 
@@ -756,7 +841,7 @@ struct SyncWizardView: View {
         .warmFormStyle()
     }
 
-    // MARK: - 步骤 2：四选一主同步方式
+    // MARK: - 步骤 2：五选一主同步方式
 
     private var chooseMethodStepView: some View {
         let current = SharedSettings.shared.syncMethod
@@ -792,7 +877,7 @@ struct SyncWizardView: View {
                     .warmCardRow()
                 }
             } header: {
-                Text("选择主同步方式（四选一）")
+                Text("选择主同步方式（五选一）")
             } footer: {
                 Text("切换方式不会删除其他方式已经填好的地址、账号或登录状态。只有测试并保存成功后才会切换；直接退出则保持原状。")
             }
@@ -803,6 +888,7 @@ struct SyncWizardView: View {
     private func icon(for method: SyncMethod) -> String {
         switch method {
         case .cloudflare: return "bolt.horizontal.icloud"
+        case .selfhosted: return "server.rack"
         case .webdav: return "externaldrive.connected.to.line.below"
         case .onedrive: return "cloud"
         case .lan: return "wifi"
@@ -942,6 +1028,86 @@ struct SyncWizardView: View {
             }
         }
         .warmFormStyle()
+    }
+
+    // MARK: - 配置自建中继
+
+    private var configureSelfHostedView: some View {
+        Form {
+            Section {
+                TextField("服务器域名，例如 relay.example.com", text: $vm.selfHostedServer)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .disabled(vm.isTestingRelay)
+                    .accessibilityIdentifier("selfHostedServer")
+                    .warmCardRow()
+
+                selfHostedButton("验证服务器", busy: "正在验证服务器…", id: "selfHostedVerify",
+                                 empty: vm.selfHostedServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                    vm.verifySelfHostedServer()
+                }
+            } header: {
+                Text("服务器")
+            } footer: {
+                Text("只填域名，可带端口，默认使用 HTTPS；局域网里的服务器可以填 http://。验证通过后再填访问密钥。部署方法见 GitHub 仓库里的 server/README.md。")
+            }
+        }
+        .warmFormStyle()
+    }
+
+    private var configureSelfHostedKeyView: some View {
+        let hasSaved = !vm.savedKeyForVerifiedServer.isEmpty
+        return Form {
+            Section {
+                SecureField(hasSaved ? "留空使用此服务器已保存的密钥" : "访问密钥", text: $vm.selfHostedKey)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(vm.isTestingRelay)
+                    .accessibilityIdentifier("selfHostedKey")
+                    .warmCardRow()
+
+                selfHostedButton("验证密钥并保存", busy: "正在验证密钥…", id: "selfHostedSave",
+                                 empty: !hasSaved && vm.selfHostedKey.isEmpty) {
+                    vm.verifySelfHostedKey()
+                }
+            } header: {
+                Text("访问密钥")
+            } footer: {
+                Text("已验证 \(vm.verifiedServer ?? "")。请输入服务器上的 IFBOARD_KEY 值，密钥验证通过后才会保存；不会删除 Cloudflare、WebDAV 或 OneDrive 的配置。")
+            }
+        }
+        .warmFormStyle()
+    }
+
+    @ViewBuilder
+    private func selfHostedButton(
+        _ title: String, busy: String, id: String, empty: Bool, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(vm.isTestingRelay ? busy : title)
+                    .fontWeight(.semibold)
+                if vm.isTestingRelay {
+                    Spacer()
+                    ProgressView()
+                }
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(vm.isTestingRelay || empty)
+        .accessibilityIdentifier(id)
+        .warmCardRow()
+
+        if let err = vm.selfHostedError {
+            Text(err)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("selfHostedError")
+                .warmCardRow()
+        }
     }
 
     // MARK: - 配置 WebDAV（Koofr / 坚果云 / 自定义）

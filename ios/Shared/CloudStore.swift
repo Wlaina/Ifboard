@@ -2,7 +2,7 @@ import Compression
 import CryptoKit
 import Foundation
 
-/// Cloudflare 文件存储的访问凭证（纯数据，可在 SwiftPM 单测中直接使用）
+/// 中继文件存储（Cloudflare 或自建服务器）的访问凭证（纯数据，可在 SwiftPM 单测中直接使用）
 public struct CloudStoreAccess: Equatable {
     public let baseUrl: String
     public let room: String
@@ -16,6 +16,14 @@ public struct CloudStoreAccess: Equatable {
         self.store = store
         self.token = token
         self.dev = dev
+    }
+
+    /// 记「上次同步到哪里」的文件名。换服务器或换配对后必须从头比，否则会把别处删过的当成这里也要删；
+    /// 所以自建中继按服务器和房间各存一份，文件名里只有摘要，看不出密钥（对齐安卓 `IfboardSync.relayState`）
+    public var settingsStateFileName: String {
+        guard SyncInvite.isSelfHosted(baseUrl) else { return "ifboard_settings_sync_cf.json" }
+        let id = CloudStore.sha256Hex(Data("\(baseUrl)/v1/\(room)".utf8))
+        return "\(BackupPolicy.selfHostedStatePrefix)\(id).json"
     }
 
     /// 将规范化后的中转 WebSocket 基址（`wss://...` / `ws://...`）转为 HTTPS/HTTP 基址

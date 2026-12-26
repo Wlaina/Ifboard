@@ -13,6 +13,39 @@ public enum SyncInvite {
         }
     }
 
+    /// 自建中继的地址是 `https://域名/ifboard/<64 位密钥>`，固定路径随配对信息一起传给其他设备
+    public static func isSelfHosted(_ url: String) -> Bool {
+        url.range(of: "/ifboard/[0-9a-f]{64}/?$", options: .regularExpression) != nil
+    }
+
+    /// 只填域名（可带端口）→ `https://域名`；带了路径、密钥或公网 `http://` 返回 `nil`
+    public static func serverOrigin(_ input: String) -> String? {
+        var raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        while raw.hasSuffix("/") { raw.removeLast() }
+        let host = raw.range(of: "://").map { String(raw[$0.upperBound...]) } ?? raw
+        guard !host.isEmpty, !host.contains(where: { $0.isWhitespace || "/\\@?#".contains($0) }),
+              let wss = RelayClient.normalize(raw) else { return nil }
+        let origin = CloudStoreAccess.httpsBase(fromRelayBase: wss).lowercased()
+        let defaultPort = origin.hasPrefix("https://") ? ":443" : ":80"
+        return origin.hasSuffix(defaultPort) ? String(origin.dropLast(defaultPort.count)) : origin
+    }
+
+    public static func selfHostedUrl(origin: String, key: String) -> String? {
+        let url = "\(origin)/ifboard/\(key)"
+        return key.count == 64 && isSelfHosted(url) ? url : nil
+    }
+
+    /// 拆成服务器和密钥；不是自建地址返回 `nil`
+    public static func splitSelfHosted(_ url: String) -> (origin: String, key: String)? {
+        guard isSelfHosted(url), let r = url.range(of: "/ifboard/", options: .backwards) else { return nil }
+        return (String(url[..<r.lowerBound]), url[r.upperBound...].filter { $0 != "/" })
+    }
+
+    /// 界面上显示用，不露出密钥
+    public static func masked(_ url: String) -> String {
+        splitSelfHosted(url).map { "\($0.origin)/ifboard/…" } ?? url
+    }
+
     /// 格式化配对信息：有中转地址时去掉协议前缀与末尾斜杠，输出 `配对码@中转地址`；否则只返回配对码。
     public static func format(code: String, relay: String?) -> String {
         let host = stripRelayPrefix(relay)
@@ -34,26 +67,11 @@ public enum SyncInvite {
 
         guard PairingCode.parse(code) != nil else { return nil }
 
-        if rawRelay.contains("://") {
-            var url = rawRelay
-            while url.hasSuffix("/") {
-                url.removeLast()
-            }
-            guard url.contains("://"), RelayClient.normalize(url) != nil else { return nil }
-            return Parsed(code: code, relay: url)
-        }
-
-        var relay = rawRelay
-        while relay.hasSuffix("/") {
-            relay.removeLast()
-        }
-        if relay.isEmpty {
+        if rawRelay.allSatisfy({ $0 == "/" }) {
             return Parsed(code: code, relay: nil)
         }
-
-        let url = "https://\(relay)"
-        guard RelayClient.normalize(url) != nil else { return nil }
-        return Parsed(code: code, relay: url)
+        guard let wss = RelayClient.normalize(rawRelay) else { return nil }
+        return Parsed(code: code, relay: CloudStoreAccess.httpsBase(fromRelayBase: wss))
     }
 
     private static func stripRelayPrefix(_ relay: String?) -> String {

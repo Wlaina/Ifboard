@@ -479,6 +479,7 @@ final class SharedSettings {
         static let clipSyncLastPcClipId = "ifboard.clip.last_pc_clip_id"
         static let clipSyncLastPushedHash = "ifboard.clip.last_pushed_hash"
         static let clipRelayUrl = "ifboard.clip.relay_url"
+        static let selfHostedRelayUrl = "ifboard.clip.self_hosted_url"
         static let clipLastClipTs = "ifboard.clip.last_clip_ts"
         static let clipDevApp = "ifboard.clip.dev_app"
         static let clipDevKb = "ifboard.clip.dev_kb"
@@ -491,7 +492,9 @@ final class SharedSettings {
         static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
         static let clipSyncPeersJSON = "ifboard.clip.peers_json"
         static let clipSyncCloudFileSeen = "ifboard.clip.cloud_file_seen"
-        static let featureTransferEnabled = "关闭后不收发文件，菜单里也不再显示"
+        static let featureTransferEnabled = "ifboard.feature.transfer_enabled"
+        /// 1.7.0 到 1.7.4 build 30 误把说明文字当成了存储名，键盘读不到；只用来接回旧值
+        static let featureTransferMisnamed = "关闭后不收发文件，菜单里也不再显示"
 
         // 词库与输入习惯同步（Cloudflare 文件存储 / WebDAV）
         static let dictSyncLastTimeMs = "ifboard.dict.last_sync_ms"
@@ -1499,7 +1502,7 @@ final class SharedSettings {
 
     /// 文件传输总开关（默认开启，对齐安卓 Features.PREF_TRANSFER；关闭后不发也不收）
     var featureTransferEnabled: Bool {
-        get { bool(forKey: Key.featureTransferEnabled, default: true) }
+        get { bool(forKey: Key.featureTransferEnabled, default: bool(forKey: Key.featureTransferMisnamed, default: true)) }
         set { defaults.set(newValue, forKey: Key.featureTransferEnabled) }
     }
 
@@ -1542,6 +1545,19 @@ final class SharedSettings {
     var clipRelayUrl: String {
         get { defaults.string(forKey: Key.clipRelayUrl) ?? "" }
         set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.clipRelayUrl) }
+    }
+
+    /// 自建中继的完整地址（带访问密钥）。和 Cloudflare 的分开存，切回去时原来的还在
+    var selfHostedRelayUrl: String {
+        get { defaults.string(forKey: Key.selfHostedRelayUrl) ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Key.selfHostedRelayUrl) }
+    }
+
+    /// 存下中转地址并换成对应的同步方式：带 `/ifboard/<密钥>` 的是自建，其余是 Cloudflare
+    func selectRelay(_ url: String) {
+        let selfHosted = SyncInvite.isSelfHosted(url)
+        if selfHosted { selfHostedRelayUrl = url } else { clipRelayUrl = url }
+        syncMethod = selfHosted ? .selfhosted : .cloudflare
     }
 
     /// 主 App 和键盘各有一个设备号（没有 App Group，UserDefaults 不互通）。各自把自己的写进经钥匙串同步的键，
@@ -1950,7 +1966,6 @@ private enum PolishSettingsKey {
     static let lastPickerModeRaw = "ifboard.picker.last_mode"
     static let clipboardHistoryLimit = "ifboard.clip.history_limit"
     static let clipboardKeep = "ifboard.clip.keep"
-    static let touchModelLastSyncedRemoteAt = "ifboard.dict.touch_model_remote_ts"
     static let lastDoublePinyinSchema = "ifboard.rime.last_double_pinyin_schema"
     static let pickerSchemas = "ifboard.rime.picker_schemas"
     static let candidateShowPinyin = "ifboard.kb.candidate_show_pinyin"
@@ -2604,9 +2619,18 @@ extension SharedSettings {
     }
 
     /// 触摸习惯模型上次同步时的远端 `updatedAt` 时间戳（毫秒，用于判断三方合并）
-    var touchModelLastSyncedRemoteAt: Int64 {
-        get { Int64(defaults.double(forKey: PolishSettingsKey.touchModelLastSyncedRemoteAt)) }
-        set { defaults.set(Double(newValue), forKey: PolishSettingsKey.touchModelLastSyncedRemoteAt) }
+    /// 自建中继按服务器和房间各记各的，换服务器才不会把那边学到的盖掉。
+    private func touchModelRemoteKey(_ stateFile: String) -> String {
+        let base = BackupPolicy.touchModelRemoteTsKey
+        return stateFile.hasPrefix(BackupPolicy.selfHostedStatePrefix) ? "\(base).\(stateFile)" : base
+    }
+
+    func touchModelRemoteAt(_ stateFile: String) -> Int64 {
+        Int64(defaults.double(forKey: touchModelRemoteKey(stateFile)))
+    }
+
+    func setTouchModelRemoteAt(_ ts: Int64, _ stateFile: String) {
+        defaults.set(Double(ts), forKey: touchModelRemoteKey(stateFile))
     }
 
     /// 启用字母键下滑动作总开关（默认关闭；关闭时保留已设置的动作，字母键照旧输入符号）
@@ -2727,7 +2751,7 @@ extension SharedSettings {
         }
     }
 
-    /// 主同步方式四选一（规格 A1，存储键 `ifb_sync_method`；老用户按现状自动推断，不覆盖已有配置）
+    /// 主同步方式五选一（规格 A1，存储键 `ifb_sync_method`；老用户按现状自动推断，不覆盖已有配置）
     var syncMethod: SyncMethod {
         get {
             if let raw = defaults.string(forKey: PolishSettingsKey.syncMethod),
@@ -2864,12 +2888,18 @@ extension SharedSettings {
         clipSyncDavEtags = [:]
         clipSyncCloudSeen = []
         clipSyncCloudFileSeen = []
-        touchModelLastSyncedRemoteAt = 0
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(BackupPolicy.touchModelRemoteTsKey) {
+            defaults.removeObject(forKey: key)
+        }
         backupPendingSyncConflict = true
 
         let rimeDir = rimeUserDataDirectory()
         for name in ["ifboard_settings_sync.json", "ifboard_settings_sync_cf.json", "ifboard_settings_sync_od.json"] {
             try? FileManager.default.removeItem(at: rimeDir.appendingPathComponent(name))
+        }
+        let all = (try? FileManager.default.contentsOfDirectory(at: rimeDir, includingPropertiesForKeys: nil)) ?? []
+        for url in all where url.lastPathComponent.hasPrefix(BackupPolicy.selfHostedStatePrefix) {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

@@ -784,6 +784,56 @@ final class KeyboardUITests: XCTestCase {
         shot("设置-搜索-定位")
     }
 
+    /// 连一次真的自建中继（工作流里在本机跑着 server/）：验证服务器 → 验证密钥 → 同步词库
+    func testSelfHostedRelay() throws {
+        guard let url = ProcessInfo.processInfo.environment["RELAY"], !url.isEmpty else { throw XCTSkip("没有测试服务器") }
+        func start() {
+            app.terminate()
+            app.launchEnvironment = [:]
+            // 地址用启动参数给，等于「以前存过」，不用在键盘上打 64 位密钥
+            app.launchArguments = ["-ifboard.onboarding.sync_done", "YES", "-ifboard.clip.self_hosted_url", url]
+            app.launch()
+        }
+        func scrollTo(_ e: XCUIElement) {
+            for _ in 0..<8 where !(e.exists && e.isHittable) { app.swipeUp() }
+        }
+        start()
+        guard openPage("同步与传输") else { return }
+        let change = app.buttons.matching(NSPredicate(format: "label CONTAINS '更换同步方式'")).firstMatch
+        scrollTo(change)
+        change.tap()
+        usleep(900_000)
+        shot("自建中继-1选方式")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '自建中继服务器'")).firstMatch.tap()
+        let verify = app.buttons["selfHostedVerify"]
+        XCTAssertTrue(verify.waitForExistence(timeout: 5))
+        shot("自建中继-2服务器")
+        verify.tap()
+        let save = app.buttons["selfHostedSave"]
+        let passed = save.waitForExistence(timeout: 20)
+        shot("自建中继-3密钥")
+        XCTAssertTrue(passed, "服务器没通过验证")
+        guard passed else { return }
+        save.tap()
+        let done = app.staticTexts["当前主同步：自建中继服务器"].waitForExistence(timeout: 20)
+        shot("自建中继-4完成")
+        XCTAssertTrue(done, "密钥没通过验证")
+        guard done else { return }
+
+        start()
+        guard openPage("同步与传输") else { return }
+        shot("自建中继-5设置页")
+        XCTAssertTrue(app.staticTexts["自建中继服务器"].firstMatch.exists)
+        let now = app.buttons["立即同步"].firstMatch
+        scrollTo(now)
+        XCTAssertTrue(now.exists, "没有「立即同步」")
+        now.tap()
+        let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '经 自建中继，上传词库'")).firstMatch
+        let synced = result.waitForExistence(timeout: 90)
+        shot("自建中继-6同步后")
+        XCTAssertTrue(synced, "词库没有经自建中继同步")
+    }
+
     func testTranslateSettings() {
         app.launchEnvironment = [:]
         app.launchArguments = ["-ifboard.onboarding.sync_done", "YES"] // 不要弹首次引导

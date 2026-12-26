@@ -1,6 +1,6 @@
 import Foundation
 
-/// Cloudflare 中转（仓库 cloudflare/relay），与安卓 ClipRelay.kt、Windows Relay.cs 协议相同：
+/// 中继（Cloudflare 的 cloudflare/relay，或自己部署的 server），与安卓 ClipRelay.kt、Windows Relay.cs 协议相同：
 ///   wss://<中转地址>/v1/<room>?dev=<设备号>，room = hex(HMAC(root, "room"))
 ///   二进制帧 = 一条加密消息（与 WebDAV 中转同一个信封）；
 ///   连上后中转先补发其他设备的最后一条，再发文本 "replayed"；发 "sync" 可要求重新补发；"ping" → "pong" 保活。
@@ -14,16 +14,28 @@ final class RelayClient {
     /// 用户填的地址（https://… 或 wss://…，可省略协议）→ 规范化的 wss 基址；不合法返回 nil
     static func normalize(_ raw: String?) -> String? {
         guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
-        while s.hasSuffix("/") { s.removeLast() }
-        let lower = s.lowercased()
-        if lower.hasPrefix("https://") {
-            s = "wss://" + s.dropFirst(8)
-        } else if lower.hasPrefix("http://") {
-            s = "ws://" + s.dropFirst(7)
-        } else if !lower.hasPrefix("wss://") && !lower.hasPrefix("ws://") {
-            s = "wss://" + s
+        var scheme = "wss://"
+        if let r = s.range(of: "://") {
+            switch s[..<r.lowerBound].lowercased() {
+            case "https", "wss": break
+            case "http", "ws": scheme = "ws://"
+            default: return nil
+            }
+            s = String(s[r.upperBound...])
         }
-        guard let url = URL(string: s), let host = url.host, !host.isEmpty else { return nil }
+        while s.hasSuffix("/") { s.removeLast() }
+        // 从浏览器复制时常带着 /health：检查页不是地址的一部分
+        if s.hasSuffix("/health") { s.removeLast(7) }
+        while s.hasSuffix("/") { s.removeLast() }
+        guard !s.isEmpty else { return nil }
+        s = scheme + s
+        guard !s.contains(where: { $0.isWhitespace }),
+              let url = URLComponents(string: s), let host = url.host, !host.isEmpty,
+              url.user == nil, url.query == nil, url.fragment == nil else { return nil }
+        // 不加密的地址只许是局域网里的
+        if s.hasPrefix("ws://"), !WebDavUrlValidator.isLocalNetworkHost(host) { return nil }
+        // 自建地址的密钥不完整时，不能当成 Cloudflare 地址
+        if url.path.contains("/ifboard/"), !SyncInvite.isSelfHosted(url.path) { return nil }
         return s
     }
 

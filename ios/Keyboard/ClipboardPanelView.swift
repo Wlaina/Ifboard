@@ -722,7 +722,8 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
             if idx > 0 && idx % 4 == 0 { formatted.append("-") }
             formatted.append(ch)
         }
-        let relayPreview = pendingRelayUrl ?? SharedSettings.shared.clipRelayUrl
+        let relayPreview = (pendingRelayUrl ?? ClipSyncManager.shared.relayBase.map(CloudStoreAccess.httpsBase(fromRelayBase:)))
+            .map(SyncInvite.masked) ?? ""
         if formatted.isEmpty {
             pairCodeLabel.text = "点下方按键输入，或点「粘贴」配对信息"
         } else if pairingInputChars.count == PairingCode.length, !relayPreview.isEmpty {

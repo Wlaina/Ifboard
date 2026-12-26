@@ -36,7 +36,7 @@ enum BackupServiceError: Error, LocalizedError {
         case .exceedsCloudLimit(let mb):
             return String(format: "备份包大小为 %.1f MB，超过云端备份 20 MB 上限，请改用「导出到本地文件」进行本地备份。", mb)
         case .cloudUnavailable:
-            return "当前未配置支持云端备份的主同步方式（请先在「同步与传输」中启用 Cloudflare、WebDAV 或 OneDrive）。"
+            return "当前未配置支持云端备份的主同步方式（请先在「同步与传输」中启用 Cloudflare、自建中继、WebDAV 或 OneDrive）。"
         case .emptyArchive:
             return "备份包里没有可恢复的设置或词库内容。"
         case .downloadFailed:

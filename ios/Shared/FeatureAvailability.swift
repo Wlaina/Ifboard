@@ -35,7 +35,7 @@ enum FeatureAvailability {
         guard syncEnabled else { return false }
         let s = SharedSettings.shared
         switch s.syncMethod {
-        case .cloudflare:
+        case .cloudflare, .selfhosted:
             if ClipSyncManager.shared.cloudAccess() != nil { return true }
         case .webdav:
             if ClipSyncManager.shared.webDavCredentials != nil { return true }

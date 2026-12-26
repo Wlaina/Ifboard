@@ -119,6 +119,7 @@ final class ClipSyncSettingsViewModel: ObservableObject {
             return
         }
         relayUrl = SharedSettings.shared.clipRelayUrl
+        syncMethod = SharedSettings.shared.syncMethod
         if let canonical = ClipSyncManager.shared.syncInviteText() {
             pairingCodeInput = canonical
         }
@@ -137,7 +138,7 @@ final class ClipSyncSettingsViewModel: ObservableObject {
         _ = ClipSyncManager.shared.generatePairing()
         pairingCodeInput = ClipSyncManager.shared.syncInviteText() ?? ""
         fingerprint = ClipSyncManager.shared.fingerprint()
-        let hasRelay = !SharedSettings.shared.clipRelayUrl.isEmpty
+        let hasRelay = ClipSyncManager.shared.relayBase != nil
         pairingMessage = hasRelay
             ? "已生成新配对信息（核对码 \(fingerprint ?? "-")），在另一台设备粘贴即可一次填好"
             : "已生成新配对码（核对码 \(fingerprint ?? "-")），请在电脑或安卓端输入"
@@ -176,6 +177,10 @@ final class ClipSyncSettingsViewModel: ObservableObject {
         let v = relayUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !v.isEmpty && RelayClient.normalize(v) == nil {
             relayMessage = "地址格式不对"
+            return
+        }
+        if SyncInvite.isSelfHosted(v) {
+            relayMessage = "这是自建中继的地址，请点「更换同步方式」选「自建中继服务器」"
             return
         }
         SharedSettings.shared.clipRelayUrl = v
@@ -482,6 +487,8 @@ struct ClipSyncSettingsView: View {
             switch vm.syncMethod {
             case .cloudflare:
                 cloudflareConfigSection
+            case .selfhosted:
+                selfHostedConfigSection
             case .webdav:
                 webDavConfigSection(title: "主同步 · WebDAV")
             case .onedrive:
@@ -653,6 +660,26 @@ struct ClipSyncSettingsView: View {
             Text("主同步 · Cloudflare 中转")
         } footer: {
             Text("不在同一局域网时，弹出键盘就能补收最新内容，键盘开着时实时收发。内容端到端加密，中转看不到明文。")
+        }
+    }
+
+    private var selfHostedConfigSection: some View {
+        Section {
+            HStack {
+                Text("服务器")
+                Spacer()
+                Text(SyncInvite.splitSelfHosted(SharedSettings.shared.selfHostedRelayUrl)?.origin ?? "还没有填写")
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if let openWizard = onOpenSyncWizard {
+                Button("更换服务器或访问密钥") { openWizard() }
+            }
+        } header: {
+            Text("主同步 · 自建中继服务器")
+        } footer: {
+            Text("不在同一局域网时，弹出键盘就能补收最新内容，键盘开着时实时收发。内容端到端加密，服务器看不到明文。配对信息里带着访问密钥，请勿发给别人。")
         }
     }
 

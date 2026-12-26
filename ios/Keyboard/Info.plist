@@ -28,6 +28,11 @@
 	<array>
 		<string>google_sans.ttf</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在局域网内发现并端到端加密同步电脑端的剪贴板内容</string>
 	<key>NSBonjourServices</key>

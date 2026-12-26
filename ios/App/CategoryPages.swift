@@ -1791,7 +1791,7 @@ struct SyncTransferSettingsView: View {
                     Label("更换同步方式", systemImage: "arrow.left.arrow.right")
                         .foregroundStyle(Color.primary)
                     Spacer()
-                    Text("四选一")
+                    Text("五选一")
                         .font(.footnote)
                         .foregroundStyle(AppTheme.muted)
                     Image(systemName: "chevron.right")

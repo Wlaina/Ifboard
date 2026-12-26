@@ -47,7 +47,7 @@ final class ThirdBatchFeatureTests: XCTestCase {
 
         // 带协议的配对信息保留协议
         let withScheme = SyncInvite.parse("\(code)@wss://ifboard-relay.demo.workers.dev/")
-        XCTAssertEqual(withScheme, SyncInvite.Parsed(code: code, relay: "wss://ifboard-relay.demo.workers.dev"))
+        XCTAssertEqual(withScheme, SyncInvite.Parsed(code: code, relay: "https://ifboard-relay.demo.workers.dev"))
 
         // 末尾只有 @ 等价于无中转地址
         let emptyRelay = SyncInvite.parse("\(code)@")

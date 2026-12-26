@@ -155,14 +155,17 @@ final class ClipSyncManager {
         }
     }
 
-    // MARK: Cloudflare 中转（规格 A3 & B1：仅当同步总开关开启且主同步为 cloudflare 时生效）
+    // MARK: 中继（规格 A3 & B1：仅当同步总开关开启且主同步是 Cloudflare 或自建中继时生效）
 
     var relayBase: String? {
-        guard SharedSettings.shared.featureSyncEnabled,
-              SharedSettings.shared.syncMethod == .cloudflare else {
-            return nil
+        let s = SharedSettings.shared
+        guard s.featureSyncEnabled else { return nil }
+        // 两种中继各存各的地址，只连当前选的那个
+        switch s.syncMethod {
+        case .cloudflare: return RelayClient.normalize(s.clipRelayUrl)
+        case .selfhosted: return RelayClient.normalize(s.selfHostedRelayUrl)
+        case .webdav, .onedrive, .lan: return nil
         }
-        return RelayClient.normalize(SharedSettings.shared.clipRelayUrl)
     }
 
     var isRelayConnected: Bool { relay.isConnected }
@@ -189,7 +192,7 @@ final class ClipSyncManager {
     /// 切换主同步方式后按新方式断开/重连（不删除任何其他方式已填好的配置）
     func onSyncMethodChanged() {
         relay.close()
-        if SharedSettings.shared.featureSyncEnabled && SharedSettings.shared.syncMethod == .cloudflare {
+        if SharedSettings.shared.featureSyncEnabled && SharedSettings.shared.syncMethod.isRelay {
             startForegroundRelay()
         } else {
             stateLock.lock()
@@ -409,7 +412,7 @@ final class ClipSyncManager {
     /// 完整配对信息：仅在当前主同步为 Cloudflare 且中转地址有效时拼接 `配对码@中转地址`，否则只有配对码
     func syncInviteText() -> String? {
         guard let code = pairingCode() else { return nil }
-        return SyncInvite.format(code: code, relay: relayBase)
+        return SyncInvite.format(code: code, relay: relayBase.map(CloudStoreAccess.httpsBase(fromRelayBase:)))
     }
 
     /// 复制配对信息等敏感内容到系统剪贴板：自动过期，不进入 Ifboard 历史与同步。
@@ -445,8 +448,7 @@ final class ClipSyncManager {
         secret.resetBytes(in: 0..<secret.count)
         var relaySaved = false
         if let relay = parsed.relay, !relay.isEmpty {
-            SharedSettings.shared.clipRelayUrl = relay
-            SharedSettings.shared.syncMethod = .cloudflare
+            SharedSettings.shared.selectRelay(relay)
             SettingsBridge.shared.sync()
             onRelayConfigChanged()
             relaySaved = true
@@ -503,7 +505,7 @@ final class ClipSyncManager {
         case .lan: return "已连电脑"
         case .oneDrive: return "OneDrive"
         case .webDav: return "WebDAV"
-        case .relay: return "Cloudflare"
+        case .relay: return SharedSettings.shared.syncMethod.shortName
         case .none: return "待机"
         }
     }
@@ -1217,7 +1219,7 @@ final class ClipSyncManager {
                 }
                 return sent || pushed
 
-            case .cloudflare, .lan:
+            case .cloudflare, .selfhosted, .lan:
                 break
             }
         }

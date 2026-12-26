@@ -29,8 +29,8 @@ final class SettingsBridge {
         "ifboard.clip.history_limit", "ifboard.clip.keep", "ifboard.clip.show_link",
         "ifboard.clip.listening", "ifboard.clip.sync_enabled",
         "ifboard.clip.manual_pc_addr", "ifboard.clip.last_pc_addr", "ifboard.clip.cached_peer_addrs",
-        // Cloudflare 中转地址：主 App 里填，键盘要读到；两个进程各自的设备号互相告知，补发时认出「自己另一半」发的内容
-        "ifboard.clip.relay_url", "ifboard.clip.dev_app", "ifboard.clip.dev_kb",
+        // 中转地址：主 App 里填，键盘要读到；两个进程各自的设备号互相告知，补发时认出「自己另一半」发的内容
+        "ifboard.clip.relay_url", "ifboard.clip.self_hosted_url", "ifboard.clip.dev_app", "ifboard.clip.dev_kb",
         "ifboard.od.client_id", "ifboard.od.account",
         // 第四批三端统一同步键
         "ifb_sync_method", "ifb_sync_backup", "ifb_feature_sync",

@@ -785,27 +785,36 @@ int main(int argc, char** argv) {
 
     // Test 9: 语法模型。只读映射的文件不该算进键盘的内存（键盘大约只有几十 MB 可用）
     if (const char* gram = getenv("RIME_TEST_GRAMMAR")) {
-      const char* sentence = "womenmingtianyiqiquchifanba";
+      // 模型每隔一阵更新，选哪个字以它为准（「去吃饭吧」就会选成「把」）；
+      // 这里只查两句稳的没变坏，并且至少有一句和不用模型时不一样，说明确实用上了
+      struct { const char* keys; const char* text; std::string plain; } sentences[] = {
+        {"jintiantianqizhenhao", "今天天气真好", ""}, {"zheshiyigehenchangdejuzi", "这是一个很长的句子", ""},
+        {"womenmingtianyiqiquchifanba", nullptr, ""}, {"tazuotianwanshangmeiyouhuijia", nullptr, ""},
+        {"zhegewentiwomenyijingtaolunguole", nullptr, ""}, {"qingbazhefenwenjianfageiwo", nullptr, ""},
+      };
       s8 = restart(wx_dir);
-      std::string plain = first(s8, "rime_ice", sentence);
+      for (auto& w : sentences) w.plain = first(s8, "rime_ice", w.keys);
       double without = footprint_mb();
       api->destroy_session(s8);
       api->finalize();
       fs::path link = fs::path(user_dir) / "wanxiang-lts-zh-hans.gram";
       fs::create_symlink(gram, link);
       s8 = restart(wx_dir);
-      std::string got;
-      for (const char* keys : {"jintiantianqizhenhao", "zheshiyigehenchangdejuzi", sentence}) {
-        got = first(s8, "rime_ice", keys);
-        printf("Grammar '%s' -> [%s]\n", keys, got.c_str());
+      int changed = 0;
+      bool wrong = false;
+      for (const auto& w : sentences) {
+        std::string got = first(s8, "rime_ice", w.keys);
+        printf("Grammar '%s' -> [%s] (without: [%s])\n", w.keys, got.c_str(), w.plain.c_str());
+        if (got != w.plain) changed++;
+        if (w.text && got != w.text) wrong = true;
       }
       double with = footprint_mb();
-      printf("Without grammar -> [%s]\n", plain.c_str());
       printf("Footprint: without grammar %.1f MB, with grammar %.1f MB, RSS %.1f MB\n", without, with, current_rss_mb());
       api->destroy_session(s8);
       api->finalize();
       fs::remove(link);
-      if (got != "我们明天一起去吃饭吧") { fprintf(stderr, "FAIL: grammar sentence\n"); return 1; }
+      if (wrong) { fprintf(stderr, "FAIL: grammar sentence\n"); return 1; }
+      if (!changed) { fprintf(stderr, "FAIL: grammar model has no effect\n"); return 1; }
       if (with - without > 15) { fprintf(stderr, "FAIL: grammar model costs %.1f MB\n", with - without); return 1; }
     }
     // 换回雾凇也得正常

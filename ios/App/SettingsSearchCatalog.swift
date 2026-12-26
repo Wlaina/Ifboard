@@ -990,8 +990,8 @@ enum SettingsSearchCatalog {
             category: .sync,
             sectionTitle: "主同步与备用同步",
             title: "主同步方式",
-            subtitle: "在 Cloudflare、WebDAV、OneDrive、仅局域网之间选择主同步方式",
-            keywords: "主同步 同步方式 四选一 cloudflare webdav onedrive 局域网 koofr 坚果云 nextcloud 群晖 ztb tbfs"
+            subtitle: "在 Cloudflare、自建中继服务器、WebDAV、OneDrive、仅局域网之间选择主同步方式",
+            keywords: "主同步 同步方式 自建中继服务器 cloudflare selfhosted webdav onedrive 局域网 koofr 坚果云 nextcloud 群晖 ztb tbfs zjzj"
         ),
         SearchableSettingItem(
             id: "syncWizard",
@@ -999,7 +999,7 @@ enum SettingsSearchCatalog {
             sectionTitle: "主同步与备用同步",
             title: "更换同步方式 / 同步向导",
             subtitle: "切换主同步方式或一键部署 Cloudflare，换方式不丢其他方式配置",
-            keywords: "更换同步方式 同步向导 引导 部署 cloudflare webdav onedrive 配对码 配对信息 tbxd yd"
+            keywords: "更换同步方式 同步向导 引导 部署 自建中继服务器 cloudflare selfhosted webdav onedrive 配对码 配对信息 tbxd yd"
         ),
         SearchableSettingItem(
             id: "syncBackup",
@@ -1023,7 +1023,7 @@ enum SettingsSearchCatalog {
             sectionTitle: "主同步与备用同步",
             title: "当前方式设置与配对信息",
             subtitle: "管理配对信息、局域网直连及当前主同步通道配置",
-            keywords: "剪贴板 同步 配对 配对码 配对信息 局域网 webdav koofr 坚果云 cloudflare relay onedrive 云中转 jtb tb pd"
+            keywords: "剪贴板 同步 配对 配对码 配对信息 局域网 webdav koofr 坚果云 cloudflare 自建中继 relay onedrive 云中转 jtb tb pd"
         ),
         SearchableSettingItem(
             id: "clipControlCenter",

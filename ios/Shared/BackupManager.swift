@@ -216,7 +216,14 @@ public enum BackupPolicy {
         "ifboard_settings_sync_od.json",
     ]
 
+    /// 自建中继的同步进度，每个服务器和房间一份
+    public static let selfHostedStatePrefix = "ifboard_settings_sync_self_"
+    /// 触摸习惯同步到哪里；自建中继在后面加上进度文件名，各记各的
+    public static let touchModelRemoteTsKey = "ifboard.dict.touch_model_remote_ts"
+
     public static let forbiddenPreferenceKeys: Set<String> = [
+        // 地址里带着访问密钥（安卓、Windows 同样不进备份）
+        "ifboard.clip.self_hosted_url",
         "ifboard.rime.grammar_wanted",
         "ifboard.rime.grammar_progress",
         "ifboard.clip.device_id",
@@ -250,6 +257,7 @@ public enum BackupPolicy {
     public static let syncConfiguredMarkKeys: Set<String> = [
         "ifb_sync_method",
         "ifboard.clip.relay_url",
+        "ifboard.clip.self_hosted_url",
         "ifboard.webdav.user",
         "ifboard.od.account",
     ]
@@ -326,7 +334,7 @@ public enum BackupPolicy {
     public static func filterBackupPreferences(_ raw: [String: Any]) -> [String: Any] {
         var clean: [String: Any] = [:]
         for (k, v) in raw {
-            if forbiddenPreferenceKeys.contains(k) { continue }
+            if forbiddenPreferenceKeys.contains(k) || k.hasPrefix(touchModelRemoteTsKey) { continue }
             let lower = k.lowercased()
             if lower.contains("password") || lower.contains("token") || lower.contains("secret") || lower.contains("keychain") {
                 continue
@@ -338,7 +346,7 @@ public enum BackupPolicy {
 
     /// 判断备份文件是否安全允许打包（排除设备配置、同步进度、`.gram` 大模型、`.tsv` 外语词典）
     public static func isAllowedBackupRimeFile(_ fileName: String) -> Bool {
-        if forbiddenFileNames.contains(fileName) { return false }
+        if forbiddenFileNames.contains(fileName) || fileName.hasPrefix(selfHostedStatePrefix) { return false }
         if fileName.hasSuffix(".gram") || fileName.hasSuffix(".tsv") || fileName.hasSuffix(".bin") { return false }
         return true
     }

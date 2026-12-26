@@ -75,7 +75,7 @@ enum RimeDictSyncError: Error, LocalizedError {
         case .lanOnlyNoCloudBackend:
             return "当前为「仅局域网」模式且未设备用云同步，不会上传词库到云端"
         case .missingSyncBackend:
-            return "请先在「同步与传输」中配置当前同步方式（Cloudflare、WebDAV 或 OneDrive）"
+            return "请先在「同步与传输」中配置当前同步方式（Cloudflare、自建中继、WebDAV 或 OneDrive）"
         case .requiresFullAccess:
             return "请先在系统设置中开启「允许完全访问」以进行云端词库同步"
         case .missingSharedRimeData:
@@ -193,7 +193,6 @@ final class RimeDictSyncManager {
     static let notifySyncCooldownMs: Int64 = RimeSyncSchedule.defaultNotifyCooldownMs
 
     private static let webDavSettingsStateFile = "ifboard_settings_sync.json"
-    private static let cloudSettingsStateFile = "ifboard_settings_sync_cf.json"
     private static let oneDriveSettingsStateFile = "ifboard_settings_sync_od.json"
 
     enum ExecutionMode {
@@ -239,7 +238,7 @@ final class RimeDictSyncManager {
         return v
     }
 
-    /// 中转地址已填并且已配对、且当前主同步为 Cloudflare 时为 true
+    /// 中转地址已填并且已配对、且当前主同步走中继时为 true
     var usesCloudStore: Bool {
         ClipSyncManager.shared.cloudAccess() != nil
     }
@@ -265,11 +264,11 @@ final class RimeDictSyncManager {
     func activePrimaryBackupHandle(notice: String? = nil) -> CloudBackupRemoteHandle? {
         guard FeatureAvailability.syncEnabled else { return nil }
         switch SharedSettings.shared.syncMethod {
-        case .cloudflare:
+        case .cloudflare, .selfhosted:
             guard let access = ClipSyncManager.shared.cloudAccess() else { return nil }
             let cloud = CloudStore(access: access, timeout: 30.0, notice: notice)
             return CloudBackupRemoteHandle(
-                label: "Cloudflare",
+                label: SharedSettings.shared.syncMethod.shortName,
                 baseDir: CloudStore.rootBaseDir,
                 store: cloud,
                 deletePath: { path in try await cloud.delete(path) }
@@ -315,12 +314,13 @@ final class RimeDictSyncManager {
         let s = SharedSettings.shared
         let primaryText: String
         switch s.syncMethod {
-        case .cloudflare:
+        case .cloudflare, .selfhosted:
+            let name = s.syncMethod.shortName
             if let access = ClipSyncManager.shared.cloudAccess() {
                 let host = URL(string: access.baseUrl)?.host ?? ""
-                primaryText = host.isEmpty ? "Cloudflare" : "Cloudflare（\(host)）"
+                primaryText = host.isEmpty ? name : "\(name)（\(host)）"
             } else {
-                primaryText = "Cloudflare（未完成配对）"
+                primaryText = "\(name)（未完成配对）"
             }
         case .webdav:
             if let creds = ClipSyncManager.shared.webDavCredentials {
@@ -758,10 +758,12 @@ final class RimeDictSyncManager {
             }
         }
 
-        func makeCloudflareRunner() -> (() async throws -> SyncPassOutcome)? {
+        func makeRelayRunner() -> (() async throws -> SyncPassOutcome)? {
             guard let access = ClipSyncManager.shared.cloudAccess() else { return nil }
             return {
-                var migrated = SharedSettings.shared.dictSyncCfMigrated
+                // 从 WebDAV 搬旧数据只在第一次换到 Cloudflare 时做，自建中继从空的开始
+                let selfHosted = SyncInvite.isSelfHosted(access.baseUrl)
+                var migrated = selfHosted || SharedSettings.shared.dictSyncCfMigrated
                 if !migrated, let davRunner = makeWebDavRunner() {
                     do {
                         _ = try await davRunner()
@@ -777,14 +779,14 @@ final class RimeDictSyncManager {
                     store: cloud,
                     cloudStore: cloud,
                     base: CloudStore.rootBaseDir,
-                    settingsStateFileName: Self.cloudSettingsStateFile,
+                    settingsStateFileName: access.settingsStateFileName,
                     sharedDataURL: sharedDataURL,
                     userDataURL: userDataURL,
                     rime: rime,
                     preferLocalBackup: preferLocalBackup
                 )
                 totalSettingsDownloaded += pass.settingsDownloaded
-                if migrated {
+                if migrated && !selfHosted {
                     SharedSettings.shared.dictSyncCfMigrated = true
                 }
                 return pass
@@ -796,8 +798,8 @@ final class RimeDictSyncManager {
 
         let primaryBackend: (label: String, run: () async throws -> SyncPassOutcome)?
         switch primaryMethod {
-        case .cloudflare:
-            primaryBackend = makeCloudflareRunner().map { ("Cloudflare", $0) }
+        case .cloudflare, .selfhosted:
+            primaryBackend = makeRelayRunner().map { (primaryMethod.shortName, $0) }
         case .webdav:
             primaryBackend = makeWebDavRunner().map { ("WebDAV", $0) }
         case .onedrive:
@@ -1114,7 +1116,7 @@ final class RimeDictSyncManager {
                let remoteStr = String(data: remoteData, encoding: .utf8) {
                 let merged = TypoCorrector.shared.mergeFromSyncJson(
                     remoteStr,
-                    lastSyncedRemoteAt: SharedSettings.shared.touchModelLastSyncedRemoteAt
+                    lastSyncedRemoteAt: SharedSettings.shared.touchModelRemoteAt(settingsStateFileName)
                 )
                 if let pushJson = merged.toPushJson, let pushData = pushJson.data(using: .utf8) {
                     var skipPut = false
@@ -1128,12 +1130,12 @@ final class RimeDictSyncManager {
                         try await store.put(touchPath, data: pushData, contentType: "application/json; charset=utf-8")
                     }
                     if let ts = merged.syncedRemoteAt {
-                        SharedSettings.shared.touchModelLastSyncedRemoteAt = ts
+                        SharedSettings.shared.setTouchModelRemoteAt(ts, settingsStateFileName)
                     }
                     touchSynced = true
                 } else if merged.outcome == .updatedLocal {
                     if let ts = merged.syncedRemoteAt {
-                        SharedSettings.shared.touchModelLastSyncedRemoteAt = ts
+                        SharedSettings.shared.setTouchModelRemoteAt(ts, settingsStateFileName)
                     }
                     touchSynced = true
                 }
@@ -1142,7 +1144,7 @@ final class RimeDictSyncManager {
                 if let pushData = json.data(using: .utf8) {
                     try await store.put(touchPath, data: pushData, contentType: "application/json; charset=utf-8")
                     if let ts = TypoCorrector.parsePayload(json)?.updatedAt {
-                        SharedSettings.shared.touchModelLastSyncedRemoteAt = ts
+                        SharedSettings.shared.setTouchModelRemoteAt(ts, settingsStateFileName)
                     }
                     touchSynced = true
                 }
