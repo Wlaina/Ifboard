@@ -51,6 +51,13 @@ jobs:
           path: ios/.rime-cache
           key: rime-prebuilt-1.18.0-pack.0.0.0-v2
 
+      # 编自建中继用；ARM 的机器没有自带
+      - uses: actions/setup-go@v5
+        if: env.RUN == 'true'
+        with:
+          go-version: '1.26'
+          cache: false
+
       - name: Prepare data and project
         if: env.RUN == 'true'
         run: |
@@ -121,10 +128,12 @@ jobs:
             IFBOARD_KEY=$K "$RUNNER_TEMP/relay" -listen 127.0.0.1:9854 -db "$RUNNER_TEMP/relay.db" > relay.log 2>&1 &
             for _ in 1 2 3 4 5; do sleep 1; curl -fs http://127.0.0.1:9854/ifboard/health && RELAY=http://127.0.0.1:9854/ifboard/$K && break; done
           fi
+          [ -n "$RELAY" ] || echo "::error::自建中继没起来，testSelfHostedRelay 会被跳过"
           cd ios
           TEST_RUNNER_RELAY=$RELAY xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests -derivedDataPath build-ui \
             -destination "id=$DEV" -resultBundlePath ui.xcresult ARCHS=$(uname -m) "${ONLY[@]}" test-without-building > ui.log 2>&1
           CODE=$?
+          [ -n "$RELAY" ] || CODE=1
           # 深色单独一轮
           xcrun simctl ui $DEV appearance dark
           TEST_RUNNER_DARK=1 xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests -derivedDataPath build-ui \
