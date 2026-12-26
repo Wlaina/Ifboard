@@ -864,6 +864,11 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(now.exists, "没有「立即同步」")
         now.tap()
         let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '经 自建中继，上传词库'")).firstMatch
+        // iPad 上这个按钮正好在屏幕最底下，结果写在它下面一行：没看到就慢慢往上拖一段再等
+        if !result.waitForExistence(timeout: 10) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.8))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)))
+        }
         let synced = result.waitForExistence(timeout: 90)
         shot("自建中继-6同步后")
         XCTAssertTrue(synced, "词库没有经自建中继同步")
