@@ -844,8 +844,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
         // Ifboard: inline tools never carry over to another input field
         inputView.translatePanel.setActive(false)
+        inputView.closeClipboardSearch()
         inputView.stopInlineVoice() // 没用过语音就不创建语音条
-        inputView.translatePanel.onActiveChanged = { _ ->
+        inputView.translatePanel.onActiveChanged = { on ->
+            if (on) inputView.closeClipboardSearch()
             quickActions.notifyEntriesChanged()
         }
         // 自动填充服务、剪贴板同步状态等可能在键盘收起期间变了

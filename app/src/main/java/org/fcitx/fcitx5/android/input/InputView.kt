@@ -266,6 +266,46 @@ class InputView(
         }
     }
 
+    private val inlinePanelsContainer = android.widget.LinearLayout(themedContext).apply {
+        id = View.generateViewId()
+        orientation = android.widget.LinearLayout.VERTICAL
+    }
+
+    private val clipboardSearchPanelLazy = lazy {
+        org.fcitx.fcitx5.android.input.clipboard.ClipboardSearchPanel(
+            themedContext,
+            theme,
+            service,
+            service.lifecycleScope,
+            onReturnToClipboard = {
+                windowManager.attachWindow(ClipboardWindow())
+            }
+        )
+    }
+
+    /** 打开剪贴板内联搜索面板，同时切回主键盘以便输入中文/英文 */
+    fun openClipboardSearch() {
+        if (translatePanel.active) translatePanel.setActive(false)
+        val panel = clipboardSearchPanelLazy.value
+        if (panel.root.parent == null) {
+            inlinePanelsContainer.addView(
+                panel.root,
+                android.widget.LinearLayout.LayoutParams(matchParent, wrapContent)
+            )
+        }
+        if (!windowManager.isAttached(keyboardWindow)) {
+            windowManager.attachWindow(KeyboardWindow)
+        }
+        panel.open()
+    }
+
+    /** 关闭剪贴板内联搜索面板（未创建过时不触发懒加载） */
+    fun closeClipboardSearch(returnToClipboard: Boolean = false) {
+        if (clipboardSearchPanelLazy.isInitialized()) {
+            clipboardSearchPanelLazy.value.close(returnToClipboard)
+        }
+    }
+
     private val voiceBarLazy = lazy {
         org.fcitx.fcitx5.android.input.inline.VoiceBar(themedContext, theme, service) {
             val ime = fcitx.runImmediately { inputMethodEntryCached }
@@ -805,14 +845,18 @@ class InputView(
                 centerVertically()
                 centerHorizontally()
             })
-            // Ifboard inline translation panel sits above the toolbar
-            add(translatePanel.root, lParams(matchParent, wrapContent) {
+            // Ifboard inline panels (translation / clipboard search) sit above the toolbar
+            inlinePanelsContainer.addView(
+                translatePanel.root,
+                android.widget.LinearLayout.LayoutParams(matchParent, wrapContent)
+            )
+            add(inlinePanelsContainer, lParams(matchParent, wrapContent) {
                 topOfParent()
                 centerHorizontally()
             })
             // 留白放在菜单栏上面：第一排按键自带上边距，这样图标正好在面板上沿和按键中间
             add(topPaddingSpace, lParams(matchParent, currentTopPaddingPx()) {
-                below(translatePanel.root)
+                below(inlinePanelsContainer)
                 centerHorizontally()
             })
             add(kawaiiBar.view, lParams(matchParent, currentBarHeightPx()) {
@@ -881,7 +925,14 @@ class InputView(
             }
         }
 
-        windowManager.onWindowAttachedListener = { applyBottomInsetMode(it) }
+        windowManager.onWindowAttachedListener = {
+            applyBottomInsetMode(it)
+            if (it !is KeyboardWindow &&
+                it !is org.fcitx.fcitx5.android.input.candidates.expanded.window.BaseExpandedCandidateWindow
+            ) {
+                closeClipboardSearch()
+            }
+        }
 
         preedit.ui.roomWidth = { keyboardView.right - preedit.ui.root.left }
         preedit.onTap = ::editPreedit

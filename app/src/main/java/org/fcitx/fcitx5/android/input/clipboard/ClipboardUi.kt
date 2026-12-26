@@ -127,6 +127,10 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         add(contentColumn, defaultLParams(matchParent, matchParent))
     }
 
+    val searchButton = ToolButton(ctx, R.drawable.ic_baseline_search_24, theme).apply {
+        contentDescription = "搜索"
+    }
+
     val deleteAllButton = ToolButton(ctx, R.drawable.ic_baseline_delete_sweep_24, theme).apply {
         contentDescription = ctx.getString(R.string.delete_all)
     }
@@ -152,6 +156,7 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
     val extension = horizontalLayout {
         gravity = Gravity.CENTER_VERTICAL
         add(listeningSwitch, lParams(wrapContent, dp(40)))
+        add(searchButton, lParams(dp(40), dp(40)))
         add(deleteAllButton, lParams(dp(40), dp(40)))
         add(moreButton, lParams(dp(40), dp(40)))
     }
@@ -240,14 +245,17 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         when (state) {
             ClipboardStateMachine.State.Normal -> {
                 viewAnimator.displayedChild = 0
+                searchButton.visibility = View.VISIBLE
                 setDeleteButtonShown(true)
             }
             ClipboardStateMachine.State.AddMore -> {
                 viewAnimator.displayedChild = if (hasImages) 0 else 1
+                searchButton.visibility = View.GONE
                 setDeleteButtonShown(hasImages && !hintOnly)
             }
             ClipboardStateMachine.State.EnableListening -> {
                 viewAnimator.displayedChild = 2
+                searchButton.visibility = View.GONE
                 setDeleteButtonShown(false)
             }
         }

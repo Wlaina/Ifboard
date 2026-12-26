@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Context
 import android.os.Build
+import android.os.PersistableBundle
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -33,11 +34,21 @@ data class ClipboardEntry(
 
         const val TABLE_NAME = "clipboard"
 
-        private val IS_SENSITIVE = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        internal val IS_SENSITIVE = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ClipDescription.EXTRA_IS_SENSITIVE
         } else {
             "android.content.extra.IS_SENSITIVE"
         }
+
+        /** 构造系统剪贴板数据；敏感条目保留原敏感标记，避免系统弹窗明文露出或重复入库 */
+        fun createClipData(label: String, text: String, sensitive: Boolean): ClipData =
+            ClipData.newPlainText(label, text).apply {
+                if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    description.extras = (description.extras ?: PersistableBundle()).apply {
+                        putBoolean(IS_SENSITIVE, true)
+                    }
+                }
+            }
 
         fun fromClipData(
             clipData: ClipData,

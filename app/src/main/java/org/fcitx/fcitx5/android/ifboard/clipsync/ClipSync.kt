@@ -428,18 +428,19 @@ object ClipSync {
         }
     }
 
-    /** 本机复制了文字（由剪贴板监听调用） */
-    fun onLocalText(text: String) {
+    /** 本机复制了文字（由剪贴板监听调用；[force] 为 true 时表示用户在面板主动点复制，绕过防回传拦截） */
+    fun onLocalText(text: String, force: Boolean = false) {
         if (!isEnabled() || text.isEmpty()) return
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_LAN_ITEM) return
-        publish("text/plain", bytes)
+        publish("text/plain", bytes, force = force)
     }
 
-    /** 本机复制了图片（由剪贴板监听调用） */
-    fun onLocalImage(uri: Uri, mime: String) {
+    /** 本机复制了图片（由剪贴板监听调用；[force] 为 true 时表示用户在面板主动点复制，允许同步缓存/已同步图片并绕过防回传） */
+    fun onLocalImage(uri: Uri, mime: String, force: Boolean = false) {
         // 收到的图片不再发回（自己的 FileProvider 里只有收来的和准备粘贴的图）
-        if (!isEnabled() || uri == lastAppliedFileUri || uri.authority == "${app.packageName}.clipimage") return
+        if (!isEnabled()) return
+        if (!force && (uri == lastAppliedFileUri || uri.authority == "${app.packageName}.clipimage")) return
         scope.launch {
             val bytes = runCatching {
                 app.contentResolver.openInputStream(uri)?.use { input ->
@@ -456,7 +457,7 @@ object ClipSync {
                     buf.toByteArray()
                 }
             }.getOrNull() ?: return@launch
-            publish(mime, bytes)
+            publish(mime, bytes, force = force)
         }
     }
 
@@ -515,8 +516,14 @@ object ClipSync {
 
     // ------------------------------------------------------------------ publish / receive
 
-    private fun publish(mime: String, data: ByteArray, file: String? = null) {
-        if (isSuppressed(contentHash(mime, data, file)) || isOwnWrite()) return // 刚从别处收到并写入的内容，不再发回
+    private fun publish(mime: String, data: ByteArray, file: String? = null, force: Boolean = false) {
+        val hash = contentHash(mime, data, file)
+        if (shouldSuppressClipPublish(force, isSuppressed(hash), isOwnWrite())) return // 刚从别处收到并写入的内容，不再发回
+        if (force) {
+            suppressed.remove(hash)
+            val appliedHash = sp.getString(PREF_APPLIED, null)?.substringBefore('|')
+            if (appliedHash == hash) sp.edit().remove(PREF_APPLIED).apply()
+        }
         val item = newItem(mime, data, file)
         scope.launch { deliver(item) }
     }
@@ -3032,3 +3039,10 @@ object ClipSync {
         }
     }
 }
+
+/**
+ * 判断本机剪贴板变更是否应被防回传规则拦截（顶层纯函数，便于 JVM 单元测试）。
+ * 用户主动在剪贴板面板点击「复制」（[force] = true）时绕过拦截，强制重新同步。
+ */
+internal fun shouldSuppressClipPublish(force: Boolean, suppressed: Boolean, ownWrite: Boolean): Boolean =
+    !force && (suppressed || ownWrite)

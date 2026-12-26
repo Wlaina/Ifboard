@@ -50,6 +50,22 @@ interface ClipboardDao {
     @Query("SELECT * FROM ${ClipboardEntry.TABLE_NAME} WHERE deleted=0 AND pinned=1 ORDER BY timestamp DESC")
     fun pinnedEntries(): PagingSource<Int, ClipboardEntry>
 
+    @Query(
+        "SELECT * FROM ${ClipboardEntry.TABLE_NAME} " +
+            "WHERE deleted=0 " +
+            "AND text LIKE :p1 ESCAPE '\\' " +
+            "AND (:p2 IS NULL OR text LIKE :p2 ESCAPE '\\') " +
+            "AND (:p3 IS NULL OR text LIKE :p3 ESCAPE '\\') " +
+            "AND (:p4 IS NULL OR text LIKE :p4 ESCAPE '\\') " +
+            "ORDER BY pinned DESC, timestamp DESC"
+    )
+    fun searchEntries(
+        p1: String,
+        p2: String? = null,
+        p3: String? = null,
+        p4: String? = null
+    ): PagingSource<Int, ClipboardEntry>
+
     @Query("SELECT * FROM ${ClipboardEntry.TABLE_NAME} WHERE deleted=0 AND pinned=1")
     suspend fun allPinned(): List<ClipboardEntry>
 
