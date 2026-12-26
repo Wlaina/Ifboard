@@ -56,7 +56,7 @@ enum class SettingsCategory(
         R.string.ifb_cat_voice,
         "语音输入",
         R.drawable.ic_baseline_keyboard_voice_24,
-        "离线识别与语音按钮",
+        "离线识别、说完改准、豆包语音",
         "输入"
     ),
     Handwriting(

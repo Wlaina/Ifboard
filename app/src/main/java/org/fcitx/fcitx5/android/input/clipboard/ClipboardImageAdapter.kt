@@ -326,7 +326,8 @@ object ClipboardImages {
     private fun shareable(ctx: Context, src: Uri, claimed: String): Pair<Uri, String> {
         val dir = File(ctx.cacheDir, "clip_images").apply { mkdirs() }
         val expire = System.currentTimeMillis() - 24L * 60 * 60 * 1000
-        dir.listFiles()?.forEach { if (it.lastModified() < expire) it.delete() }
+        // 只清以前复制出来的：同一个文件夹里还放着别的设备同步来的图，要发的可能正是其中一张
+        dir.listFiles()?.forEach { if (it.name.startsWith("image_") && it.lastModified() < expire) it.delete() }
         val name = "image_${System.currentTimeMillis()}"
         val raw = File(dir, name)
         ctx.contentResolver.openInputStream(src)!!.use { input ->

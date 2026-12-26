@@ -768,12 +768,12 @@ class VoiceBar(
         val none = services.isEmpty() || resolveRecognitionService(service) == null
         notice(
             when {
-                !offline && none -> "手机没有自带语音识别，点这里下载离线语音"
+                !offline && none -> "手机没带识别，点这里装离线语音"
                 !offline && (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) ->
                     "网络不通，点这里下载离线语音"
-                !offline -> "手机自带的识别用不了，点这里下载离线语音"
-                !OfflineVoiceModel.enabled(service) -> "手机自带的识别用不了，点这里打开离线语音"
-                else -> "这种语言现在认不了，点这里看语音设置"
+                !offline -> "系统识别用不了，点这里装离线语音"
+                !OfflineVoiceModel.enabled(service) -> "系统识别用不了，点这里用离线语音"
+                else -> "这种语言认不了，点这里看设置"
             }
         )
         status.setOnClickListener {

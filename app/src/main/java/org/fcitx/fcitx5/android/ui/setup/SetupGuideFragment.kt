@@ -581,7 +581,7 @@ class SetupGuideFragment : Fragment() {
         }
         habitRefresh += ::renderShots
         renderShots()
-        val more = ui.fold(this, "更多小习惯", "按键气泡、成对符号、地球键、边框流光等")
+        val more = ui.fold(this, "更多小习惯", "按键气泡、地球键、按住空格说话、边框流光等")
         switch("按键气泡", "按下时在手指上方放大显示字母", kb.popupOnKeyPress, more)
         switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols, more)
         switch("英文句首大写", "句子开头自动切到大写", kb.englishAutoCapitalize, more)
@@ -593,6 +593,11 @@ class SetupGuideFragment : Fragment() {
             kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice
         ) { kb.toolbarEndButton.setValue(if (it) ToolbarEndButton.Voice else ToolbarEndButton.HideKeyboard) }
         habitRefresh += { endVoice.show(kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice) }
+        val holdSpace = ui.toggle(
+            more, "按住空格说话", "按住开始听，松开就上屏，往上滑再松开是取消；关掉时按住空格是移动光标",
+            kb.spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.Voice
+        ) { kb.spaceKeyLongPressBehavior.setValue(if (it) SpaceLongPressBehavior.Voice else SpaceLongPressBehavior.MoveCursor) }
+        habitRefresh += { holdSpace.show(kb.spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.Voice) }
         if (!DeviceType.isTablet) switch("横屏自动悬浮", "玩游戏、发弹幕时，键盘变成小窗口，少挡画面", kb.landscapeFloating, more)
         switch("边框流光", "键盘弹出时，边缘走一圈淡淡的光。想一直亮着、换个颜色，到「主题与颜色」里选", ThemeManager.prefs.borderBeam, more)
     }
