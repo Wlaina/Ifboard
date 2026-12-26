@@ -27,32 +27,40 @@ enum MaterialColorHct {
     static func monetPalette(seedARGB: UInt32, isDark: Bool) -> MonetPalette {
         let opaqueSeed = seedARGB | 0xFF000000
         let hue = cam16Hue(fromARGB: opaqueSeed)
+        // 灰色照常规彩度算会被染成彩色，换成淡的一档（和安卓 ThemeMonet.of 一致）
+        let c = isGray(opaqueSeed) ? (primary: 12.0, secondary: 8.0, neutral: 2.0, variant: 2.0)
+                                   : (primary: 36.0, secondary: 16.0, neutral: 6.0, variant: 8.0)
 
         if isDark {
             return MonetPalette(
                 isDark: true,
-                surfaceContainer: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 12.0),
-                surfaceContainerHigh: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 17.0),
-                surfaceBright: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 24.0),
-                onSurface: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 90.0),
-                primary: solveToInt(hueDegrees: hue, chroma: 36.0, tone: 80.0),
-                onPrimary: solveToInt(hueDegrees: hue, chroma: 36.0, tone: 20.0),
-                secondaryContainer: solveToInt(hueDegrees: hue, chroma: 16.0, tone: 30.0),
-                onSurfaceVariant: solveToInt(hueDegrees: hue, chroma: 8.0, tone: 80.0)
+                surfaceContainer: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 12.0),
+                surfaceContainerHigh: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 17.0),
+                surfaceBright: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 24.0),
+                onSurface: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 90.0),
+                primary: solveToInt(hueDegrees: hue, chroma: c.primary, tone: 80.0),
+                onPrimary: solveToInt(hueDegrees: hue, chroma: c.primary, tone: 20.0),
+                secondaryContainer: solveToInt(hueDegrees: hue, chroma: c.secondary, tone: 30.0),
+                onSurfaceVariant: solveToInt(hueDegrees: hue, chroma: c.variant, tone: 80.0)
             )
         } else {
             return MonetPalette(
                 isDark: false,
-                surfaceContainer: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 94.0),
-                surfaceContainerHigh: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 92.0),
-                surfaceBright: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 98.0),
-                onSurface: solveToInt(hueDegrees: hue, chroma: 6.0, tone: 10.0),
-                primary: solveToInt(hueDegrees: hue, chroma: 36.0, tone: 40.0),
-                onPrimary: solveToInt(hueDegrees: hue, chroma: 36.0, tone: 100.0),
-                secondaryContainer: solveToInt(hueDegrees: hue, chroma: 16.0, tone: 90.0),
-                onSurfaceVariant: solveToInt(hueDegrees: hue, chroma: 8.0, tone: 30.0)
+                surfaceContainer: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 94.0),
+                surfaceContainerHigh: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 92.0),
+                surfaceBright: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 98.0),
+                onSurface: solveToInt(hueDegrees: hue, chroma: c.neutral, tone: 10.0),
+                primary: solveToInt(hueDegrees: hue, chroma: c.primary, tone: 40.0),
+                onPrimary: solveToInt(hueDegrees: hue, chroma: c.primary, tone: 100.0),
+                secondaryContainer: solveToInt(hueDegrees: hue, chroma: c.secondary, tone: 90.0),
+                onSurfaceVariant: solveToInt(hueDegrees: hue, chroma: c.variant, tone: 30.0)
             )
         }
+    }
+
+    static func isGray(_ argb: UInt32) -> Bool {
+        let v = [argb >> 16 & 0xFF, argb >> 8 & 0xFF, argb & 0xFF]
+        return v.max()! - v.min()! <= 14
     }
 
     // MARK: - 常量与矩阵

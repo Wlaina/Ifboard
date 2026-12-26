@@ -911,6 +911,16 @@ final class SharedSettings {
         set { defaults.set(Int(newValue), forKey: PolishSettingsKey.appAccentCustom) }
     }
 
+    /// 软件和键盘用同一个颜色。没动过这个开关的：自己挑过键盘颜色就保持分开，不改掉人家选好的
+    var unifiedColor: Bool {
+        get { defaults.object(forKey: PolishSettingsKey.unifiedColor) as? Bool ?? (themeStyle == .nativeNeutral) }
+        set { defaults.set(newValue, forKey: PolishSettingsKey.unifiedColor) }
+    }
+
+    /// 键盘实际用的配色；跟着主色时，自己挑的那套留着不用
+    var effectiveThemeStyle: KeyboardThemeStyle { unifiedColor ? .custom : themeStyle }
+    var effectiveSeedARGB: UInt32 { unifiedColor ? appAccent.seed : themeCustomSeedARGB }
+
     var accentOnKeyboard: Bool {
         get { defaults.object(forKey: PolishSettingsKey.accentOnKeyboard) as? Bool ?? true }
         set { defaults.set(newValue, forKey: PolishSettingsKey.accentOnKeyboard) }
@@ -1929,7 +1939,9 @@ extension SettingDescriptions {
     static let featureTransferEnabled = "在手机和电脑之间互相发送文件与照片。关闭后不发也不收，相关入口会隐藏"
     static let featureSyncEnabled = "关掉后停止一切同步，相关按钮也会收起。填好的内容会留着"
     static let ipadTwoFingerCursor = "两根手指在键盘上一起滑，光标跟着走"
-    static let accentScope = "只管设置界面和键盘菜单里的开关，不改按键。想换按键颜色，用上面的「皮肤」"
+    static let accentScope = "只管设置界面和键盘菜单里的开关，不改按键。想换按键颜色，用下面的「皮肤」"
+    static let accentScopeAll = "设置界面和整块键盘都用它"
+    static let unifiedColor = "选一次主色，两边一起变。关掉后，键盘可以单独选皮肤，也能选和 iPhone 自带键盘一样的无色"
     static let accentOnKeyboard = "菜单里打开的磁贴、开关用上面选的颜色。自己挑了键盘颜色时不变"
     static let ipadNativeLayout = "退格在第一行末尾，回车在第二行末尾，两边都有大写键，右下角收起键盘。关掉就是放大的手机排法"
     static let ipadSplitKeyboard = "双手拿平板时用拇指打字。也可以在键盘上双指左右拉开，捏拢合回去"
@@ -1976,6 +1988,7 @@ private enum PolishSettingsKey {
     static let appAccent = "ifboard.theme.accent"
     static let appAccentCustom = "ifboard.theme.accent_custom"
     static let accentOnKeyboard = "ifboard.theme.accent_on_keyboard"
+    static let unifiedColor = "ifboard.theme.unified_color"
     static let ipadNativeLayout = "ifboard.ipad.native_layout"
     static let letterScalePercent = "ifboard.kb.letter_scale"
     static let hapticStyle = "ifboard.kb.haptic_style"

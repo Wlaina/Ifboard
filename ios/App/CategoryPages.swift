@@ -1192,13 +1192,35 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         Form {
+            Section(header: SectionTitle("颜色")) {
+                AccentPickerRow(store: store)
+                    .settingAnchor("appAccent", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "软件和键盘用同一个颜色",
+                    note: SettingDescriptions.unifiedColor,
+                    isOn: $store.unifiedColor
+                )
+                .settingAnchor("unifiedColor", highlightedId: highlightedId)
+
+                if !store.unifiedColor {
+                SettingToggleRow(
+                    title: "键盘也用这个颜色",
+                    note: SettingDescriptions.accentOnKeyboard,
+                    isOn: $store.accentOnKeyboard
+                )
+                .settingAnchor("accentOnKeyboard", highlightedId: highlightedId)
+                }
+            }
+
             Section(header: SectionTitle("键盘皮肤")) {
                 ThemePalettePreviewStrip(
-                    style: store.themeStyle,
-                    seedARGB: store.customSeedARGB
+                    style: store.unifiedColor ? .custom : store.themeStyle,
+                    seedARGB: store.unifiedColor ? store.accentSeedARGB : store.customSeedARGB
                 )
                 .warmCardRow()
 
+                if !store.unifiedColor {
                 VStack(alignment: .leading, spacing: 6) {
                     Picker("皮肤", selection: $store.themeStyle) {
                         ForEach(KeyboardThemeStyle.allCases) { item in
@@ -1265,6 +1287,7 @@ struct AppearanceSettingsView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
                 .warmCardRow()
+                }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("深浅外观", selection: $store.themeAppearance) {
@@ -1277,18 +1300,6 @@ struct AppearanceSettingsView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("themeAppearance", highlightedId: highlightedId)
-            }
-
-            Section(header: SectionTitle("按钮和开关的颜色")) {
-                AccentPickerRow(store: store)
-                    .settingAnchor("appAccent", highlightedId: highlightedId)
-
-                SettingToggleRow(
-                    title: "键盘也用这个颜色",
-                    note: SettingDescriptions.accentOnKeyboard,
-                    isOn: $store.accentOnKeyboard
-                )
-                .settingAnchor("accentOnKeyboard", highlightedId: highlightedId)
             }
 
             BorderBeamSection(store: store, highlightedId: highlightedId)

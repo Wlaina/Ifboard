@@ -1120,15 +1120,23 @@ enum SettingsSearchCatalog {
         SearchableSettingItem(
             id: "appAccent",
             category: .appearance,
-            sectionTitle: "按钮和开关的颜色",
+            sectionTitle: "颜色",
             title: "主色",
             subtitle: "20 种颜色，也可以自己调",
             keywords: "主色 颜色 强调色 accent zs ys"
         ),
         SearchableSettingItem(
+            id: "unifiedColor",
+            category: .appearance,
+            sectionTitle: "颜色",
+            title: "软件和键盘用同一个颜色",
+            subtitle: "选一次主色，两边一起变；关掉后分开选",
+            keywords: "同步 统一 合并 分开 主题色 键盘颜色 软件颜色 主色 皮肤 theme color sync tb zts"
+        ),
+        SearchableSettingItem(
             id: "accentOnKeyboard",
             category: .appearance,
-            sectionTitle: "按钮和开关的颜色",
+            sectionTitle: "颜色",
             title: "键盘也用这个颜色",
             subtitle: "键盘上打开的磁贴、开关用主色",
             keywords: "主色 键盘 颜色 accent zs"

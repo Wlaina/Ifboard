@@ -1366,7 +1366,7 @@ final class KeyboardView: UIView {
     /// 原生（无色）主题下，搜索 / 前往 / 发送 / 完成等动作型回车键用系统蓝（iOS 27 同屏实测：浅色 rgb(52,120,246)，深色 rgb(0,122,255)）；
     /// 普通换行、正在组字、输入框为空而回车不可用时保持中性色
     private func nativeActionReturnColor(dark: Bool) -> UIColor? {
-        guard SharedSettings.shared.themeStyle == .nativeNeutral,
+        guard SharedSettings.shared.effectiveThemeStyle == .nativeNeutral,
               delegate?.returnKeyEnabled != false,
               let label = delegate?.returnKeyLabel,
               label != .icon(.keyboardReturn) else { return nil }
@@ -1392,7 +1392,7 @@ final class KeyboardView: UIView {
 
     /// iPad 系统键盘的功能键比字母键深一档（iPhone 上两种同色）；自己选了主题色的照主题
     private func padFunctionColor(for key: Key, dark: Bool) -> UIColor? {
-        guard isPadDevice, ipadNativeLayout, layoutMetrics.isPad, SharedSettings.shared.themeStyle == .nativeNeutral else { return nil }
+        guard isPadDevice, ipadNativeLayout, layoutMetrics.isPad, SharedSettings.shared.effectiveThemeStyle == .nativeNeutral else { return nil }
         switch key.variant {
         case .normal: return nil
         case .altForeground, .alternative, .accent:

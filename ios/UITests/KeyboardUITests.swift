@@ -430,6 +430,23 @@ final class KeyboardUITests: XCTestCase {
         shot("方角-底部角标-淡流光")
     }
 
+    /// 软件和键盘用同一个颜色：换主色，按键跟着变；关掉后主色管不到按键
+    func testUnifiedColor() {
+        /// 中英切换键的底色偏红还是偏绿
+        func redness(_ settings: String, _ name: String) -> CGFloat {
+            open(settings)
+            shot(name)
+            let f = ours.frame, screen = app.frame
+            guard let c = pixel(x: (f.minX + f.width * 0.5) / screen.width, y: (f.minY + f.height * 0.16) / screen.height) else { return 0 }
+            return c[0] - c[1]
+        }
+        let red = redness("ifboard.theme.unified_color=true|ifboard.theme.accent=berry", "同一个颜色-莓紫")
+        let green = redness("ifboard.theme.unified_color=true|ifboard.theme.accent=green", "同一个颜色-松绿")
+        XCTAssertGreaterThan(red, green + 8, "换了主色，按键没跟着变")
+        let apart = redness("ifboard.theme.unified_color=false|ifboard.theme.style=native_neutral|ifboard.theme.accent=berry", "分开-无色")
+        XCTAssertLessThan(abs(apart), 6, "关掉以后按键还带着主色")
+    }
+
     /// 聊天软件里的样子：回车键换成发送箭头
     func testSendKey() {
         open(kind: "send")
@@ -460,15 +477,21 @@ final class KeyboardUITests: XCTestCase {
 
     /// 屏幕上某一点的亮度，0 黑 1 白
     private func brightness(x: CGFloat, y: CGFloat) -> CGFloat {
-        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return -1 }
+        guard let c = pixel(x: x, y: y) else { return -1 }
+        return (c[0] + c[1] + c[2]) / 765
+    }
+
+    /// 屏幕上一点的红绿蓝，位置按比例给
+    private func pixel(x: CGFloat, y: CGFloat) -> [CGFloat]? {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return nil }
         let at = CGRect(x: CGFloat(image.width) * x, y: CGFloat(image.height) * y, width: 1, height: 1).integral
-        guard let dot = image.cropping(to: at) else { return -1 }
+        guard let dot = image.cropping(to: at) else { return nil }
         var c = [UInt8](repeating: 0, count: 4)
         let space = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(data: &c, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -1 }
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return (CGFloat(c[0]) + CGFloat(c[1]) + CGFloat(c[2])) / 765
+        return c.prefix(3).map { CGFloat($0) }
     }
 
     /// 几个面板都能打开、能回到键盘，回来以后照样打字
@@ -765,6 +788,11 @@ final class KeyboardUITests: XCTestCase {
         usleep(600_000)
         shot("主色-靛蓝")
         XCTAssertTrue(blue.isSelected)
+        let unified = app.switches.matching(NSPredicate(format: "label BEGINSWITH '软件和键盘用同一个颜色'")).firstMatch
+        for _ in 0..<4 where !unified.isHittable { app.swipeUp() }
+        XCTAssertTrue(unified.exists, "没有「软件和键盘用同一个颜色」")
+        XCTAssertFalse(app.staticTexts["预设颜色"].exists, "跟着主色时，键盘不用另外选色")
+        shot("主色-同一个颜色")
         if !isPad { app.navigationBars.buttons.firstMatch.tap() }
         usleep(800_000)
         shot("主色-靛蓝-首页")

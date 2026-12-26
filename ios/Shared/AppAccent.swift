@@ -1,7 +1,7 @@
 import Foundation
 
-/// 设置界面的主色（和安卓 `AppAccent.kt` 同一张表、同一套算法）：只换按钮、开关、图标这些点缀，底色和文字不变。
-/// 打开「键盘也用这个颜色」后，键盘上的激活色也跟着用它。
+/// 主色（和安卓 `AppAccent.kt` 同一张表、同一套算法）：设置界面只换按钮、开关、图标这些点缀，底色和文字不变；
+/// 打开「软件和键盘用同一个颜色」时，键盘整套配色也由它生成。
 enum AppAccent: String, CaseIterable, Identifiable {
     case custom
     case coral, brick, orange, amber, honey, sakura, rose, berry
@@ -60,7 +60,7 @@ enum AppAccent: String, CaseIterable, Identifiable {
         }
     }
 
-    private var seed: UInt32 {
+    var seed: UInt32 {
         switch self {
         case .custom: return SharedSettings.shared.appAccentCustomARGB
         case .coral: return 0xFFCC785C

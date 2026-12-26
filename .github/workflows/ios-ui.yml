@@ -26,14 +26,14 @@ jobs:
             only: ''
           - device: iPhone 16 Pro Max
             os: ''
-            only: testPinyin testHideAndReturn testT9 testZhuyin testLooks testMoreLooks testSendKey testPanels testSettingsPages testAccentAndSearch testLandscapeSplit
+            only: testPinyin testHideAndReturn testT9 testZhuyin testLooks testMoreLooks testUnifiedColor testNumberPad testSelfHostedRelay testSendKey testPanels testSettingsPages testAccentAndSearch testLandscapeSplit
           - device: iPad Pro 11-inch
             os: ''
-            only: testPinyin testHideAndReturn testT9 testLooks testMoreLooks testSendKey testPanels testSettingsPages testAccentAndSearch testLandscapeSplit testPadLayout testHomeSearch testTurnedOffSchemaStaysOff
+            only: testPinyin testHideAndReturn testT9 testLooks testMoreLooks testUnifiedColor testNumberPad testSelfHostedRelay testSendKey testPanels testSettingsPages testAccentAndSearch testLandscapeSplit testPadLayout testHomeSearch testTurnedOffSchemaStaysOff
           # 老 iPad 停在 iPadOS 15，系统要另外装
           - device: iPad Air 2
             os: '15'
-            only: testPinyin testHideAndReturn testPadLayout testHomeSearch testPanels testSettingsPages testTurnedOffSchemaStaysOff
+            only: testPinyin testHideAndReturn testNumberPad testUnifiedColor testPadLayout testHomeSearch testPanels testSettingsPages testTurnedOffSchemaStaysOff
     # 只测几项时 iPad 不跑；大屏那台改用 Intel 机器，ARM 机器排不上时也有结果
     runs-on: ${{ !contains(github.event.head_commit.message, '[只测 ') && 'macos-15' || startsWith(matrix.device, 'iPad') && 'ubuntu-latest' || matrix.device == 'iPhone 13 mini' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 100

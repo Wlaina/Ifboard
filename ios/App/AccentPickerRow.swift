@@ -21,7 +21,7 @@ struct AccentPickerRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("主色")
                 .foregroundColor(AppTheme.text)
-            Text(SettingDescriptions.accentScope)
+            Text(store.unifiedColor ? SettingDescriptions.accentScopeAll : SettingDescriptions.accentScope)
                 .font(.footnote)
                 .foregroundColor(AppTheme.muted)
             if expanded {

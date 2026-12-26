@@ -1336,7 +1336,7 @@ final class KeyboardViewController: UIInputViewController,
         case .system:
             dark = textDocumentProxy.keyboardAppearance == .dark || traitCollection.userInterfaceStyle == .dark
         }
-        let sig = ThemeSignature(isDark: dark, style: s.themeStyle, seedARGB: s.themeCustomSeedARGB)
+        let sig = ThemeSignature(isDark: dark, style: s.effectiveThemeStyle, seedARGB: s.effectiveSeedARGB)
         let changed = force || (appliedThemeSignature != sig)
         appliedThemeSignature = sig
 
@@ -4199,6 +4199,7 @@ final class KeyboardViewController: UIInputViewController,
     func statusPanel(_ panel: StatusPanelView, didSelectThemeStyle style: KeyboardThemeStyle) {
         triggerKeyPressFeedback()
         SharedSettings.shared.themeStyle = style
+        SharedSettings.shared.unifiedColor = false // 自己挑了键盘颜色，就是要和软件分开
         updateAppearance(force: true)
         candidateBar.showToast("主题配色：\(style.displayName)")
     }
@@ -4210,6 +4211,7 @@ final class KeyboardViewController: UIInputViewController,
         let s = SharedSettings.shared
         s.themeCustomSeedARGB = argb
         s.themeStyle = .custom
+        s.unifiedColor = false
         updateAppearance(force: true)
         if !silent {
             let hex = SharedSettings.formatHexRGB(argb)

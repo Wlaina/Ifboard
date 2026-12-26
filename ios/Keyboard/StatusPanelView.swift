@@ -677,7 +677,8 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         let s = SharedSettings.shared
         let theme = KeyStyle.theme(isDark)
         let currentStyle = s.themeStyle
-        let currentSeed = s.themeCustomSeedARGB
+        let currentSeed = s.effectiveSeedARGB
+        let unified = s.unifiedColor
 
         themeDimView.backgroundColor = theme.scrim
         themeCardView.backgroundColor = theme.popupBackground
@@ -704,7 +705,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             $0.removeFromSuperview()
         }
         for (idx, style) in KeyboardThemeStyle.allCases.enumerated() {
-            let selected = (style == currentStyle)
+            let selected = !unified && style == currentStyle
             let dotColor: UIColor
             switch style {
             case .nativeNeutral:
@@ -781,7 +782,9 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         syncSlidersUI()
 
         // 底部说明文字
-        switch currentStyle {
+        if unified {
+            themeFooterLabel.text = "当前：跟着软件的主色 · 在这里选了就只改键盘"
+        } else { switch currentStyle {
         case .nativeNeutral:
             themeFooterLabel.text = "当前：Apple 原生中性无色 · 点击色板或调色滑条立即切换"
         case .androidMonet:
@@ -789,7 +792,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         case .custom:
             let hex = SharedSettings.formatHexRGB(currentSeed)
             themeFooterLabel.text = "当前：自定义 \(hex)（已保存至键盘本地，立即生效）"
-        }
+        } }
         themeFooterLabel.textColor = theme.candidateComment
     }
 

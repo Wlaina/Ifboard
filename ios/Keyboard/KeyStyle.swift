@@ -105,9 +105,9 @@ struct IfboardTheme {
 
     static func current(dark: Bool) -> IfboardTheme {
         let s = SharedSettings.shared
-        let base = theme(style: s.themeStyle, customSeedARGB: s.themeCustomSeedARGB, dark: dark)
+        let base = theme(style: s.effectiveThemeStyle, customSeedARGB: s.effectiveSeedARGB, dark: dark)
         // 自己挑了键盘颜色的保持原样，和安卓一样
-        guard s.themeStyle != .custom, s.accentOnKeyboard else { return base }
+        guard s.unifiedColor || (s.themeStyle != .custom && s.accentOnKeyboard) else { return base }
         let tones = s.appAccent.tones(dark: dark)
         return base.withAccent(color(tones.fill), on: color(tones.on))
     }

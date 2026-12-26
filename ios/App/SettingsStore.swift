@@ -130,6 +130,9 @@ final class SettingsStore: ObservableObject {
     @Published var statusAreaOrder: [String] { didSet { settings.statusAreaOrder = statusAreaOrder } }
     @Published var appAccent: AppAccent { didSet { settings.appAccent = appAccent } }
     @Published var appAccentCustomARGB: UInt32 { didSet { settings.appAccentCustomARGB = appAccentCustomARGB } }
+    /// 主色的种子色；「自己调」时跟着取色器走
+    var accentSeedARGB: UInt32 { appAccent == .custom ? appAccentCustomARGB : appAccent.seed }
+    @Published var unifiedColor: Bool { didSet { settings.unifiedColor = unifiedColor } }
     @Published var accentOnKeyboard: Bool { didSet { settings.accentOnKeyboard = accentOnKeyboard } }
     @Published var ipadNativeLayout: Bool { didSet { settings.ipadNativeLayout = ipadNativeLayout } }
     @Published var ipadSplitKeyboardEnabled: Bool { didSet { settings.ipadSplitKeyboardEnabled = ipadSplitKeyboardEnabled } }
@@ -330,6 +333,7 @@ final class SettingsStore: ObservableObject {
         statusAreaOrder = settings.statusAreaOrder
         appAccent = settings.appAccent
         appAccentCustomARGB = settings.appAccentCustomARGB
+        unifiedColor = settings.unifiedColor
         accentOnKeyboard = settings.accentOnKeyboard
         ipadNativeLayout = settings.ipadNativeLayout
         ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
@@ -470,6 +474,7 @@ final class SettingsStore: ObservableObject {
         statusAreaOrder = settings.statusAreaOrder
         appAccent = settings.appAccent
         appAccentCustomARGB = settings.appAccentCustomARGB
+        unifiedColor = settings.unifiedColor
         accentOnKeyboard = settings.accentOnKeyboard
         ipadNativeLayout = settings.ipadNativeLayout
         ipadSplitKeyboardEnabled = settings.ipadSplitKeyboardEnabled
