@@ -54,6 +54,7 @@ object FcitxChineseData {
 
     sealed class State {
         data object Idle : State()
+        data object Deleting : State()
         data class Downloading(val done: Long) : State()
         data class Failed(val message: String) : State()
     }
@@ -98,6 +99,7 @@ object FcitxChineseData {
     fun delete(ctx: Context) {
         val app = ctx.applicationContext
         job?.cancel()
+        _state.value = State.Deleting
         job = FcitxApplication.getInstance().coroutineScope.launch {
             var on = false
             imes.keys.forEach { on = setEnabled(it, false) || on }

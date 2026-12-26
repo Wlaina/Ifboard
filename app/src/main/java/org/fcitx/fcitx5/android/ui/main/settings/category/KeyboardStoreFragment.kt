@@ -392,6 +392,7 @@ class KeyboardStoreFragment : Fragment() {
             title = "Fcitx 自带的拼音和五笔",
             subtitle = when {
                 down != null -> "正在下载词库 $percent%（共 ${LanguagePacks.formatSize(FcitxChineseData.SIZE)}）"
+                st == FcitxChineseData.State.Deleting -> "正在删除词库…"
                 st is FcitxChineseData.State.Failed -> "下载失败：${st.message}。点按重试"
                 installed && on.isNotEmpty() -> "正在用：${on.joinToString("、")}"
                 installed -> "词库已下载，点按选一种启用"
@@ -399,7 +400,7 @@ class KeyboardStoreFragment : Fragment() {
             },
             badgeText = if (down != null) "下载中" else null,
             actionText = when {
-                down != null -> null
+                down != null || st == FcitxChineseData.State.Deleting -> null
                 installed -> "选择"
                 else -> "下载"
             },
