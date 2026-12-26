@@ -1215,6 +1215,7 @@ struct AppearanceSettingsView: View {
                     Text("键盘现在跟着主色，上面是预览。想单独选皮肤，先关掉「软件和键盘用同一个颜色」")
                         .font(.footnote)
                         .foregroundStyle(AppTheme.muted)
+                        .warmCardRow()
                 }
 
                 if !store.unifiedColor {
