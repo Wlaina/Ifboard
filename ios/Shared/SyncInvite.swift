@@ -20,9 +20,9 @@ public enum SyncInvite {
 
     /// 只填域名（可带端口）→ `https://域名`；带了路径、密钥或公网 `http://` 返回 `nil`
     public static func serverOrigin(_ input: String) -> String? {
-        var raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        while raw.hasSuffix("/") { raw.removeLast() }
-        let host = raw.range(of: "://").map { String(raw[$0.upperBound...]) } ?? raw
+        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        var host = raw.range(of: "://").map { String(raw[$0.upperBound...]) } ?? raw
+        while host.hasSuffix("/") { host.removeLast() }
         guard !host.isEmpty, !host.contains(where: { $0.isWhitespace || "/\\@?#".contains($0) }),
               let wss = RelayClient.normalize(raw) else { return nil }
         let origin = CloudStoreAccess.httpsBase(fromRelayBase: wss).lowercased()
