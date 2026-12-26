@@ -806,8 +806,15 @@ final class KeyboardUITests: XCTestCase {
         let search = app.textFields.firstMatch
         for _ in 0..<4 where !search.isHittable { app.scrollViews.firstMatch.swipeDown() }
         search.tap()
-        // 装好后第一次弹键盘，慢的机器上系统会先放出自带键盘，等 Ifboard 启动完
-        XCTAssertTrue(key("切换到英文").waitForExistence(timeout: 90), "Ifboard 键盘没出来")
+        // 装好后第一次弹键盘，系统会先放出自带键盘，干等不会换：再点一次输入框，还不行就重开应用
+        if !ours.waitForExistence(timeout: 30) {
+            search.tap()
+            if !ours.waitForExistence(timeout: 20) {
+                openSettings()
+                search.tap()
+                XCTAssertTrue(ours.waitForExistence(timeout: 60), "Ifboard 键盘没出来")
+            }
+        }
         tap("切换到英文")
         type("mhy")
         usleep(800_000)
