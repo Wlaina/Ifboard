@@ -82,6 +82,12 @@ abstract class BaseKeyboard(
     private val spaceLongPressBehavior by prefs.keyboard.spaceKeyLongPressBehavior
     private val inputSwipeThreshold get() = dp(prefs.keyboard.swipeDistance.getValue().dp)
 
+    /** 最下面一排往下没多少地方可滑，按离屏幕底边还剩多远缩短 */
+    private fun downSwipeThreshold(rawY: Float): Float {
+        val room = resources.displayMetrics.heightPixels.coerceAtLeast(rootView.height) - rawY
+        return minOf(inputSwipeThreshold, maxOf(dp(14f), room * 0.6f))
+    }
+
     // a rather large threshold effectively disables swipe of the direction
     private val disabledSwipeThreshold = dp(800f)
 
@@ -856,7 +862,11 @@ abstract class BaseKeyboard(
         var downY = 0f
         fun bindingAt(x: Float, y: Float): KeySwipeBinding? {
             val dy = y - downY
-            if (kotlin.math.abs(dy) < inputSwipeThreshold || kotlin.math.abs(dy) < kotlin.math.abs(x - downX) * 1.2f) return null
+            val far = if (dy > 0) {
+                key.getLocationOnScreen(tmpLoc)
+                downSwipeThreshold(tmpLoc[1] + downY)
+            } else inputSwipeThreshold
+            if (kotlin.math.abs(dy) < far || kotlin.math.abs(dy) < kotlin.math.abs(x - downX) * 1.2f) return null
             return KeySwipeActions.get(swipe, up = dy < 0)
         }
         key.onGestureListener = OnGestureListener { view, event ->
@@ -895,8 +905,8 @@ abstract class BaseKeyboard(
     }
 
     /** 从「?123」「123」往下滑：指定了动作就去做，返回 true */
-    fun swipeDownFrom(key: SwipeKey, dx: Float, dy: Float): Boolean {
-        if (dy < inputSwipeThreshold || dy < kotlin.math.abs(dx) * 1.2f) return false
+    fun swipeDownFrom(key: SwipeKey, downY: Float, dx: Float, dy: Float): Boolean {
+        if (dy < downSwipeThreshold(downY) || dy < kotlin.math.abs(dx) * 1.2f) return false
         runSwipe(KeySwipeActions.get(key, up = false) ?: return false)
         return true
     }

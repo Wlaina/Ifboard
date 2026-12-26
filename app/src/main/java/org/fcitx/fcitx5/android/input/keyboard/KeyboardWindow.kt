@@ -724,7 +724,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             val kb = currentKeyboard
             setPreview(kb, null)
             val i = ev.findPointerIndex(slidePointerId).coerceAtLeast(0)
-            if (moved && released && kb?.swipeDownFrom(slideFrom, rawXOf(ev, i) - downX, rawYOf(ev, i) - downY) == true) {
+            if (moved && released && kb?.swipeDownFrom(slideFrom, downY, rawXOf(ev, i) - downX, rawYOf(ev, i) - downY) == true) {
                 switchLayout(TextKeyboard.Name, remember = false)
             } else if (moved) {
                 // 滑动选符号：松手处是符号键就上屏；无论是否命中（包括滑出键盘范围、被系统取消），都回到字母键盘

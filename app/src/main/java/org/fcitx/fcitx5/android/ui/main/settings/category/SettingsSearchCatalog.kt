@@ -84,7 +84,7 @@ enum class SettingsCategory(
         R.string.ifb_cat_gestures,
         "滑行与手势",
         R.drawable.ic_ifb_cat_gestures,
-        "滑行输入、空格滑动、字母键上下滑",
+        "滑行输入、空格滑动、按键上下滑",
         "按键"
     ),
     Keys(

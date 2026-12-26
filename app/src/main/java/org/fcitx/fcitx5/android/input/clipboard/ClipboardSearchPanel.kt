@@ -239,6 +239,8 @@ class ClipboardSearchPanel(
                 if (needScrollTop && states.refresh is LoadState.NotLoading) {
                     needScrollTop = false
                     recyclerView.scrollToPosition(0)
+                    // 换了一批结果就从左边重新排，不然只剩一条时会留在右边那列
+                    (recyclerView.layoutManager as? StaggeredGridLayoutManager)?.invalidateSpanAssignments()
                 }
             } else if (!loading) {
                 needScrollTop = false

@@ -51,7 +51,7 @@
 
     <string name="ifb_label_transfer">传输文件</string>
     <string name="ifb_label_share_transfer">Ifboard 传输</string>
-    <string name="ifb_route_swipe_actions">字母键上滑 / 下滑</string>
+    <string name="ifb_route_swipe_actions">按键上滑 / 下滑</string>
     <string name="ifb_route_schemas">输入方案</string>
     <string name="ifb_route_fuzzy">模糊音</string>
     <string name="ifb_route_add_language">添加语言和键盘</string>
