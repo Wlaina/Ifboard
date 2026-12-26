@@ -34,13 +34,13 @@ jobs:
           - device: iPad Air 2
             os: '15'
             only: testPinyin testHideAndReturn testPadLayout testHomeSearch testPanels testSettingsPages testTurnedOffSchemaStaysOff
-    # 只测几项时，另外几台不占苹果服务器的名额
-    runs-on: ${{ contains(github.event.head_commit.message, '[只测 ') && matrix.device != 'iPhone 13 mini' && 'ubuntu-latest' || 'macos-15' }}
+    # 只测几项时 iPad 不跑；大屏那台改用 Intel 机器，ARM 机器排不上时也有结果
+    runs-on: ${{ !contains(github.event.head_commit.message, '[只测 ') && 'macos-15' || startsWith(matrix.device, 'iPad') && 'ubuntu-latest' || matrix.device == 'iPhone 13 mini' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 100
     env:
-      # 提交说明里写 [只测 testA testB]：只在 iPhone 13 mini 上跑这几项，查问题时不用等全套
+      # 提交说明里写 [只测 testA testB]：只在 iPhone 上跑这几项，查问题时不用等全套
       MSG: ${{ github.event.head_commit.message }}
-      RUN: ${{ !contains(github.event.head_commit.message, '[只测 ') || matrix.device == 'iPhone 13 mini' }}
+      RUN: ${{ !contains(github.event.head_commit.message, '[只测 ') || !startsWith(matrix.device, 'iPad') }}
     steps:
       - uses: actions/checkout@v4
         if: env.RUN == 'true'
@@ -66,7 +66,7 @@ jobs:
           set -o pipefail
           cd ios && xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build-ui ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
+            -derivedDataPath build-ui ARCHS=$(uname -m) CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
             -IDEBuildingContinueBuildingAfterErrors=YES \
             build-for-testing | grep -E 'error:|TEST BUILD|BUILD'
 
@@ -115,12 +115,12 @@ jobs:
           xcrun simctl shutdown $DEV; boot
           cd ios
           xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests -derivedDataPath build-ui \
-            -destination "id=$DEV" -resultBundlePath ui.xcresult ARCHS=arm64 "${ONLY[@]}" test-without-building > ui.log 2>&1
+            -destination "id=$DEV" -resultBundlePath ui.xcresult ARCHS=$(uname -m) "${ONLY[@]}" test-without-building > ui.log 2>&1
           CODE=$?
           # 深色单独一轮
           xcrun simctl ui $DEV appearance dark
           TEST_RUNNER_DARK=1 xcodebuild -project Ifboard.xcodeproj -scheme KeyboardUITests -derivedDataPath build-ui \
-            -destination "id=$DEV" -resultBundlePath dark.xcresult ARCHS=arm64 -only-testing:KeyboardUITests/KeyboardUITests/testDark test-without-building > dark.log 2>&1 || CODE=1
+            -destination "id=$DEV" -resultBundlePath dark.xcresult ARCHS=$(uname -m) -only-testing:KeyboardUITests/KeyboardUITests/testDark test-without-building > dark.log 2>&1 || CODE=1
           cat dark.log >> ui.log
           grep -E "Test Case|error:|XCTAssert|Executed" ui.log | tail -90
           xcrun xcresulttool export attachments --path ui.xcresult --output-path shots
