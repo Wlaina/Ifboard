@@ -96,6 +96,7 @@ private enum LookKey {
     static let hiddenTiles = "ifboard.status_area.hidden"
     static let clipLink = "ifboard.clip.show_link"
     static let twins = "ifboard.kb.split_twins"
+    static let personalCompletionsBridge = "ifboard.kb.personal_completions_text"
     static let autoCheck = "ifboard.adv.auto_check_update"
     static let lastCheck = "ifboard_last_update_check"
     static let foundVersion = "ifboard_found_version"
@@ -210,6 +211,19 @@ extension SharedSettings {
     var splitTwins: Bool {
         get { flag(LookKey.twins, true) }
         set { defaults.set(newValue, forKey: LookKey.twins) }
+    }
+
+    /// 无 App Group 时经钥匙串桥（`SettingsBridge`）在主 App 与键盘扩展之间同步 `ifb_completions.txt` 原文
+    static let personalCompletionsBridgeMaxBytes = 65_536
+    var personalCompletionsBridgeText: String? {
+        get { defaults.string(forKey: LookKey.personalCompletionsBridge) }
+        set {
+            if let newValue, newValue.utf8.count <= Self.personalCompletionsBridgeMaxBytes {
+                defaults.set(newValue, forKey: LookKey.personalCompletionsBridge)
+            } else if newValue == nil {
+                defaults.removeObject(forKey: LookKey.personalCompletionsBridge)
+            }
+        }
     }
 
     var autoCheckUpdate: Bool {

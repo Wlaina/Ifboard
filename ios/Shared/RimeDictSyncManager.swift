@@ -1173,6 +1173,16 @@ final class RimeDictSyncManager {
             baseDir: base,
             deviceId: deviceId
         )
+        if settingsOutcome.downloaded > 0 || settingsOutcome.uploaded > 0 {
+            _ = WordLearner.shared.reloadManualIfChanged(in: userDataURL)
+            if !SharedSettings.shared.isAppGroupAvailable {
+                let manualText = WordLearner.readManualText(in: userDataURL)
+                if !WordLearner.parseManual(manualText).isEmpty || SharedSettings.shared.personalCompletionsBridgeText != nil {
+                    SharedSettings.shared.personalCompletionsBridgeText = manualText
+                    SettingsBridge.shared.syncInBackground()
+                }
+            }
+        }
 
         return SyncPassOutcome(
             deviceId: deviceId,

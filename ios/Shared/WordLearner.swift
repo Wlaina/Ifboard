@@ -76,6 +76,7 @@ public final class WordLearner {
 
     private var rimeDir: URL?
     private var loaded = false
+    private var manualLoaded = false
     private var local: [String: LocalEntry] = [:]
     private var remote: [String: (word: String, count: Int)] = [:]
     private var manual: [ManualEntry] = []
@@ -259,8 +260,189 @@ public final class WordLearner {
         self.remoteStamp = remoteInfo.stamp
         self.lastAsyncReload = Date()
         self.loaded = true
+        self.manualLoaded = true
         self.rebuildPrefixBucketsLocked()
         lock.unlock()
+    }
+
+    /// 键盘每次弹出或重载配置时立即检查 `ifb_completions.txt` 是否变更（无 30 秒冷却，只做一次 stat；变化时立刻重载）
+    @discardableResult
+    public func reloadManualIfChanged(in rimeDir: URL) -> Bool {
+        let url = rimeDir.appendingPathComponent(Self.manualFile)
+        let newStamp = Self.fileStamp(url)
+
+        lock.lock()
+        let sameDir = self.rimeDir?.standardizedFileURL == rimeDir.standardizedFileURL
+        let needsReload = !sameDir || !manualLoaded || (newStamp != manualStamp)
+        lock.unlock()
+
+        guard needsReload else { return false }
+        let info = Self.readManualWithStamp(in: rimeDir)
+        lock.lock()
+        if self.rimeDir == nil {
+            self.rimeDir = rimeDir
+        }
+        if self.rimeDir?.standardizedFileURL == rimeDir.standardizedFileURL {
+            self.manual = info.entries
+            self.manualStamp = info.stamp
+            self.manualLoaded = true
+        }
+        lock.unlock()
+        return true
+    }
+
+    /// 仅匹配个人补全词条（快捷短语），支持全拼 / 双拼 / 英文（大小写不敏感）以及九键（纯数字或左列锁定音节 + 数字）。
+    /// 精确命中触发字母排在前缀命中之前，保留词条原始大小写与格式。
+    public func completeManual(code: String, isT9: Bool = false, limit: Int = 3) -> [String] {
+        let cleaned = code
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "'", with: "")
+            .lowercased()
+        guard cleaned.count >= Self.minPrefix else { return [] }
+
+        lock.lock()
+        let dirSnap = rimeDir
+        let ready = manualLoaded || loaded
+        let manualSnap = manual
+        lock.unlock()
+
+        let entries: [ManualEntry]
+        if ready {
+            entries = manualSnap
+        } else if let dir = dirSnap {
+            _ = reloadManualIfChanged(in: dir)
+            lock.lock()
+            entries = manual
+            lock.unlock()
+        } else {
+            return []
+        }
+
+        var exactHits: [String] = []
+        var prefixHits: [String] = []
+        var seen = Set<String>()
+
+        func appendHit(_ value: String, exact: Bool) {
+            guard seen.insert(value).inserted else { return }
+            if exact {
+                exactHits.append(value)
+            } else {
+                prefixHits.append(value)
+            }
+        }
+
+        for m in entries {
+            if isT9 {
+                if m.isAlias {
+                    if Self.matchesT9(query: cleaned, trigger: m.trigger, exactLength: true) {
+                        appendHit(m.value, exact: true)
+                    } else if cleaned.count >= 3,
+                              cleaned.count < m.trigger.count,
+                              Self.matchesT9(query: cleaned, trigger: m.trigger, exactLength: false) {
+                        appendHit(m.value, exact: false)
+                    }
+                } else if cleaned.count >= Self.minPrefixManual,
+                          cleaned.count < m.trigger.count,
+                          Self.matchesT9(query: cleaned, trigger: m.trigger, exactLength: false) {
+                    appendHit(m.value, exact: false)
+                }
+            } else {
+                if m.isAlias {
+                    if m.trigger == cleaned {
+                        appendHit(m.value, exact: true)
+                    } else if cleaned.count >= 3 && m.trigger.hasPrefix(cleaned) {
+                        appendHit(m.value, exact: false)
+                    }
+                } else if cleaned.count >= Self.minPrefixManual,
+                          m.trigger.count > cleaned.count,
+                          m.trigger.hasPrefix(cleaned) {
+                    appendHit(m.value, exact: false)
+                }
+            }
+            if exactHits.count >= limit { break }
+        }
+
+        let combined = exactHits + prefixHits
+        return Array(combined.prefix(limit))
+    }
+
+    /// 光标前正在输入的触发词（含 2 位字母、字母+数字或邮箱前缀）命中个人补全词条时返回 `(触发前缀, 词条列表)`
+    public func completeManualBeforeCursor(
+        before: String,
+        after: String?,
+        selected: String?,
+        limit: Int = 3
+    ) -> (prefix: String, completions: [String])? {
+        guard (selected?.isEmpty ?? true) else { return nil }
+        if let afterFirst = after?.first, afterFirst.isLetter || afterFirst.isNumber {
+            return nil
+        }
+        guard let token = Self.manualTriggerBeforeCursor(before) else { return nil }
+        let hits = completeManual(code: token, isT9: false, limit: limit)
+        return hits.isEmpty ? nil : (token, hits)
+    }
+
+    /// 把个人补全词条合并进中文候选列表（对齐安卓 `ifb_learn.lua`）：
+    /// 有引擎候选时排在首选之后（不抢空格默认首选），无引擎候选时排在首位，并自动去重。
+    public static func mergeManualCompletions<T>(
+        _ manualValues: [String],
+        into base: [T],
+        textOf: (T) -> String,
+        makeManual: (String) -> T
+    ) -> [T] {
+        guard !manualValues.isEmpty else { return base }
+        if base.isEmpty {
+            var seen = Set<String>()
+            return manualValues.compactMap { v in seen.insert(v).inserted ? makeManual(v) : nil }
+        }
+        let first = base[0]
+        let firstText = textOf(first)
+        var out: [T] = []
+        out.reserveCapacity(base.count + manualValues.count)
+        out.append(first)
+        var injected = Set<String>([firstText])
+        for v in manualValues where injected.insert(v).inserted {
+            out.append(makeManual(v))
+        }
+        for item in base.dropFirst() where !injected.contains(textOf(item)) {
+            out.append(item)
+        }
+        return out
+    }
+
+    /// 从光标前提取可能触发个人补全的连续词片段（2~32 位，字母或数字开头，含字母/数字及 `' _ @ . + -`）
+    public static func manualTriggerBeforeCursor(_ before: String) -> String? {
+        guard !before.isEmpty else { return nil }
+        let scan = String(before.suffix(32))
+        let scalars = Array(scan.unicodeScalars)
+        let end = scalars.count
+        var start = end
+        while start > 0 && isTokenTailScalar(scalars[start - 1]) {
+            start -= 1
+        }
+        while start < end && !isTokenHeadScalar(scalars[start]) {
+            start += 1
+        }
+        let len = end - start
+        guard len >= Self.minPrefix && len <= 32 else { return nil }
+        return String(String.UnicodeScalarView(scalars[start..<end]))
+    }
+
+    /// 判断九键输入串（纯数字如 `6245` 或左列锁定音节 + 数字如 `ma45`）是否匹配触发字母串
+    private static func matchesT9(query: String, trigger: String, exactLength: Bool) -> Bool {
+        if exactLength {
+            guard query.count == trigger.count else { return false }
+        } else {
+            guard query.count <= trigger.count else { return false }
+        }
+        for (q, t) in zip(query, trigger) {
+            if q == t { continue }
+            if q >= "2" && q <= "9", let d = T9Syllables.digit(for: t), d == q {
+                continue
+            }
+            return false
+        }
+        return true
     }
 
     // MARK: - 学习与补全
@@ -331,8 +513,9 @@ public final class WordLearner {
         let key = word.lowercased()
         lock.lock()
         defer { lock.unlock() }
+        guard loaded || manualLoaded else { return false }
+        if manual.contains(where: { $0.trigger == key }) { return true }
         guard loaded else { return false }
-        if manual.contains(where: { !$0.isAlias && $0.trigger == key }) { return true }
         if blocked.contains(key) { return false }
         let c = max(local[key]?.count ?? 0, remote[key]?.count ?? 0)
         return c >= Self.minShow
@@ -349,6 +532,30 @@ public final class WordLearner {
     public func complete(prefix: String, limit: Int = 3, asyncReload: Bool = true) -> [String] {
         guard prefix.count >= Self.minPrefix else { return [] }
 
+        var out: [String] = []
+        out.reserveCapacity(limit)
+        var seen = Set<String>()
+
+        for value in completeManual(code: prefix, isT9: false, limit: limit) {
+            if seen.insert(value.lowercased()).inserted {
+                out.append(value)
+                if out.count >= limit { return out }
+            }
+        }
+
+        for word in completeLearned(prefix: prefix, limit: limit, asyncReload: asyncReload) {
+            if seen.insert(word.lowercased()).inserted {
+                out.append(word)
+                if out.count >= limit { break }
+            }
+        }
+        return out
+    }
+
+    /// 仅返回自学习词补全（不含个人补全词条），供英文联想区分保留原样的快捷短语与跟随大小写的自学习词
+    public func completeLearned(prefix: String, limit: Int = 3, asyncReload: Bool = true) -> [String] {
+        guard prefix.count >= 3 else { return [] }
+
         lock.lock()
         guard loaded else {
             lock.unlock()
@@ -359,10 +566,9 @@ public final class WordLearner {
         if shouldReload {
             asyncReloadPending = true
         }
-        let manualSnap = manual
         let blockedSnap = blocked
         let p = prefix.lowercased()
-        let bucketSnap: [CandidateEntry]? = p.count >= 3 ? prefixBuckets[String(p.prefix(3))] : nil
+        let bucketSnap = prefixBuckets[String(p.prefix(3))]
         lock.unlock()
 
         if shouldReload, let dir = dirSnap {
@@ -371,24 +577,10 @@ public final class WordLearner {
             }
         }
 
+        guard let bucket = bucketSnap else { return [] }
         var out: [String] = []
         out.reserveCapacity(limit)
         var seen = Set<String>()
-
-        for m in manualSnap {
-            let hit: Bool
-            if m.isAlias {
-                hit = (m.trigger == p) || (p.count >= 3 && m.trigger.hasPrefix(p))
-            } else {
-                hit = p.count >= Self.minPrefixManual && m.trigger.count > p.count && m.trigger.hasPrefix(p)
-            }
-            if hit && seen.insert(m.value.lowercased()).inserted {
-                out.append(m.value)
-                if out.count >= limit { return out }
-            }
-        }
-
-        guard p.count >= 3, let bucket = bucketSnap else { return out }
         for cand in bucket {
             if !blockedSnap.contains(cand.key) && cand.key.count > p.count && cand.key.hasPrefix(p) {
                 if seen.insert(cand.word.lowercased()).inserted {
@@ -420,9 +612,13 @@ public final class WordLearner {
         let entries = Self.parseManual(body)
         let stamp = Self.fileStamp(url)
         lock.lock()
-        if self.rimeDir == nil || self.rimeDir?.standardizedFileURL == rimeDir.standardizedFileURL {
+        if self.rimeDir == nil {
+            self.rimeDir = rimeDir
+        }
+        if self.rimeDir?.standardizedFileURL == rimeDir.standardizedFileURL {
             self.manual = entries
             self.manualStamp = stamp
+            self.manualLoaded = true
         }
         lock.unlock()
     }

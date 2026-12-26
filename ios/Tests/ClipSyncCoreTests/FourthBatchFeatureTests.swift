@@ -254,6 +254,77 @@ final class FourthBatchFeatureTests: XCTestCase {
         XCTAssertNotNil(PersonalCompletionsDocument.Item.validate(value: "hello@test.com", trigger: "bad = trig"))
     }
 
+    func testPersonalCompletionsMatchPinyinDoublePinyinT9CaseAndInstantReload() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("IfboardCompletionsMatchTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let learner = WordLearner()
+        let v1 = """
+        # 测试快捷短语
+        mail = user01@example.com
+        dz = 北京市朝阳区
+        m1 = alt@test.org
+        someone@example.com
+        """
+        try learner.writeManualText(v1, in: dir)
+
+        // 全拼 / 双拼 / 英文：精确触发、3 位前缀、大小写不敏感、原样保留值
+        XCTAssertEqual(learner.completeManual(code: "mail"), ["user01@example.com"])
+        XCTAssertEqual(learner.completeManual(code: "Mail"), ["user01@example.com"])
+        XCTAssertEqual(learner.completeManual(code: "MAIL"), ["user01@example.com"])
+        XCTAssertEqual(learner.completeManual(code: "mai"), ["user01@example.com"])
+        XCTAssertEqual(learner.completeManual(code: "dz"), ["北京市朝阳区"])
+        XCTAssertEqual(learner.completeManual(code: "DZ"), ["北京市朝阳区"])
+        XCTAssertEqual(learner.completeManual(code: "m1"), ["alt@test.org"])
+        XCTAssertEqual(learner.completeManual(code: "some"), ["someone@example.com"])
+
+        // 九键：纯数字（mail=6245, dz=39）、3 位前缀（624）、左列锁定音节 + 剩余数字（ma'45）、4 位直接词条（some=7663）
+        XCTAssertEqual(learner.completeManual(code: "6245", isT9: true), ["user01@example.com"])
+        XCTAssertEqual(learner.completeManual(code: "624", isT9: true), ["user01@example.com"])
+        XCTAssertEqual(learner.completeManual(code: "ma'45", isT9: true), ["user01@example.com"])
+        XCTAssertEqual(learner.completeManual(code: "39", isT9: true), ["北京市朝阳区"])
+        XCTAssertEqual(learner.completeManual(code: "7663", isT9: true), ["someone@example.com"])
+
+        // 英文/空闲光标前触发词识别（支持 2 位字母与含数字触发词，选区或词中不触发）
+        XCTAssertEqual(learner.completeManualBeforeCursor(before: "hello Mail", after: nil, selected: nil)?.completions, ["user01@example.com"])
+        XCTAssertEqual(learner.completeManualBeforeCursor(before: "m1", after: nil, selected: nil)?.completions, ["alt@test.org"])
+        XCTAssertNil(learner.completeManualBeforeCursor(before: "mail", after: "s", selected: nil))
+        XCTAssertNil(learner.completeManualBeforeCursor(before: "mail", after: nil, selected: "x"))
+
+        // 合并进中文候选：有引擎候选时排在第 2 位（不抢空格默认首选）并去重；无引擎候选时排首位
+        let merged = WordLearner.mergeManualCompletions(
+            ["北京市朝阳区", "打字"],
+            into: ["打字", "大招", "北京市朝阳区"],
+            textOf: { $0 },
+            makeManual: { $0 }
+        )
+        XCTAssertEqual(merged, ["打字", "北京市朝阳区", "大招"])
+        XCTAssertEqual(
+            WordLearner.mergeManualCompletions(["user01@example.com"], into: [String](), textOf: { $0 }, makeManual: { $0 }),
+            ["user01@example.com"]
+        )
+
+        // 刚保存后立刻被另一个实例（模拟键盘扩展）重新读取，不受 30 秒冷却限制
+        let kbLearner = WordLearner()
+        XCTAssertTrue(kbLearner.reloadManualIfChanged(in: dir))
+        XCTAssertEqual(kbLearner.completeManual(code: "dz"), ["北京市朝阳区"])
+
+        // 主 App 紧接着又加了一条并写盘（不同长度确保 stamp 立即变化）
+        let v2 = v1 + "\nwx = wechat_id_99\n"
+        try RimeSettingsSync.writeAtomically(data: Data(v2.utf8), to: dir.appendingPathComponent(WordLearner.manualFile))
+        XCTAssertTrue(kbLearner.reloadManualIfChanged(in: dir))
+        XCTAssertEqual(kbLearner.completeManual(code: "wx"), ["wechat_id_99"])
+
+        // 钥匙串桥同步键不进入 prefs.json 备份（由 rime/ifb_completions.txt 单独备份）
+        let filtered = BackupPolicy.filterBackupPreferences([
+            "ifboard.rime.schema_id": "rime_ice",
+            "ifboard.kb.personal_completions_text": v2,
+        ])
+        XCTAssertNil(filtered["ifboard.kb.personal_completions_text"])
+    }
+
     // MARK: - 5. 备份 ZIP 与安全策略（排除敏感项 & 每台设备留 3 份）
 
     func testSimpleZipRoundTripAndBackupPolicy() throws {

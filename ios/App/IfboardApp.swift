@@ -260,7 +260,11 @@ struct ContentView: View {
         PinSyncManager.shared.start()
         PinSyncManager.shared.onChanged = { [weak vm = clipSyncVM] in vm?.reloadHistory() }
         // 冷启动不会触发 scenePhase 的 .active 变化：先把键盘写回钥匙串的设置拉过来再读
-        SettingsBridge.shared.sync()
+        if SettingsBridge.shared.sync() {
+            applyBridgedPersonalCompletionsToDisk()
+        } else {
+            seedPersonalCompletionsBridgeIfNeeded()
+        }
         let settingsStore = store
         dictSyncVM.onSettingsSynced = { [weak settingsStore] in
             // 词库同步会顺带拉回云端的个人设置与触摸习惯，刷新界面上的值
@@ -343,7 +347,9 @@ struct ContentView: View {
     private func handleScenePhaseChange(_ newPhase: ScenePhase) {
         switch newPhase {
         case .active:
-            SettingsBridge.shared.sync()
+            if SettingsBridge.shared.sync() {
+                applyBridgedPersonalCompletionsToDisk()
+            }
             store.reload()
             clipSyncVM.reload()
             dictSyncVM.reload()
@@ -379,5 +385,24 @@ struct ContentView: View {
         default:
             break
         }
+    }
+
+    private func applyBridgedPersonalCompletionsToDisk() {
+        guard !SharedSettings.shared.isAppGroupAvailable,
+              let bridged = SharedSettings.shared.personalCompletionsBridgeText else { return }
+        let dir = SharedSettings.shared.rimeUserDataDirectory()
+        if WordLearner.readManualText(in: dir) != bridged {
+            try? WordLearner.shared.writeManualText(bridged, in: dir)
+        }
+    }
+
+    private func seedPersonalCompletionsBridgeIfNeeded() {
+        guard !SharedSettings.shared.isAppGroupAvailable,
+              SharedSettings.shared.personalCompletionsBridgeText == nil else { return }
+        let dir = SharedSettings.shared.rimeUserDataDirectory()
+        let raw = WordLearner.readManualText(in: dir)
+        guard !WordLearner.parseManual(raw).isEmpty else { return }
+        SharedSettings.shared.personalCompletionsBridgeText = raw
+        SettingsBridge.shared.syncInBackground()
     }
 }

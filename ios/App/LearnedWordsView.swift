@@ -445,7 +445,7 @@ struct PersonalCompletionsView: View {
                     Text(doc.items.isEmpty ? "词条列表" : "共 \(filteredItems.count) / \(doc.items.count) 条")
                 } footer: {
                     if !SharedSettings.shared.isAppGroupAvailable {
-                        Text("当前自签安装未启用 App Group，修改后需通过「立即同步」同步给键盘。原文件注释行会自动保留。")
+                        Text("保存后会通过钥匙串自动同步给键盘，下次弹出键盘即生效。原文件注释行会自动保留。")
                     } else {
                         Text("保存后在键盘里立刻生效，并会随设置同步到你的其他设备。原文件注释行会自动保留。")
                     }
@@ -575,9 +575,23 @@ struct PersonalCompletionsView: View {
     }
 
     private func loadDocument() {
-        let raw = WordLearner.readManualText(in: SharedSettings.shared.rimeUserDataDirectory())
+        let dir = SharedSettings.shared.rimeUserDataDirectory()
+        if !SharedSettings.shared.isAppGroupAvailable,
+           SettingsBridge.shared.sync(),
+           let bridged = SharedSettings.shared.personalCompletionsBridgeText {
+            let current = WordLearner.readManualText(in: dir)
+            if current != bridged {
+                try? WordLearner.shared.writeManualText(bridged, in: dir)
+            }
+        }
+        let raw = WordLearner.readManualText(in: dir)
         lastPersistedText = raw
         doc = PersonalCompletionsDocument.parse(raw)
+        if !SharedSettings.shared.isAppGroupAvailable,
+           SharedSettings.shared.personalCompletionsBridgeText == nil,
+           !doc.items.isEmpty {
+            mirrorManualCompletionsToBridgeIfNeeded(raw)
+        }
     }
 
     private func upsertItem(_ saved: PersonalCompletionsDocument.Item) {
@@ -616,6 +630,7 @@ struct PersonalCompletionsView: View {
             )
             lastPersistedText = merged
             doc = PersonalCompletionsDocument.parse(merged)
+            mirrorManualCompletionsToBridgeIfNeeded(merged)
             statusBanner = "已撤销删除「\(undo.item.value)」"
         } catch {
             statusBanner = "撤销失败：\(error.localizedDescription)"
@@ -631,10 +646,18 @@ struct PersonalCompletionsView: View {
             let merged = try WordLearner.shared.applyManualEdit(before: before, after: after, in: dir)
             lastPersistedText = merged
             doc = PersonalCompletionsDocument.parse(merged)
+            mirrorManualCompletionsToBridgeIfNeeded(merged)
             statusBanner = notice
         } catch {
             statusBanner = "保存失败：\(error.localizedDescription)"
         }
+    }
+
+    /// 无 App Group 时把最新词条原文写入钥匙串桥并立刻同步，让键盘扩展无需云端同步也能立即读到
+    private func mirrorManualCompletionsToBridgeIfNeeded(_ text: String) {
+        guard !SharedSettings.shared.isAppGroupAvailable else { return }
+        SharedSettings.shared.personalCompletionsBridgeText = text
+        SettingsBridge.shared.syncInBackground()
     }
 }
 

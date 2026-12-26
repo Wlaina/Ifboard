@@ -11,9 +11,11 @@ final class KeyboardUITests: XCTestCase {
     // MARK: 工具
 
     @discardableResult
-    private func open(_ settings: String = "", kind: String = "text") -> XCUIElement {
+    private func open(_ settings: String = "", kind: String = "text", completions: String? = nil) -> XCUIElement {
         app.terminate()
-        app.launchEnvironment = ["IFB_TYPING": kind, "IFB_SET": settings]
+        var env = ["IFB_TYPING": kind, "IFB_SET": settings]
+        if let completions { env["IFB_COMPLETIONS"] = completions }
+        app.launchEnvironment = env
         app.launch()
         let field = self.field
         XCTAssertTrue(field.waitForExistence(timeout: 30), "输入框没出来")
@@ -93,6 +95,65 @@ final class KeyboardUITests: XCTestCase {
         shot("pinyin")
         type(" ")
         expect("你好", "全拼")
+    }
+
+    /// 候选栏单次点按应立刻上屏，不需要点两下或等一会
+    func testSingleTapCandidateCommitsImmediately() {
+        open()
+        type("nihao")
+        let cand = app.staticTexts["你好"].firstMatch
+        XCTAssertTrue(cand.waitForExistence(timeout: 4), "候选栏没出现「你好」")
+        cand.tap()
+        expect("你好", "点一下候选词就应该立刻上屏")
+    }
+
+    /// 快捷短语（个人补全词条）在全拼、双拼、九键与英文模式下打出触发字母都应出现在候选栏
+    func testPersonalCompletionsAcrossModes() {
+        let entries = "mail = user01@example.com\\ndz = 北京市朝阳区\\n"
+
+        // 全拼
+        open("", completions: entries)
+        type("mail")
+        let emailCand = app.staticTexts["user01@example.com"].firstMatch
+        XCTAssertTrue(emailCand.waitForExistence(timeout: 4), "全拼输入 mail 没出现快捷短语")
+        emailCand.tap()
+        expect("user01@example.com", "全拼点选快捷短语应原样上屏")
+
+        // 小鹤双拼
+        open("ifboard.rime.schema_id=double_pinyin_flypy", completions: entries)
+        type("dz")
+        let addrCand = app.staticTexts["北京市朝阳区"].firstMatch
+        XCTAssertTrue(addrCand.waitForExistence(timeout: 4), "双拼输入 dz 没出现快捷短语")
+        addrCand.tap()
+        expect("北京市朝阳区", "双拼点选快捷短语应上屏")
+
+        // 九键（39 -> dz）
+        open("ifboard.rime.schema_id=t9", completions: entries)
+        tap("3，DEF", "9，WXYZ")
+        let t9Cand = app.staticTexts["北京市朝阳区"].firstMatch
+        XCTAssertTrue(t9Cand.waitForExistence(timeout: 4), "九键输入 39 没出现 dz 快捷短语")
+        t9Cand.tap()
+        expect("北京市朝阳区", "九键点选快捷短语应上屏")
+
+        // 英文模式（即便输入框关闭了 autocorrectionType 也应提示快捷短语）
+        open("ifboard.rime.ascii_mode=true", completions: entries)
+        type("mail")
+        let enCand = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'user01@example.com'")).firstMatch
+        XCTAssertTrue(enCand.waitForExistence(timeout: 4), "英文模式输入 mail 没出现快捷短语")
+        enCand.tap()
+        expect("user01@example.com", "英文模式点选快捷短语应替换触发字母并原样上屏")
+    }
+
+    /// 九键按键形状：默认方角，切换圆角 / 大圆角后正常显示与打字
+    func testT9GridKeyShapes() {
+        for (shape, label) in [("square", "方角"), ("rounded", "圆角"), ("round", "大圆角")] {
+            open("ifboard.rime.schema_id=t9|ifboard.theme.grid_key_shape=\(shape)")
+            shot("九键-\(label)")
+            tap("6，MNO", "4，GHI", "4，GHI", "2，ABC", "6，MNO")
+            usleep(600_000)
+            tap("空格")
+            expect("你好", "九键\(label)下应正常打字")
+        }
     }
 
     /// 每种字母键盘：键在不在、能不能打出字，并留一张截图

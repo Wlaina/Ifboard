@@ -1318,9 +1318,10 @@ final class NumberStripView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let radius = cornerRadiusOverride < 0 ? 0
-            : cornerRadiusOverride > 0 ? CGFloat(cornerRadiusOverride)
-            : KeyStyle.keyCornerRadius(forWidth: superview?.bounds.width ?? bounds.width)
+        let radius = KeyboardLayoutMetrics.gridStripCornerRadius(
+            gridRadiusOverride: cornerRadiusOverride,
+            keyboardWidth: superview?.bounds.width ?? bounds.width
+        )
         clipContainer.frame = bounds
         clipContainer.layer.cornerRadius = radius
         scrollView.frame = clipContainer.bounds

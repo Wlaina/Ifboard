@@ -229,6 +229,58 @@ public enum KeyboardLayoutMetrics {
         width >= 540 ? 3 : 2
     }
 
+    /// 按键圆角所属键盘类型：
+    /// - `regular`：26 键、符号层等，跟随字母键盘形状设置；
+    /// - `t9`：中文九键，对齐安卓 `T9Keyboard`（`noPill = true`，含 `?123`/回车与左侧竖条统一跟随九键圆角）；
+    /// - `numbers`：九宫格数字，对齐安卓 `NumberKeyboard`（方角时返回/回车也是方角，圆角/大圆角时保留胶囊）。
+    public enum KeyCornerSurface: Equatable {
+        case regular
+        case t9
+        case numbers
+    }
+
+    /// 默认自动圆角（窄屏 <380pt 收至 6pt，其余 7pt，对齐安卓 `ThemePrefs.keyRadius`）
+    public static func defaultKeyCornerRadius(forWidth width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 7.0 }
+        return width < 380 ? 6.0 : 7.0
+    }
+
+    /// 计算单个按键的实际绘制圆角（单位 pt）
+    public static func keyCornerRadius(
+        surface: KeyCornerSurface,
+        isPill: Bool,
+        keyPillShape: Bool,
+        letterRadiusOverride: Int,
+        gridRadiusOverride: Int,
+        keyHeight: CGFloat,
+        keyboardWidth: CGFloat
+    ) -> CGFloat {
+        let halfH = max(0, keyHeight / 2)
+        func resolve(_ chosen: Int) -> CGFloat {
+            if chosen < 0 { return 0 }
+            if chosen > 0 { return min(CGFloat(chosen), halfH) }
+            return min(defaultKeyCornerRadius(forWidth: keyboardWidth), halfH)
+        }
+        switch surface {
+        case .t9:
+            return resolve(gridRadiusOverride)
+        case .numbers:
+            if gridRadiusOverride < 0 { return 0 }
+            if isPill && keyPillShape { return halfH }
+            return resolve(gridRadiusOverride)
+        case .regular:
+            if isPill && keyPillShape { return halfH }
+            return resolve(letterRadiusOverride)
+        }
+    }
+
+    /// 九键 / 九宫格数字左侧可滚动竖条的圆角（对齐安卓 `T9Keyboard.strip` / `NumberKeyboard.strip`）
+    public static func gridStripCornerRadius(gridRadiusOverride: Int, keyboardWidth: CGFloat) -> CGFloat {
+        if gridRadiusOverride < 0 { return 0 }
+        if gridRadiusOverride > 0 { return CGFloat(gridRadiusOverride) }
+        return defaultKeyCornerRadius(forWidth: keyboardWidth)
+    }
+
     /// 竖向滑选弹窗布局结果（对齐安卓 `PopupChoiceMenuUi.kt`）
     public struct VerticalChoiceMenuPlacement: Equatable {
         public let frame: CGRect

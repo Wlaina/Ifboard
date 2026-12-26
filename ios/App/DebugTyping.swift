@@ -25,6 +25,15 @@ enum DebugTyping {
         }
         SharedSettings.shared.reloadHotCache()
         SharedSettings.shared.reloadPolishHotCache()
+        if let rawCompletions = ProcessInfo.processInfo.environment["IFB_COMPLETIONS"] {
+            let text = rawCompletions.replacingOccurrences(of: "\\n", with: "\n")
+            let dir = SharedSettings.shared.rimeUserDataDirectory()
+            try? WordLearner.shared.writeManualText(text, in: dir)
+            if !SharedSettings.shared.isAppGroupAvailable {
+                SharedSettings.shared.personalCompletionsBridgeText = text
+                SettingsBridge.shared.sync()
+            }
+        }
     }
 }
 

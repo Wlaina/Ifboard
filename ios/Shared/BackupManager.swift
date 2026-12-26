@@ -230,6 +230,7 @@ public enum BackupPolicy {
         "ifboard.clip.cloud_file_seen",
         "ifboard.od.cid_used",
         "ifboard.od.account",
+        "ifboard.kb.personal_completions_text",
     ]
 
     /// 同步方式、中转地址、WebDAV 账号与 OneDrive 应用 ID 需与本机钥匙串密码/令牌匹配，恢复备份时作为一整组处理（对齐安卓 `PrefsBackup.syncKeys`）

@@ -261,10 +261,13 @@ final class KeyboardView: UIView {
             relayout()
         }
     }
-    /// 字母画多大（百分比）
-    /// 九键、九宫格数字的圆角：0 跟着屏幕宽度变，-1 方角
-    var gridCornerRadius: Int = 0 {
-        didSet { if oldValue != gridCornerRadius { invalidateStaticKeys() } }
+    /// 九键、九宫格数字的圆角：0 跟着屏幕宽度变，-1 方角（默认方角，对齐安卓 GridKeyShape.Square）
+    var gridCornerRadius: Int = -1 {
+        didSet {
+            guard oldValue != gridCornerRadius else { return }
+            numberStrip.cornerRadiusOverride = gridCornerRadius
+            invalidateStaticKeys()
+        }
     }
 
     /// 左右分开后，G 和 V 两边都有
@@ -345,7 +348,6 @@ final class KeyboardView: UIView {
     var keyCornerRadiusOverride: Int = 0 {
         didSet {
             guard oldValue != keyCornerRadiusOverride else { return }
-            numberStrip.cornerRadiusOverride = keyCornerRadiusOverride
             invalidateStaticKeys()
         }
     }
@@ -621,6 +623,7 @@ final class KeyboardView: UIView {
         layer.addSublayer(glideTrailLayer)
 
         numberStrip.isHidden = true
+        numberStrip.cornerRadiusOverride = gridCornerRadius
         numberStrip.onPressDown = { [weak self] in
             guard let self else { return }
             self.delegate?.keyboardViewDidPressDown(self, kind: .commit(""))
@@ -1327,13 +1330,16 @@ final class KeyboardView: UIView {
     }
 
     private func baseCornerRadius(for key: Key) -> CGFloat {
-        if key.isPill && keyPillShape {
-            return key.frame.height / 2
-        }
-        let chosen = (layer_ == .numbers || showsT9) ? gridCornerRadius : keyCornerRadiusOverride
-        if chosen < 0 { return 0 } // 方角
-        if chosen > 0 { return min(CGFloat(chosen), key.frame.height / 2) }
-        return KeyStyle.keyCornerRadius(forWidth: bounds.width)
+        let surface: KeyboardLayoutMetrics.KeyCornerSurface = showsT9 ? .t9 : (layer_ == .numbers ? .numbers : .regular)
+        return KeyboardLayoutMetrics.keyCornerRadius(
+            surface: surface,
+            isPill: key.isPill,
+            keyPillShape: keyPillShape,
+            letterRadiusOverride: keyCornerRadiusOverride,
+            gridRadiusOverride: gridCornerRadius,
+            keyHeight: key.frame.height,
+            keyboardWidth: bounds.width
+        )
     }
 
     private func showsPreview(_ kind: KeyKind) -> Bool {

@@ -20,6 +20,19 @@ final class EnglishAssist {
         lastCorrection = nil
     }
 
+    /// 仅密码 / 验证码等敏感框禁止个人补全词条；邮箱、网址、搜索框及关闭自动更正的输入框仍应提示个人快捷短语
+    func isSecurePasswordEditor(_ proxy: UITextDocumentProxy) -> Bool {
+        if proxy.isSecureTextEntry == true {
+            return true
+        }
+        if let contentType = proxy.textContentType ?? nil {
+            if contentType == .password || contentType == .newPassword || contentType == .oneTimeCode {
+                return true
+            }
+        }
+        return false
+    }
+
     /// 判断当前输入框是否允许英文自动更正与双击空格转句号（对齐安卓 `editorAllowsCorrection`）
     func editorAllowsCorrection(_ proxy: UITextDocumentProxy) -> Bool {
         if proxy.isSecureTextEntry == true {
@@ -363,31 +376,46 @@ final class EnglishAssist {
         lexiconExact: [String],
         lexiconPrefixes: [String],
         isMisspelled: Bool,
-        learnedCompletions: [String] = []
+        learnedCompletions: [String] = [],
+        manualCompletions: [String] = []
     ) -> [EnglishSuggestionItem] {
-        var ranked: [String] = []
+        var ranked: [(text: String, appendSpace: Bool)] = []
         var seenExact = Set<String>([prefix])
         var seenLower = Set<String>()
 
-        func appendCandidate(_ raw: String, allowSameLower: Bool = false) {
+        func appendCandidate(
+            _ raw: String,
+            allowSameLower: Bool = false,
+            preserveExactCase: Bool = false,
+            appendSpace: Bool = true
+        ) {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, trimmed.count <= 40, !trimmed.contains("\n") else { return }
-            let formatted = matchCase(of: trimmed, to: prefix)
+            guard !trimmed.isEmpty, trimmed.count <= 80, !trimmed.contains("\n") else { return }
+            let formatted = preserveExactCase ? trimmed : matchCase(of: trimmed, to: prefix)
             guard !seenExact.contains(formatted) else { return }
             let lower = formatted.lowercased()
             if !allowSameLower && lower == prefix.lowercased() && formatted == prefix {
                 return
             }
-            if seenLower.insert(lower).inserted {
+            if preserveExactCase || seenLower.insert(lower).inserted {
+                seenLower.insert(lower)
                 seenExact.insert(formatted)
-                ranked.append(formatted)
+                ranked.append((formatted, appendSpace))
             }
         }
 
-        // 0. 个人补全词条与自学习词（已按 preferredForm 选好大小写，最高优先级）
-        for item in learnedCompletions {
-            appendCandidate(item, allowSameLower: true)
+        // -1. 个人补全词条（快捷短语）：最高优先级，原样保留设定大小写，上屏时不强行追加空格
+        for item in manualCompletions {
+            appendCandidate(item, allowSameLower: true, preserveExactCase: true, appendSpace: false)
             if ranked.count >= 2 { break }
+        }
+
+        // 0. 自学习词（已按 preferredForm 选好大小写）
+        if ranked.count < 2 {
+            for item in learnedCompletions {
+                appendCandidate(item, allowSameLower: true)
+                if ranked.count >= 2 { break }
+            }
         }
 
         // 1. 文本替换（Text Replacement）精确匹配最高优先级（如 omw -> On my way!）
@@ -445,20 +473,22 @@ final class EnglishAssist {
                 isPrimary: false
             ),
             EnglishSuggestionItem(
-                word: primary,
-                displayText: primary,
+                word: primary.text,
+                displayText: primary.text,
                 isVerbatim: false,
-                isPrimary: true
+                isPrimary: true,
+                appendSpaceOnCommit: primary.appendSpace
             ),
         ]
         if ranked.count >= 2 {
             let secondary = ranked[1]
             items.append(
                 EnglishSuggestionItem(
-                    word: secondary,
-                    displayText: secondary,
+                    word: secondary.text,
+                    displayText: secondary.text,
                     isVerbatim: false,
-                    isPrimary: false
+                    isPrimary: false,
+                    appendSpaceOnCommit: secondary.appendSpace
                 )
             )
         }
@@ -482,6 +512,21 @@ struct EnglishSuggestionItem: Equatable {
     let displayText: String
     let isVerbatim: Bool
     let isPrimary: Bool
+    let appendSpaceOnCommit: Bool
+
+    init(
+        word: String,
+        displayText: String,
+        isVerbatim: Bool,
+        isPrimary: Bool,
+        appendSpaceOnCommit: Bool = true
+    ) {
+        self.word = word
+        self.displayText = displayText
+        self.isVerbatim = isVerbatim
+        self.isPrimary = isPrimary
+        self.appendSpaceOnCommit = appendSpaceOnCommit
+    }
 }
 
 /// 英文联想一次异步查询结果
@@ -561,6 +606,7 @@ final class EnglishSuggestionProvider {
         prefix: String,
         language: String,
         learnedCompletions: [String] = [],
+        manualCompletions: [String] = [],
         completion: @escaping (EnglishSuggestionResult) -> Void
     ) {
         stateLock.lock()
@@ -648,7 +694,8 @@ final class EnglishSuggestionProvider {
                 lexiconExact: lexiconExact,
                 lexiconPrefixes: lexiconPrefixes,
                 isMisspelled: isMisspelled,
-                learnedCompletions: learnedCompletions
+                learnedCompletions: learnedCompletions,
+                manualCompletions: manualCompletions
             )
             let result = EnglishSuggestionResult(prefix: prefix, items: items)
 

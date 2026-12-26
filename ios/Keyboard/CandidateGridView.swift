@@ -35,16 +35,17 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
     private var candidates: [CandidateDisplayItem] = []
     private var cachedItemWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
+    private var pendingMoreRequest: Bool = false
     private var currentTheme: IfboardTheme = KeyStyle.theme(false)
     private var lastLayoutWidth: CGFloat = 0
-    private let collectionView: UICollectionView
+    private let collectionView: CandidateTapCollectionView
 
     override init(frame: CGRect) {
         let layout = LeftAlignedCandidateFlowLayout()
         layout.minimumInteritemSpacing = 0
         layout.minimumLineSpacing = 2
         layout.sectionInset = UIEdgeInsets(top: 4, left: 4, bottom: 8, right: 4)
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView = CandidateTapCollectionView(frame: .zero, collectionViewLayout: layout)
 
         super.init(frame: frame)
         backgroundColor = .clear
@@ -53,12 +54,28 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
         collectionView.showsVerticalScrollIndicator = false
+        collectionView.delaysContentTouches = false
+        collectionView.allowsSelection = false
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(CandidateGridCell.self, forCellWithReuseIdentifier: CandidateGridCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.itemAtIndex = { [weak self] index in
+            guard let self, index >= 0, index < self.candidates.count else { return nil }
+            return self.candidates[index]
+        }
+        collectionView.onSelectItem = { [weak self] item in
+            guard let self else { return }
+            self.delegate?.candidateGrid(self, didSelectCandidate: item)
+        }
+        collectionView.onFlushDeferredRefresh = { [weak self] deferred in
+            guard let self else { return }
+            self.applyCandidateUpdate(deferred.items, hasMore: deferred.hasMore, resetScroll: deferred.resetScroll)
+        }
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleCandidateLongPress(_:)))
         longPress.minimumPressDuration = 0.42
+        longPress.delaysTouchesBegan = false
+        longPress.delaysTouchesEnded = false
         collectionView.addGestureRecognizer(longPress)
         addSubview(collectionView)
 
@@ -82,13 +99,34 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         }
     }
 
-    func updateCandidates(_ items: [CandidateDisplayItem], hasMore: Bool, resetScroll: Bool) {
+    func updateCandidates(
+        _ items: [CandidateDisplayItem],
+        hasMore: Bool,
+        resetScroll: Bool,
+        deferIfTouching: Bool = false
+    ) {
+        if !collectionView.shouldApplyRefreshNow(
+            items: items,
+            hasMore: hasMore,
+            resetScroll: resetScroll,
+            deferIfTouching: deferIfTouching
+        ) {
+            return
+        }
+        applyCandidateUpdate(items, hasMore: hasMore, resetScroll: resetScroll)
+    }
+
+    private func applyCandidateUpdate(_ items: [CandidateDisplayItem], hasMore: Bool, resetScroll: Bool) {
+        pendingMoreRequest = false
         let oldCount = candidates.count
         if items.isEmpty && oldCount == 0 {
             hasMoreCandidates = false
             return
         }
-        let isAppend = !resetScroll && items.count > oldCount && oldCount > 0
+        if !resetScroll && items == candidates && hasMore == hasMoreCandidates {
+            return
+        }
+        let isAppend = !resetScroll && items.count > oldCount && oldCount > 0 && Array(items.prefix(oldCount)) == candidates
         if isAppend {
             let appended = items[oldCount..<items.count]
             candidates = items
@@ -103,6 +141,7 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
             return
         }
 
+        collectionView.cancelActiveTouch()
         candidates = items
         hasMoreCandidates = hasMore
         cachedItemWidths = items.map {
@@ -143,9 +182,18 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
             showDivider: indexPath.item < candidates.count - 1,
             theme: currentTheme
         )
+        cell.onAccessibilityActivate = { [weak self] in
+            guard let self else { return }
+            self.delegate?.candidateGrid(self, didSelectCandidate: item)
+        }
 
-        if hasMoreCandidates && indexPath.item >= candidates.count - 12 {
-            delegate?.candidateGridNeedsMoreCandidates(self)
+        if hasMoreCandidates && !pendingMoreRequest && indexPath.item >= candidates.count - 12 {
+            pendingMoreRequest = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingMoreRequest else { return }
+                self.pendingMoreRequest = false
+                self.delegate?.candidateGridNeedsMoreCandidates(self)
+            }
         }
         return cell
     }
@@ -200,6 +248,7 @@ private final class CandidateGridCell: UICollectionViewCell {
     private let commentLabel = UILabel()
     private let rightDivider = UIView()
     private var pressHighlightColor: UIColor = .clear
+    var onAccessibilityActivate: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -243,6 +292,12 @@ private final class CandidateGridCell: UICollectionViewCell {
         didSet {
             contentView.backgroundColor = isHighlighted ? pressHighlightColor : .clear
         }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let onAccessibilityActivate else { return super.accessibilityActivate() }
+        onAccessibilityActivate()
+        return true
     }
 
     func configure(text: String, comment: String?, showDivider: Bool, theme: IfboardTheme) {

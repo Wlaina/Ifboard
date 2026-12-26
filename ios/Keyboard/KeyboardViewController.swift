@@ -131,6 +131,7 @@ final class KeyboardViewController: UIInputViewController,
     private let inputUndoManager = InputUndoManager()
     private var activeEnglishSuggestionPrefix: String?
     private var cachedEditorAllowsEnglishSuggestions = true
+    private var cachedEditorIsSecurePassword = false
     /// 触控板连续上下移动光标时记忆的期望视觉列（字符簇索引）；左右移动或离开触控板时清零
     private var cursorPadPreferredColumn: Int?
     private var hasRequestedSupplementaryLexicon = false
@@ -171,6 +172,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private var loadedCandidates: [RimeCandidateItem] = []
     private var displayedCandidates: [CandidateDisplayItem] = []
+    private var currentComposingRawInput: String = ""
     private var autoPair = AutoPair()
     private var hasMoreCandidates = false
     /// 引擎就绪前按下的键，就绪后按顺序补上（空格、回车也要排队，否则会抢到字母前面去）
@@ -409,15 +411,28 @@ final class KeyboardViewController: UIInputViewController,
         // （上次收起键盘时已在后台同步过），后台同步完若主 App 改过设置再套用一次。
         SharedSettings.shared.reloadHotCache()
         SharedSettings.shared.reloadPolishHotCache()
+        refreshPersonalCompletionsFromStorage()
         sessionHeightScalePercent = SharedSettings.shared.keyboardHeightScalePercent
         SettingsBridge.shared.syncInBackground { [weak self] in
-            // 主 App 改过设置：和弹出时一样把新设置完整套用一遍（键位、外观、Rime 方案与开关、密码数字行、回车键）
+            // 主 App 改过设置：和弹出时一样把新设置完整套用一遍（键位、外观、Rime 方案与开关、密码数字行、回车键、快捷短语）
             guard let self, self.isViewLoaded else { return }
             self.applySharedUserSettings()
+            let completionsChanged = self.refreshPersonalCompletionsFromStorage()
             self.updateAppearance()
             // 正在组字时不切方案（会清掉组字），下次弹出再套用
             if self.engineReady && !self.isComposingCached {
                 self.syncSchemaAndOptionsToEngine(force: false)
+            }
+            if completionsChanged {
+                if self.isComposingCached {
+                    self.displayedCandidates = self.buildImmediateDisplayedCandidates(from: self.loadedCandidates)
+                    self.candidateBar.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false, deferIfTouching: true)
+                    if self.isGridExpanded {
+                        self.candidateGrid.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false, deferIfTouching: true)
+                    }
+                } else {
+                    self.refreshEnglishSuggestions()
+                }
             }
             self.refreshPasswordNumberRow()
             self.keyboard.refreshReturnKey()
@@ -427,6 +442,7 @@ final class KeyboardViewController: UIInputViewController,
         englishAssist.reset()
         clearEnglishSuggestions()
         cachedEditorAllowsEnglishSuggestions = englishAssist.editorAllowsCorrection(textDocumentProxy)
+        cachedEditorIsSecurePassword = englishAssist.isSecurePasswordEditor(textDocumentProxy)
         inputUndoManager.reset()
         passwordNumberRowCollapsed = false
         closeAllOverlayPanels(animated: false)
@@ -579,6 +595,7 @@ final class KeyboardViewController: UIInputViewController,
         glidePreparationPending = false
         if isComposingCached {
             isComposingCached = false
+            currentComposingRawInput = ""
             loadedCandidates = []
             displayedCandidates = []
             hasMoreCandidates = false
@@ -640,6 +657,7 @@ final class KeyboardViewController: UIInputViewController,
         autoSpaceEngine.reset()
         englishAssist.reset()
         cachedEditorAllowsEnglishSuggestions = englishAssist.editorAllowsCorrection(textDocumentProxy)
+        cachedEditorIsSecurePassword = englishAssist.isSecurePasswordEditor(textDocumentProxy)
         updateGlideLearningAllowed()
         updateAutoCaps()
         refreshEnglishSuggestions()
@@ -1071,6 +1089,29 @@ final class KeyboardViewController: UIInputViewController,
         candidateBar.clearEnglishSuggestions()
     }
 
+    /// 同步并重载个人补全词条（无 App Group 时先从钥匙串桥落盘，再立即检查文件变化，不受 30 秒冷却限制）
+    @discardableResult
+    private func refreshPersonalCompletionsFromStorage() -> Bool {
+        let rimeDir = SharedSettings.shared.rimeUserDataDirectory()
+        var changed = false
+        if !SharedSettings.shared.isAppGroupAvailable,
+           let bridged = SharedSettings.shared.personalCompletionsBridgeText {
+            let current = WordLearner.readManualText(in: rimeDir)
+            if current != bridged {
+                do {
+                    try WordLearner.shared.writeManualText(bridged, in: rimeDir)
+                    changed = true
+                } catch {
+                    // 写入失败时仍继续尝试读取本地已有文件
+                }
+            }
+        }
+        if WordLearner.shared.reloadManualIfChanged(in: rimeDir) {
+            changed = true
+        }
+        return changed
+    }
+
     private func refreshEnglishSuggestions() {
         guard !isComposingCached,
               !isTranslatePanelOpen,
@@ -1079,7 +1120,7 @@ final class KeyboardViewController: UIInputViewController,
               !isEmojiPanelOpen,
               !isTextEditingPanelOpen,
               glideAltWord == nil,
-              cachedEditorAllowsEnglishSuggestions else {
+              !cachedEditorIsSecurePassword else {
             clearEnglishSuggestions()
             return
         }
@@ -1089,35 +1130,103 @@ final class KeyboardViewController: UIInputViewController,
         let after = proxy.documentContextAfterInput
         let selected = proxy.selectedText
 
-        // 1. 含数字或符号的半个词（如个人词条 abc123 打到 abc1、或邮箱打到 someone@ex）：
-        //    引擎不会为它组字，靠 WordLearner.completeToken 在中英文模式下持续补全，候选不消失
+        // 0. 邮箱/网址/搜索框或关闭自动更正的输入框：不跑系统拼写纠错，但仍提示个人补全词条（快捷短语）
+        if !cachedEditorAllowsEnglishSuggestions {
+            if let manualMatch = WordLearner.shared.completeManualBeforeCursor(
+                before: before,
+                after: after,
+                selected: selected,
+                limit: 3
+            ) {
+                englishSuggestionProvider.cancelPending()
+                activeEnglishSuggestionPrefix = manualMatch.prefix
+                var items: [EnglishSuggestionItem] = [
+                    EnglishSuggestionItem(
+                        word: manualMatch.prefix,
+                        displayText: "\"\(manualMatch.prefix)\"",
+                        isVerbatim: true,
+                        isPrimary: false,
+                        appendSpaceOnCommit: false
+                    ),
+                ]
+                for (idx, word) in manualMatch.completions.prefix(2).enumerated() {
+                    items.append(EnglishSuggestionItem(
+                        word: word,
+                        displayText: word,
+                        isVerbatim: false,
+                        isPrimary: idx == 0,
+                        appendSpaceOnCommit: false
+                    ))
+                }
+                candidateBar.updateEnglishSuggestions(items)
+            } else {
+                clearEnglishSuggestions()
+            }
+            return
+        }
+
+        // 1. 含数字或符号的半个词（如个人词条 abc123 打到 abc1、m1、或邮箱打到 someone@ex）：
+        //    引擎不会为它组字，靠个人补全词条与 WordLearner.completeToken 在中英文模式下持续补全，候选不消失
         let hasSelection = !(selected?.isEmpty ?? true)
         let afterIsTokenChar: Bool = {
             guard let ch = after?.first else { return false }
             return ch.isLetter || ch.isNumber
         }()
-        if !hasSelection && !afterIsTokenChar,
-           let tokenMatch = WordLearner.shared.completeToken(before: before, limit: 3) {
-            englishSuggestionProvider.cancelPending()
-            activeEnglishSuggestionPrefix = tokenMatch.token
-            var items: [EnglishSuggestionItem] = [
-                EnglishSuggestionItem(
-                    word: tokenMatch.token,
-                    displayText: "\"\(tokenMatch.token)\"",
-                    isVerbatim: true,
-                    isPrimary: false
-                ),
-            ]
-            for (idx, word) in tokenMatch.completions.prefix(2).enumerated() {
-                items.append(EnglishSuggestionItem(
-                    word: word,
-                    displayText: word,
-                    isVerbatim: false,
-                    isPrimary: idx == 0
-                ))
+        if !hasSelection && !afterIsTokenChar {
+            if let manualToken = WordLearner.shared.completeManualBeforeCursor(
+                before: before,
+                after: after,
+                selected: selected,
+                limit: 3
+            ), (!isEffectiveEnglishMode || manualToken.prefix.contains(where: { !$0.isLetter })) {
+                englishSuggestionProvider.cancelPending()
+                activeEnglishSuggestionPrefix = manualToken.prefix
+                var items: [EnglishSuggestionItem] = [
+                    EnglishSuggestionItem(
+                        word: manualToken.prefix,
+                        displayText: "\"\(manualToken.prefix)\"",
+                        isVerbatim: true,
+                        isPrimary: false,
+                        appendSpaceOnCommit: false
+                    ),
+                ]
+                for (idx, word) in manualToken.completions.prefix(2).enumerated() {
+                    items.append(EnglishSuggestionItem(
+                        word: word,
+                        displayText: word,
+                        isVerbatim: false,
+                        isPrimary: idx == 0,
+                        appendSpaceOnCommit: false
+                    ))
+                }
+                candidateBar.updateEnglishSuggestions(items)
+                return
             }
-            candidateBar.updateEnglishSuggestions(items)
-            return
+
+            if let tokenMatch = WordLearner.shared.completeToken(before: before, limit: 3) {
+                englishSuggestionProvider.cancelPending()
+                activeEnglishSuggestionPrefix = tokenMatch.token
+                var items: [EnglishSuggestionItem] = [
+                    EnglishSuggestionItem(
+                        word: tokenMatch.token,
+                        displayText: "\"\(tokenMatch.token)\"",
+                        isVerbatim: true,
+                        isPrimary: false,
+                        appendSpaceOnCommit: false
+                    ),
+                ]
+                for (idx, word) in tokenMatch.completions.prefix(2).enumerated() {
+                    items.append(EnglishSuggestionItem(
+                        word: word,
+                        displayText: word,
+                        isVerbatim: false,
+                        isPrimary: idx == 0,
+                        appendSpaceOnCommit: false
+                    ))
+                }
+                candidateBar.updateEnglishSuggestions(items)
+                return
+            }
         }
 
         // 2. 非英语外语布局：若已下载该语言词典，优先用忽略变音前缀补全（与学词合并）
@@ -1127,14 +1236,17 @@ final class KeyboardViewController: UIInputViewController,
                let dictCode = lang.dictCode {
                 if let foreignPrefix = Self.extractLetterPrefix(before: before, after: after, selected: selected) {
                     activeEnglishSuggestionPrefix = foreignPrefix
-                    let learned = WordLearner.shared.complete(prefix: foreignPrefix, limit: 3)
-                    let words = LanguageDictManager.shared.complete(
+                    let manual = WordLearner.shared.completeManual(code: foreignPrefix, isT9: false, limit: 2)
+                    let learned = WordLearner.shared.completeLearned(prefix: foreignPrefix, limit: 3)
+                    let dictWords = LanguageDictManager.shared.complete(
                         dictCode: dictCode,
                         prefix: foreignPrefix,
                         limit: 3,
                         locale: lang.locale,
                         learnedWords: learned
                     )
+                    let manualSet = Set(manual)
+                    let words = manual + dictWords.filter { !manualSet.contains($0) }
                     if !words.isEmpty {
                         var items: [EnglishSuggestionItem] = [
                             EnglishSuggestionItem(
@@ -1149,7 +1261,8 @@ final class KeyboardViewController: UIInputViewController,
                                 word: w,
                                 displayText: w,
                                 isVerbatim: false,
-                                isPrimary: idx == 0
+                                isPrimary: idx == 0,
+                                appendSpaceOnCommit: !manualSet.contains(w)
                             ))
                         }
                         candidateBar.updateEnglishSuggestions(items)
@@ -1161,7 +1274,7 @@ final class KeyboardViewController: UIInputViewController,
             }
         }
 
-        // 3. 英文模式纯字母前缀：合并个人词条 / 自学习词（preferredForm 大小写）与系统 UITextChecker
+        // 3. 英文模式纯字母前缀：合并个人补全词条（原样大小写）、自学习词与系统 UITextChecker
         guard isEffectiveEnglishMode,
               let prefix = EnglishAssist.extractActiveEnglishPrefix(
                 before: before,
@@ -1172,17 +1285,19 @@ final class KeyboardViewController: UIInputViewController,
             return
         }
 
-        if prefix == activeEnglishSuggestionPrefix && candidateBar.isShowingEnglishSuggestions {
+        let manualCompletions = WordLearner.shared.completeManual(code: prefix, isT9: false, limit: 2)
+        if prefix == activeEnglishSuggestionPrefix && candidateBar.isShowingEnglishSuggestions && manualCompletions.isEmpty {
             return
         }
 
         activeEnglishSuggestionPrefix = prefix
-        let learnedCompletions = WordLearner.shared.complete(prefix: prefix, limit: 3)
+        let learnedCompletions = WordLearner.shared.completeLearned(prefix: prefix, limit: 3)
         let language = EnglishAssist.resolveEnglishLanguage(from: textInputMode?.primaryLanguage)
         englishSuggestionProvider.requestSuggestions(
             prefix: prefix,
             language: language,
-            learnedCompletions: learnedCompletions
+            learnedCompletions: learnedCompletions,
+            manualCompletions: manualCompletions
         ) { [weak self] result in
             guard let self else { return }
             guard self.isEffectiveEnglishMode,
@@ -1617,6 +1732,21 @@ final class KeyboardViewController: UIInputViewController,
         return kept.isEmpty ? items : kept
     }
 
+    private func injectPersonalCompletions(into base: [CandidateDisplayItem]) -> [CandidateDisplayItem] {
+        guard !currentComposingRawInput.isEmpty, !cachedEditorIsSecurePassword else { return base }
+        let hits = WordLearner.shared.completeManual(
+            code: currentComposingRawInput,
+            isT9: keyboard.board == .t9,
+            limit: 3
+        )
+        return WordLearner.mergeManualCompletions(
+            hits,
+            into: base,
+            textOf: { $0.text },
+            makeManual: { CandidateDisplayItem(text: $0, source: .manualCompletion) }
+        )
+    }
+
     private func buildImmediateDisplayedCandidates(from allRimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
         let rimeItems = visibleRimeItems(allRimeItems)
         primaryCorrectionWord = nil
@@ -1639,9 +1769,9 @@ final class KeyboardViewController: UIInputViewController,
                     merged.append(CandidateDisplayItem(rimeItem: item))
                 }
             }
-            return merged
+            return injectPersonalCompletions(into: merged)
         }
-        return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+        return injectPersonalCompletions(into: rimeItems.map { CandidateDisplayItem(rimeItem: $0) })
     }
 
     /// 合并后台邻键纠错结果到当前 Rime 候选（对齐安卓 HorizontalCandidateComponent.onCandidateUpdate）
@@ -1653,7 +1783,7 @@ final class KeyboardViewController: UIInputViewController,
         guard !sugs.isEmpty else {
             primaryCorrectionWord = nil
             primaryCorrectionCode = nil
-            return rimeItems.map { CandidateDisplayItem(rimeItem: $0) }
+            return injectPersonalCompletions(into: rimeItems.map { CandidateDisplayItem(rimeItem: $0) })
         }
         let sugWords = Set(sugs.map { $0.word })
         let promote = sugs[0].promotePrimary
@@ -1681,7 +1811,7 @@ final class KeyboardViewController: UIInputViewController,
                 merged.append(CandidateDisplayItem(rimeItem: item))
             }
         }
-        return merged
+        return injectPersonalCompletions(into: merged)
     }
 
     /// 将较重的邻键纠错 Beam Search 移至后台串行队列，避免阻塞 120Hz 主线程打字帧率
@@ -1719,9 +1849,9 @@ final class KeyboardViewController: UIInputViewController,
                 }
                 guard !sugs.isEmpty else { return }
                 self.displayedCandidates = self.mergeTypoSuggestions(sugs, into: self.loadedCandidates)
-                self.candidateBar.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false)
+                self.candidateBar.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false, deferIfTouching: true)
                 if self.isGridExpanded {
-                    self.candidateGrid.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false)
+                    self.candidateGrid.updateCandidates(self.displayedCandidates, hasMore: self.hasMoreCandidates, resetScroll: false, deferIfTouching: true)
                 }
             }
         }
@@ -1748,6 +1878,7 @@ final class KeyboardViewController: UIInputViewController,
 
         let composing = snapshot.isComposing
         isComposingCached = composing
+        currentComposingRawInput = composing ? (rime.rawInput() ?? "") : ""
         GlideAlternates.shared.composing = composing
         let board = keyboard.board
         let preedit = composing
@@ -1758,7 +1889,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.separating = composing && !isAsciiMode && SharedSettings.shared.capsSeparator
             && (activeSchema == .rimeIce || activeSchema == .lunaPinyin)
         if board == .t9 {
-            keyboard.syllables = composing ? T9Syllables.match(T9Syllables.pendingDigits(in: rime.rawInput() ?? "")) : []
+            keyboard.syllables = composing ? T9Syllables.match(T9Syllables.pendingDigits(in: currentComposingRawInput)) : []
         }
 
         if isTranslatePanelOpen {
@@ -1815,7 +1946,7 @@ final class KeyboardViewController: UIInputViewController,
         let injectedWords = Set(displayedCandidates.compactMap { item -> String? in
             switch item.source {
             case .rime: return nil
-            case .glideAlternate, .typoCorrection: return item.text
+            case .manualCompletion, .glideAlternate, .typoCorrection: return item.text
             }
         })
         let appended = next.compactMap { item -> CandidateDisplayItem? in
@@ -2103,7 +2234,7 @@ final class KeyboardViewController: UIInputViewController,
         UIView.animate(
             withDuration: 0.09,
             delay: 0,
-            options: [.beginFromCurrentState, .curveEaseIn]
+            options: [.beginFromCurrentState, .curveEaseIn, .allowUserInteraction]
         ) {
             outgoing.alpha = 0
         } completion: { _ in
@@ -3290,6 +3421,7 @@ final class KeyboardViewController: UIInputViewController,
 
         let proxy = textDocumentProxy
         let before = proxy.documentContextBeforeInput ?? ""
+        let manualBefore = WordLearner.manualTriggerBeforeCursor(before)
         let tokenBefore = WordLearner.tokenBeforeCursor(before)
         let currentPrefix = EnglishAssist.extractActiveEnglishPrefix(
             before: before,
@@ -3304,6 +3436,9 @@ final class KeyboardViewController: UIInputViewController,
         } else if let cur = currentPrefix, expectedPrefix == nil || cur == expectedPrefix {
             prefixToReplace = cur
             matchedToken = false
+        } else if let man = manualBefore, expectedPrefix == nil || man == expectedPrefix {
+            prefixToReplace = man
+            matchedToken = man.contains(where: { !$0.isLetter })
         } else if let exp = expectedPrefix, before.hasSuffix(exp) {
             prefixToReplace = exp
             matchedToken = exp.contains(where: { !$0.isLetter })
@@ -3322,7 +3457,7 @@ final class KeyboardViewController: UIInputViewController,
             updateAutoCaps()
         }
 
-        let appendSpace = isEffectiveEnglishMode && !matchedToken
+        let appendSpace = isEffectiveEnglishMode && !matchedToken && item.appendSpaceOnCommit
         if item.word == prefixToReplace {
             if appendSpace {
                 proxy.insertText(" ")
@@ -3952,6 +4087,7 @@ final class KeyboardViewController: UIInputViewController,
         case .reloadConfig:
             SharedSettings.shared.reloadHotCache()
             SharedSettings.shared.reloadPolishHotCache()
+            refreshPersonalCompletionsFromStorage()
             applySharedUserSettings()
             updateAppearance(force: true)
             if engineReady {
@@ -4325,6 +4461,7 @@ final class KeyboardViewController: UIInputViewController,
             rime.clearComposition()
         }
         isComposingCached = false
+        currentComposingRawInput = ""
         loadedCandidates = []
         displayedCandidates = []
         hasMoreCandidates = false
@@ -4346,6 +4483,18 @@ final class KeyboardViewController: UIInputViewController,
                 TypoCorrector.shared.onEngineCandidateSelectedAsync(word: item.text)
             }
             selectCandidate(at: index)
+
+        case .manualCompletion:
+            if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                haptic.impactOccurred()
+                haptic.prepare()
+            }
+            GlideAlternates.shared.clear()
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            TypoCorrector.shared.clear()
+            currentComposingRawInput = ""
+            commitCustomWordAndResetRime(item.text)
 
         case .glideAlternate(let code):
             if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {

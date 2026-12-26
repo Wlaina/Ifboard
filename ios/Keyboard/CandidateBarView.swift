@@ -10,10 +10,11 @@ enum ToolbarAction: Equatable {
     case settings
 }
 
-/// 候选栏与展开网格统一展示的候选词模型（支持 Rime 原生候选、中文滑行备选词与邻键纠错词条）
+/// 候选栏与展开网格统一展示的候选词模型（支持 Rime 原生候选、个人补全词条、中文滑行备选词与邻键纠错词条）
 struct CandidateDisplayItem: Equatable {
     enum Source: Equatable {
         case rime(UInt)
+        case manualCompletion
         case glideAlternate(code: String)
         case typoCorrection(code: String)
     }
@@ -183,6 +184,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private var candidates: [CandidateDisplayItem] = []
     private var cachedCandidateWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
+    private var pendingMoreRequest: Bool = false
     private var wasShowingCandidates: Bool = false
     private var currentTheme: IfboardTheme = KeyStyle.theme(false)
     private var lastLayoutWidth: CGFloat = 0
@@ -208,7 +210,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private var clipboardSuggestionTimer: Timer?
 
     // 候选态视图
-    private let collectionView: UICollectionView
+    private let collectionView: CandidateTapCollectionView
     private let expandButton = ToolCircleButton()
     private let modeButton = UIButton(type: .system)
 
@@ -265,7 +267,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         layout.minimumInteritemSpacing = 0
         layout.minimumLineSpacing = 0
         layout.sectionInset = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView = CandidateTapCollectionView(frame: .zero, collectionViewLayout: layout)
 
         super.init(frame: frame)
         backgroundColor = .clear
@@ -294,13 +296,29 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     private func setupCandidateViews() {
         collectionView.backgroundColor = .clear
         collectionView.showsHorizontalScrollIndicator = false
-        collectionView.alwaysBounceHorizontal = true
+        collectionView.alwaysBounceHorizontal = false
+        collectionView.delaysContentTouches = false
+        collectionView.allowsSelection = false
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(CandidateBarCell.self, forCellWithReuseIdentifier: CandidateBarCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.itemAtIndex = { [weak self] index in
+            guard let self, index >= 0, index < self.candidates.count else { return nil }
+            return self.candidates[index]
+        }
+        collectionView.onSelectItem = { [weak self] item in
+            guard let self else { return }
+            self.delegate?.candidateBar(self, didSelectCandidate: item)
+        }
+        collectionView.onFlushDeferredRefresh = { [weak self] deferred in
+            guard let self else { return }
+            self.applyCandidateUpdate(deferred.items, hasMore: deferred.hasMore, resetScroll: deferred.resetScroll)
+        }
         let candLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleCandidateLongPress(_:)))
         candLongPress.minimumPressDuration = 0.42
+        candLongPress.delaysTouchesBegan = false
+        candLongPress.delaysTouchesEnded = false
         collectionView.addGestureRecognizer(candLongPress)
         addSubview(collectionView)
 
@@ -310,6 +328,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             for target in [collectionView, expandButton] as [UIView] {
                 let pull = UISwipeGestureRecognizer(target: self, action: #selector(handleCandidatePull(_:)))
                 pull.direction = direction
+                pull.delaysTouchesBegan = false
+                pull.delaysTouchesEnded = false
                 target.addGestureRecognizer(pull)
             }
         }
@@ -679,7 +699,8 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         glidePreviewBar.backgroundColor = .clear
         glidePreviewBar.showsHorizontalScrollIndicator = false
         glidePreviewBar.showsVerticalScrollIndicator = false
-        glidePreviewBar.alwaysBounceHorizontal = true
+        glidePreviewBar.alwaysBounceHorizontal = false
+        glidePreviewBar.delaysContentTouches = false
         glidePreviewBar.isHidden = true
         glidePreviewBar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glidePreviewBar)
@@ -843,17 +864,39 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     }
 
     /// 差量/缓存候选更新：
-    /// - 空列表重复更新直接跳过；
+    /// - 空列表或完全相同的候选重复更新直接跳过；
+    /// - `deferIfTouching == true`（后台邻键纠错）时，若手指正按在候选词上则先暂存，避免 `reloadData()` 吃掉点按或移动词位导致点错词；
     /// - 分页加载追加（`!resetScroll`）使用 `insertItems(at:)` 增量插入，不重排已有 cell；
     /// - 候选宽度查缓存数组，避免 `sizeForItemAt` 每次重新走 CoreText 测量。
-    func updateCandidates(_ items: [CandidateDisplayItem], hasMore: Bool, resetScroll: Bool) {
+    func updateCandidates(
+        _ items: [CandidateDisplayItem],
+        hasMore: Bool,
+        resetScroll: Bool,
+        deferIfTouching: Bool = false
+    ) {
+        if !collectionView.shouldApplyRefreshNow(
+            items: items,
+            hasMore: hasMore,
+            resetScroll: resetScroll,
+            deferIfTouching: deferIfTouching
+        ) {
+            return
+        }
+        applyCandidateUpdate(items, hasMore: hasMore, resetScroll: resetScroll)
+    }
+
+    private func applyCandidateUpdate(_ items: [CandidateDisplayItem], hasMore: Bool, resetScroll: Bool) {
+        pendingMoreRequest = false
         let oldCount = candidates.count
         if items.isEmpty && oldCount == 0 {
             hasMoreCandidates = false
             return
         }
+        if !resetScroll && items == candidates && hasMore == hasMoreCandidates {
+            return
+        }
 
-        let isAppend = !resetScroll && items.count > oldCount && oldCount > 0
+        let isAppend = !resetScroll && items.count > oldCount && oldCount > 0 && Array(items.prefix(oldCount)) == candidates
         if isAppend {
             let appended = items[oldCount..<items.count]
             candidates = items
@@ -869,6 +912,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         }
 
         slideIndex = nil
+        collectionView.cancelActiveTouch()
         candidates = items
         hasMoreCandidates = hasMore
         cachedCandidateWidths = items.map {
@@ -994,9 +1038,9 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
                 expandButton.layer.removeAllAnimations()
                 collectionView.isHidden = false
                 expandButton.isHidden = false
-                collectionView.alpha = 0
-                expandButton.alpha = 0
-                UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                collectionView.alpha = 0.02
+                expandButton.alpha = 0.02
+                UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .curveEaseOut, .allowUserInteraction]) {
                     self.collectionView.alpha = 1
                     self.expandButton.alpha = 1
                 }
@@ -1008,7 +1052,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             }
         } else {
             if animated && changed {
-                UIView.animate(withDuration: 0.09, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+                UIView.animate(withDuration: 0.09, delay: 0, options: [.beginFromCurrentState, .curveEaseIn, .allowUserInteraction]) {
                     self.collectionView.alpha = 0
                     self.expandButton.alpha = 0
                 } completion: { _ in
@@ -1260,10 +1304,19 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         let showDivider = indexPath.item < candidates.count - 1
         cell.configure(text: item.text, comment: item.comment, showDivider: showDivider, theme: currentTheme)
         cell.slideSelected = indexPath.item == slideIndex
+        cell.onAccessibilityActivate = { [weak self] in
+            guard let self else { return }
+            self.delegate?.candidateBar(self, didSelectCandidate: item)
+        }
 
-        // 接近尾部时自动触发分页加载更多候选
-        if hasMoreCandidates && indexPath.item >= candidates.count - 4 {
-            delegate?.candidateBarNeedsMoreCandidates(self)
+        // 接近尾部时异步触发分页加载更多候选，避免在 cellForItemAt 内重入 insertItems
+        if hasMoreCandidates && !pendingMoreRequest && indexPath.item >= candidates.count - 4 {
+            pendingMoreRequest = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingMoreRequest else { return }
+                self.pendingMoreRequest = false
+                self.delegate?.candidateBarNeedsMoreCandidates(self)
+            }
         }
         return cell
     }
@@ -1653,6 +1706,7 @@ private final class CandidateBarCell: UICollectionViewCell {
     private let dividerView = UIView()
     private var stackCenterYConstraint: NSLayoutConstraint?
     private var pressHighlightColor: UIColor = .clear
+    var onAccessibilityActivate: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1702,6 +1756,12 @@ private final class CandidateBarCell: UICollectionViewCell {
 
     override var isHighlighted: Bool {
         didSet { applyHighlight() }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let onAccessibilityActivate else { return super.accessibilityActivate() }
+        onAccessibilityActivate()
+        return true
     }
 
     /// 在键盘上左右滑时，滑到的那个词
@@ -1763,5 +1823,105 @@ private final class CandidateBarCell: UICollectionViewCell {
         }
         widthCache[key] = result
         return result
+    }
+}
+
+/// 候选栏 / 展开网格共用的即时点按集合视图：
+/// - 关闭 `delaysContentTouches` 并在 `touchesBegan` 立即高亮与锁定候选词；
+/// - 正在惯性减速时首下点按直接停稳并上屏，无需再点第二下；
+/// - 手指按在候选词上时暂存后台纠错刷新，松手选中时丢弃旧刷新、取消点按时补刷，避免吃掉点按或点错词。
+final class CandidateTapCollectionView: UICollectionView {
+    var itemAtIndex: ((Int) -> CandidateDisplayItem?)?
+    var onSelectItem: ((CandidateDisplayItem) -> Void)?
+    var onFlushDeferredRefresh: ((CandidateTapGuard<CandidateDisplayItem>.DeferredRefresh) -> Void)?
+
+    private var tapGuard = CandidateTapGuard<CandidateDisplayItem>(maxDragDistance: 12)
+    private var highlightedIndexPath: IndexPath?
+
+    func shouldApplyRefreshNow(
+        items: [CandidateDisplayItem],
+        hasMore: Bool,
+        resetScroll: Bool,
+        deferIfTouching: Bool
+    ) -> Bool {
+        tapGuard.shouldApplyRefreshNow(
+            items: items,
+            hasMore: hasMore,
+            resetScroll: resetScroll,
+            deferIfTouching: deferIfTouching
+        )
+    }
+
+    func cancelActiveTouch() {
+        clearHighlight()
+        tapGuard.cancel()
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isDecelerating {
+            setContentOffset(contentOffset, animated: false)
+        }
+        super.touchesBegan(touches, with: event)
+        guard touches.count == 1, let touch = touches.first else {
+            cancelActiveTouch()
+            return
+        }
+        let point = touch.location(in: self)
+        guard let ip = indexPathForItem(at: point),
+              let item = itemAtIndex?(ip.item) else {
+            cancelActiveTouch()
+            return
+        }
+        clearHighlight()
+        tapGuard.begin(index: ip.item, item: item, at: point)
+        highlightedIndexPath = ip
+        cellForItem(at: ip)?.isHighlighted = true
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesMoved(touches, with: event)
+        guard let touch = touches.first, tapGuard.isTouching else { return }
+        let point = touch.location(in: self)
+        let rect = highlightedIndexPath.flatMap { layoutAttributesForItem(at: $0)?.frame }
+        if !tapGuard.move(to: point, insideBounds: rect) {
+            clearHighlight()
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        let rect = highlightedIndexPath.flatMap { layoutAttributesForItem(at: $0)?.frame }
+        clearHighlight()
+        guard let touch = touches.first else {
+            tapGuard.cancel()
+            flushDeferredIfAny()
+            return
+        }
+        let point = touch.location(in: self)
+        if let picked = tapGuard.end(at: point, insideBounds: rect) {
+            onSelectItem?(picked)
+        } else {
+            flushDeferredIfAny()
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        clearHighlight()
+        tapGuard.cancel()
+        flushDeferredIfAny()
+    }
+
+    private func clearHighlight() {
+        if let ip = highlightedIndexPath {
+            cellForItem(at: ip)?.isHighlighted = false
+            highlightedIndexPath = nil
+        }
+    }
+
+    private func flushDeferredIfAny() {
+        if let pending = tapGuard.takeDeferredRefresh() {
+            onFlushDeferredRefresh?(pending)
+        }
     }
 }

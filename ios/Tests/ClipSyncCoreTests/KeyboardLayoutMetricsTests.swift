@@ -161,4 +161,90 @@ final class KeyboardLayoutMetricsTests: XCTestCase {
             }
         }
     }
+
+    func testT9AndNumberGridCornerRadiusRulesMatchAndroid() {
+        // 九键默认方角（gridRadiusOverride = -1）：普通键、?123/回车（noPill）与左侧竖条均为 0，不受 26 键设置影响
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .t9, isPill: false, keyPillShape: true,
+                letterRadiusOverride: 12, gridRadiusOverride: -1, keyHeight: 48, keyboardWidth: 393
+            ),
+            0
+        )
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .t9, isPill: true, keyPillShape: true,
+                letterRadiusOverride: 12, gridRadiusOverride: -1, keyHeight: 48, keyboardWidth: 393
+            ),
+            0
+        )
+        XCTAssertEqual(KeyboardLayoutMetrics.gridStripCornerRadius(gridRadiusOverride: -1, keyboardWidth: 393), 0)
+
+        // 九键选「圆角」（gridRadiusOverride = 0）：所有键（含 ?123/回车）与左侧竖条统一 7pt（窄屏 <380 为 6pt）
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .t9, isPill: true, keyPillShape: true,
+                letterRadiusOverride: -1, gridRadiusOverride: 0, keyHeight: 48, keyboardWidth: 393
+            ),
+            7
+        )
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .t9, isPill: false, keyPillShape: true,
+                letterRadiusOverride: -1, gridRadiusOverride: 0, keyHeight: 48, keyboardWidth: 375
+            ),
+            6
+        )
+        XCTAssertEqual(KeyboardLayoutMetrics.gridStripCornerRadius(gridRadiusOverride: 0, keyboardWidth: 393), 7)
+        XCTAssertEqual(KeyboardLayoutMetrics.gridStripCornerRadius(gridRadiusOverride: 0, keyboardWidth: 375), 6)
+
+        // 九键选「大圆角」（gridRadiusOverride = 12）：所有键（含 ?123/回车）与左侧竖条统一 12pt
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .t9, isPill: true, keyPillShape: true,
+                letterRadiusOverride: -1, gridRadiusOverride: 12, keyHeight: 48, keyboardWidth: 393
+            ),
+            12
+        )
+        XCTAssertEqual(KeyboardLayoutMetrics.gridStripCornerRadius(gridRadiusOverride: 12, keyboardWidth: 393), 12)
+
+        // 九宫格数字（对齐安卓 NumberKeyboard）：方角时返回/回车也是方角；圆角/大圆角时保留胶囊
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .numbers, isPill: true, keyPillShape: true,
+                letterRadiusOverride: 0, gridRadiusOverride: -1, keyHeight: 48, keyboardWidth: 393
+            ),
+            0
+        )
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .numbers, isPill: true, keyPillShape: true,
+                letterRadiusOverride: 0, gridRadiusOverride: 0, keyHeight: 48, keyboardWidth: 393
+            ),
+            24
+        )
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .numbers, isPill: false, keyPillShape: true,
+                letterRadiusOverride: 0, gridRadiusOverride: 12, keyHeight: 48, keyboardWidth: 393
+            ),
+            12
+        )
+
+        // 26 键仍跟随 letterRadiusOverride 与 keyPillShape
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .regular, isPill: true, keyPillShape: true,
+                letterRadiusOverride: 0, gridRadiusOverride: -1, keyHeight: 45, keyboardWidth: 393
+            ),
+            22.5
+        )
+        XCTAssertEqual(
+            KeyboardLayoutMetrics.keyCornerRadius(
+                surface: .regular, isPill: false, keyPillShape: true,
+                letterRadiusOverride: 12, gridRadiusOverride: -1, keyHeight: 45, keyboardWidth: 393
+            ),
+            12
+        )
+    }
 }

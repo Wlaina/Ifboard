@@ -93,4 +93,78 @@ final class UiLogicTests: XCTestCase {
         XCTAssertEqual(mgr.popUndo(documentBeforeCursor: "in the "), InputUndoManager.Action(deleteCount: 4, insertText: "teh "))
         XCTAssertEqual(mgr.popRedo(documentBeforeCursor: "in teh "), InputUndoManager.Action(deleteCount: 4, insertText: "the "))
     }
+
+    // MARK: - CandidateTapGuard（候选点按即时响应与防异步刷新吞触控/点错词）
+
+    func testCandidateTapGuardLocksItemAndDefersBackgroundRefreshWhileTouching() {
+        var guardState = CandidateTapGuard<String>(maxDragDistance: 12)
+        let cellRect = CGRect(x: 4, y: 0, width: 64, height: 40)
+
+        // 手指按下第 0 个候选「你好」
+        guardState.begin(index: 0, item: "你好", at: CGPoint(x: 32, y: 20))
+        XCTAssertTrue(guardState.isTouching)
+
+        // 按下到抬手之间，后台邻键纠错试图把「拟好」顶到第 0 位：必须暂存，不能打断当前点按
+        let applyNow = guardState.shouldApplyRefreshNow(
+            items: ["拟好", "你好"],
+            hasMore: true,
+            resetScroll: false,
+            deferIfTouching: true
+        )
+        XCTAssertFalse(applyNow)
+        XCTAssertEqual(guardState.deferredRefresh?.items, ["拟好", "你好"])
+
+        // 手指轻微抖动 5pt 仍在点按容差内，抬手必须立刻上屏按下时锁定的「你好」
+        XCTAssertTrue(guardState.move(to: CGPoint(x: 36, y: 23), insideBounds: cellRect))
+        let picked = guardState.end(at: CGPoint(x: 36, y: 23), insideBounds: cellRect)
+        XCTAssertEqual(picked, "你好")
+        XCTAssertFalse(guardState.isTouching)
+        // 已成功上屏，过时的后台纠错刷新应被丢弃
+        XCTAssertNil(guardState.takeDeferredRefresh())
+    }
+
+    func testCandidateTapGuardCancelsOnDragAndFlushesDeferredRefresh() {
+        var guardState = CandidateTapGuard<String>(maxDragDistance: 12)
+        let cellRect = CGRect(x: 4, y: 0, width: 64, height: 40)
+
+        guardState.begin(index: 0, item: "你好", at: CGPoint(x: 32, y: 20))
+        XCTAssertFalse(
+            guardState.shouldApplyRefreshNow(
+                items: ["拟好", "你好"],
+                hasMore: false,
+                resetScroll: false,
+                deferIfTouching: true
+            )
+        )
+
+        // 横向滑动超过 12pt：视为滚动，取消本次点按并在松手后补刷暂存的候选
+        XCTAssertFalse(guardState.move(to: CGPoint(x: 52, y: 20), insideBounds: cellRect))
+        XCTAssertNil(guardState.end(at: CGPoint(x: 52, y: 20), insideBounds: cellRect))
+        XCTAssertEqual(guardState.takeDeferredRefresh()?.items, ["拟好", "你好"])
+        XCTAssertNil(guardState.takeDeferredRefresh())
+    }
+
+    func testCandidateTapGuardNewKeypressRefreshOverridesDeferred() {
+        var guardState = CandidateTapGuard<String>()
+        guardState.begin(index: 0, item: "你", at: CGPoint(x: 20, y: 20))
+        XCTAssertFalse(
+            guardState.shouldApplyRefreshNow(
+                items: ["拟", "你"],
+                hasMore: false,
+                resetScroll: false,
+                deferIfTouching: true
+            )
+        )
+        // 新按键触发的刷新（deferIfTouching = false）应立即应用并清掉旧暂存
+        XCTAssertTrue(
+            guardState.shouldApplyRefreshNow(
+                items: ["你好"],
+                hasMore: false,
+                resetScroll: true,
+                deferIfTouching: false
+            )
+        )
+        guardState.cancel()
+        XCTAssertNil(guardState.takeDeferredRefresh())
+    }
 }

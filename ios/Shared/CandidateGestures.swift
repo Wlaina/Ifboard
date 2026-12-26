@@ -94,3 +94,106 @@ struct CandidateSlideTracker {
         originX = x - CGFloat(last) * step
     }
 }
+
+/// 候选栏 / 展开网格点按状态机：
+/// - 按下瞬间锁定被点到的候选词，避免异步纠错刷新在按下到抬手之间重建列表把点按吃掉或点错词；
+/// - 轻微手指抖动（默认 12pt 内）仍算有效点按，超过阈值转为滚动并取消高亮；
+/// - 手指按在候选上期间，后台刷新（如邻键纠错）暂存到松手后再套用，若松手直接上屏则丢弃旧刷新。
+public struct CandidateTapGuard<Item: Equatable> {
+    public struct ActiveTouch: Equatable {
+        public let index: Int
+        public let item: Item
+        public let startPoint: CGPoint
+
+        public init(index: Int, item: Item, startPoint: CGPoint) {
+            self.index = index
+            self.item = item
+            self.startPoint = startPoint
+        }
+    }
+
+    public struct DeferredRefresh: Equatable {
+        public let items: [Item]
+        public let hasMore: Bool
+        public let resetScroll: Bool
+
+        public init(items: [Item], hasMore: Bool, resetScroll: Bool) {
+            self.items = items
+            self.hasMore = hasMore
+            self.resetScroll = resetScroll
+        }
+    }
+
+    public let maxDragDistance: CGFloat
+    public private(set) var activeTouch: ActiveTouch?
+    public private(set) var deferredRefresh: DeferredRefresh?
+
+    public var isTouching: Bool { activeTouch != nil }
+
+    public init(maxDragDistance: CGFloat = 12) {
+        self.maxDragDistance = maxDragDistance
+    }
+
+    public mutating func begin(index: Int, item: Item, at point: CGPoint) {
+        activeTouch = ActiveTouch(index: index, item: item, startPoint: point)
+    }
+
+    /// 手指移动时检查是否超出点按容差；超出返回 false 表示应取消本次点按高亮
+    @discardableResult
+    public mutating func move(to point: CGPoint, insideBounds cellRect: CGRect?) -> Bool {
+        guard let touch = activeTouch else { return false }
+        let dist = hypot(point.x - touch.startPoint.x, point.y - touch.startPoint.y)
+        if dist > maxDragDistance {
+            activeTouch = nil
+            return false
+        }
+        if let rect = cellRect, !rect.insetBy(dx: -12, dy: -12).contains(point) {
+            activeTouch = nil
+            return false
+        }
+        return true
+    }
+
+    /// 手指抬起：在容差内且未离开对应候选格时返回按下时锁定的候选词（绝不因中途刷新点错词）
+    public mutating func end(at point: CGPoint, insideBounds cellRect: CGRect?) -> Item? {
+        guard let touch = activeTouch else { return nil }
+        activeTouch = nil
+        let dist = hypot(point.x - touch.startPoint.x, point.y - touch.startPoint.y)
+        guard dist <= maxDragDistance else { return nil }
+        if let rect = cellRect, !rect.insetBy(dx: -12, dy: -12).contains(point) {
+            return nil
+        }
+        // 点按成功上屏：之前暂存的后台候选刷新已过时，直接丢弃
+        deferredRefresh = nil
+        return touch.item
+    }
+
+    /// 滚动、长按、下拉手势接管或系统取消触摸时调用
+    public mutating func cancel() {
+        activeTouch = nil
+    }
+
+    /// 决定一次候选刷新是立即应用还是先暂存：
+    /// - `deferIfTouching == true`（如后台邻键纠错）且手指正按在候选上：返回 false 并暂存；
+    /// - 新按键触发的刷新（`deferIfTouching == false`）：清掉旧暂存并立即应用。
+    public mutating func shouldApplyRefreshNow(
+        items: [Item],
+        hasMore: Bool,
+        resetScroll: Bool,
+        deferIfTouching: Bool
+    ) -> Bool {
+        if deferIfTouching && activeTouch != nil {
+            deferredRefresh = DeferredRefresh(items: items, hasMore: hasMore, resetScroll: resetScroll)
+            return false
+        }
+        deferredRefresh = nil
+        return true
+    }
+
+    /// 触摸取消或未选中结束时取出暂存的后台刷新
+    public mutating func takeDeferredRefresh() -> DeferredRefresh? {
+        guard activeTouch == nil, let pending = deferredRefresh else { return nil }
+        deferredRefresh = nil
+        return pending
+    }
+}
