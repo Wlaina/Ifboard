@@ -68,6 +68,10 @@ static void IfboardForceLinkRimeModules(void) {
               hasMoreCandidates:(BOOL)hasMoreCandidates;
 @end
 
+@interface RimeStateSnapshot ()
+@property (nonatomic, readwrite) NSUInteger caret;
+@end
+
 @implementation RimeStateSnapshot
 - (instancetype)initWithHandled:(BOOL)handled
                      commitText:(nullable NSString *)commitText
@@ -81,6 +85,7 @@ static void IfboardForceLinkRimeModules(void) {
         _commitText = [commitText copy];
         _isComposing = isComposing;
         _preedit = [preedit copy];
+        _caret = preedit.length;
         _candidates = [candidates copy];
         _hasMoreCandidates = hasMoreCandidates;
     }
@@ -424,6 +429,7 @@ static void IfboardRimeNotificationHandler(void *context_object,
     }
 
     NSString *preedit = nil;
+    NSUInteger caret = NSNotFound;
     NSMutableArray<RimeCandidateItem *> *candidates = nil;
     BOOL hasMore = NO;
 
@@ -432,6 +438,10 @@ static void IfboardRimeNotificationHandler(void *context_object,
         if (_api->get_context(_sessionId, &context)) {
             if (context.composition.length > 0 && context.composition.preedit != NULL) {
                 preedit = [NSString stringWithUTF8String:context.composition.preedit];
+                int at = context.composition.cursor_pos; // 字节
+                if (at >= 0 && at < context.composition.length) {
+                    caret = [[NSString alloc] initWithBytes:context.composition.preedit length:(NSUInteger)at encoding:NSUTF8StringEncoding].length;
+                }
             }
             _api->free_context(&context);
         }
@@ -466,12 +476,30 @@ static void IfboardRimeNotificationHandler(void *context_object,
         }
     }
 
-    return [[RimeStateSnapshot alloc] initWithHandled:handled
-                                           commitText:commitText
-                                          isComposing:composing
-                                              preedit:preedit
-                                           candidates:candidates ?: @[]
-                                    hasMoreCandidates:hasMore];
+    RimeStateSnapshot *snapshot = [[RimeStateSnapshot alloc] initWithHandled:handled
+                                                                  commitText:commitText
+                                                                 isComposing:composing
+                                                                     preedit:preedit
+                                                                  candidates:candidates ?: @[]
+                                                           hasMoreCandidates:hasMore];
+    if (caret < snapshot.caret) snapshot.caret = caret;
+    return snapshot;
+}
+
+- (void)moveCaretBy:(NSInteger)delta {
+    [_lock lock];
+    @try {
+        if (![self ensureSessionLocked]) return;
+        if (!RIME_API_AVAILABLE(_api, get_caret_pos) || !RIME_API_AVAILABLE(_api, set_caret_pos) || !RIME_API_AVAILABLE(_api, get_input)) return;
+        const char *input = _api->get_input(_sessionId);
+        NSInteger length = input ? (NSInteger)strlen(input) : 0;
+        if (length == 0) return;
+        NSInteger now = (NSInteger)_api->get_caret_pos(_sessionId);
+        NSInteger target = MIN(MAX(now + delta, 1), length);
+        if (target != now) _api->set_caret_pos(_sessionId, (size_t)target);
+    } @finally {
+        [_lock unlock];
+    }
 }
 
 - (RimeStateSnapshot *)processKey:(int)keycode mask:(int)mask candidateLimit:(NSUInteger)limit {

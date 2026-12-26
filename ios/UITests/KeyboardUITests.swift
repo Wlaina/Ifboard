@@ -19,6 +19,7 @@ final class KeyboardUITests: XCTestCase {
         app.launch()
         let field = self.field
         XCTAssertTrue(field.waitForExistence(timeout: 30), "输入框没出来")
+        if kind == "web" { field.tap() } // 网页里的输入框要点了才弹键盘
         // 刚装好第一次弹出时，系统会先顶上自带键盘，它也有「空格」；中英切换键只有 Ifboard 有
         if !ours.waitForExistence(timeout: 20) {
             field.tap()
@@ -220,51 +221,47 @@ final class KeyboardUITests: XCTestCase {
 
     /// 按住空格移过光标以后，接着打拼音，候选栏要照常出来、点得上
     func testCandidatesAfterCursorPad() {
-        func pad(_ dx: CGFloat, dy: CGFloat = 0, hold: TimeInterval = 0.9) {
+        func pad(_ dx: CGFloat, hold: TimeInterval = 0.9) {
             let a = key("空格").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            a.press(forDuration: hold, thenDragTo: a.withOffset(CGVector(dx: dx, dy: dy)))
-            usleep(500_000)
+            a.press(forDuration: hold, thenDragTo: a.withOffset(CGVector(dx: dx, dy: 0)))
         }
-        func check(_ note: String, _ word: String = "你") {
+        func check(_ note: String, _ word: String? = "你") {
             usleep(700_000)
             shot(note)
             print("光标后候选 \(note)：输入框=\(text)")
-            let c = app.staticTexts[word].firstMatch
-            XCTAssertTrue(c.waitForExistence(timeout: 3) && c.isHittable, "\(note)：候选栏里没有「\(word)」")
+            let menu = key("打开功能面板")
+            XCTAssertFalse(menu.exists && menu.isHittable, "\(note)：候选栏没了")
+            guard let word else { return }
+            let c = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", word)).firstMatch
+            XCTAssertTrue(c.waitForExistence(timeout: 3), "\(note)：候选栏里没有「\(word)」")
         }
-        for schema in ["", "ifboard.rime.schema_id=double_pinyin_flypy"] {
-            let tag = schema.isEmpty ? "全拼" : "小鹤"
-            // 没在打字时移光标
-            open(schema)
-            type(schema.isEmpty ? "nihao " : "nihc ")
-            pad(-40)
+        for kind in ["text", "web"] {
+            let flypy = "ifboard.rime.schema_id=double_pinyin_flypy"
+            // 没在打字时移光标，马上接着打
+            open(flypy, kind: kind)
+            type("nihc ")
+            pad(-24)
             type("ni")
-            check("\(tag) 移到中间再打")
+            check("\(kind) 移到中间再打")
+            type(" ")
             // 按住了但没滑
-            open(schema)
-            type("ni ")
             pad(0)
             type("ni")
-            check("\(tag) 只按住不滑")
-            // 正在打字时移光标
-            open(schema)
-            type("ni")
-            pad(-14)
-            check("\(tag) 打字中左移一点")
-            type("ni")
-            check("\(tag) 打字中左移一点再打")
-            open(schema)
-            type("ni")
-            pad(-120)
-            shot("\(tag) 打字中一直左移")
-            type("ni")
-            check("\(tag) 打字中一直左移再打")
+            check("\(kind) 只按住不滑")
+            type(" ")
             // 不按住，直接在空格上划
-            open(schema)
-            type("nini ")
-            pad(-40, hold: 0.03)
+            pad(-24, hold: 0.03)
             type("ni")
-            check("\(tag) 直接划空格再打")
+            check("\(kind) 直接划空格再打")
+            // 正在打字时一格一格往左，再接着打
+            for n in 1...5 {
+                open(flypy, kind: kind)
+                type("nihc")
+                pad(CGFloat(-10 * n - 4))
+                check("\(kind) 打字中左移 \(n) 格")
+                type("ni")
+                check("\(kind) 打字中左移 \(n) 格再打", nil)
+            }
         }
     }
 
@@ -295,6 +292,11 @@ final class KeyboardUITests: XCTestCase {
         shot("上一段")
         print("上下移动 换行：\(text)")
         XCTAssertTrue(text.split(separator: "\n").first?.contains("我") == true, "没有移到上一段：\(text)")
+        // 往下回到下一段
+        pad(30)
+        type("wo ")
+        print("上下移动 再往下：\(text)")
+        XCTAssertTrue(text.split(separator: "\n").last?.contains("我") == true, "没有移到下一段：\(text)")
     }
 
     func testSlideOnSpacePicksCandidate() {

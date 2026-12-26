@@ -68,13 +68,18 @@ final class ThirdBatchFeatureTests: XCTestCase {
         var after: String { String(decoding: Array(text.utf16)[at...], as: UTF16.self) }
         init(_ before: String, _ after: String) { text = before + after; at = before.utf16.count }
         mutating func move(_ pad: inout CursorPadSession, dx: Int = 0, dy: Int = 0, onlyParagraph: Bool = false) -> String {
-            var b = before, a = after
-            if onlyParagraph {
-                b = String(b[(b.lastIndex(of: "\n").map { b.index(after: $0) } ?? b.startIndex)...])
-                a = String(a[..<(a.firstIndex(of: "\n") ?? a.endIndex)])
-            }
-            at = max(0, min(text.utf16.count, at + pad.move(dx: dx, dy: dy) { (b, a) }))
+            let c = context(onlyParagraph)
+            go(pad.move(dx: dx, dy: dy) { c })
+            let d = context(onlyParagraph)
+            if pad.landing != 0, let o = pad.settle(context: { d }) { go(o) }
             return before
+        }
+        private mutating func go(_ offset: Int) { at = max(0, min(text.utf16.count, at + offset)) }
+        private func context(_ onlyParagraph: Bool) -> (before: String?, after: String?) {
+            guard onlyParagraph else { return (before, after) }
+            let b = before, a = after
+            return (String(b[(b.lastIndex(of: "\n").map { b.index(after: $0) } ?? b.startIndex)...]),
+                    String(a[..<(a.firstIndex(of: "\n") ?? a.endIndex)]))
         }
     }
 
@@ -105,12 +110,20 @@ final class ThirdBatchFeatureTests: XCTestCase {
 
     func testCursorPadCrossesParagraphsTheSystemHides() {
         // 有的输入框只把当前这一段告诉键盘
-        var f = Field("上一段\n这一段", ""), pad = CursorPadSession(lineUnits: 10)
-        XCTAssertEqual(f.move(&pad, dy: -1, onlyParagraph: true), "上一段\n")
-        XCTAssertEqual(f.move(&pad, dy: -1, onlyParagraph: true), "上一段")
-        var g = Field("上", "一段\n这一段"); pad = CursorPadSession(lineUnits: 10)
-        XCTAssertEqual(g.move(&pad, dy: 1, onlyParagraph: true), "上一段")
-        XCTAssertEqual(g.move(&pad, dy: 1, onlyParagraph: true), "上一段\n")
+        var f = Field("一二三四五\n甲乙", "丙"), pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(f.move(&pad, dy: -1, onlyParagraph: true), "一二", "一步就到上一段的同一列")
+        XCTAssertEqual(f.move(&pad, dy: 1, onlyParagraph: true), "一二三四五\n甲乙")
+        XCTAssertEqual(f.move(&pad, dy: 1, onlyParagraph: true), "一二三四五\n甲乙丙", "已经是最后一行，到末尾")
+        // 上一段折成两行时到它的第二行；空段落也能一步步走过去
+        var g = Field("一二三四五六七八九十甲乙丙\n\n你好", ""); pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(g.move(&pad, dy: -1, onlyParagraph: true), "一二三四五六七八九十甲乙丙\n")
+        XCTAssertEqual(g.move(&pad, dy: -1, onlyParagraph: true), "一二三四五六七八九十甲乙")
+        // 系统迟迟不更新内容：不乱动，也不会一直卡着
+        pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(pad.move(dx: 0, dy: -1) { ("你好", "") }, -3)
+        for _ in 0..<4 { XCTAssertNil(pad.settle { ("你好", "") }) }
+        XCTAssertNotNil(pad.settle { ("你好", "") })
+        XCTAssertEqual(pad.landing, 0)
     }
 
     func testCursorPadKeepsEmojiWhole() {

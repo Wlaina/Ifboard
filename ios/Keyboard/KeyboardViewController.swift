@@ -134,6 +134,7 @@ final class KeyboardViewController: UIInputViewController,
     private var cachedEditorIsSecurePassword = false
     /// 触控板连续上下移动光标时记忆的期望视觉列（字符簇索引）；左右移动或离开触控板时清零
     private var cursorPad: CursorPadSession?
+    private var cursorPadEnded = true
     private var hasRequestedSupplementaryLexicon = false
 
     private var isEngineInitializing = false
@@ -1897,7 +1898,8 @@ final class KeyboardViewController: UIInputViewController,
         } else {
             if let preedit, !preedit.isEmpty {
                 let utf16Len = (preedit as NSString).length
-                proxy.setMarkedText(preedit, selectedRange: NSRange(location: utf16Len, length: 0))
+                let atEnd = snapshot.caret >= UInt((snapshot.preedit ?? "").utf16.count)
+                proxy.setMarkedText(preedit, selectedRange: NSRange(location: atEnd ? utf16Len : min(Int(snapshot.caret), utf16Len), length: 0))
                 hasMarkedText = true
                 isGlidePreviewMarked = false
             } else if hasMarkedText {
@@ -3204,10 +3206,13 @@ final class KeyboardViewController: UIInputViewController,
 
     func keyboardViewDidBeginCursorPad(_ view: KeyboardView) {
         cursorPad = newCursorPad()
+        cursorPadEnded = false
     }
 
     func keyboardViewDidEndCursorPad(_ view: KeyboardView) {
-        cursorPad = nil
+        cursorPadEnded = true
+        // 刚跨到另一段就松手的，等对齐到那一列再收
+        if cursorPad?.landing == 0 { cursorPad = nil }
     }
 
     private func newCursorPad() -> CursorPadSession {
@@ -3222,31 +3227,50 @@ final class KeyboardViewController: UIInputViewController,
         if engineReady && isComposingCached {
             // 组字态仅响应横向移动，避免纵向误操作打断组字
             guard dx != 0 else { return }
-            let sym: Int32 = dx < 0 ? 0xff51 : 0xff53 // Left / Right
-            for _ in 0..<abs(dx) {
-                _ = rime.processKey(sym, mask: 0)
-            }
+            rime.moveCaret(by: dx)
             syncRimeState()
             return
         }
 
         // 没按住、直接在空格上划的，每次都按当时的内容算
         var pad = cursorPad ?? newCursorPad()
-        let offset = pad.move(dx: dx, dy: dy) {
-            (textDocumentProxy.documentContextBeforeInput, textDocumentProxy.documentContextAfterInput)
-        }
+        let offset = pad.move(dx: dx, dy: dy, context: hostContext)
         if cursorPad != nil { cursorPad = pad }
-        #if DEBUG
-        NSLog("IFBPAD dx=%d dy=%d offset=%d before=%@ after=%@", dx, dy, offset,
-              (textDocumentProxy.documentContextBeforeInput ?? "nil").debugDescription,
-              (textDocumentProxy.documentContextAfterInput ?? "nil").debugDescription)
-        #endif
+        // 跨到另一段：先到这一段的头（尾），再多挪一个。有的输入框一次挪过了头就干脆不动
+        if pad.landing != 0 {
+            moveHostCursor(offset - pad.landing)
+            moveHostCursor(pad.landing)
+            settleCursorPad(after: 0.05)
+        } else {
+            moveHostCursor(offset)
+        }
+        updateAutoCaps()
+        refreshEnglishSuggestions()
+    }
+
+    private func hostContext() -> (before: String?, after: String?) {
+        (textDocumentProxy.documentContextBeforeInput, textDocumentProxy.documentContextAfterInput)
+    }
+
+    private func moveHostCursor(_ offset: Int) {
         guard offset != 0 else { return }
         isUpdatingProxy = true
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
         isUpdatingProxy = false
-        updateAutoCaps()
-        refreshEnglishSuggestions()
+    }
+
+    /// 跨段后等系统把那一段的内容告诉键盘，再对齐到原来那一列
+    private func settleCursorPad(after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, var pad = self.cursorPad, pad.landing != 0 else { return }
+            // 已经接着打字了，别再动光标
+            if self.isComposingCached { self.cursorPad = nil; return }
+            let offset = pad.settle(context: self.hostContext)
+            self.cursorPad = pad
+            guard let offset else { return self.settleCursorPad(after: 0.05) }
+            self.moveHostCursor(offset)
+            if self.cursorPadEnded { self.cursorPad = nil }
+        }
     }
 
     func keyboardView(_ view: KeyboardView, didRequestSplitKeyboard split: Bool) {

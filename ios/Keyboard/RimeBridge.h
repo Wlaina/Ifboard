@@ -24,6 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy, nullable) NSString *commitText;
 @property (nonatomic, readonly) BOOL isComposing;
 @property (nonatomic, readonly, copy, nullable) NSString *preedit;
+/// 光标在 preedit 里的位置（UTF-16）；平时在最后
+@property (nonatomic, readonly) NSUInteger caret;
 @property (nonatomic, readonly, copy) NSArray<RimeCandidateItem *> *candidates;
 @property (nonatomic, readonly) BOOL hasMoreCandidates;
 @end
@@ -56,6 +58,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// 单锁原子化处理按键并立刻返回状态快照（提交文本、组字态、preedit 与首批候选），消除每键多次锁与 C++ 重复查询
 - (RimeStateSnapshot *)processKey:(int)keycode mask:(int)mask candidateLimit:(NSUInteger)limit;
+
+/// 打字途中左右移光标，按字母走。停在第一个字母后面：引擎只给光标前面那段出候选，到了最前面候选栏就空了
+- (void)moveCaretBy:(NSInteger)delta;
 
 /// 单锁原子化选词并立刻返回最新状态快照
 - (RimeStateSnapshot *)selectCandidateAtIndex:(NSUInteger)index candidateLimit:(NSUInteger)limit;

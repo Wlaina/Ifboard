@@ -14,6 +14,10 @@ public struct CursorPadSession {
     private var after: [Character] = []
     private var known = false
     private var column: Double?
+    /// 刚跨到系统没告诉过的另一段（-1 是上一段的末尾，1 是下一段的开头），等系统更新内容后还要对齐到原来那一列
+    public private(set) var landing = 0
+    private var stale: (String?, String?) = (nil, nil)
+    private var tries = 0
 
     public init(lineUnits: Double) {
         self.lineUnits = max(4, lineUnits)
@@ -27,6 +31,10 @@ public struct CursorPadSession {
     /// 返回要传给 `adjustTextPosition(byCharacterOffset:)` 的偏移（UTF-16）；0 是不用动
     public mutating func move(dx: Int, dy: Int, context: () -> (before: String?, after: String?)) -> Int {
         var total = 0
+        if landing != 0 {
+            guard let aligned = settle(context: context) else { return 0 }
+            total += aligned
+        }
         if dx != 0 {
             column = nil
             load(context)
@@ -35,6 +43,7 @@ public struct CursorPadSession {
         for _ in 0..<abs(dy) {
             load(context)
             total += dy < 0 ? up() : down()
+            if landing != 0 { break } // 另一段的内容还不知道
         }
         return total
     }
@@ -42,9 +51,41 @@ public struct CursorPadSession {
     private mutating func load(_ context: () -> (before: String?, after: String?)) {
         guard !known else { return }
         let c = context()
+        stale = c
         before = Array(c.before ?? "")
         after = Array(c.after ?? "")
         known = true
+    }
+
+    /// 跨段之后、系统更新了内容再调：对齐到原来那一列。返回 nil 是内容还没更新，过一会再来
+    public mutating func settle(context: () -> (before: String?, after: String?)) -> Int? {
+        guard landing != 0 else { return 0 }
+        let c = context()
+        // 一直没变，多半是已经到头了
+        if tries < 4, c.before == stale.0, c.after == stale.1 {
+            tries += 1
+            return nil
+        }
+        tries = 0
+        let up = landing < 0
+        landing = 0
+        known = false
+        load { c }
+        // 前面（后面）其实没有别的段了，停在开头（末尾）就好
+        guard let col = column, up ? after.first.map(Self.isNewline) ?? true : before.last.map(Self.isNewline) ?? true else { return 0 }
+        if up {
+            let start = (before.lastIndex(where: Self.isNewline) ?? -1) + 1
+            return back(before.count - start - Self.countFromStart(before[start...], width: lastRow(before[start...]) + col))
+        }
+        let end = after.firstIndex(where: Self.isNewline) ?? after.count
+        return forward(Self.countFromStart(after[..<end], width: min(col, lineUnits)))
+    }
+
+    /// 这一段折行后，最后一行前面有多宽
+    private func lastRow(_ line: ArraySlice<Character>) -> Double {
+        let w = Self.width(line)
+        return w > 0 && w.truncatingRemainder(dividingBy: lineUnits) == 0
+            ? w - lineUnits : (w / lineUnits).rounded(.down) * lineUnits
     }
 
     private mutating func back(_ count: Int) -> Int {
@@ -67,8 +108,6 @@ public struct CursorPadSession {
     }
 
     private mutating func up() -> Int {
-        // 系统常常只给当前这一段，已经在开头就挪一个，跨到上一段去
-        guard !before.isEmpty else { return back(1) }
         let start = (before.lastIndex(where: Self.isNewline) ?? -1) + 1
         let x = Self.width(before[start...])
         let col = column ?? x.truncatingRemainder(dividingBy: lineUnits)
@@ -76,19 +115,19 @@ public struct CursorPadSession {
         if x >= lineUnits {
             return back(Self.countFromEnd(before[start...], width: lineUnits))
         }
-        guard start > 0 else { return back(before.count) }
+        // 系统常常只给当前这一段：多挪一个，跨到上一段去；真是第一行的话就停在开头
+        guard start > 0 else {
+            landing = -1
+            return back(before.count + 1)
+        }
         let end = start - 1 // 上一段末尾的换行
         let prev = (before[..<end].lastIndex(where: Self.isNewline) ?? -1) + 1
         let line = before[prev..<end]
-        let w = Self.width(line)
-        let lastRow = w > 0 && w.truncatingRemainder(dividingBy: lineUnits) == 0
-            ? w - lineUnits : (w / lineUnits).rounded(.down) * lineUnits
-        let keep = Self.countFromStart(line, width: lastRow + col)
+        let keep = Self.countFromStart(line, width: lastRow(line) + col)
         return back(before.count - prev - keep)
     }
 
     private mutating func down() -> Int {
-        guard !after.isEmpty else { return forward(1) }
         let start = (before.lastIndex(where: Self.isNewline) ?? -1) + 1
         let x = Self.width(before[start...]).truncatingRemainder(dividingBy: lineUnits)
         let col = column ?? x
@@ -97,7 +136,10 @@ public struct CursorPadSession {
         if x + Self.width(after[..<end]) > lineUnits {
             return forward(Self.countFromStart(after[..<end], width: lineUnits))
         }
-        guard end < after.count else { return forward(after.count) }
+        guard end < after.count else {
+            landing = 1
+            return forward(after.count + 1)
+        }
         let next = end + 1
         let nextEnd = after[next...].firstIndex(where: Self.isNewline) ?? after.count
         return forward(next + Self.countFromStart(after[next..<nextEnd], width: min(col, lineUnits)))
