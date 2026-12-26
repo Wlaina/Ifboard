@@ -133,7 +133,7 @@ final class KeyboardViewController: UIInputViewController,
     private var cachedEditorAllowsEnglishSuggestions = true
     private var cachedEditorIsSecurePassword = false
     /// 触控板连续上下移动光标时记忆的期望视觉列（字符簇索引）；左右移动或离开触控板时清零
-    private var cursorPadPreferredColumn: Int?
+    private var cursorPad: CursorPadSession?
     private var hasRequestedSupplementaryLexicon = false
 
     private var isEngineInitializing = false
@@ -3203,11 +3203,15 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     func keyboardViewDidBeginCursorPad(_ view: KeyboardView) {
-        cursorPadPreferredColumn = nil
+        cursorPad = newCursorPad()
     }
 
     func keyboardViewDidEndCursorPad(_ view: KeyboardView) {
-        cursorPadPreferredColumn = nil
+        cursorPad = nil
+    }
+
+    private func newCursorPad() -> CursorPadSession {
+        CursorPadSession(lineUnits: CursorPadSession.lineUnits(forWidth: Double(view.bounds.width)))
     }
 
     func keyboardView(_ view: KeyboardView, didMoveCursorX dx: Int, y dy: Int) {
@@ -3226,38 +3230,23 @@ final class KeyboardViewController: UIInputViewController,
             return
         }
 
-        var moved = false
+        // 没按住、直接在空格上划的，每次都按当时的内容算
+        var pad = cursorPad ?? newCursorPad()
+        let offset = pad.move(dx: dx, dy: dy) {
+            (textDocumentProxy.documentContextBeforeInput, textDocumentProxy.documentContextAfterInput)
+        }
+        if cursorPad != nil { cursorPad = pad }
+        #if DEBUG
+        NSLog("IFBPAD dx=%d dy=%d offset=%d before=%@ after=%@", dx, dy, offset,
+              (textDocumentProxy.documentContextBeforeInput ?? "nil").debugDescription,
+              (textDocumentProxy.documentContextAfterInput ?? "nil").debugDescription)
+        #endif
+        guard offset != 0 else { return }
         isUpdatingProxy = true
-        if dx != 0 {
-            cursorPadPreferredColumn = nil
-            let offset = CursorTrackpadCalculator.horizontalOffset(
-                before: textDocumentProxy.documentContextBeforeInput,
-                after: textDocumentProxy.documentContextAfterInput,
-                deltaX: dx
-            )
-            if offset != 0 {
-                textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
-                moved = true
-            }
-        }
-        if dy != 0 {
-            // 纵向推算依赖 documentContextBeforeInput / AfterInput 中的换行；取不到上下文时退回为不动，不乱跳
-            if let result = CursorTrackpadCalculator.verticalOffset(
-                before: textDocumentProxy.documentContextBeforeInput,
-                after: textDocumentProxy.documentContextAfterInput,
-                deltaY: dy,
-                preferredColumn: cursorPadPreferredColumn
-            ), result.utf16Offset != 0 {
-                cursorPadPreferredColumn = result.preferredColumn
-                textDocumentProxy.adjustTextPosition(byCharacterOffset: result.utf16Offset)
-                moved = true
-            }
-        }
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
         isUpdatingProxy = false
-        if moved {
-            updateAutoCaps()
-            refreshEnglishSuggestions()
-        }
+        updateAutoCaps()
+        refreshEnglishSuggestions()
     }
 
     func keyboardView(_ view: KeyboardView, didRequestSplitKeyboard split: Bool) {

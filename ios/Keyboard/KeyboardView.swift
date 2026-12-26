@@ -2615,6 +2615,8 @@ final class KeyboardView: UIView {
             let dir = state.swipeAccumX > 0 ? 1 : -1
             state.swipeAccumX -= CGFloat(dir) * stepX
             dx += dir
+            // 左右滑时手指难免带一点上下，别攒够了就跳一行
+            state.swipeAccumY *= 0.8
         }
         while abs(state.swipeAccumY) >= stepY {
             let dir = state.swipeAccumY > 0 ? 1 : -1

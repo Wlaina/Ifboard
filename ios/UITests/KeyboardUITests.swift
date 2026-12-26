@@ -268,6 +268,35 @@ final class KeyboardUITests: XCTestCase {
         }
     }
 
+    /// 按住空格上下滑：长句子（自动折行）和有换行的都要能动
+    func testCursorPadUpDown() {
+        func pad(_ dy: CGFloat) {
+            let a = key("空格").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            a.press(forDuration: 0.9, thenDragTo: a.withOffset(CGVector(dx: 0, dy: dy)))
+            usleep(800_000)
+        }
+        open("ifboard.rime.schema_id=double_pinyin_flypy")
+        tap("切换到英文")
+        let long = "abcde abcde abcde abcde abcde abcde abcde abcde abcde "
+        type(long)
+        pad(-30)
+        type("x")
+        shot("长句上移一行")
+        print("上下移动 长句：\(text)")
+        let x = text.firstIndex(of: "x").map { text.distance(from: text.startIndex, to: $0) } ?? -1
+        XCTAssertTrue(x > 5 && x < long.count - 10, "长句子里没有往上走一行：\(text)")
+
+        open()
+        type("ni ")
+        tap("回车")
+        type("ta ")
+        pad(-30)
+        type("wo ")
+        shot("上一段")
+        print("上下移动 换行：\(text)")
+        XCTAssertTrue(text.split(separator: "\n").first?.contains("我") == true, "没有移到上一段：\(text)")
+    }
+
     func testSlideOnSpacePicksCandidate() {
         open("ifboard.kb.candidate_slide=space")
         type("nihao")

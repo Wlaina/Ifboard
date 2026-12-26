@@ -60,72 +60,72 @@ final class ThirdBatchFeatureTests: XCTestCase {
 
     // MARK: - 2. 纵向光标推算与双指触控板
 
-    func testVerticalCursorNoContextReturnsNil() {
-        XCTAssertNil(CursorTrackpadCalculator.verticalOffset(before: nil, after: "hello", deltaY: -1))
-        XCTAssertNil(CursorTrackpadCalculator.verticalOffset(before: "single line", after: "tail", deltaY: -1))
-        XCTAssertNil(CursorTrackpadCalculator.verticalOffset(before: "head", after: nil, deltaY: 1))
-        XCTAssertNil(CursorTrackpadCalculator.verticalOffset(before: "head", after: "same line", deltaY: 1))
-        XCTAssertNil(CursorTrackpadCalculator.verticalOffset(before: "a\nb", after: "c\nd", deltaY: 0))
+    /// 模拟输入框：按键盘给的偏移挪光标，返回光标前面的字
+    private struct Field {
+        var text: String
+        var at: Int // UTF-16
+        var before: String { String(decoding: Array(text.utf16)[..<at], as: UTF16.self) }
+        var after: String { String(decoding: Array(text.utf16)[at...], as: UTF16.self) }
+        init(_ before: String, _ after: String) { text = before + after; at = before.utf16.count }
+        mutating func move(_ pad: inout CursorPadSession, dx: Int = 0, dy: Int = 0, onlyParagraph: Bool = false) -> String {
+            var b = before, a = after
+            if onlyParagraph {
+                b = String(b[(b.lastIndex(of: "\n").map { b.index(after: $0) } ?? b.startIndex)...])
+                a = String(a[..<(a.firstIndex(of: "\n") ?? a.endIndex)])
+            }
+            at = max(0, min(text.utf16.count, at + pad.move(dx: dx, dy: dy) { (b, a) }))
+            return before
+        }
     }
 
-    func testVerticalCursorEmojiAndChineseUtf16Offset() {
-        // 行 1: "a😀b" (字符簇 3, UTF-16: 1+2+1 = 4)
-        // 行 2: "你好c" (光标在 "你好" 后 -> 列 = 2)
-        let up = CursorTrackpadCalculator.verticalOffset(
-            before: "a😀b\n你好",
-            after: "c",
-            deltaY: -1
-        )
-        // 退掉 "你好"(2) + "\n"(1) + "b"(1) = 4 -> 落在 "a😀" 后
-        XCTAssertEqual(up, CursorTrackpadCalculator.VerticalMoveResult(utf16Offset: -4, preferredColumn: 2))
-
-        // 从 "a😀" 后向下移一行到 "你好c" 的第 2 列
-        let down = CursorTrackpadCalculator.verticalOffset(
-            before: "a😀",
-            after: "b\n你好c",
-            deltaY: 1
-        )
-        // 跳过 "b"(1) + "\n"(1) + "你好"(2) = +4
-        XCTAssertEqual(down, CursorTrackpadCalculator.VerticalMoveResult(utf16Offset: 4, preferredColumn: 2))
+    func testCursorPadLongLineMovesOneRow() {
+        // 一行 10 个汉字，没有换行也要能上下
+        let s = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯"
+        var f = Field(s, ""), pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(f.move(&pad, dy: -1), String(s.prefix(14)))
+        XCTAssertEqual(f.move(&pad, dy: -1), String(s.prefix(4)))
+        XCTAssertEqual(f.move(&pad, dy: -1), "", "已经在第一行，到开头")
+        XCTAssertEqual(f.move(&pad, dy: 1), String(s.prefix(10)))
+        // 英文两个字母算一格
+        var e = Field(String(repeating: "abcde ", count: 8), "")
+        pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(e.move(&pad, dy: -1).count, 28)
     }
 
-    func testVerticalCursorZwjEmojiClusterAndCRLF() {
-        // "👨‍👩‍👧‍👦" 是 1 个字素簇、11 个 UTF-16 单元
-        let up = CursorTrackpadCalculator.verticalOffset(
-            before: "👨‍👩‍👧‍👦x\r\na",
-            after: "b",
-            deltaY: -1
-        )
-        // 当前列 = 1，上一行保留前 1 个字素簇 "👨‍👩‍👧‍👦"，退掉 "a"(1) + "\r\n"(2) + "x"(1) = 4
-        XCTAssertEqual(up, CursorTrackpadCalculator.VerticalMoveResult(utf16Offset: -4, preferredColumn: 1))
-
-        // 横向向左跳过整个 ZWJ 家族 emoji
-        let leftOffset = CursorTrackpadCalculator.horizontalOffset(
-            before: "hi👨‍👩‍👧‍👦",
-            after: nil,
-            deltaX: -1
-        )
-        XCTAssertEqual(leftOffset, -"👨‍👩‍👧‍👦".utf16.count)
+    func testCursorPadAlignsColumnAcrossNewlines() {
+        var f = Field("你好世界啊\n\n再见朋", "友"), pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(f.move(&pad, dy: -1), "你好世界啊\n")
+        XCTAssertEqual(f.move(&pad, dy: -1), "你好世", "经过空行后回到原来那一列")
+        XCTAssertEqual(f.move(&pad, dy: 2), "你好世界啊\n\n再见朋")
+        XCTAssertEqual(f.move(&pad, dy: 1), "你好世界啊\n\n再见朋友")
+        // 上一段折成两行时，先到它的第二行
+        var g = Field("一二三四五六七八九十甲乙丙\n你好", ""); pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(g.move(&pad, dy: -1), "一二三四五六七八九十甲乙")
     }
 
-    func testVerticalCursorPreservesPreferredColumnAcrossEmptyLine() {
-        // 第 1 步：从第 3 行第 2 列向上进入第 2 行空行
-        let step1 = CursorTrackpadCalculator.verticalOffset(
-            before: "a😀b\n\n你好",
-            after: "",
-            deltaY: -1
-        )
-        XCTAssertEqual(step1, CursorTrackpadCalculator.VerticalMoveResult(utf16Offset: -3, preferredColumn: 2))
+    func testCursorPadCrossesParagraphsTheSystemHides() {
+        // 有的输入框只把当前这一段告诉键盘
+        var f = Field("上一段\n这一段", ""), pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(f.move(&pad, dy: -1, onlyParagraph: true), "上一段\n")
+        XCTAssertEqual(f.move(&pad, dy: -1, onlyParagraph: true), "上一段")
+        var g = Field("上", "一段\n这一段"); pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(g.move(&pad, dy: 1, onlyParagraph: true), "上一段")
+        XCTAssertEqual(g.move(&pad, dy: 1, onlyParagraph: true), "上一段\n")
+    }
 
-        // 第 2 步：带 preferredColumn=2 从空行再向上回到第 1 行，应恢复到第 2 列 ("a😀" 后)
-        let step2 = CursorTrackpadCalculator.verticalOffset(
-            before: "a😀b\n",
-            after: "\n你好",
-            deltaY: -1,
-            preferredColumn: step1?.preferredColumn
-        )
-        // 退掉 ""(0) + "\n"(1) + "b"(1) = 2
-        XCTAssertEqual(step2, CursorTrackpadCalculator.VerticalMoveResult(utf16Offset: -2, preferredColumn: 2))
+    func testCursorPadKeepsEmojiWhole() {
+        let family = "👨‍👩‍👧‍👦"
+        var f = Field("hi" + family, ""), pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(f.move(&pad, dx: -1), "hi")
+        XCTAssertEqual(f.move(&pad, dx: 1), "hi" + family)
+        var g = Field(family + "x\r\n你", "b"); pad = CursorPadSession(lineUnits: 10)
+        XCTAssertEqual(g.move(&pad, dy: -1), family)
+        // 光标挪动后系统还没更新内容，接着滑也不能错位
+        var h = Field("a😀b", ""); pad = CursorPadSession(lineUnits: 10)
+        let stale = h.before
+        XCTAssertEqual(pad.move(dx: -1, dy: 0) { (stale, "") }, -1)
+        XCTAssertEqual(pad.move(dx: -1, dy: 0) { (stale, "") }, -2)
+        _ = h.move(&pad)
     }
 
     func testTwoFingerPadStateMachine() {

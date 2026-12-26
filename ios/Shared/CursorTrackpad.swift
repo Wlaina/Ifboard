@@ -1,168 +1,132 @@
 import Foundation
 
-/// 空格触控板与平板双指触控板的纯逻辑（不依赖 UIKit，可直接做 SwiftPM 单元测试）：
-/// 1. 纵向光标推算：iOS 键盘扩展只有 `adjustTextPosition(byCharacterOffset:)`，
-///    按 `documentContextBeforeInput / AfterInput` 里的换行推算同一视觉列的 UTF-16 偏移；
-///    取不到上下文换行时返回 nil（退回为不动，不乱跳）。
-/// 2. 横向光标字符簇对齐：按扩展字素簇（Swift Character）跨越 emoji / 组合字符，避免停在 UTF-16 代理对中间。
-/// 3. 双指触控板状态机（对齐安卓 `TwoFingerPad.kt`）。
-public enum CursorTrackpadCalculator {
-    public struct VerticalMoveResult: Equatable {
-        /// 传给 `UITextDocumentProxy.adjustTextPosition(byCharacterOffset:)` 的 UTF-16 偏移
-        public let utf16Offset: Int
-        /// 记忆的期望视觉列（以扩展字素簇计数），连续上下移动经过短行后再回长行时保持列对齐
-        public let preferredColumn: Int
+// 移光标用的纯逻辑，不依赖 UIKit，可直接单元测试。
 
-        public init(utf16Offset: Int, preferredColumn: Int) {
-            self.utf16Offset = utf16Offset
-            self.preferredColumn = preferredColumn
+/// 按住空格移光标的一次过程。
+///
+/// iOS 只让键盘「往前 / 往后挪几个字」，也不告诉键盘一行有多宽，所以上下移动要自己算：
+/// 有换行就按换行对齐到同一列；没有换行的长句子是自动折行的，按大概的行宽挪一行的字数。
+/// 光标挪动后系统要过一会才更新 `documentContext`，连续滑动时读到的还是旧内容，所以在这里自己记着位置。
+public struct CursorPadSession {
+    /// 一行大概放得下几个汉字
+    private let lineUnits: Double
+    private var before: [Character] = []
+    private var after: [Character] = []
+    private var known = false
+    private var column: Double?
+
+    public init(lineUnits: Double) {
+        self.lineUnits = max(4, lineUnits)
+    }
+
+    /// 键盘多宽，一行大概就有几个 17 号汉字；输入框比屏幕窄，两边还有按钮
+    public static func lineUnits(forWidth width: Double) -> Double {
+        (width * 0.75 / 17).rounded(.down)
+    }
+
+    /// 返回要传给 `adjustTextPosition(byCharacterOffset:)` 的偏移（UTF-16）；0 是不用动
+    public mutating func move(dx: Int, dy: Int, context: () -> (before: String?, after: String?)) -> Int {
+        var total = 0
+        if dx != 0 {
+            column = nil
+            load(context)
+            total += dx < 0 ? back(-dx) : forward(dx)
         }
-    }
-
-    private struct LineSegment {
-        let chars: [Character]
-        let utf16Length: Int
-        let trailingNewlineUtf16: Int
-    }
-
-    private static func isNewline(_ ch: Character) -> Bool {
-        ch == "\n" || ch == "\r" || ch == "\r\n"
-    }
-
-    /// 按换行符拆分文本，保留每行字素簇列表与行尾换行符的 UTF-16 长度（支持 LF / CR / CRLF）
-    private static func splitLines(_ text: String) -> [LineSegment] {
-        var result: [LineSegment] = []
-        var chars: [Character] = []
-        var utf16Len = 0
-
-        for ch in text {
-            if isNewline(ch) {
-                result.append(LineSegment(
-                    chars: chars,
-                    utf16Length: utf16Len,
-                    trailingNewlineUtf16: ch.utf16.count
-                ))
-                chars = []
-                utf16Len = 0
-            } else {
-                chars.append(ch)
-                utf16Len += ch.utf16.count
-            }
+        for _ in 0..<abs(dy) {
+            load(context)
+            total += dy < 0 ? up() : down()
         }
-        result.append(LineSegment(chars: chars, utf16Length: utf16Len, trailingNewlineUtf16: 0))
-        return result
+        return total
     }
 
-    /// 推算纵向移动 `deltaY` 行（负数为向上、正数为向下）所需的 UTF-16 偏移。
-    /// - Returns: 若上下文中没有对应方向的换行符（取不到上一行或下一行），返回 `nil`（不动，不乱跳）。
-    public static func verticalOffset(
-        before: String?,
-        after: String?,
-        deltaY: Int,
-        preferredColumn: Int? = nil
-    ) -> VerticalMoveResult? {
-        guard deltaY != 0 else { return nil }
-
-        if deltaY < 0 {
-            guard let before, !before.isEmpty else { return nil }
-            let lines = splitLines(before)
-            guard lines.count >= 2 else { return nil }
-
-            let currentLine = lines[lines.count - 1]
-            let col = preferredColumn ?? currentLine.chars.count
-            let steps = -deltaY
-            let targetIdx = max(0, lines.count - 1 - steps)
-
-            var backUtf16 = currentLine.utf16Length
-            var idx = lines.count - 2
-            while idx >= targetIdx {
-                backUtf16 += lines[idx].trailingNewlineUtf16
-                if idx > targetIdx {
-                    backUtf16 += lines[idx].utf16Length
-                } else {
-                    let targetLine = lines[idx]
-                    let clampedCol = min(max(0, col), targetLine.chars.count)
-                    if clampedCol < targetLine.chars.count {
-                        for ch in targetLine.chars[clampedCol..<targetLine.chars.count] {
-                            backUtf16 += ch.utf16.count
-                        }
-                    }
-                }
-                idx -= 1
-            }
-
-            guard backUtf16 > 0 else { return nil }
-            return VerticalMoveResult(utf16Offset: -backUtf16, preferredColumn: col)
-        } else {
-            guard let after, !after.isEmpty else { return nil }
-            let afterLines = splitLines(after)
-            guard afterLines.count >= 2 else { return nil }
-
-            let currentCol: Int
-            if let preferredColumn {
-                currentCol = max(0, preferredColumn)
-            } else if let before, !before.isEmpty {
-                let beforeLines = splitLines(before)
-                currentCol = beforeLines.last?.chars.count ?? 0
-            } else {
-                currentCol = 0
-            }
-
-            let targetIdx = min(afterLines.count - 1, deltaY)
-            var forwardUtf16 = afterLines[0].utf16Length + afterLines[0].trailingNewlineUtf16
-            if targetIdx > 1 {
-                for idx in 1..<targetIdx {
-                    forwardUtf16 += afterLines[idx].utf16Length + afterLines[idx].trailingNewlineUtf16
-                }
-            }
-            let targetLine = afterLines[targetIdx]
-            let clampedCol = min(currentCol, targetLine.chars.count)
-            if clampedCol > 0 {
-                for ch in targetLine.chars[0..<clampedCol] {
-                    forwardUtf16 += ch.utf16.count
-                }
-            }
-
-            guard forwardUtf16 > 0 else { return nil }
-            return VerticalMoveResult(utf16Offset: forwardUtf16, preferredColumn: currentCol)
-        }
+    private mutating func load(_ context: () -> (before: String?, after: String?)) {
+        guard !known else { return }
+        let c = context()
+        before = Array(c.before ?? "")
+        after = Array(c.after ?? "")
+        known = true
     }
 
-    /// 推算横向移动 `deltaX` 个字符簇（负数为向左、正数为向右）所需的 UTF-16 偏移。
-    /// 正确跨越 emoji / 代理对 / 组合字符簇；上下文不足时按每步 1 单位兜底，兼容长文本滚动。
-    public static func horizontalOffset(
-        before: String?,
-        after: String?,
-        deltaX: Int
-    ) -> Int {
-        guard deltaX != 0 else { return 0 }
-        let steps = abs(deltaX)
+    private mutating func back(_ count: Int) -> Int {
+        let n = min(count, before.count)
+        let moved = before.suffix(n)
+        before.removeLast(n)
+        after.insert(contentsOf: moved, at: 0)
+        // 走到已知内容的头上：前面可能还有，照旧往前挪，下次重新读
+        if n < count { known = false }
+        return -(Self.utf16(moved) + count - n)
+    }
 
-        if deltaX < 0 {
-            guard let before, !before.isEmpty else { return deltaX }
-            var remaining = steps
-            var totalUtf16 = 0
-            var idx = before.endIndex
-            while remaining > 0 && idx > before.startIndex {
-                idx = before.index(before: idx)
-                totalUtf16 += before[idx].utf16.count
-                remaining -= 1
-            }
-            totalUtf16 += remaining
-            return -totalUtf16
-        } else {
-            guard let after, !after.isEmpty else { return deltaX }
-            var remaining = steps
-            var totalUtf16 = 0
-            var idx = after.startIndex
-            while remaining > 0 && idx < after.endIndex {
-                totalUtf16 += after[idx].utf16.count
-                idx = after.index(after: idx)
-                remaining -= 1
-            }
-            totalUtf16 += remaining
-            return totalUtf16
+    private mutating func forward(_ count: Int) -> Int {
+        let n = min(count, after.count)
+        let moved = after.prefix(n)
+        after.removeFirst(n)
+        before.append(contentsOf: moved)
+        if n < count { known = false }
+        return Self.utf16(moved) + count - n
+    }
+
+    private mutating func up() -> Int {
+        // 系统常常只给当前这一段，已经在开头就挪一个，跨到上一段去
+        guard !before.isEmpty else { return back(1) }
+        let start = (before.lastIndex(where: Self.isNewline) ?? -1) + 1
+        let x = Self.width(before[start...])
+        let col = column ?? x.truncatingRemainder(dividingBy: lineUnits)
+        column = col
+        if x >= lineUnits {
+            return back(Self.countFromEnd(before[start...], width: lineUnits))
         }
+        guard start > 0 else { return back(before.count) }
+        let end = start - 1 // 上一段末尾的换行
+        let prev = (before[..<end].lastIndex(where: Self.isNewline) ?? -1) + 1
+        let line = before[prev..<end]
+        let w = Self.width(line)
+        let lastRow = w > 0 && w.truncatingRemainder(dividingBy: lineUnits) == 0
+            ? w - lineUnits : (w / lineUnits).rounded(.down) * lineUnits
+        let keep = Self.countFromStart(line, width: lastRow + col)
+        return back(before.count - prev - keep)
+    }
+
+    private mutating func down() -> Int {
+        guard !after.isEmpty else { return forward(1) }
+        let start = (before.lastIndex(where: Self.isNewline) ?? -1) + 1
+        let x = Self.width(before[start...]).truncatingRemainder(dividingBy: lineUnits)
+        let col = column ?? x
+        column = col
+        let end = after.firstIndex(where: Self.isNewline) ?? after.count
+        if x + Self.width(after[..<end]) > lineUnits {
+            return forward(Self.countFromStart(after[..<end], width: lineUnits))
+        }
+        guard end < after.count else { return forward(after.count) }
+        let next = end + 1
+        let nextEnd = after[next...].firstIndex(where: Self.isNewline) ?? after.count
+        return forward(next + Self.countFromStart(after[next..<nextEnd], width: min(col, lineUnits)))
+    }
+
+    private static func isNewline(_ c: Character) -> Bool { c == "\n" || c == "\r" || c == "\r\n" }
+    private static func utf16<S: Sequence>(_ s: S) -> Int where S.Element == Character { s.reduce(0) { $0 + $1.utf16.count } }
+    /// 汉字、emoji 占一格，英文数字占半格
+    private static func width(_ c: Character) -> Double { (c.unicodeScalars.first?.value ?? 0) < 0x1100 && c.utf16.count < 3 ? 0.5 : 1 }
+    private static func width(_ s: ArraySlice<Character>) -> Double { s.reduce(0) { $0 + width($1) } }
+
+    private static func countFromStart(_ s: ArraySlice<Character>, width limit: Double) -> Int {
+        var w = 0.0, n = 0
+        for c in s {
+            w += width(c)
+            if w > limit { break }
+            n += 1
+        }
+        return n
+    }
+
+    private static func countFromEnd(_ s: ArraySlice<Character>, width limit: Double) -> Int {
+        var w = 0.0, n = 0
+        for c in s.reversed() {
+            w += width(c)
+            if w > limit { break }
+            n += 1
+        }
+        return n
     }
 }
 
