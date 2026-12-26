@@ -112,6 +112,12 @@ class CandidatesView(
 
     override fun handleFcitxEvent(it: FcitxEvent<*>) {
         when (it) {
+            is FcitxEvent.ReadyEvent -> {
+                // 引擎中途重启，旧的候选已经作废
+                inputPanel = FcitxEvent.InputPanelEvent.Data()
+                paged = FcitxEvent.PagedCandidateEvent.Data.Empty
+                updateUi()
+            }
             is FcitxEvent.InputPanelEvent -> {
                 inputPanel = it.data
                 updateUi()

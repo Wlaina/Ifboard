@@ -512,7 +512,12 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
 
     private fun handleFcitxEvent(event: FcitxEvent<*>) {
         when (event) {
-            is FcitxEvent.ReadyEvent -> lifecycleRegistry.postEvent(FcitxLifecycle.Event.ON_READY)
+            is FcitxEvent.ReadyEvent -> {
+                // 重启过的话，上次没打完的内容已经不在了
+                clientPreeditCached = FormattedText.Empty
+                inputPanelCached = FcitxEvent.InputPanelEvent.Data()
+                lifecycleRegistry.postEvent(FcitxLifecycle.Event.ON_READY)
+            }
             is FcitxEvent.IMChangeEvent -> inputMethodEntryCached = event.data
             is FcitxEvent.StatusAreaEvent -> {
                 val (actions, im) = event.data

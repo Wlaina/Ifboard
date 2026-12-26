@@ -540,6 +540,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private fun handleFcitxEvent(event: FcitxEvent<*>) {
         when (event) {
+            is FcitxEvent.ReadyEvent -> onEngineReady()
             is FcitxEvent.CommitStringEvent -> {
                 if (event.data.cursor == -1) commitTyped(event.data.text)
                 else commitText(event.data.text, event.data.cursor)
@@ -1553,6 +1554,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         postFcitxJob {
             // ensure InputContext has been created before focusing it
             activate(uid, pkgName)
+            engineBound = true
         }
         if (firstBindInput) {
             firstBindInput = false
@@ -1569,6 +1571,33 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             postFcitxJob {
                 if (enabledIme().any { it.uniqueName == im }) activateIme(im)
             }
+        }
+    }
+
+    /** 引擎接上过应用。之后再收到「就绪」，说明引擎中途重启过 */
+    @Volatile
+    private var engineBound = false
+
+    /**
+     * 引擎重启（下载语法模型、删词库、同步失败后重来……）会忘掉正在打字的应用，
+     * 而系统只在换应用时才来 [onBindInput]：不自己接回去，留在原来的应用里按键全没反应。
+     */
+    private fun onEngineReady() {
+        if (!engineBound) return
+        val uid = currentInputBinding?.uid ?: return
+        val pkgName = pkgNameCache.forUid(uid)
+        val flags = capabilityFlags
+        val typing = currentInputEditorInfo?.isTypeNull() == false
+        val im = AppPrefs.getInstance().internal.lastInputMethod.getValue()
+        // 没打完的字母引擎已经不记得了，留成普通文字，别让后面打的字把它盖掉
+        resetComposingState()
+        currentInputConnection?.finishComposingText()
+        postFcitxJob {
+            activate(uid, pkgName)
+            // 重启后引擎回到它自己的默认键盘
+            if (!flags.has(CapabilityFlag.Password) && enabledIme().any { it.uniqueName == im }) activateIme(im)
+            setCapFlags(flags)
+            if (typing) focus(true)
         }
     }
 

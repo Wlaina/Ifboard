@@ -40,6 +40,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.core.FormattedText
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.InputFeedbacks
@@ -1687,6 +1688,12 @@ class InputView(
 
     override fun handleFcitxEvent(it: FcitxEvent<*>) {
         when (it) {
+            is FcitxEvent.ReadyEvent -> {
+                // 引擎中途重启：没打完的拼音和候选已经作废，不清掉会一直停在栏上点不动
+                handleFcitxEvent(FcitxEvent.CandidateListEvent(FcitxEvent.CandidateListEvent.Data(0)))
+                handleFcitxEvent(FcitxEvent.ClientPreeditEvent(FormattedText.Empty))
+                handleFcitxEvent(FcitxEvent.InputPanelEvent(FcitxEvent.InputPanelEvent.Data()))
+            }
             is FcitxEvent.CandidateListEvent -> {
                 // 又开始打字了，候选要用这块地方
                 if (it.data.candidates.isNotEmpty() && predicting) hidePredictKeepingWord()
