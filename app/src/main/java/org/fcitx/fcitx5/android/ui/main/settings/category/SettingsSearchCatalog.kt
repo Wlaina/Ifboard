@@ -2086,6 +2086,15 @@ object SettingsSearchCatalog {
             keywords = "自动更新 检查更新 auto update zdgx"
         ),
         SearchableSettingItem(
+            id = "about_storage_usage",
+            category = SettingsCategory.About,
+            sectionTitle = "存储",
+            title = "空间占用",
+            subtitle = "查看词库、模型和缓存各占多少，可按需清理",
+            targetKey = "ifb_storage_usage",
+            keywords = "空间 占用 存储 大小 清理 缓存 太大 删除 释放 瘦身 内存 storage space size cache clean clear kj zy cc dx ql hc tt sc"
+        ),
+        SearchableSettingItem(
             id = "about_setup_guide",
             category = SettingsCategory.About,
             sectionTitle = "帮助与文档",

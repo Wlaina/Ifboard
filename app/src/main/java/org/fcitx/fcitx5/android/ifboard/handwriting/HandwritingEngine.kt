@@ -88,14 +88,23 @@ object HandwritingEngine {
         return Result(InkText.Steps(TOP, raw))
     }
 
+    @Volatile
+    var recognizing: Boolean = false
+        private set
+
     /**
      * 认出 [ink] 写的是什么，最可能的排前面；认不出来就是空的。
      * @param minHeight 一般的字大概有多高（像素），见 [Ink.raster]
      */
     suspend fun recognize(ink: List<Stroke>, minHeight: Float): List<String> = withContext(thread) {
         if (ink.isEmpty() || !load()) return@withContext emptyList()
-        touch()
-        InkText.tidy(read(ink, minHeight, 3)?.first.orEmpty()).take(MAX_CANDIDATES)
+        recognizing = true
+        try {
+            touch()
+            InkText.tidy(read(ink, minHeight, 3)?.first.orEmpty()).take(MAX_CANDIDATES)
+        } finally {
+            recognizing = false
+        }
     }
 
     private suspend fun read(ink: List<Stroke>, minHeight: Float, lines: Int): Pair<List<String>, Double>? {
