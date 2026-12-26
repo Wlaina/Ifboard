@@ -1,0 +1,11 @@
+{
+    "uniqueId": "rime/librime-predict",
+    "artifactVersion": "data-1.0",
+    "description": "statistics used to build the next-word table",
+    "name": "rime/librime-predict",
+    "website": "https://github.com/rime/librime-predict",
+    "tag": "native",
+    "licenses": [
+        "BSD-3-Clause"
+    ]
+}

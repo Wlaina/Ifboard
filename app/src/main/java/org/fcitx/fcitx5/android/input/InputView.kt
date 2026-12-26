@@ -1350,8 +1350,7 @@ class InputView(
                     startOfParent()
                     endOfParent()
                     bottomOfParent()
-                    leftMargin = 0
-                    bottomMargin = 0
+                    setFloatingMargins(0, 0)
                 }
             }
             // 拼音气泡要整个坐在直边上，压着圆角会漏出一个缺口

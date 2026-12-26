@@ -43,6 +43,10 @@
 
 各平台不一定同时更新。Windows 和 iPhone 请在「所有版本」里找最近一个带对应文件的版本。
 
+<!-- 国内网盘：填好链接后去掉这行注释的头尾就会显示
+从 GitHub 下载太慢的话，也可以用国内网盘：[网盘名](链接)（提取码：xxxx）。网盘里的文件和 GitHub 上的一样，更新可能晚一点。
+-->
+
 - **Android**：首次打开有新手引导。小米、vivo 等手机上，如果键盘上的按钮没反应，请允许「后台弹出界面」。小米、红米可以在系统设置的「全面屏键盘优化」里选「多功能键盘」，显示系统自带的底部功能条。
 - **Windows**：双击安装，详见 [Windows 说明](windows/README.md)。
 - **iPhone**：需要用 Sideloadly 或 SideStore 自行签名。安装后在「设置 → 通用 → 键盘 → 键盘」里添加 Ifboard；同步剪贴板需要打开「允许完全访问」。
@@ -103,6 +107,7 @@
 - [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0，离线语音识别引擎）
 - [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv6 小号识别模型（Apache-2.0，手写认字用，不随安装包分发，由应用下载；字表 `handwriting_chars.txt` 取自它的配置）、[ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）
 - [browsermt/bergamot-translator](https://github.com/browsermt/bergamot-translator)（MPL-2.0，离线翻译引擎，用 `ifboard/offline-translate/build.sh` 从官方源码编译）、[Mozilla 翻译模型](https://github.com/mozilla/translations)（MPL-2.0，不随安装包分发，由应用从 Mozilla 服务器下载）
+- 联想词表 `ifboard/predict/predict.dat` 用 [librime-predict](https://github.com/rime/librime-predict) 的统计数据（BSD-3-Clause）、雾凇词库和 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）生成
 - 英文词频 `ifboard/data/ifb_en_freq.tsv` 取自 [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/) `en_US_wordlist`（Apache-2.0，见 `ifboard/data/NOTICE.LatinIME`）
 - [Google Sans](https://github.com/googlefonts/googlesans)（SIL OFL 1.1）、[Material Symbols](https://github.com/google/material-design-icons)（Apache-2.0）
 - 本项目与 Google、Gboard 无关联；文中提及仅用于描述交互与尺寸参照标准。
