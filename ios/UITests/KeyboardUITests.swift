@@ -606,71 +606,41 @@ final class KeyboardUITests: XCTestCase {
     }
 
     /// 主屏幕下拉搜索里也要能用 Ifboard
-    /// 排查用：反复进出下拉搜索，看是系统没切还是键盘没起来
-    func testHomeSearchLoop() {
-        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let search = XCUIApplication(bundleIdentifier: "com.apple.Spotlight")
-        func ours() -> Bool {
-            search.descendants(matching: .any).matching(NSPredicate(format: "label IN {'切换到英文', '切换到中文'}")).firstMatch.exists
-        }
-        func globe() -> XCUIElement {
-            search.buttons.matching(NSPredicate(format: "identifier == 'Next keyboard' OR label IN {'Next keyboard', '下一个键盘'}")).firstMatch
-        }
-        for r in 1...6 {
-            open()
-            XCUIDevice.shared.press(.home)
-            sleep(2)
-            home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-                .press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)))
-            sleep(3)
-            var log = "进来=\(ours())"
-            for i in 1...3 where !ours() {
-                if globe().exists { globe().tap() }
-                sleep(2)
-                log += " 点\(i)=\(ours())"
-            }
-            if !ours(), globe().exists {
-                globe().press(forDuration: 1.2)
-                sleep(1)
-                shot("循环\(r)-长按")
-                let pick = [search, home].map { $0.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ifboard'")).firstMatch }.first { $0.exists }
-                log += " 菜单里有=\(pick != nil)"
-                pick?.tap()
-                sleep(3)
-                log += " 选了=\(ours())"
-            }
-            shot("循环\(r)")
-            print("下拉搜索循环 \(r)：\(log)")
-        }
-    }
     func testHomeSearch() {
-        open()
-        XCUIDevice.shared.press(.home)
-        sleep(2)
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let from = home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        from.press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)))
-        sleep(3)
         let search = XCUIApplication(bundleIdentifier: "com.apple.Spotlight")
         func ourKey() -> Bool {
             [search, home].contains {
                 $0.descendants(matching: .any).matching(NSPredicate(format: "label IN {'切换到英文', '切换到中文'}")).firstMatch.exists
             }
         }
-        shot("下拉搜索-1")
-        for i in 2...4 where !ourKey() {
-            for host in [search, home] {
-                let globe = host.buttons.matching(NSPredicate(format: "identifier == 'Next keyboard' OR label IN {'Next keyboard', '下一个键盘'}")).firstMatch
-                if globe.exists { globe.tap(); break }
-            }
+        // 刚装好或更新后，一直在后台的搜索还记着旧的安装编号，第一次叫不出第三方键盘
+        // （系统日志：no such plugin (uuid not found)），再进一次就好。第二次还没有才算坏
+        var ok = false
+        for round in 1...2 where !ok {
+            open()
+            XCUIDevice.shared.press(.home)
             sleep(2)
-            shot("下拉搜索-\(i)")
+            let from = home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)))
+            sleep(3)
+            shot("下拉搜索-\(round)-1")
+            for i in 2...3 where !ourKey() {
+                for host in [search, home] {
+                    let globe = host.buttons.matching(NSPredicate(format: "identifier == 'Next keyboard' OR label IN {'Next keyboard', '下一个键盘'}")).firstMatch
+                    if globe.exists { globe.tap(); break }
+                }
+                sleep(2)
+                shot("下拉搜索-\(round)-\(i)")
+            }
+            ok = ourKey()
+            print("下拉搜索 第 \(round) 次：\(ok)")
         }
         let tree = XCTAttachment(string: search.debugDescription)
         tree.name = "搜索界面"
         tree.lifetime = .keepAlways
         add(tree)
-        XCTAssertTrue(ourKey(), "下拉搜索里没有 Ifboard")
+        XCTAssertTrue(ok, "下拉搜索里没有 Ifboard")
     }
 
     // MARK: 翻译

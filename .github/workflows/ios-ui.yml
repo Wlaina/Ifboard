@@ -133,7 +133,7 @@ jobs:
           import re
           lines = open('all.log', errors='ignore').read().splitlines()
           keep = [l[:600] for l in lines if not re.search(r'CoreText|CFPasteboard|nw_|boringssl|com.apple.dt.xctest|AXElement|AX element|com.apple.Accessibility|com.apple.accessibility|CoreAnimation', l)]
-          open('shots/keyboard.log', 'w').write('\n'.join(keep[-600000:]))
+          open('shots/keyboard.log', 'w').write('\n'.join(keep[-200000:]))
           print('log lines', len(lines), 'kept', len(keep))
           PY
           cp ui.log shots/; cp ~/Library/Logs/DiagnosticReports/Ifboard*.ips shots/ 2>/dev/null
