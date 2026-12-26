@@ -34,7 +34,8 @@ jobs:
           - device: iPad Air 2
             os: '15'
             only: testPinyin testHideAndReturn testPadLayout testHomeSearch testPanels testSettingsPages testTurnedOffSchemaStaysOff
-    runs-on: macos-15
+    # 只测几项时，另外几台不占苹果服务器的名额
+    runs-on: ${{ contains(github.event.head_commit.message, '[只测 ') && matrix.device != 'iPhone 13 mini' && 'ubuntu-latest' || 'macos-15' }}
     timeout-minutes: 100
     env:
       # 提交说明里写 [只测 testA testB]：只在 iPhone 13 mini 上跑这几项，查问题时不用等全套
