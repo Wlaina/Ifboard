@@ -64,6 +64,16 @@ class CategoryAboutFragment : CategoryPreferenceFragment() {
             )
         }
 
+        screen.addSection("存储") {
+            addKeyedPreference(
+                key = "ifb_storage_usage",
+                title = "空间占用",
+                summary = "查看词库、模型和缓存各占多少，可按需清理"
+            ) {
+                navigateWithAnim(SettingsRoute.StorageUsage)
+            }
+        }
+
         screen.addSection("帮助与文档") {
             addKeyedPreference(
                 key = "ifb_about_setup_guide",

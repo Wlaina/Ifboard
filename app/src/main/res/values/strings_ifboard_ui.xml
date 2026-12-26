@@ -55,6 +55,7 @@
     <string name="ifb_route_schemas">Input schemas</string>
     <string name="ifb_route_fuzzy">Fuzzy Pinyin</string>
     <string name="ifb_route_add_language">Add languages &amp; keyboards</string>
+    <string name="ifb_route_storage_usage">Storage usage</string>
 
     <string name="ifb_clipboard_keep">Keep clipboard history for</string>
     <string name="ifb_keep_1h">1 hour</string>

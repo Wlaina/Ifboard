@@ -1865,6 +1865,9 @@ object ClipSync {
     /** 正在进行的传输数：有传输时不因键盘收起而断开 */
     private val activeTransfers = java.util.concurrent.atomic.AtomicInteger(0)
 
+    /** 当前是否有正在进行的文件传输（供空间清理判断是否跳过传输临时目录） */
+    val hasActiveTransfers: Boolean get() = activeTransfers.get() > 0 || cfXferBusy.isNotEmpty()
+
     /** 点了「接收文件」后保持连接到这个时间 */
     @Volatile
     private var holdUntilMs = 0L

@@ -55,6 +55,7 @@
     <string name="ifb_route_schemas">输入方案</string>
     <string name="ifb_route_fuzzy">模糊音</string>
     <string name="ifb_route_add_language">添加语言和键盘</string>
+    <string name="ifb_route_storage_usage">空间占用</string>
 
     <string name="ifb_clipboard_keep">剪贴板记录保留多久</string>
     <string name="ifb_keep_1h">1 小时</string>

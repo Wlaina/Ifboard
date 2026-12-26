@@ -60,6 +60,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.category.KeySwipeFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.KeyboardStoreFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.QuickActionFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.SchemaFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.StorageUsageFragment
 import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
@@ -161,6 +162,9 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data object KeyboardStore : SettingsRoute()
+
+    @Serializable
+    data object StorageUsage : SettingsRoute()
 
     /* ========== Fcitx ========== */
 
@@ -403,6 +407,9 @@ sealed class SettingsRoute : Parcelable {
             }
             fragment<KeyboardStoreFragment, KeyboardStore> {
                 label = ctx.getString(R.string.ifb_route_add_language)
+            }
+            fragment<StorageUsageFragment, StorageUsage> {
+                label = ctx.getString(R.string.ifb_route_storage_usage)
             }
 
             /* ========== Fcitx ========== */

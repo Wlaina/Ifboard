@@ -172,6 +172,17 @@ object OfflineTranslate {
     private val engines = LinkedHashMap<String, Long>()
     private var idleJob: Job? = null
 
+    /** 当前是否正在执行离线翻译 */
+    val isTranslating: Boolean get() = engineLock.isLocked
+
+    /** 指定语言包是否正在排队或下载 */
+    fun isDownloading(lang: String): Boolean =
+        _states.value[lang].let { it is State.Waiting || it is State.Downloading }
+
+    /** 是否有任意离线翻译语言包正在排队或下载 */
+    val hasActiveDownloads: Boolean
+        get() = _states.value.values.any { it is State.Waiting || it is State.Downloading }
+
     /** 停用多久后放掉引擎：用着时占两百多 MB 内存，重新加载只要 0.2 秒 */
     private const val IDLE_MS = 45_000L
 
