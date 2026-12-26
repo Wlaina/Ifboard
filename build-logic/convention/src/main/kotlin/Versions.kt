@@ -18,7 +18,7 @@ object Versions {
 
     // NOTE: increase this value to bump version code
     // Ifboard 1.7.2
-    const val baseVersionCode = 207
+    const val baseVersionCode = 208
     const val baseVersionName = "0.1.3"
 
     val supportedABIs = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")

@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.SubtypeManager
+import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import timber.log.Timber
 import java.io.File
@@ -136,6 +137,24 @@ object FcitxChineseData {
 
     private suspend fun toast(ctx: Context, text: String) = withContext(Dispatchers.Main) {
         Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * 启用着、但词库不在的输入法（换手机恢复了备份，或数据被清理软件删了）：
+     * 切过去打出来的是原样字母，不如先停用，告诉用户去哪里下载。引擎就绪后调用。
+     */
+    suspend fun dropMissing(ctx: Context, api: FcitxAPI) {
+        // 配置和词库放在同一个地方，配置都读不到就是存储还没准备好，不能当成词库没了
+        if (!File(ctx.getExternalFilesDir(null) ?: return, "config/profile").exists() || busy || JapaneseDict.busy) return
+        val missing = buildMap {
+            if (!installed(ctx)) putAll(imes)
+            if (!JapaneseDict.installed(ctx)) put(JapaneseDict.IME, "日语")
+        }
+        val now = api.enabledIme().map { it.uniqueName }
+        val gone = now.filter { it in missing }
+        if (gone.isEmpty()) return
+        api.setEnabledIme((now - gone.toSet()).ifEmpty { listOf("rime") }.toTypedArray())
+        toast(ctx, "「${gone.joinToString("、") { missing.getValue(it) }}」的词库不在了，先停用。要用的话，到「添加语言和键盘」里下载")
     }
 
     /** 返回原来是不是启用着 */
