@@ -555,7 +555,7 @@ class SetupGuideFragment : Fragment() {
         switch("英文自动纠正", "按空格时改正拼错的单词", kb.englishAutoCorrect)
         val next = ui.toggle(this, "自动联想", "打完一个词，接着猜下一个词。全在手机上算，不联网", NextWords.enabled(requireContext())) {
             NextWords.setEnabled(requireContext(), it)
-            if (it) NextWords.prepare(requireContext()) else NextWords.release()
+            if (it) NextWords.start(requireContext()) else NextWords.release()
         }
         habitRefresh += { context?.let { c -> next.show(NextWords.enabled(c)) } }
         ui.label(this, "键盘上显示什么")
@@ -589,7 +589,7 @@ class SetupGuideFragment : Fragment() {
         switch("符号和数字分成两个键", "「?123」变成「符」和「123」，各去各的键盘", kb.splitSymbolKey, more)
         switch("地球键", "点一下切换中英文。常用的不止两种时，可以在「输入方案与语言」里改成只在最近两种之间切", kb.showLangSwitchKey, more)
         val endVoice = ui.toggle(
-            more, "语音按钮", "菜单栏最右边放麦克风；关掉就换成「收起键盘」",
+            more, "语音按钮", "菜单栏最右边放麦克风，点一下开始听，也可以按住说、松手停；关掉就换成「收起键盘」",
             kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice
         ) { kb.toolbarEndButton.setValue(if (it) ToolbarEndButton.Voice else ToolbarEndButton.HideKeyboard) }
         habitRefresh += { endVoice.show(kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice) }

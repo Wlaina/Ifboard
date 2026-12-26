@@ -36,7 +36,7 @@ object QuickActionLayout {
     val DEFAULT_TILES: List<String> = listOf(
         Type.SyncDict, Type.OneHanded, Type.TextEditing, Type.SwitchInputMethod, Type.FloatingKeyboard,
         Type.ClipSync, Type.Transfer, Type.AutoSpace, Type.ThemeList, Type.AppColor,
-        Type.Resize, Type.Handwriting, Type.Phrases, Type.HideKeyboard, Type.InputMethod, Type.Keyboard, Type.ReloadConfig, Type.PasswordManager
+        Type.Resize, Type.Voice, Type.Handwriting, Type.Phrases, Type.HideKeyboard, Type.InputMethod, Type.Keyboard, Type.ReloadConfig, Type.PasswordManager
     ).map { key(it) }
 
     /** 默认不显示、可在编辑页里拖出来的功能 */

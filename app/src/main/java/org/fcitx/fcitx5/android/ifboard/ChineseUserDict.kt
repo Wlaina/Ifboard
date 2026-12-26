@@ -21,7 +21,8 @@ object ChineseUserDict {
     private const val SUFFIX = ".userdb.txt"
     private const val DELETE_DIR = "ifboard-delete"
 
-    private fun ownDir(ctx: Context): File? =
+    /** 本机打过的词的快照放在哪；还没有设备号时为空 */
+    internal fun ownDir(ctx: Context): File? =
         IfboardSync.installationId(ctx)?.let { File(WordLearner.rimeDir(ctx), "sync/$it") }
 
     /**
@@ -51,20 +52,54 @@ object ChineseUserDict {
         forEachRow(dir) { db, line, tab, text, count -> if (text == word) add(Row(db, line.substring(0, tab), text, count)) }
     }
 
+    /**
+     * 打过两次以上的词和它现在的分量，给自动联想用。
+     * 分量是 Rime 自己记的「最近用得多不多」（d），隔得越久越小，t 是上次更新时的刻度。
+     */
+    internal fun habits(dir: File): Map<String, Float> {
+        val out = HashMap<String, Float>()
+        val files = dir.listFiles { f -> f.name.endsWith(SUFFIX) && f.name != "ifb_learn$SUFFIX" }.orEmpty()
+        for (f in files) {
+            val tick = f.useLines { l -> l.takeWhile { it.startsWith("#") }.firstOrNull { it.startsWith("#@/tick\t") } }
+                ?.substringAfter('\t')?.trim()?.toLongOrNull() ?: 0L
+            forEachRow(f) { line, tab, text, count ->
+                if (count < 2 || text.length !in 2..MAX_HABIT || !text.all { it in '\u3400'..'\u9fff' }) return@forEachRow
+                val at = tab + 1 + text.length
+                val d = field(line, " d=", at)?.toFloatOrNull() ?: return@forEachRow
+                val age = (tick - (field(line, " t=", at)?.toLongOrNull() ?: tick)).coerceAtLeast(0L)
+                out.merge(text, d * kotlin.math.exp(-age / 200f), ::maxOf)
+            }
+        }
+        return out
+    }
+
+    private fun field(line: String, name: String, from: Int): String? {
+        val i = line.indexOf(name, from)
+        if (i < 0) return null
+        val end = line.indexOf(' ', i + name.length).let { if (it < 0) line.length else it }
+        return line.substring(i + name.length, end)
+    }
+
+    private const val MAX_HABIT = 6
+
     /** 词库有上万行，逐行读、不建中间列表，省内存。编码是 line 里第 tab 个字符之前的部分 */
     private inline fun forEachRow(dir: File, action: (db: String, line: String, tab: Int, text: String, count: Int) -> Unit) {
         val files = dir.listFiles { f -> f.name.endsWith(SUFFIX) && f.name != "ifb_learn$SUFFIX" }.orEmpty()
         for (f in files) {
             val db = f.name.removeSuffix(SUFFIX)
-            f.useLines { lines ->
-                for (line in lines) {
-                    if (line.startsWith("#")) continue
-                    val t1 = line.indexOf('\t')
-                    val t2 = line.indexOf('\t', t1 + 1)
-                    if (t1 < 0 || t2 < 0) continue
-                    val text = line.substring(t1 + 1, t2)
-                    if (isChineseWord(text)) action(db, line, t1, text, countOf(line, t2 + 1))
-                }
+            forEachRow(f) { line, tab, text, count -> action(db, line, tab, text, count) }
+        }
+    }
+
+    private inline fun forEachRow(f: File, action: (line: String, tab: Int, text: String, count: Int) -> Unit) {
+        f.useLines { lines ->
+            for (line in lines) {
+                if (line.startsWith("#")) continue
+                val t1 = line.indexOf('\t')
+                val t2 = line.indexOf('\t', t1 + 1)
+                if (t1 < 0 || t2 < 0) continue
+                val text = line.substring(t1 + 1, t2)
+                if (isChineseWord(text)) action(line, t1, text, countOf(line, t2 + 1))
             }
         }
     }

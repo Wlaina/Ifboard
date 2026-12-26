@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 按住空格说话。松开上屏，往上滑再松开就取消；说话时字母区盖一张小卡片，声波跟着声音动。
+ * Ifboard: 按住空格或麦克风说话。松开上屏，往上滑再松开就取消；说话时字母区盖一张小卡片，声波跟着声音动。
  */
 package org.fcitx.fcitx5.android.input.inline
 
@@ -22,11 +22,14 @@ import splitties.dimensions.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** 空格键按住以后的几件事，由 [org.fcitx.fcitx5.android.input.InputView] 实现 */
+/** 空格键、麦克风按住以后的几件事，由 [org.fcitx.fcitx5.android.input.InputView] 实现 */
 interface HoldVoice {
-    /** @return 真的开始按住说话了；false 表示不用管后面的手指动作 */
-    fun start(): Boolean
-    /** 手指离空格键上沿有多高（像素，在键里面是负数） */
+    /**
+     * @param fromBar 按的是菜单栏上的麦克风
+     * @return 真的开始按住说话了；false 表示不用管后面的手指动作
+     */
+    fun start(fromBar: Boolean = false): Boolean
+    /** 手指离按着的那个键的上沿有多高（像素，在键里面是负数） */
     fun move(above: Float)
     fun end()
 }

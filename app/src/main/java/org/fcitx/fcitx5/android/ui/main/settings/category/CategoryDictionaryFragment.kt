@@ -135,13 +135,17 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
 
         screen.addSection("自动联想") {
             addPreference(switch(NextWords.PREF, "猜下一个词", "打完一个词，菜单栏上接着给出可能的下一个词。前面没有字时不出；全在手机上算，不联网", false) {
-                if (it) NextWords.prepare(ctx) else NextWords.release()
+                if (it) NextWords.start(ctx) else NextWords.release()
                 renderPredict(it)
             })
             predictAmount = addKeyedPreference(NextWords.PREF_AMOUNT, "出多少") { choosePredictAmount() }
-            predictLearn = switch(NextWords.PREF_LEARN, "记住你常接的词", "同样的两个词连着打过两次，下次就排在前面", true) {}.also { addPreference(it) }
+            predictLearn = switch(NextWords.PREF_LEARN, "跟着我的习惯", "先出你打过的词，和「学到的词」是同一份；两个词连着打过两次，下次也排在前面。关掉就只用自带的数据", true) {
+                NextWords.reloadHabits(ctx)
+            }.also { addPreference(it) }
             predictHidden = addKeyedPreference("ifb_predict_hidden", "不再显示的词") { editPredictHidden() }
             predictClear = addKeyedPreference("ifb_predict_clear", "清空联想记录") { clearPredict() }
+            // 没打开时一开始就收着，不然进页面会弹一下再收回去
+            showPredict(NextWords.enabled(ctx))
         }
 
         screen.addSection("补全与短语") {
@@ -612,15 +616,18 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             setOnPreferenceChangeListener { _, v -> onChange(v == true); true }
         }
 
+    private fun showPredict(on: Boolean) =
+        listOf(predictAmount, predictLearn, predictHidden, predictClear).forEach { it?.isVisible = on }
+
     private fun renderPredict(on: Boolean = context?.let(NextWords::enabled) == true) {
         val ctx = context ?: return
-        listOf(predictAmount, predictLearn, predictHidden, predictClear).forEach { it?.isVisible = on }
+        showPredict(on)
         predictAmount?.summary = NextWords.amount(ctx).let { "${it.title}：${it.summary}" }
         val app = ctx.applicationContext
         lifecycleScope.launch {
             val (hidden, learned) = withContext(Dispatchers.IO) { NextWords.hidden(app).size to NextWords.learnedCount(app) }
             predictHidden?.summary = if (hidden == 0) "长按联想出来的词，可以让它以后不再出现" else "$hidden 个，点按可以放回来"
-            predictClear?.summary = if (learned == 0) "还没有记录" else "记了 $learned 种接法，点按清空"
+            predictClear?.summary = if (learned == 0) "还没有记录" else "记了 $learned 条，点按清空"
             predictClear?.isEnabled = learned > 0
         }
     }

@@ -445,6 +445,9 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         idleUi.buttonsUi.setEntries(layout.toolbar.mapNotNull { all[it] }) { btn, entry ->
             if (entry is StatusAreaEntry.Android && entry.type == StatusAreaEntry.Android.Type.Undo) {
                 bindUndoButton(btn)
+            } else if (entry is StatusAreaEntry.Android && entry.type == StatusAreaEntry.Android.Type.Voice) {
+                btn.setOnClickListener { v -> quickActions.perform(entry, v) }
+                bindHoldToTalk(btn)
             } else {
                 btn.setOnClickListener { v ->
                     // 按当前条目执行（开关类条目的状态可能已经变了）
@@ -468,6 +471,43 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     override fun onStatusAreaUpdate(actions: Array<org.fcitx.fcitx5.android.core.Action>) {
         lastStatusActions = actions
         refreshToolbar()
+    }
+
+    /** 麦克风：点一下开始听、说完自己停；按住说话，松手就停并上屏，往上滑再松手是取消 */
+    private fun bindHoldToTalk(btn: ToolButton) {
+        var talking = false
+        fun end() {
+            if (!talking) return
+            talking = false
+            inputView.holdVoice.end()
+            // 控件还要用这个标记收尾，等这次触摸处理完再关
+            btn.post { btn.dragAfterLongPress = false }
+        }
+        val usual = btn.onGestureListener
+        btn.setOnLongClickListener {
+            talking = inputView.holdVoice.start(fromBar = true)
+            btn.dragAfterLongPress = talking
+            true
+        }
+        btn.onGestureListener = CustomGestureView.OnGestureListener { v, e ->
+            when {
+                !talking -> usual?.onGesture(v, e) ?: false
+                e.type == CustomGestureView.GestureType.Move -> {
+                    inputView.holdVoice.move(-e.y)
+                    true
+                }
+                e.type == CustomGestureView.GestureType.Up -> {
+                    end()
+                    true
+                }
+                else -> false
+            }
+        }
+        // 说着话键盘换了一套，不会再收到松手
+        btn.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) = end()
+        })
     }
 
     /** 撤销键：点按撤销，长按弹出「回退 / 前进」菜单并可滑动选择 */
@@ -547,6 +587,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 swipeThresholdY = dp(HEIGHT.toFloat())
                 swipeThresholdX = swipeThresholdY
                 onGestureListener = swipeHideKeyboardCallback
+                bindHoldToTalk(this)
             }
             inlineSuggestionsBar.onSwipedAway = { setInlineShown(false) }
             for (b in listOf(autofillKey, autofillSlot, autofillNumberKey)) b.setOnClickListener {
@@ -920,15 +961,16 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         voiceCheckedAt = android.os.SystemClock.uptimeMillis()
     }
 
-    /** 不靠麦克风按钮，直接开始语音输入。密码框里不开 */
-    fun startVoice() {
-        if (lastCapFlags?.has(CapabilityFlag.Password) == true) return
+    /** 不靠麦克风按钮，直接开始语音输入。密码框里不开，返回 false */
+    fun startVoice(): Boolean {
+        if (lastCapFlags?.has(CapabilityFlag.Password) == true) return false
         if (builtinVoiceCached == null) refreshVoiceAvailabilityNow()
         if (builtinVoiceCached == true || voiceInputSubtype == null) inputView.voiceBar.start()
         else switchToVoiceInputCallback.onClick(view)
+        return true
     }
 
-    /** 按住空格说话。@return 真的开始听了；换成别的语音输入法时松手就管不着了 */
+    /** 按住空格或麦克风说话。@return 真的开始听了；换成别的语音输入法时松手就管不着了 */
     fun startHeldVoice(): Boolean {
         if (lastCapFlags?.has(CapabilityFlag.Password) == true) return false
         if (builtinVoiceCached == null) refreshVoiceAvailabilityNow()
@@ -951,6 +993,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 else -> switchToVoiceInputCallback
             }
         )
+        // 换成「收起键盘」时没有长按
+        idleUi.hideKeyboardButton.longPressEnabled = shouldShowVoiceInput
     }
 
     override fun onPreeditEmptyStateUpdate(empty: Boolean) {

@@ -96,6 +96,8 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
             aiSetupPref = addKeyedPreference("ifb_voice_ai_setup", "AI 接口") { navigateWithAnim(SettingsRoute.CategoryAi()) }
             aiModelPref = addKeyedPreference(VoiceAi.PREF_MODEL, "听录音用的模型") { editModel() }
         }
+        // 只看两个文件夹，很快。等到后台读完再显示的话，进页面后一排选项会突然冒出来
+        disk = readDisk(requireContext())
         render()
     }
 
@@ -137,13 +139,14 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
     private var disk: Map<VoiceModel, Long>? = null
     private var diskJob: Job? = null
 
+    private fun readDisk(app: android.content.Context) =
+        listOf(OfflineVoiceModel, PreciseVoiceModel).filter { it.installed(app) }.associateWith { it.sizeOnDisk(app) }
+
     private fun refreshDisk() {
         if (diskJob?.isActive == true) return
         val app = context?.applicationContext ?: return
         diskJob = lifecycleScope.launch {
-            disk = withContext(Dispatchers.IO) {
-                listOf(OfflineVoiceModel, PreciseVoiceModel).filter { it.installed(app) }.associateWith { it.sizeOnDisk(app) }
-            }
+            disk = withContext(Dispatchers.IO) { readDisk(app) }
             render()
         }
     }

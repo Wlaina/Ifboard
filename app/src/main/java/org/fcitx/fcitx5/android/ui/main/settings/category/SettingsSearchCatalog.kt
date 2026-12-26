@@ -375,7 +375,7 @@ object SettingsSearchCatalog {
             title = "最右边的按钮",
             subtitle = "放麦克风，或换成收起键盘",
             targetKey = "ifb_toolbar_end_button",
-            keywords = "语音 麦克风 听写 收起 放下 隐藏 键盘 voice mic hide yy mkf sq"
+            keywords = "语音 麦克风 听写 按住说话 长按 收起 放下 隐藏 键盘 voice mic hold hide yy mkf sq"
         ),
         SearchableSettingItem(
             id = "common_preferred_voice",
@@ -1965,6 +1965,15 @@ object SettingsSearchCatalog {
             subtitle = "少一点、适中、多一点",
             targetKey = "ifb_predict_amount",
             keywords = "自动联想 联想 强度 数量 个数 太多 predict lx qd"
+        ),
+        SearchableSettingItem(
+            id = "dict_predict_learn",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "自动联想",
+            title = "跟着我的习惯",
+            subtitle = "先出你打过的词",
+            targetKey = "ifb_predict_learn",
+            keywords = "自动联想 联想 习惯 学习 记住 学到的词 predict learn lx xg xx"
         ),
         SearchableSettingItem(
             id = "dict_predict_hidden",

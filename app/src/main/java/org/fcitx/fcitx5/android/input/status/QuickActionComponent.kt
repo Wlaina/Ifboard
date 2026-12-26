@@ -193,6 +193,11 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             Type.TextEditing -> windowManager.attachWindow(TextEditingWindow())
             Type.Handwriting -> windowManager.attachWindow(HandwritingWindow())
             Type.Phrases -> windowManager.attachWindow(org.fcitx.fcitx5.android.input.phrase.PhraseWindow())
+            Type.Voice -> {
+                // 说话时要能看到、能用字母键盘
+                windowManager.attachWindow(KeyboardWindow)
+                if (!inputView.startVoiceInput()) toast("密码框里不能用语音输入")
+            }
             Type.HideKeyboard -> service.requestHideSelf(0)
             Type.EditLayout -> windowManager.attachWindow(QuickActionEditWindow())
             Type.OneHanded -> {

@@ -71,6 +71,7 @@ object QuickActionCatalog {
         }
         add(entry(Type.Resize, "键盘大小", R.drawable.ic_gb_height))
         if (HandwritingEngine.supported) add(entry(Type.Handwriting, "手写", R.drawable.ic_ifb_handwriting))
+        add(entry(Type.Voice, "语音输入", R.drawable.ic_gb_mic))
         add(entry(Type.Phrases, "快捷短语", R.drawable.ic_baseline_format_quote_24))
         add(entry(Type.HideKeyboard, "收起键盘", R.drawable.ic_baseline_keyboard_arrow_down_24))
         // 地球图标留给「切换输入法」，这里用调节图标，免得两个一样

@@ -223,14 +223,17 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         refresh()
     }
 
-    /** 上次在后台读到的配对与同步状态，先拿它显示，免得页面闪一下 */
-    private var lastState: Pair<Boolean, Boolean>? = null
+    /** 上次读到的配对与同步状态，先拿它显示，免得一堆选项露一下又收回去。存下来，重开软件也有 */
+    private var lastState: Pair<Boolean, Boolean>
+        get() = uiState?.let { it.getBoolean("paired", false) to it.getBoolean("dict", false) } ?: (false to false)
+        set(v) { uiState?.edit()?.putBoolean("paired", v.first)?.putBoolean("dict", v.second)?.apply() }
+    private val uiState get() = context?.applicationContext?.getSharedPreferences("ifb_sync_page", Context.MODE_PRIVATE)
     private var refreshJob: kotlinx.coroutines.Job? = null
 
     /** 配对钥匙和 WebDAV 密码要经 Keystore 解密，放到后台读，读完再刷新页面 */
     private fun refresh() {
         val app = context?.applicationContext ?: return
-        lastState?.let { (p, d) -> render(p, d) }
+        lastState.let { (p, d) -> render(p, d) }
         refreshJob?.cancel()
         refreshJob = lifecycleScope.launch {
             val state = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

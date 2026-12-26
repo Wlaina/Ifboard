@@ -392,6 +392,7 @@ class InputView(
         if (voiceBarLazy.isInitialized() && voiceBar.active) return
         lastCommitted = text
         val before = textBefore() ?: return
+        if (predictLearns) NextWords.onWord(context, text)
         // 中间挪过光标的话，两个词并不挨着
         if (predictLearns && previous.isNotEmpty() && before.endsWith(previous + text)) NextWords.onTyped(context, previous, text)
         predictAfter(text, before)
@@ -455,7 +456,7 @@ class InputView(
                 if (!predictBarLazy.value.drop(s)) endPredict()
             }
             menu.item("以后不再显示") {
-                NextWords.hide(context, s.word)
+                NextWords.hide(context, s)
                 if (!predictBarLazy.value.drop(s)) endPredict()
             }
             menu.item("关掉自动联想") {
@@ -467,7 +468,7 @@ class InputView(
         }
     }
 
-    /** 长按空格、字母键滑动动作：和点麦克风按钮一样 */
+    /** 长按空格、字母键滑动动作、磁贴：和点麦克风按钮一样。密码框里开不了，返回 false */
     fun startVoiceInput() = kawaiiBar.startVoice()
 
     private val holdVoiceCard by lazy {
@@ -483,16 +484,16 @@ class InputView(
         }
     }
 
-    /** 按住空格说话：卡片盖住字母区，空格那一排露着 */
+    /** 按住说话。按的是空格时，卡片盖住字母区，空格那一排露着；按的是菜单栏的麦克风时整个盖住 */
     val holdVoice = object : org.fcitx.fcitx5.android.input.inline.HoldVoice {
-        override fun start(): Boolean {
+        override fun start(fromBar: Boolean): Boolean {
             voiceBar.onLevel = { holdVoiceCard.level(it) }
             voiceBar.onHoldEnd = { holdVoiceCard.hide() }
             if (!kawaiiBar.startHeldVoice()) return false
             val h = windowManager.view.height
             holdVoiceCard.updateLayoutParams<LayoutParams> {
                 val m = dp(6)
-                setMargins(m, m, m, h / 4 + m)
+                setMargins(m, m, m, if (fromBar) m else h / 4 + m)
             }
             holdVoiceCard.show()
             return true

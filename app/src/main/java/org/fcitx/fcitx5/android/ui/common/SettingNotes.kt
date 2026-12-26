@@ -32,7 +32,7 @@ object SettingNotes {
         "popup_on_key_press" to "按下时在上方放大显示这个字符",
         "ifb_caps_separator" to "全拼打字途中，大写键先当分词键用，把 xian 分成 xi an",
         "keep_keyboard_letters_uppercase" to "只改键帽样子，打出来的大小写不变",
-        "ifb_toolbar_end_button" to "放麦克风，或点一下就收起键盘。另一个可以在「调整菜单栏和磁贴」里另外放",
+        "ifb_toolbar_end_button" to "放麦克风（点一下开始听，按住说、松手停），或点一下就收起键盘。另一个可以在「调整菜单栏和磁贴」里另外放",
         "ifb_floating_opacity" to "悬浮时能透出后面的内容，数字越小越透。横屏和竖屏分开调",
         "ifb_landscape_floating" to "手机横过来，键盘就变成悬浮的小窗口，玩游戏、发弹幕时少挡画面",
         "ifb_landscape_floating_remember" to "上次横屏时停靠了，下次就还是停靠；关着就每次横过来都悬浮",

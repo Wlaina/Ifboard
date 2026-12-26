@@ -55,20 +55,19 @@ class ToolButton(context: Context) : CustomGestureView(context) {
     fun iconAnimate(): ViewPropertyAnimator = image.animate()
 
     fun setCircleBackground(@ColorInt color: Int?) {
+        val lp = image.layoutParams as LayoutParams
         if (color == null) {
             image.background = null
             image.padding = dp(8)
-            image.translationX = 0f
-            image.layoutParams = image.layoutParams.apply { width = wrapContent; height = wrapContent }
+            image.layoutParams = lp.apply { width = wrapContent; height = wrapContent; setMargins(0, 0, 0, 0) }
         } else {
             image.background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(color)
             }
-            // Gboard: 34dp circle, centered slightly left of the button slot
+            // 按住时外面有一圈光晕，以按钮正中为圆心；圆底四边留一样宽，两个圆才同心
             image.padding = dp(5)
-            image.layoutParams = image.layoutParams.apply { width = dp(34); height = dp(34) }
-            image.translationX = -dp(1).toFloat()
+            image.layoutParams = lp.apply { width = LayoutParams.MATCH_PARENT; height = LayoutParams.MATCH_PARENT; dp(3).let { setMargins(it, it, it, it) } }
         }
     }
 

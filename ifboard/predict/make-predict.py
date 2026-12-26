@@ -67,6 +67,20 @@ for h,l in ext.items():
     add=[(w,0.05 if i<2 and h not in out else 0.02) for i,(w,f) in enumerate(l) if w not in have][:3 if h in out else 5]
     if add: out.setdefault(h,[]); out[h]+=add; n+=len(add)
 print('ext',n)
+# 前文只有一个字时，统计数据里多是半截的怪词（天＋翼、神＋枪手），改用词库里最常用的词。
+# 后半截两个字以上的，要它自己也是个常用词（不＋知道），不然是半截（开＋发商）
+one=collections.defaultdict(list)
+for W,f in core.items():
+    h,w=W[:1],W[1:]
+    if not 1<=len(w)<=3 or f<HOT or not cjk.match(W) or adre.search(W): continue
+    if len(w)>1 and (core.get(w,0)<HOT*3 or w[0] in WEAK or w[-1] in WEAK): continue
+    one[h].append((w,f))
+for h in [h for h in out if len(h)==1]+list(one):
+    l=sorted(one.get(h,[]),key=lambda x:-x[1])[:6]
+    top=l[0][1] if l else 1
+    # 差得太多的不算很可能
+    out[h]=[(w,(.2 if i<3 and f>top*.12 else .05 if f>top*.04 else .02)-i*.001) for i,(w,f) in enumerate(l)]
+out={h:l for h,l in out.items() if l}
 daily={}
 for l in open(os.path.join(HERE,'daily.txt'),encoding='utf8'):
     if l[0]!='#' and l.strip(): p=l.split(); daily[p[0]]=p[1:]
