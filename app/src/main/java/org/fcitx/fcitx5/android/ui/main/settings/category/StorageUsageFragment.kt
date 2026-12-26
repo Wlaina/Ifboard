@@ -45,6 +45,7 @@ import org.fcitx.fcitx5.android.ifboard.CategoryUsage
 import org.fcitx.fcitx5.android.ifboard.CompletionsActivity
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.FcitxChineseData
 import org.fcitx.fcitx5.android.ifboard.JapaneseDict
 import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.ifboard.LearnedWordsActivity
@@ -547,6 +548,8 @@ class StorageUsageFragment : Fragment() {
                 "已编译的词库缓存" to "引擎加速打字用，删掉后会自动重新编译"
             subKey == StorageClassifier.SUB_RIME_ICE_UPDATE ->
                 "雾凇词库更新" to "在线更新的官方雾凇词典"
+            subKey == StorageClassifier.SUB_FCITX_CHINESE ->
+                "Fcitx 自带的拼音和五笔" to "不用这几种输入法就可以删"
             subKey == StorageClassifier.SUB_TABLE_IM ->
                 "导入的码表输入法" to "五笔、仓颉等自定义码表"
             subKey.startsWith(StorageClassifier.PREFIX_SCHEMA) -> {
@@ -615,6 +618,9 @@ class StorageUsageFragment : Fragment() {
                 if (WanxiangDict.busy) statusPill("处理中") { navigateWithAnim(SettingsRoute.CategoryDictionary("ifb_dict_chinese")) }
                 else deletePill("删除") { confirmDeleteWanxiang(sub.bytes) }
             }
+            sub.subKey == StorageClassifier.SUB_FCITX_CHINESE ->
+                if (FcitxChineseData.busy) statusPill("处理中") { navigateWithAnim(SettingsRoute.KeyboardStore) }
+                else deletePill("删除") { confirmDeleteFcitxChinese(sub.bytes) }
             sub.subKey.startsWith(StorageClassifier.PREFIX_SCHEMA) -> {
                 val id = sub.subKey.removePrefix(StorageClassifier.PREFIX_SCHEMA)
                 if (RimeSchemas.isDownloading(id)) {
@@ -813,6 +819,27 @@ class StorageUsageFragment : Fragment() {
                 HandwritingModel.delete()
                 viewLifecycleOwner.lifecycleScope.launch {
                     StorageScanner.waitUntilGone { HandwritingModel.file.exists() }
+                    if (isAdded) refresh()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm(destructive = true)
+    }
+
+    private fun confirmDeleteFcitxChinese(bytes: Long) {
+        val ctx = requireContext()
+        AlertDialog.Builder(ctx)
+            .setTitle("删除 Fcitx 自带的拼音和五笔？")
+            .setMessage(
+                "将释放约 ${StorageClassifier.formatBytes(bytes)}。这几种输入法会移出列表，自己加的词留着；" +
+                    "Rime 的拼音、双拼、五笔不受影响。\n\n以后随时可以在「添加语言和键盘」里重新下载。"
+            )
+            .setPositiveButton("删除") { _, _ ->
+                val app = ctx.applicationContext
+                FcitxChineseData.delete(app)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    StorageScanner.waitUntilGone(8000) { FcitxChineseData.busy }
                     if (isAdded) refresh()
                 }
             }

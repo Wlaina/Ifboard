@@ -85,7 +85,7 @@ public partial class MainWindow : Window
                 }
             }, DispatcherPriority.Background);
         };
-        Activated += (_, _) => { UpdateGlowAnimation(); if (IsLoaded) RefreshHomeRow(); };
+        Activated += (_, _) => { UpdateGlowAnimation(); if (IsLoaded) RefreshHomeRow(); _ = RefreshStaleEngineAsync(); };
         Deactivated += (_, _) => UpdateGlowAnimation();
         IsVisibleChanged += (_, _) => UpdateGlowAnimation();
         _glowTimer.Tick += (_, _) => MoveGlow();
@@ -2468,6 +2468,33 @@ public partial class MainWindow : Window
 
     private void BannerDownloadGrammar_Click(object sender, RoutedEventArgs e) =>
         NavigateToDictAndDownloadGrammar();
+
+    private bool _staleEngineDismissed;
+    private DateTime _staleEngineCheckedAt;
+
+    /// <summary>更新后还挂着旧输入法文件的程序，写出名字来，不然新功能时有时无让人摸不着头脑</summary>
+    private async Task RefreshStaleEngineAsync(bool force = false)
+    {
+        if (!force && (_staleEngineDismissed || DateTime.UtcNow - _staleEngineCheckedAt < TimeSpan.FromSeconds(20))) return;
+        _staleEngineCheckedAt = DateTime.UtcNow;
+        var names = await Task.Run(StaleEngine.Programs);
+        StaleEngineBanner.Visibility = names.Count > 0 && !_staleEngineDismissed ? Visibility.Visible : Visibility.Collapsed;
+        if (names.Count > 0)
+            StaleEngineText.Text = $"{StaleEngine.Describe(names)}。在这些程序里，新功能（比如按 ↓ 展开候选词）还用不了。" +
+                "把它们关掉重开，或者重启一次电脑就好。";
+    }
+
+    private async void CheckStaleEngine_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshStaleEngineAsync(force: true);
+        if (StaleEngineBanner.Visibility != Visibility.Visible) ShowToast("都换成新版了");
+    }
+
+    private void DismissStaleEngine_Click(object sender, RoutedEventArgs e)
+    {
+        _staleEngineDismissed = true;
+        StaleEngineBanner.Visibility = Visibility.Collapsed;
+    }
 
     private void DismissGrammarBanner_Click(object sender, RoutedEventArgs e)
     {

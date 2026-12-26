@@ -96,6 +96,7 @@ object StorageClassifier {
     const val SUB_WANXIANG_DICT = "wanxiang_dict"
     const val SUB_RIME_ICE_UPDATE = "rime_ice_update"
     const val SUB_TABLE_IM = "table_im"
+    const val SUB_FCITX_CHINESE = "fcitx_chinese"
     const val SUB_RIME_OTHER = "rime_other"
     const val PREFIX_SCHEMA = "schema:"
 
@@ -351,6 +352,10 @@ object StorageClassifier {
     ): FileClassification {
         val sub = rest.substringBefore('/')
         val tail = if ('/' in rest) rest.substringAfter('/') else ""
+        if (FcitxChineseData.owns(rest)) {
+            return if (rest.endsWith(".part")) FileClassification(StorageCategory.TEMP_CACHE, SUB_TEMP_DOWNLOAD)
+            else FileClassification(StorageCategory.CHINESE_DICT_AND_SCHEMA, SUB_FCITX_CHINESE)
+        }
         return when (sub) {
             "rime" -> classifyRime(tail, catalogFileToSchemaId)
             "anthy" -> classifyAnthy(tail)

@@ -181,6 +181,16 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
+                            <Border x:Name="StaleEngineBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <TextBlock Text="有程序还在用更新前的输入法" FontWeight="SemiBold" FontSize="13" />
+                                    <TextBlock x:Name="StaleEngineText" Style="{StaticResource HintTextStyle}" Margin="0,4,0,10" />
+                                    <WrapPanel>
+                                        <Button Style="{StaticResource BrandButtonStyle}" Content="再看一次" Margin="0,0,8,0" Click="CheckStaleEngine_Click" />
+                                        <Button Style="{StaticResource TextButtonStyle}" Content="知道了" Click="DismissStaleEngine_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
                             <TextBlock Text="试打" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}" Padding="18,16">
                                 <TextBox x:Name="TryBox" Style="{StaticResource WarmTextBoxStyle}" Tag="在这里打字试试" ToolTip="改完设置后，等状态显示「已生效」再试" />
@@ -388,7 +398,7 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="ExpandCandidatesRow" Title="按 ↓ 展开更多候选词" Hint="一次显示好几行，再用上下左右选，数字键选高亮那一行，Esc 收起。关闭后 ↑ ↓ 用来翻页。选「上下选词」时没有这一项。" Keywords="展开 更多 候选 网格 多行 下键 方向键 翻页 微信">
+                                    <theme:SettingRow x:Name="ExpandCandidatesRow" Title="按 ↓ 展开更多候选词" Hint="一次显示好几行，再用上下左右选，数字键选高亮那一行，Esc 收起。关闭后 ↑ ↓ 用来翻页。选「上下选词」时没有这一项。刚更新过的话，正开着的程序要重开一次才有。" Keywords="展开 更多 候选 网格 多行 下键 方向键 翻页 微信">
                                         <CheckBox x:Name="ExpandCandidatesCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="翻页键" Hint="PageUp / PageDown 始终可用。Tab 往后翻，Shift+Tab 往前翻；选了 [ ] 后，它们不再用来取词的首字和末字。" Keywords="翻页 tab 减号 等号 逗号 句号 中括号 上一页 下一页" Stacked="True">

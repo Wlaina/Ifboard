@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.SubtypeManager
+import org.fcitx.fcitx5.android.ifboard.FcitxChineseData
 import org.fcitx.fcitx5.android.ifboard.JapaneseDict
 import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
@@ -205,6 +206,14 @@ class KeyboardStoreFragment : Fragment() {
                 }
                 launch {
                     var last: Any? = null
+                    FcitxChineseData.state.collectCalmly({ listOf(specialSection) }) {
+                        renderSpecial()
+                        if (it::class != last) refreshEnabledFromFcitx()
+                        last = it::class
+                    }
+                }
+                launch {
+                    var last: Any? = null
                     JapaneseDict.state.collectCalmly({ listOf(catalogSection) }) {
                         renderCatalog()
                         // 下完、删掉才可能改变已启用的输入法，下载途中不用每次都去问引擎
@@ -312,6 +321,8 @@ class KeyboardStoreFragment : Fragment() {
             val sub = when {
                 entry.uniqueName == "rime" -> "中文输入法（在「中文 → 输入方案」里增删拼音/双拼/九键等）"
                 entry.uniqueName == JapaneseDict.IME -> "日语 · 罗马字输入"
+                entry.uniqueName in FcitxChineseData.imes ->
+                    if (FcitxChineseData.installed(ctx)) "Fcitx 自带的中文输入法" else "还缺词库，点按下载（约 ${LanguagePacks.formatSize(FcitxChineseData.SIZE)}）"
                 builtinImes.any { it.ime == entry.uniqueName } -> builtinImes.first { it.ime == entry.uniqueName }.note
                 lang != null && spec != null -> {
                     val dictHint = when {
@@ -336,6 +347,7 @@ class KeyboardStoreFragment : Fragment() {
                 onCardClick = {
                     if (lang != null) showLanguageDialog(lang)
                     else if (entry.uniqueName == JapaneseDict.IME) onJapaneseClick()
+                    else if (entry.uniqueName in FcitxChineseData.imes) onFcitxChineseClick(entry.uniqueName)
                 }
             )
             enabledSection.addView(card, cardMarginParams())
@@ -350,9 +362,12 @@ class KeyboardStoreFragment : Fragment() {
         val q = searchQuery.trim().lowercase()
         val showTable = q.isEmpty() || listOf("码表", "碼表", "五笔", "五筆", "仓颉", "倉頡", "table", "导入")
             .any { it.contains(q) || q.contains(it) }
-        if (!showTable) return
+        val showFcitx = q.isEmpty() || (FcitxChineseData.imes.values + listOf("中文", "fcitx", "wubi", "pinyin", "shuangpin")).any { it.contains(q) }
+        if (!showTable && !showFcitx) return
 
-        specialSection.addView(sectionHeader("自己导入的码表"))
+        specialSection.addView(sectionHeader("更多中文输入法"))
+        if (showFcitx) specialSection.addView(fcitxChineseCard(ctx), cardMarginParams())
+        if (!showTable) return
         specialSection.addView(
             cardRow(
                 title = getString(R.string.table_im),
@@ -365,6 +380,58 @@ class KeyboardStoreFragment : Fragment() {
             ),
             cardMarginParams()
         )
+    }
+
+    private fun fcitxChineseCard(ctx: Context): View {
+        val st = FcitxChineseData.state.value
+        val down = st as? FcitxChineseData.State.Downloading
+        val installed = FcitxChineseData.installed(ctx)
+        val on = FcitxChineseData.imes.filterKeys { it in enabledSet }.values
+        val percent = down?.let { (it.done * 100 / FcitxChineseData.SIZE).toInt().coerceIn(0, 100) }
+        return cardRow(
+            title = "Fcitx 自带的拼音和五笔",
+            subtitle = when {
+                down != null -> "正在下载词库 $percent%（共 ${LanguagePacks.formatSize(FcitxChineseData.SIZE)}）"
+                st is FcitxChineseData.State.Failed -> "下载失败：${st.message}。点按重试"
+                installed && on.isNotEmpty() -> "正在用：${on.joinToString("、")}"
+                installed -> "词库已下载，点按选一种启用"
+                else -> "一般用不到：「中文」里已经有拼音、双拼和五笔。词库约 ${LanguagePacks.formatSize(FcitxChineseData.SIZE)}"
+            },
+            badgeText = if (down != null) "下载中" else null,
+            actionText = when {
+                down != null -> null
+                installed -> "选择"
+                else -> "下载"
+            },
+            actionPrimary = false,
+            progress = percent,
+            onAction = { onFcitxChineseClick() },
+            onCardClick = { onFcitxChineseClick() }
+        )
+    }
+
+    /** [ime] 是已经加进列表、但还缺词库的那一种 */
+    private fun onFcitxChineseClick(ime: String? = null) {
+        val ctx = requireContext()
+        if (FcitxChineseData.busy) return
+        if (ime != null && !FcitxChineseData.installed(ctx)) {
+            FcitxChineseData.startAndEnable(ctx, ime)
+            return
+        }
+        val all = FcitxChineseData.imes.entries.toList()
+        val installed = FcitxChineseData.installed(ctx)
+        AlertDialog.Builder(ctx)
+            .setTitle(if (installed) "启用或移除哪一种？" else "想用哪一种？")
+            .setItems(all.map { if (it.key in enabledSet) "${it.value}（已启用，点按移除）" else it.value }.toTypedArray()) { _, i ->
+                val key = all[i].key
+                if (key in enabledSet) setImeEnabled(key, false) else FcitxChineseData.startAndEnable(ctx, key)
+            }
+            .apply {
+                if (installed) setNeutralButton("删除词库") { _, _ -> FcitxChineseData.delete(ctx) }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
     }
 
     private fun japaneseMatches(): Boolean {

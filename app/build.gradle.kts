@@ -69,7 +69,10 @@ fcitxComponent {
     // exclude (delete immediately after install) tables that nobody would use
     excludeFiles = listOf("cangjie", "erbi", "qxm", "wanfeng").map {
         "usr/share/fcitx5/inputmethod/$it.conf"
-    }
+    } + listOf("db", "wbpy", "wbx", "zrm").map {
+        // Ifboard: 自带拼音和五笔的数据改成按需下载（ifboard/FcitxChineseData.kt）
+        "usr/share/fcitx5/table/$it.main.dict"
+    } + listOf("extb.dict", "sc.dict", "zh_CN.lm", "zh_CN.lm.predict").map { "usr/share/libime/$it" }
     installPrebuiltAssets = true
 }
 

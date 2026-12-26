@@ -2280,6 +2280,8 @@ object SettingsSearchCatalog {
         "ifb_adv_cloud_backup", "ifb_adv_cloud_restore" -> Features.dictSyncAvailable
         "ifb_handwriting_stylus", "ifb_handwriting_scribble", "ifb_handwriting_pen_bar", "ifb_handwriting_gestures" -> org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingPrefs.stylusSupported
         "ifb_sync_wizard" -> Features.syncEnabled
+        "ifb_dict_custom_phrase" ->
+            org.fcitx.fcitx5.android.ifboard.FcitxChineseData.installed(org.fcitx.fcitx5.android.FcitxApplication.getInstance())
         "ifb_clip_pairing", SyncPlan.PREF_METHOD, SyncPlan.PREF_BACKUP, Features.PREF_TRANSFER -> syncReady
         else -> true
     }

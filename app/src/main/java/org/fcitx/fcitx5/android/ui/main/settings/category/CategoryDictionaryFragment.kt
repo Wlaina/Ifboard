@@ -168,7 +168,8 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             }
         }
 
-        screen.addSection("Fcitx 自带拼音") {
+        // 没下载自带拼音的人用不到
+        if (org.fcitx.fcitx5.android.ifboard.FcitxChineseData.installed(ctx)) screen.addSection("Fcitx 自带拼音") {
             addKeyedPreference(
                 key = "ifb_dict_custom_phrase",
                 title = "拼音自定义短语",

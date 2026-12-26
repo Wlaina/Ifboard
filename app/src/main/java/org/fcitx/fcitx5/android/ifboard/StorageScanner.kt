@@ -295,6 +295,8 @@ object StorageScanner {
                 normPath.startsWith("data/rime/.temp.userdb") ->
                     // Rime 同步/部署时可能正在用，5 分钟内改动过的跳过
                     now - file.lastModified() in 0..5 * 60_000L
+                normPath.startsWith("data/libime/") || normPath.startsWith("data/table/") ->
+                    FcitxChineseData.busy
                 normPath.startsWith("data/anthy/") ->
                     JapaneseDict.busy
                 normPath.startsWith("data/lang_dicts/") && normPath.endsWith(".tsv.part") -> {
