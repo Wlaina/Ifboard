@@ -253,6 +253,15 @@ final class KeyboardUITests: XCTestCase {
             pad(-24, hold: 0.03)
             type("ni")
             check("\(kind) 直接划空格再打")
+            // 打完就往右划：引擎的方向键到了末尾会绕回最前面，候选就空了
+            for n in 1...2 {
+                open(flypy, kind: kind)
+                type("nihc")
+                pad(CGFloat(10 * n + 4))
+                check("\(kind) 打字中右移 \(n) 格", "你好")
+                type("wo")
+                check("\(kind) 打字中右移 \(n) 格再打", "我")
+            }
             // 正在打字时一格一格往左，再接着打
             for n in 1...5 {
                 open(flypy, kind: kind)
@@ -732,7 +741,8 @@ final class KeyboardUITests: XCTestCase {
         let search = app.textFields.firstMatch
         for _ in 0..<4 where !search.isHittable { app.scrollViews.firstMatch.swipeDown() }
         search.tap()
-        sleep(2)
+        // 装好后第一次弹键盘，慢的机器上系统会先放出自带键盘，等 Ifboard 启动完
+        XCTAssertTrue(key("切换到英文").waitForExistence(timeout: 30), "Ifboard 键盘没出来")
         tap("切换到英文")
         type("mhy")
         usleep(800_000)
