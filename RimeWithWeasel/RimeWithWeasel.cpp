@@ -3,6 +3,7 @@
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
 #include <WeaselStyleColor.h>
+#include <TaskbarTheme.h>
 #include <WeaselUtility.h>
 
 #include <filesystem>
@@ -1099,11 +1100,17 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     if (session_status.client_grid) {
       oa << session_status.style;
     } else {
-      // 更新后还没重开的程序里是旧版输入法文件，会把方案自带的纯白「中/英」
-      // 直接画在浅色任务栏上。不告诉它有图标，它就用自带的、会分深浅的那套
+      // 更新后还没重开的程序里是旧版输入法文件，只会用纯白的「中/英」，
+      // 浅色任务栏上看不见。给它指一张深色的；深色任务栏用它自带的就好
       weasel::UIStyle style = session_status.style;
-      style.current_zhung_icon.clear();
-      style.current_ascii_icon.clear();
+      const auto dark = [](const wchar_t* name) {
+        const auto file = WeaselSharedDataPath() / name;
+        std::error_code e;
+        return IsTaskbarLight() && fs::is_regular_file(file, e) ? file.wstring()
+                                                                : std::wstring();
+      };
+      style.current_zhung_icon = dark(L"zh_dark.ico");
+      style.current_ascii_icon = dark(L"en_dark.ico");
       oa << style;
     }
 

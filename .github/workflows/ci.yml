@@ -102,6 +102,8 @@ jobs:
           Copy-Item LICENSE.txt engine\
           Copy-Item README.md engine\README.txt
           Copy-Item output\data\*.yaml, output\data\*.txt engine\data\
+          # 没重开的旧程序在浅色任务栏上用
+          Copy-Item resource\zh_dark.ico, resource\en_dark.ico engine\data\
           Copy-Item output\data\opencc\*.json, output\data\opencc\*.ocd* engine\data\opencc\
           Copy-Item output\*.pdb symbols\
           $test = Get-ChildItem -Recurse -Filter TestWeaselIPC.exe | Where-Object FullName -match 'x64' | Select-Object -First 1
