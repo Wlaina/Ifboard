@@ -58,7 +58,7 @@ final class ClipSyncOutboxTests: XCTestCase {
     }
 
     func testPendingClipNeverGoesIntoBackup() {
-        XCTAssertTrue(BackupManager.forbiddenPreferenceKeys.contains("ifboard.clip.pending_outbox"))
+        XCTAssertTrue(BackupPolicy.forbiddenPreferenceKeys.contains("ifboard.clip.pending_outbox"))
     }
 
     func testExpiresAfterThirtyMinutes() {
