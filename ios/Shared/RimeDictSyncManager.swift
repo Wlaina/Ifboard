@@ -451,8 +451,8 @@ final class RimeDictSyncManager {
         return SharedSettings.shared.dictSyncInstallationId
     }
 
-    /// 主 App 点击「立即同步」入口（支持导入备份后的首次同步冲突处理）
-    func syncFromMainApp(conflictResolution: BackupSyncResolution? = nil) async throws -> RimeDictSyncResult {
+    /// 主 App 点击「立即同步」入口（支持导入备份后的首次同步冲突处理）；`quiet` 用于收到通知后上传时避免再广播 "files"
+    func syncFromMainApp(conflictResolution: BackupSyncResolution? = nil, quiet: Bool = false) async throws -> RimeDictSyncResult {
         guard FeatureAvailability.syncEnabled else {
             throw RimeDictSyncError.syncFeatureDisabled
         }
@@ -492,7 +492,8 @@ final class RimeDictSyncManager {
             shutdownRimeAfterSync: true,
             incrementReloadToken: true,
             modeDescription: "主 App 同步",
-            preferLocalBackup: conflictResolution == .preferBackup
+            preferLocalBackup: conflictResolution == .preferBackup,
+            quiet: quiet
         )
         SharedSettings.shared.backupPendingSyncConflict = false
         return res
@@ -551,11 +552,15 @@ final class RimeDictSyncManager {
         return ifaces.contains(where: { $0.isWiFi })
     }
 
-    /// 中转 WebSocket 收到文本 `"files"`：仅主 App 在前台时触发一次同步（先等 15 秒，两次之间至少隔 30 分钟）。
+    /// 中转 WebSocket 收到文本 `"files"`：仅主 App 在前台时触发一次同步（先等 15 秒，两次之间至少隔 4 小时）。
     /// 键盘扩展内存受限，绝不由此触发。
     func onCloudFilesChanged() {
         guard !ClipSyncManager.isExtension else { return }
-        guard usesCloudStore else { return }
+        guard FeatureAvailability.syncEnabled, usesCloudStore else { return }
+        // 关了自动同步或选了仅 Wi-Fi 且当前不在 Wi-Fi 时不触发
+        let schedule = SharedSettings.shared.autoSyncScheduleConfig
+        guard schedule.enabled else { return }
+        guard !schedule.wifiOnly || Self.isLikelyOnWiFi() else { return }
 
         // 无 App Group 时主 App 无法直接操作键盘词库，只记待办交由键盘下次收起时同步
         guard SharedSettings.shared.isAppGroupAvailable else {
@@ -590,7 +595,13 @@ final class RimeDictSyncManager {
                 }
             }
             guard !Task.isCancelled else { return }
-            guard !ClipSyncManager.isExtension, self.usesCloudStore, SharedSettings.shared.isAppGroupAvailable else {
+            let latestSchedule = SharedSettings.shared.autoSyncScheduleConfig
+            guard !ClipSyncManager.isExtension,
+                  FeatureAvailability.syncEnabled,
+                  self.usesCloudStore,
+                  SharedSettings.shared.isAppGroupAvailable,
+                  latestSchedule.enabled,
+                  (!latestSchedule.wifiOnly || Self.isLikelyOnWiFi()) else {
                 return
             }
             self.syncLock.lock()
@@ -601,7 +612,7 @@ final class RimeDictSyncManager {
             self.syncLock.unlock()
             guard !busyNow else { return }
 
-            if (try? await self.syncFromMainApp()) != nil {
+            if (try? await self.syncFromMainApp(quiet: true)) != nil {
                 DispatchQueue.main.async { [weak self] in
                     self?.onSyncStateChanged?()
                 }
@@ -697,7 +708,8 @@ final class RimeDictSyncManager {
         shutdownRimeAfterSync: Bool,
         incrementReloadToken: Bool,
         modeDescription: String,
-        preferLocalBackup: Bool = false
+        preferLocalBackup: Bool = false,
+        quiet: Bool = false
     ) async throws -> RimeDictSyncResult {
         guard FeatureAvailability.syncEnabled else {
             throw RimeDictSyncError.syncFeatureDisabled
@@ -774,7 +786,7 @@ final class RimeDictSyncManager {
                 } else {
                     migrated = true
                 }
-                let cloud = CloudStore(access: access, timeout: 25.0)
+                let cloud = CloudStore(access: access, timeout: 25.0, quiet: quiet)
                 let pass = try await self.runSyncPass(
                     store: cloud,
                     cloudStore: cloud,

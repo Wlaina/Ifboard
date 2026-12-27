@@ -56,6 +56,8 @@ struct LanSyncResult {
     let resolvedAddress: String?
     let receivedClips: [ClipMessage]
     let pushedAcked: Bool
+    /// 电脑发来的较新内容取代了本次待发条目，因此跳过发送
+    var supersededOutgoing: Bool = false
     /// 电脑那边的固定条目（和本机不一样时才会发来）
     var pins: PinDoc? = nil
 }
@@ -496,46 +498,55 @@ enum LanClipClient {
             }
         }
 
-        // 5. 若本机有新内容需要推送：发 clip 并等待对应 id 的 ack
+        // 5. 若本机有新内容需要推送：先看第 4 步收到的非 quiet 条目是否比待发更新，更新就跳过发送
         var pushedAcked = false
+        var supersededOutgoing = false
         if let out = outgoing {
-            let clipMsg = ClipMessage.of(
-                "clip",
-                fields: [
-                    "s": sNonce,
-                    "c": cNonce,
-                    "id": out.id,
-                    "mime": out.mime,
-                    "ts": out.timestampMs,
-                    "from": deviceId,
-                    "name": deviceName,
-                ],
-                body: out.data
-            )
-            try await writeMessage(conn: conn, channel: channel, message: clipMsg, timeout: stepTimeout)
+            let hasNewerRemote = receivedClips.contains { msg in
+                msg.long("quiet") != 1 && msg.long("ts") > out.timestampMs
+            }
+            if hasNewerRemote {
+                // 电脑已有更新的剪贴板内容，不再用旧待发覆盖它
+                supersededOutgoing = true
+            } else {
+                let clipMsg = ClipMessage.of(
+                    "clip",
+                    fields: [
+                        "s": sNonce,
+                        "c": cNonce,
+                        "id": out.id,
+                        "mime": out.mime,
+                        "ts": out.timestampMs,
+                        "from": deviceId,
+                        "name": deviceName,
+                    ],
+                    body: out.data
+                )
+                try await writeMessage(conn: conn, channel: channel, message: clipMsg, timeout: stepTimeout)
 
-            let ackDeadline = Date().addingTimeInterval(min(stepTimeout, 2.5))
-            while Date() < ackDeadline {
-                let remaining = max(0.1, ackDeadline.timeIntervalSinceNow)
-                do {
-                    guard let msg = try await readMessage(conn: conn, channel: channel, timeout: remaining) else {
-                        break
-                    }
-                    guard msg.str("s") == sNonce && msg.str("c") == cNonce else { break }
-                    if msg.op == "ack" && msg.str("id") == out.id {
-                        pushedAcked = true
-                        break
-                    } else if msg.op == "clip" {
-                        if let clipId = msg.str("id") {
-                            let ack = ClipMessage.of("ack", fields: ["s": sNonce, "c": cNonce, "id": clipId])
-                            try? await writeMessage(conn: conn, channel: channel, message: ack, timeout: 1.5)
+                let ackDeadline = Date().addingTimeInterval(min(stepTimeout, 2.5))
+                while Date() < ackDeadline {
+                    let remaining = max(0.1, ackDeadline.timeIntervalSinceNow)
+                    do {
+                        guard let msg = try await readMessage(conn: conn, channel: channel, timeout: remaining) else {
+                            break
                         }
-                        receivedClips.append(msg)
-                    } else if msg.op == "pins" {
-                        receivedPins = PinDoc.decode(msg.body)
+                        guard msg.str("s") == sNonce && msg.str("c") == cNonce else { break }
+                        if msg.op == "ack" && msg.str("id") == out.id {
+                            pushedAcked = true
+                            break
+                        } else if msg.op == "clip" {
+                            if let clipId = msg.str("id") {
+                                let ack = ClipMessage.of("ack", fields: ["s": sNonce, "c": cNonce, "id": clipId])
+                                try? await writeMessage(conn: conn, channel: channel, message: ack, timeout: 1.5)
+                            }
+                            receivedClips.append(msg)
+                        } else if msg.op == "pins" {
+                            receivedPins = PinDoc.decode(msg.body)
+                        }
+                    } catch LanClipError.timeout {
+                        break
                     }
-                } catch LanClipError.timeout {
-                    break
                 }
             }
         }
@@ -553,6 +564,7 @@ enum LanClipClient {
             resolvedAddress: resolvedAddr,
             receivedClips: receivedClips,
             pushedAcked: pushedAcked,
+            supersededOutgoing: supersededOutgoing,
             pins: receivedPins
         )
     }

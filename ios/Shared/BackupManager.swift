@@ -234,6 +234,8 @@ public enum BackupPolicy {
         "ifboard.dict.last_backup_ms",
         "ifboard.dict.last_auto_attempt_ms",
         "ifboard.clip.last_pc_clip_id",
+        // 刚复制、还没发出去的原文
+        "ifboard.clip.pending_outbox",
         "ifboard.clip.dav_etags",
         "ifboard.clip.cloud_seen",
         "ifboard.clip.cloud_file_seen",

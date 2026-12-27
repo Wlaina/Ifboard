@@ -52,4 +52,10 @@ final class RelayClientTests: XCTestCase {
         XCTAssertNil(RelayClient.parseXferNotice("files"))
         XCTAssertNil(RelayClient.parseXferNotice("pong"))
     }
+
+    func testConfirmTimeoutFormula() {
+        XCTAssertEqual(RelayClient.confirmTimeout(bytes: 0), 8.0, accuracy: 0.001)
+        XCTAssertEqual(RelayClient.confirmTimeout(bytes: 50_000), 9.0, accuracy: 0.001)
+        XCTAssertEqual(RelayClient.confirmTimeout(bytes: 500_000), 18.0, accuracy: 0.001)
+    }
 }

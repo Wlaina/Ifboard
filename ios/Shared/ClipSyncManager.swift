@@ -47,8 +47,10 @@ final class ClipSyncManager {
     private var lastSyncStartDate: Date = .distantPast
     private var lastCloudCleanupMs: Int64 = 0
     private var lastPasteboardChangeCount: Int = SharedSettings.shared.clipLastPasteboardChangeCount
-    /// 局域网全部失败后的退避时长（仅键盘弹出时的自动同步生效；主 App 手动同步总会重试局域网）
-    private static let lanFailBackoffMs: Int64 = 5 * 60 * 1000
+    private var cachedLastClipTs: Int64 = SharedSettings.shared.clipLastClipTs
+    private var outbox = ClipSyncOutbox()
+    /// 正在后台等待中转 "pong" 确认的条目 id，避免确认未完成前重复触发重发
+    private var inFlightRelayConfirmId: String?
     private var isSyncing: Bool = false
 
     private(set) var lastTransport: Transport = .none
@@ -106,6 +108,7 @@ final class ClipSyncManager {
         // 先按设置定好剪贴板保留时长：本进程第一次往剪贴板记录里加东西前就要生效，
         // 否则会按默认 1 天清理，选了「一直保留」的旧记录会被误删
         ClipboardStore.shared.setKeep(SharedSettings.shared.clipboardKeep)
+        restorePersistedOutboxOnLaunch()
         refreshInitialStatus()
         SharedSettings.shared.registerClipProcessDeviceId(isExtension: Self.isExtension)
         relay.onDisconnected = { [weak self] in
@@ -172,6 +175,7 @@ final class ClipSyncManager {
 
     /// 关闭「同步」总开关时立刻断开一切连接与轮询（配置保留，重开即恢复）
     func onFeatureSyncDisabled() {
+        clearOutbox()
         stateLock.lock()
         foregroundRelayWanted = false
         lastTransport = .none
@@ -254,7 +258,7 @@ final class ClipSyncManager {
         }
     }
 
-    /// 主 App 前台 / 键盘开着：没连着就连上，应用补发的内容
+    /// 主 App 前台 / 键盘开着：没连着就连上，应用补发的内容；待发箱有东西则顺带补发
     private func ensureForegroundRelay() async {
         stateLock.lock()
         let go = foregroundRelayWanted && !foregroundRelayConnecting && !isSyncing
@@ -267,18 +271,55 @@ final class ClipSyncManager {
             stateLock.unlock()
         }
         guard isEnabled, let keys = keys(), relayBase != nil, !relay.isConnected else { return }
-        let r = await relayExchange(keys: keys, outgoing: nil, allowWritePasteboard: true, timeout: 8)
+        let pending = validPendingForSend()
+        let outgoing = pending.map { LanOutgoingClip(id: $0.id, mime: $0.mime, timestampMs: $0.timestampMs, data: $0.data) }
+        let r = await relayExchange(keys: keys, outgoing: outgoing, allowWritePasteboard: true, timeout: 8, waitFullConfirm: false)
         guard r.connected else {
+            if let pending {
+                recordPendingFailure(id: pending.id, nowMs: ClipboardStore.nowMs(), networkKey: nil)
+            }
             scheduleForegroundRelayReconnect()
             return
         }
         stateLock.lock()
         foregroundRelayAttempts = 0
         if case .none = lastTransport { lastTransport = .relay }
+        if pending == nil {
+            outbox.onConnected()
+        }
         stateLock.unlock()
-        let n = r.clips.isEmpty ? 0 : await applyRemoteClips(r.clips, via: "云中转", defaultPeerName: "电脑", allowWritePasteboard: true)
+
+        var pushed = false
+        var keepBlockingPasteboard = false
+        if let pending {
+            let remoteNewer = r.superseded || Self.maxRemoteNonQuietTs(r.clips) > pending.timestampMs
+            if remoteNewer {
+                dropPendingIfMatching(id: pending.id)
+            } else {
+                switch r.sendState {
+                case .confirmed:
+                    pushed = true
+                    markPendingDelivered(id: pending.id, hash: pending.hash)
+                case .pending(let confirmTask):
+                    keepBlockingPasteboard = true
+                    observeRelayConfirm(task: confirmTask, id: pending.id, hash: pending.hash, networkKey: nil)
+                case .failed:
+                    keepBlockingPasteboard = true
+                    recordPendingFailure(id: pending.id, nowMs: ClipboardStore.nowMs(), networkKey: nil)
+                }
+            }
+        }
+
+        let n = r.clips.isEmpty ? 0 : await applyRemoteClips(
+            r.clips,
+            via: "云中转",
+            defaultPeerName: "电脑",
+            allowWritePasteboard: !keepBlockingPasteboard
+        )
         if n > 0 {
             updateStatus("已收到新内容（云中转）")
+        } else if pushed {
+            updateStatus("已经云中转同步")
         } else {
             let cur = statusText
             updateStatus(cur.isEmpty || cur == "待机" ? "已连接云中转" : cur)
@@ -307,23 +348,55 @@ final class ClipSyncManager {
     }
 
     private func noteClipTs(_ ts: Int64) {
+        stateLock.lock()
+        if ts > cachedLastClipTs { cachedLastClipTs = ts }
+        stateLock.unlock()
         if ts > SharedSettings.shared.clipLastClipTs { SharedSettings.shared.clipLastClipTs = ts }
+    }
+
+    private func currentLastClipTs() -> Int64 {
+        let persisted = SharedSettings.shared.clipLastClipTs
+        stateLock.lock()
+        if persisted > cachedLastClipTs { cachedLastClipTs = persisted }
+        let latest = cachedLastClipTs
+        stateLock.unlock()
+        return latest
+    }
+
+    private static func maxRemoteNonQuietTs(_ clips: [ClipMessage]) -> Int64 {
+        clips.reduce(Int64(0)) { best, msg in
+            guard msg.long("quiet") != 1 else { return best }
+            return max(best, msg.long("ts"))
+        }
     }
 
     private struct RelayOutcome {
         var connected = false
-        var pushed = false
+        var sendState: RelayClient.SendResult = .failed
+        /// 收到 "replayed" 后发现已有更新内容，跳过本次发送
+        var superseded = false
         /// 补发里比本机剪贴板新的条目（尚未应用）
         var clips: [ClipMessage] = []
+
+        var pushedConfirmed: Bool {
+            if case .confirmed = sendState { return true }
+            return false
+        }
+
+        var isConfirmPending: Bool {
+            if case .pending = sendState { return true }
+            return false
+        }
     }
 
-    /// 与中转交换一次：连上（或在已有连接上发 "sync"）补收各设备的最后一条，把本机新内容发出去。
+    /// 与中转交换一次：连上（或在已有连接上发 "sync"）补收各设备的最后一条，确认没有更新的内容后再把本机内容发出去并等 "pong"。
     /// 只解密、不应用（调用方和局域网结果一起处理）。连接保持：主 App 前台 / 键盘开着期间实时收发。
     private func relayExchange(
         keys: ClipSyncKeys,
         outgoing: LanOutgoingClip?,
         allowWritePasteboard: Bool,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        waitFullConfirm: Bool = false
     ) async -> RelayOutcome {
         guard let base = relayBase else { return RelayOutcome() }
         var sealedOut: Data? = nil
@@ -346,9 +419,16 @@ final class ClipSyncManager {
         relayReplayBuffer.removeAll()
         stateLock.unlock()
         guard ok else { return RelayOutcome() }
-        var outcome = RelayOutcome(connected: true, clips: decodeRelayClips(replayed, keys: keys, replay: true))
-        if let sealedOut {
-            outcome.pushed = await relay.send(sealedOut)
+        let clips = decodeRelayClips(replayed, keys: keys, replay: true)
+        var outcome = RelayOutcome(connected: true, clips: clips)
+        if let out = outgoing {
+            // 补发前先检查收完的内容和本机最新时间：已有更新内容就丢弃旧待发
+            if Self.maxRemoteNonQuietTs(clips) > out.timestampMs || currentLastClipTs() > out.timestampMs {
+                outcome.superseded = true
+            } else if let sealedOut {
+                let waitLimit: TimeInterval? = waitFullConfirm ? nil : timeout
+                outcome.sendState = await relay.sendAndConfirm(sealedOut, waitLimit: waitLimit)
+            }
         }
         return outcome
     }
@@ -386,6 +466,7 @@ final class ClipSyncManager {
     func setEnabled(_ on: Bool) {
         SharedSettings.shared.clipSyncEnabled = on
         if !on {
+            clearOutbox()
             stateLock.lock()
             lastTransport = .none
             pcTooOld = false
@@ -465,6 +546,7 @@ final class ClipSyncManager {
 
     func clearPairing() {
         PairingKeychain.shared.deletePairingSecret()
+        clearOutbox()
         stateLock.lock()
         cachedKeys = nil
         lastTransport = .none
@@ -479,6 +561,7 @@ final class ClipSyncManager {
 
     private func applyPairingSecret(_ secret: Data) {
         _ = PairingKeychain.shared.savePairingSecret(secret)
+        clearOutbox()
         stateLock.lock()
         cachedKeys = nil
         lastTransport = .none
@@ -699,16 +782,38 @@ final class ClipSyncManager {
         runKeyboardSync(hasFullAccess: hasFullAccess, minGap: Self.keyboardSyncMinGapSec)
     }
 
-    /// 键盘开着时每秒调用：系统剪贴板的 changeCount 变了（用户在键盘开着时复制）就同步一次。
-    /// 只读 changeCount，不读内容，不会触发「允许粘贴」。
+    /// 键盘开着时每秒调用：只做内存判断，绝不枚举网络或读盘。
+    /// 系统剪贴板 changeCount 变化或待发箱到重试时间时触发同步。
     func pollLocalPasteboard(hasFullAccess: Bool) {
         guard hasFullAccess, isEnabled else { return }
         #if canImport(UIKit)
         let cc = UIPasteboard.general.changeCount
+        let nowMs = ClipboardStore.nowMs()
         stateLock.lock()
-        let changed = cc != lastPasteboardChangeCount && !isSyncing
+        let busy = isSyncing
+        let changed = cc != lastPasteboardChangeCount
+        let waitingConfirm = inFlightRelayConfirmId != nil && inFlightRelayConfirmId == outbox.pending?.id
+        let retryDue: Bool
+        let droppedPending: Bool
+        if !busy && !changed && !waitingConfirm {
+            let hadPending = outbox.pending != nil
+            retryDue = outbox.shouldAutoRetryPending(
+                nowMs: nowMs,
+                latestClipTs: cachedLastClipTs,
+                freshWindowMs: Self.freshWindowMs
+            )
+            droppedPending = hadPending && outbox.pending == nil
+        } else {
+            retryDue = false
+            droppedPending = false
+        }
         stateLock.unlock()
-        guard changed else { return }
+        if droppedPending {
+            Self.pasteboardQueue.async { [weak self] in
+                self?.clearPersistedOutboxIfEmpty()
+            }
+        }
+        guard !busy && (changed || retryDue) else { return }
         runKeyboardSync(hasFullAccess: hasFullAccess, minGap: 0)
         #endif
     }
@@ -822,10 +927,13 @@ final class ClipSyncManager {
             return ManualResult(ok: false, title: "正在同步", detail: "稍等几秒再试。")
         }
         defer { finishSyncFlag() }
-        // 只有刚复制、还没发过的才发，免得把旧内容盖到别的设备上
+        // 只有刚复制、还没发过的才发；没有新内容但待发箱里有时，先补发待发箱
         let snapshot = await MainActor.run { self.captureSystemPasteboard(forceRead: false) }
         if let snapshot, snapshot.hash != SharedSettings.shared.clipSyncLastPushedHash {
             return await push(snapshot)
+        }
+        if let pending = validPendingForSend() {
+            return await pushPending(pending)
         }
         return await manualDownload()
     }
@@ -848,11 +956,40 @@ final class ClipSyncManager {
     }
 
     private func push(_ snapshot: LocalSnapshot) async -> ManualResult {
-        let pushed = await performSync(localSnapshot: snapshot, allowWritePasteboard: false, timeout: 6, force: true, resend: true)
+        let pushed = await performSync(
+            localSnapshot: snapshot,
+            allowWritePasteboard: false,
+            timeout: 6,
+            force: true,
+            resend: true,
+            waitFullRelayConfirm: true
+        )
         let preview = Self.preview(mime: snapshot.mime, data: snapshot.data)
         return pushed
             ? ManualResult(ok: true, title: "已同步", preview: preview, detail: "其他设备现在就能粘贴。")
             : ManualResult(ok: false, title: "没能同步", preview: preview, detail: statusText)
+    }
+
+    private func pushPending(_ pending: PendingOutgoingClip) async -> ManualResult {
+        let pushed = await performSync(
+            localSnapshot: nil,
+            allowWritePasteboard: true,
+            timeout: 6,
+            force: true,
+            resend: false,
+            waitFullRelayConfirm: true
+        )
+        let preview = Self.preview(mime: pending.mime, data: pending.data)
+        if pushed {
+            return ManualResult(ok: true, title: "已同步", preview: preview, detail: "其他设备现在就能粘贴。")
+        }
+        stateLock.lock()
+        let stillPending = outbox.pending?.id == pending.id
+        stateLock.unlock()
+        if !stillPending {
+            return ManualResult(ok: true, title: "已同步", detail: statusText)
+        }
+        return ManualResult(ok: false, title: "没能同步", preview: preview, detail: statusText)
     }
 
     /// 只要比本机剪贴板新的
@@ -998,18 +1135,185 @@ final class ClipSyncManager {
                 ClipboardStore.shared.addText(text)
                 notifyHistoryChanged()
             }
-            return LocalSnapshot(mime: "text/plain", data: data, hash: hash, text: text)
+            let snap = LocalSnapshot(mime: "text/plain", data: data, hash: hash, text: text)
+            if isEnabled && snap.data.count <= ClipSyncOutbox.maxMemoryBytes && snap.hash != SharedSettings.shared.clipSyncLastPushedHash {
+                _ = enqueueSnapshot(snap)
+            }
+            return snap
         }
         // 本来就是 PNG 时直接取原始数据，不必解码再重新压缩一遍
         if pb.hasImages, let png = pb.data(forPasteboardType: "public.png") ?? pb.image?.pngData(), !png.isEmpty {
             guard png.count <= Self.maxLanItemBytes else { return nil }
             let hash = ClipSyncCrypto.contentHash(mime: "image/png", data: png)
-            return LocalSnapshot(mime: "image/png", data: png, hash: hash, text: nil)
+            let snap = LocalSnapshot(mime: "image/png", data: png, hash: hash, text: nil)
+            if isEnabled && snap.data.count <= ClipSyncOutbox.maxMemoryBytes && snap.hash != SharedSettings.shared.clipSyncLastPushedHash {
+                _ = enqueueSnapshot(snap)
+            }
+            return snap
         }
         return nil
         #else
         return nil
         #endif
+    }
+
+    // MARK: 待发箱持久化与状态同步
+
+    private func restorePersistedOutboxOnLaunch() {
+        guard isEnabled, SharedSettings.shared.clipboardListening else {
+            if SharedSettings.shared.clipSyncPendingOutboxData != nil {
+                SharedSettings.shared.clipSyncPendingOutboxData = nil
+            }
+            return
+        }
+        guard let raw = SharedSettings.shared.clipSyncPendingOutboxData else { return }
+        guard let item = PendingOutgoingClip.decode(raw) else {
+            SharedSettings.shared.clipSyncPendingOutboxData = nil
+            return
+        }
+        let nowMs = ClipboardStore.nowMs()
+        let latestTs = currentLastClipTs()
+        stateLock.lock()
+        let restored = outbox.restorePersisted(
+            item,
+            nowMs: nowMs,
+            latestClipTs: latestTs,
+            freshWindowMs: Self.freshWindowMs
+        )
+        stateLock.unlock()
+        if restored {
+            rememberSeen(item.id)
+            addOutgoingHistory(HistoryRecord(id: item.id, mime: item.mime, ts: item.timestampMs, data: item.data))
+        } else {
+            SharedSettings.shared.clipSyncPendingOutboxData = nil
+        }
+    }
+
+    private func syncPersistedOutbox(_ pending: PendingOutgoingClip?) {
+        guard isEnabled,
+              SharedSettings.shared.clipboardListening,
+              let pending,
+              pending.isPersistableText,
+              let encoded = pending.encoded() else {
+            if SharedSettings.shared.clipSyncPendingOutboxData != nil {
+                SharedSettings.shared.clipSyncPendingOutboxData = nil
+            }
+            return
+        }
+        SharedSettings.shared.clipSyncPendingOutboxData = encoded
+    }
+
+    private func clearPersistedOutboxIfEmpty() {
+        stateLock.lock()
+        let isEmpty = outbox.pending == nil
+        stateLock.unlock()
+        if isEmpty && SharedSettings.shared.clipSyncPendingOutboxData != nil {
+            SharedSettings.shared.clipSyncPendingOutboxData = nil
+        }
+    }
+
+    private func enqueueSnapshot(_ snap: LocalSnapshot) -> (out: LanOutgoingClip, hash: String) {
+        let newId = ClipSyncCrypto.hexLower(ClipSyncCrypto.randomBytes(8))
+        let ts = ClipboardStore.nowMs()
+        stateLock.lock()
+        let stored = outbox.enqueue(id: newId, mime: snap.mime, data: snap.data, hash: snap.hash, timestampMs: ts)
+        if let stored, inFlightRelayConfirmId != stored.id {
+            inFlightRelayConfirmId = nil
+        } else if stored == nil {
+            inFlightRelayConfirmId = nil
+        }
+        stateLock.unlock()
+
+        let effectiveId = stored?.id ?? newId
+        let effectiveTs = stored?.timestampMs ?? ts
+        rememberSeen(effectiveId)
+        addOutgoingHistory(HistoryRecord(id: effectiveId, mime: snap.mime, ts: effectiveTs, data: snap.data))
+        noteClipTs(effectiveTs)
+        syncPersistedOutbox(stored)
+        return (LanOutgoingClip(id: effectiveId, mime: snap.mime, timestampMs: effectiveTs, data: snap.data), snap.hash)
+    }
+
+    private func validPendingForSend() -> PendingOutgoingClip? {
+        let nowMs = ClipboardStore.nowMs()
+        let latestTs = currentLastClipTs()
+        stateLock.lock()
+        let had = outbox.pending != nil
+        let item = outbox.pendingForSend(nowMs: nowMs, latestClipTs: latestTs, freshWindowMs: Self.freshWindowMs)
+        let dropped = had && item == nil
+        if dropped { inFlightRelayConfirmId = nil }
+        stateLock.unlock()
+        if dropped {
+            syncPersistedOutbox(nil)
+        }
+        return item
+    }
+
+    private func markPendingDelivered(id: String, hash: String) {
+        stateLock.lock()
+        let hadPending = outbox.pending != nil
+        let matched = outbox.markDelivered(id: id)
+        if inFlightRelayConfirmId == id { inFlightRelayConfirmId = nil }
+        let currentPending = outbox.pending
+        stateLock.unlock()
+        // 若待发箱已换成更新条目，旧条目的送达结果不能覆盖最新 hash，也不能清掉新待发
+        if matched || !hadPending {
+            SharedSettings.shared.clipSyncLastPushedHash = hash
+        }
+        syncPersistedOutbox(currentPending)
+    }
+
+    private func dropPendingIfMatching(id: String) {
+        stateLock.lock()
+        let matched = outbox.markDelivered(id: id)
+        if inFlightRelayConfirmId == id { inFlightRelayConfirmId = nil }
+        let currentPending = outbox.pending
+        stateLock.unlock()
+        if matched {
+            syncPersistedOutbox(currentPending)
+        }
+    }
+
+    private func recordPendingFailure(id: String, nowMs: Int64, networkKey: String?) {
+        stateLock.lock()
+        outbox.recordSendFailure(id: id, nowMs: nowMs, networkKey: networkKey)
+        if inFlightRelayConfirmId == id { inFlightRelayConfirmId = nil }
+        stateLock.unlock()
+    }
+
+    private func handleRemoteClipTimestamp(_ ts: Int64) {
+        stateLock.lock()
+        let dropped = outbox.onRemoteReceived(ts: ts)
+        if dropped { inFlightRelayConfirmId = nil }
+        let currentPending = outbox.pending
+        stateLock.unlock()
+        if dropped {
+            syncPersistedOutbox(currentPending)
+        }
+    }
+
+    private func clearOutbox() {
+        stateLock.lock()
+        outbox.clearAll()
+        inFlightRelayConfirmId = nil
+        stateLock.unlock()
+        SharedSettings.shared.clipSyncPendingOutboxData = nil
+        SharedSettings.shared.clipSyncLanFailMs = 0
+    }
+
+    /// 键盘总超时较短时，中转发送在返回后继续等完整 "pong" 确认；确认前不清待发箱、不写 lastPushedHash
+    private func observeRelayConfirm(task: Task<Bool, Never>, id: String, hash: String, networkKey: String?) {
+        stateLock.lock()
+        inFlightRelayConfirmId = id
+        stateLock.unlock()
+        Task.detached(priority: .utility) { [weak self] in
+            let ok = await task.value
+            guard let self else { return }
+            if ok {
+                self.markPendingDelivered(id: id, hash: hash)
+            } else {
+                self.recordPendingFailure(id: id, nowMs: ClipboardStore.nowMs(), networkKey: networkKey)
+            }
+        }
     }
 
     // MARK: 核心单次同步流程（先拉取电脑与云端，再推送本机新内容）
@@ -1021,7 +1325,8 @@ final class ClipSyncManager {
         allowWritePasteboard: Bool,
         timeout: TimeInterval,
         force: Bool,
-        resend: Bool = false
+        resend: Bool = false,
+        waitFullRelayConfirm: Bool = false
     ) async -> Bool {
         guard let keys = keys() else {
             updateStatus("未配对")
@@ -1029,35 +1334,82 @@ final class ClipSyncManager {
         }
         var sent = false
 
-        // 判断本机剪贴板是否有尚未推出去的新内容
+        // 有新内容就放进待发箱；没有新内容但待发箱里有，就取出来用同一个 id 和 ts 发
         var pendingOut: LanOutgoingClip? = nil
         var pendingHash: String? = nil
         if let snap = localSnapshot, resend || snap.hash != SharedSettings.shared.clipSyncLastPushedHash {
-            let newId = ClipSyncCrypto.hexLower(ClipSyncCrypto.randomBytes(8))
-            let ts = ClipboardStore.nowMs()
-            pendingOut = LanOutgoingClip(id: newId, mime: snap.mime, timestampMs: ts, data: snap.data)
-            pendingHash = snap.hash
-            rememberSeen(newId)
-            addOutgoingHistory(HistoryRecord(id: newId, mime: snap.mime, ts: ts, data: snap.data))
-            noteClipTs(ts)
+            let enqueued = enqueueSnapshot(snap)
+            pendingOut = enqueued.out
+            pendingHash = enqueued.hash
+        } else if let pending = validPendingForSend() {
+            pendingOut = LanOutgoingClip(id: pending.id, mime: pending.mime, timestampMs: pending.timestampMs, data: pending.data)
+            pendingHash = pending.hash
+            rememberSeen(pending.id)
+            addOutgoingHistory(HistoryRecord(id: pending.id, mime: pending.mime, ts: pending.timestampMs, data: pending.data))
         }
 
-        // 0. Cloudflare 中转（设置了地址时）与局域网并行：补收各设备最近一条，并把本机新内容发出去。
-        //    两路都发同一个 id，各设备按 id 去重。
+        // 在后台检查网络接口：换网自动清零退避，纯移动数据跳过局域网
+        let interfaces = LocalNetworkInterfaceReader.activeIPv4Interfaces()
+        let net = ClipSyncOutbox.networkSnapshot(from: interfaces)
+        let nowMs = ClipboardStore.nowMs()
+        stateLock.lock()
+        _ = outbox.noteNetwork(networkKey: net.networkKey)
+        let shouldTryLan = outbox.shouldAttemptLan(
+            nowMs: nowMs,
+            force: force,
+            networkKey: net.networkKey,
+            hasLanInterface: net.hasLan
+        )
+        stateLock.unlock()
+
+        // 0. 云中转（设置了地址时）与局域网并行：两路都先收完远端内容再决定是否推送；发送用同一个 id，各设备按 id 去重
         let relayOut = pendingOut
         let relayTimeout = Self.isExtension ? min(timeout, 2.5) : min(timeout, 4.0)
         let relayTask = Task { [keys] in
-            await self.relayExchange(keys: keys, outgoing: relayOut, allowWritePasteboard: allowWritePasteboard, timeout: relayTimeout)
+            await self.relayExchange(
+                keys: keys,
+                outgoing: relayOut,
+                allowWritePasteboard: allowWritePasteboard,
+                timeout: relayTimeout,
+                waitFullConfirm: waitFullRelayConfirm
+            )
         }
 
         // 1. 局域网直连（缓存地址 / 手动地址 / 已缓存 peer → WebDAV peer-*.dat → Bonjour）
-        let lanFailMs = SharedSettings.shared.clipSyncLanFailMs
-        let inLanBackoff = !force && lanFailMs > 0 && ClipboardStore.nowMs() - lanFailMs < Self.lanFailBackoffMs
-        let lanOutcome: LanOutcome = inLanBackoff
-            ? .unreachable
-            : await trySyncViaLan(keys: keys, outgoing: pendingOut, timeout: timeout)
+        let lanOutcome: LanOutcome = shouldTryLan
+            ? await trySyncViaLan(keys: keys, outgoing: pendingOut, timeout: timeout)
+            : .unreachable
 
         let relayResult = await relayTask.value
+        if shouldTryLan {
+            switch lanOutcome {
+            case .connected:
+                stateLock.lock()
+                outbox.recordLanResult(connected: true, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
+                stateLock.unlock()
+            case .unreachable, .permissionDenied:
+                stateLock.lock()
+                outbox.recordLanResult(connected: false, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
+                stateLock.unlock()
+            default:
+                break
+            }
+        }
+
+        // 先判断远端是否发来了比待发更新的内容：更新则放弃旧待发，让远端新内容能写进剪贴板
+        if let out = pendingOut {
+            var lanSuperseded = false
+            if case .connected(let lanRes) = lanOutcome {
+                lanSuperseded = lanRes.supersededOutgoing || Self.maxRemoteNonQuietTs(lanRes.receivedClips) > out.timestampMs
+            }
+            let relaySuperseded = relayResult.superseded || Self.maxRemoteNonQuietTs(relayResult.clips) > out.timestampMs
+            if relaySuperseded || lanSuperseded {
+                dropPendingIfMatching(id: out.id)
+                pendingOut = nil
+                pendingHash = nil
+            }
+        }
+
         if !relayResult.clips.isEmpty {
             _ = await applyRemoteClips(
                 relayResult.clips,
@@ -1066,25 +1418,32 @@ final class ClipSyncManager {
                 allowWritePasteboard: allowWritePasteboard && pendingOut == nil
             )
         }
-        if relayResult.pushed, let hash = pendingHash {
-            sent = true
-            SharedSettings.shared.clipSyncLastPushedHash = hash
-            pendingOut = nil // 已经由中转送出：网盘不再重复推送
-            pendingHash = nil
-        }
-        if !inLanBackoff {
-            switch lanOutcome {
-            case .connected: SharedSettings.shared.clipSyncLanFailMs = 0
-            case .unreachable, .permissionDenied: SharedSettings.shared.clipSyncLanFailMs = ClipboardStore.nowMs()
-            default: break
+
+        var relayConfirmPending = false
+        if let out = pendingOut, let hash = pendingHash {
+            switch relayResult.sendState {
+            case .confirmed:
+                sent = true
+                markPendingDelivered(id: out.id, hash: hash)
+                pendingOut = nil // 已经由中转送达：网盘不再重复推送
+                pendingHash = nil
+            case .pending(let confirmTask):
+                relayConfirmPending = true
+                observeRelayConfirm(task: confirmTask, id: out.id, hash: hash, networkKey: net.networkKey)
+            case .failed:
+                break
             }
         }
+
         switch lanOutcome {
         case .pcTooOld:
             stateLock.lock()
             pcTooOld = true
             lastTransport = .none
             stateLock.unlock()
+            if !sent, !relayConfirmPending, let out = pendingOut {
+                recordPendingFailure(id: out.id, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
+            }
             updateStatus("电脑端 Ifboard 版本太旧，请升级到 1.3.7 或更新")
             return sent
 
@@ -1108,17 +1467,26 @@ final class ClipSyncManager {
                 SharedSettings.shared.clipSyncLastPcAddr = addr
             }
             if let pins = result.pins, ClipboardStore.shared.mergePins(pins).changed { notifyHistoryChanged() }
-            if result.pushedAcked { sent = true }
-            if let hash = pendingHash, result.pushedAcked {
-                SharedSettings.shared.clipSyncLastPushedHash = hash
+            if result.pushedAcked {
+                sent = true
+                if let out = pendingOut, let hash = pendingHash {
+                    markPendingDelivered(id: out.id, hash: hash)
+                    pendingOut = nil
+                    pendingHash = nil
+                    relayConfirmPending = false
+                }
             }
 
             let appliedCount = await applyRemoteClips(
                 result.receivedClips,
                 via: "局域网",
                 defaultPeerName: result.peerName,
-                allowWritePasteboard: allowWritePasteboard && !result.pushedAcked
+                allowWritePasteboard: allowWritePasteboard && !result.pushedAcked && pendingOut == nil
             )
+
+            if !sent, !relayConfirmPending, let out = pendingOut {
+                recordPendingFailure(id: out.id, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
+            }
 
             if result.pushedAcked && appliedCount > 0 {
                 updateStatus("已与 \(result.peerName) 双向同步（局域网）")
@@ -1143,12 +1511,15 @@ final class ClipSyncManager {
             break
         }
 
-        // 2. 局域网连不上：主同步为 Cloudflare 且中转已连上时就够了
+        // 2. 局域网连不上：主同步为中继且中转已连上时就够了
         if relayResult.connected {
             stateLock.lock()
             lastTransport = .relay
             stateLock.unlock()
-            updateStatus(relayResult.pushed ? "已经云中转同步" : "不在电脑的局域网，经云中转同步")
+            if !sent, !relayConfirmPending, let out = pendingOut {
+                recordPendingFailure(id: out.id, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
+            }
+            updateStatus(relayResult.pushedConfirmed ? "已经云中转同步" : "不在电脑的局域网，经云中转同步")
             return sent
         }
 
@@ -1175,9 +1546,19 @@ final class ClipSyncManager {
                 let pulled = await pullFromOneDrive(keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
                 var pushed = false
                 if let out = pendingOut, let hash = pendingHash {
-                    pushed = await pushToOneDrive(keys: keys, outgoing: out, timeout: timeout)
-                    if pushed {
-                        SharedSettings.shared.clipSyncLastPushedHash = hash
+                    if currentLastClipTs() > out.timestampMs {
+                        dropPendingIfMatching(id: out.id)
+                        pendingOut = nil
+                        pendingHash = nil
+                    } else {
+                        pushed = await pushToOneDrive(keys: keys, outgoing: out, timeout: timeout)
+                        if pushed {
+                            markPendingDelivered(id: out.id, hash: hash)
+                            pendingOut = nil
+                            pendingHash = nil
+                        } else if !relayConfirmPending {
+                            recordPendingFailure(id: out.id, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
+                        }
                     }
                 }
                 stateLock.lock()
@@ -1200,9 +1581,19 @@ final class ClipSyncManager {
                 let pulled = await pullFromWebDav(creds: creds, keys: keys, allowWritePasteboard: allowWritePasteboard, timeout: timeout)
                 var pushed = false
                 if let out = pendingOut, let hash = pendingHash {
-                    pushed = await pushToWebDav(creds: creds, keys: keys, outgoing: out, timeout: timeout)
-                    if pushed {
-                        SharedSettings.shared.clipSyncLastPushedHash = hash
+                    if currentLastClipTs() > out.timestampMs {
+                        dropPendingIfMatching(id: out.id)
+                        pendingOut = nil
+                        pendingHash = nil
+                    } else {
+                        pushed = await pushToWebDav(creds: creds, keys: keys, outgoing: out, timeout: timeout)
+                        if pushed {
+                            markPendingDelivered(id: out.id, hash: hash)
+                            pendingOut = nil
+                            pendingHash = nil
+                        } else if !relayConfirmPending {
+                            recordPendingFailure(id: out.id, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
+                        }
                     }
                 }
                 stateLock.lock()
@@ -1222,6 +1613,10 @@ final class ClipSyncManager {
             case .cloudflare, .selfhosted, .lan:
                 break
             }
+        }
+
+        if !sent, !relayConfirmPending, let out = pendingOut {
+            recordPendingFailure(id: out.id, nowMs: ClipboardStore.nowMs(), networkKey: net.networkKey)
         }
 
         stateLock.lock()
@@ -1644,7 +2039,11 @@ final class ClipSyncManager {
             guard rememberSeen(id) else { continue }
             // 电脑一次复制了好几个文件，这个不是最后一个：收好就行，剪贴板留给最后一个
             let quiet = msg.long("quiet") == 1
-            if !quiet { noteClipTs(msg.long("ts")) }
+            if !quiet {
+                let remoteTs = msg.long("ts")
+                noteClipTs(remoteTs)
+                handleRemoteClipTimestamp(remoteTs)
+            }
 
             let from = msg.str("from")
             if let from, from != deviceId {
@@ -1684,8 +2083,12 @@ final class ClipSyncManager {
             notifyHistoryChanged()
         }
 
-        // 将最新一条远端内容同步写入系统剪贴板，方便直接粘贴，同时记录 hash 避免回环推送
-        if allowWritePasteboard {
+        // 将最新一条远端内容同步写入系统剪贴板，方便直接粘贴，同时记录 hash 避免回环推送。
+        // 若待发箱仍留有更新的本机未发内容（未被本次远端条目取代），则只收入历史不覆盖剪贴板。
+        stateLock.lock()
+        let hasNewerLocalPending = outbox.pending != nil
+        stateLock.unlock()
+        if allowWritePasteboard && !hasNewerLocalPending {
             #if canImport(UIKit)
             if let latestText = latestTextToPasteboard {
                 await MainActor.run {

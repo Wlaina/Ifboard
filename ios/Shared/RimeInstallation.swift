@@ -244,9 +244,9 @@ public enum RimeSyncLayout {
 public enum RimeSyncSchedule {
     public static let defaultMinIntervalMs: Int64 = 30 * 60 * 1000
     public static let defaultNotifyDelayMs: Int64 = 15 * 1000
-    public static let defaultNotifyCooldownMs: Int64 = 30 * 60 * 1000
+    public static let defaultNotifyCooldownMs: Int64 = 4 * 60 * 60 * 1000
 
-    /// 收到云中转 `"files"` 通知后应等待的毫秒数：先等 `delayMs`（默认 15 秒），且距上次通知同步至少间隔 `cooldownMs`（默认 30 分钟）
+    /// 收到云中转 `"files"` 通知后应等待的毫秒数：先等 `delayMs`（默认 15 秒），且距上次通知同步至少间隔 `cooldownMs`（默认 4 小时），上限封顶避免系统时间往回调时等太久
     public static func notifySyncWaitMs(
         lastNotifySyncMs: Int64,
         nowMs: Int64,
@@ -255,7 +255,8 @@ public enum RimeSyncSchedule {
     ) -> Int64 {
         guard lastNotifySyncMs > 0 else { return delayMs }
         let remainCooldown = (lastNotifySyncMs + cooldownMs) - nowMs
-        return max(delayMs, remainCooldown)
+        let upper = max(delayMs, cooldownMs)
+        return min(upper, max(delayMs, remainCooldown))
     }
 
     /// 判断键盘收起时是否应触发一次空闲自动同步：

@@ -9,7 +9,44 @@ import Foundation
 final class RelayClient {
     /// 单条密文上限（与中转一致）
     static let maxMessageBytes = 1024 * 1024
+    static let confirmBaseTimeout: TimeInterval = 8.0
+    static let confirmBytesPerSecond: Double = 50_000.0
     private static let pingInterval: UInt64 = 45 * 1_000_000_000
+
+    /// 发送后等 "pong" 确认的超时：8 秒 + 数据大小 / 50KB 每秒
+    static func confirmTimeout(bytes: Int) -> TimeInterval {
+        confirmBaseTimeout + Double(max(0, bytes)) / confirmBytesPerSecond
+    }
+
+    /// 中转发送确认结果：键盘预算较短时可返回 `.pending`，后台继续等完整确认超时
+    enum SendResult: Sendable {
+        case confirmed
+        case failed
+        case pending(Task<Bool, Never>)
+    }
+
+    private final class ConfirmGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<SendResult, Never>?
+
+        init(_ continuation: CheckedContinuation<SendResult, Never>) {
+            self.continuation = continuation
+        }
+
+        func finish(_ result: SendResult) {
+            lock.lock()
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume(returning: result)
+        }
+    }
+
+    private struct PongWaiter {
+        let id: UInt64
+        let targetPong: UInt64
+        let resolve: (Bool) -> Void
+    }
 
     /// 用户填的地址（https://… 或 wss://…，可省略协议）→ 规范化的 wss 基址；不合法返回 nil
     static func normalize(_ raw: String?) -> String? {
@@ -76,6 +113,14 @@ final class RelayClient {
     private var replayDone = false
     private var open = false
     private var pingTask: Task<Void, Never>?
+    private var sentPings: UInt64 = 0
+    private var recvPongs: UInt64 = 0
+    private var nextWaiterId: UInt64 = 0
+    private var pongWaiters: [PongWaiter] = []
+
+    deinit {
+        close()
+    }
 
     var isConnected: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -122,13 +167,18 @@ final class RelayClient {
         let t = s.webSocketTask(with: u)
         t.maximumMessageSize = Self.maxMessageBytes + 4096
         lock.lock()
+        let oldWaiters = pongWaiters
         session = s
         task = t
         endpoint = url
         replaying = true
         replayDone = false
         open = true
+        sentPings = 0
+        recvPongs = 0
+        pongWaiters.removeAll()
         lock.unlock()
+        for w in oldWaiters { w.resolve(false) }
         t.resume()
         receiveLoop(t)
         startPing(t)
@@ -168,7 +218,9 @@ final class RelayClient {
             case .success(let message):
                 switch message {
                 case .string(let text):
-                    if text == "replayed" {
+                    if text == "pong" {
+                        self.handlePong(for: t)
+                    } else if text == "replayed" {
                         self.lock.lock()
                         self.replaying = false
                         self.replayDone = true
@@ -204,6 +256,10 @@ final class RelayClient {
                 guard let self, !Task.isCancelled else { return }
                 self.lock.lock()
                 let current = self.task === t && self.open
+                if current {
+                    // 保活 ping 同样计入序号，防止它的 pong 提前满足后面发数据的确认等待
+                    self.sentPings += 1
+                }
                 self.lock.unlock()
                 guard current else { return }
                 t.send(.string("ping")) { [weak self] error in
@@ -213,43 +269,190 @@ final class RelayClient {
         }
     }
 
+    private func handlePong(for t: URLSessionWebSocketTask) {
+        var ready: [PongWaiter] = []
+        lock.lock()
+        guard task === t else {
+            lock.unlock()
+            return
+        }
+        recvPongs += 1
+        let nowPongs = recvPongs
+        var remain: [PongWaiter] = []
+        for w in pongWaiters {
+            if w.targetPong <= nowPongs {
+                ready.append(w)
+            } else {
+                remain.append(w)
+            }
+        }
+        pongWaiters = remain
+        lock.unlock()
+        for w in ready { w.resolve(true) }
+    }
+
     private func markClosed(_ t: URLSessionWebSocketTask) {
         lock.lock()
         let wasOpen = task === t && open
-        if task === t { open = false }
+        var waiters: [PongWaiter] = []
+        if task === t {
+            open = false
+            waiters = pongWaiters
+            pongWaiters.removeAll()
+        }
         lock.unlock()
+        for w in waiters { w.resolve(false) }
         if wasOpen { onDisconnected?() }
     }
 
-    /// 发送一条密文；没连上或超过上限返回 false
-    func send(_ sealed: Data) async -> Bool {
-        guard sealed.count <= Self.maxMessageBytes else { return false }
+    /// 确认超时或写入失败：关闭半死连接并通知上层重连
+    private func failAndDisconnect(_ t: URLSessionWebSocketTask) {
+        lock.lock()
+        guard task === t else {
+            lock.unlock()
+            return
+        }
+        let s = session
+        let wasOpen = open
+        let waiters = pongWaiters
+        let pt = pingTask
+        task = nil
+        session = nil
+        endpoint = nil
+        open = false
+        replayDone = false
+        sentPings = 0
+        recvPongs = 0
+        pongWaiters.removeAll()
+        pingTask = nil
+        lock.unlock()
+
+        pt?.cancel()
+        t.cancel(with: .goingAway, reason: nil)
+        s?.invalidateAndCancel()
+        for w in waiters { w.resolve(false) }
+        if wasOpen { onDisconnected?() }
+    }
+
+    /// 发送一条密文并紧接着发 "ping" 等 "pong" 确认连接活着。
+    /// `waitLimit` 短于完整确认超时时，到期返回 `.pending(task)`，后台继续等待直到收到 pong 或超时断连。
+    func sendAndConfirm(_ sealed: Data, waitLimit: TimeInterval? = nil) async -> SendResult {
+        guard sealed.count <= Self.maxMessageBytes else { return .failed }
         lock.lock()
         let t = open ? task : nil
         lock.unlock()
-        guard let t else { return false }
+        guard let t else { return .failed }
         do {
             try await t.send(.data(sealed))
-            return true
         } catch {
-            markClosed(t)
-            return false
+            failAndDisconnect(t)
+            return .failed
         }
+
+        lock.lock()
+        guard task === t && open else {
+            lock.unlock()
+            return .failed
+        }
+        sentPings += 1
+        let targetPong = sentPings
+        lock.unlock()
+
+        do {
+            try await t.send(.string("ping"))
+        } catch {
+            failAndDisconnect(t)
+            return .failed
+        }
+
+        let fullTimeout = Self.confirmTimeout(bytes: sealed.count)
+        let confirmTask = Task<Bool, Never> { [weak self] in
+            guard let self else { return false }
+            return await self.waitForPong(task: t, target: targetPong, timeout: fullTimeout)
+        }
+
+        if let limit = waitLimit, limit < fullTimeout {
+            return await awaitConfirm(confirmTask, limit: limit)
+        }
+        return await confirmTask.value ? .confirmed : .failed
+    }
+
+    private func waitForPong(task t: URLSessionWebSocketTask, target: UInt64, timeout: TimeInterval) async -> Bool {
+        await withCheckedContinuation { cont in
+            lock.lock()
+            guard self.task === t && self.open else {
+                lock.unlock()
+                cont.resume(returning: false)
+                return
+            }
+            if self.recvPongs >= target {
+                lock.unlock()
+                cont.resume(returning: true)
+                return
+            }
+            let wid = nextWaiterId
+            nextWaiterId += 1
+            let timer = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(0.1, timeout) * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.lock.lock()
+                let stillWaiting = self.pongWaiters.contains(where: { $0.id == wid })
+                self.lock.unlock()
+                if stillWaiting {
+                    self.failAndDisconnect(t)
+                }
+            }
+            pongWaiters.append(PongWaiter(id: wid, targetPong: target) { ok in
+                timer.cancel()
+                cont.resume(returning: ok)
+            })
+            lock.unlock()
+        }
+    }
+
+    private func awaitConfirm(_ confirmTask: Task<Bool, Never>, limit: TimeInterval) async -> SendResult {
+        guard limit > 0 else { return .pending(confirmTask) }
+        return await withCheckedContinuation { cont in
+            let gate = ConfirmGate(cont)
+            let timerTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+                gate.finish(.pending(confirmTask))
+            }
+            Task {
+                let ok = await confirmTask.value
+                timerTask.cancel()
+                gate.finish(ok ? .confirmed : .failed)
+            }
+        }
+    }
+
+    /// 发送一条密文并等到 "pong" 确认；没连上、超过上限或确认超时返回 false
+    func send(_ sealed: Data) async -> Bool {
+        if case .confirmed = await sendAndConfirm(sealed, waitLimit: nil) {
+            return true
+        }
+        return false
     }
 
     func close() {
         lock.lock()
         let t = task
         let s = session
+        let waiters = pongWaiters
+        let pt = pingTask
         task = nil
         session = nil
         endpoint = nil
         open = false
         replayDone = false
-        lock.unlock()
-        pingTask?.cancel()
+        sentPings = 0
+        recvPongs = 0
+        pongWaiters.removeAll()
         pingTask = nil
+        lock.unlock()
+        pt?.cancel()
         t?.cancel(with: .normalClosure, reason: nil)
         s?.invalidateAndCancel()
+        for w in waiters { w.resolve(false) }
     }
 }

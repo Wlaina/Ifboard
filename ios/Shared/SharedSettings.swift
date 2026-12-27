@@ -487,6 +487,7 @@ final class SharedSettings {
         static let clipLastPasteboardChangeCount = "ifboard.clip.last_pasteboard_change_count"
         static let clipLastSuggestedClipId = "ifboard.clip.last_suggested_clip_id"
         static let clipSyncLanFailMs = "ifboard.clip.lan_fail_ms"
+        static let clipSyncPendingOutbox = "ifboard.clip.pending_outbox"
         static let clipSyncLastAwayMarkMs = "ifboard.clip.last_away_mark_ms"
         static let clipSyncDavEtags = "ifboard.clip.dav_etags"
         static let clipSyncCloudSeen = "ifboard.clip.cloud_seen"
@@ -1512,7 +1513,13 @@ final class SharedSettings {
     /// 本地剪贴板历史记录开关（默认开启）
     var clipboardListening: Bool {
         get { bool(forKey: Key.clipboardListening, default: true) }
-        set { defaults.set(newValue, forKey: Key.clipboardListening) }
+        set {
+            defaults.set(newValue, forKey: Key.clipboardListening)
+            if !newValue {
+                // 关掉剪贴板记录时立刻清掉磁盘里的文字待发条目，避免残留原文
+                defaults.removeObject(forKey: Key.clipSyncPendingOutbox)
+            }
+        }
     }
 
     /// 剪贴板跨设备同步总开关（默认关闭，对齐安卓）
@@ -1632,6 +1639,18 @@ final class SharedSettings {
     var clipSyncLanFailMs: Int64 {
         get { Int64(defaults.double(forKey: Key.clipSyncLanFailMs)) }
         set { defaults.set(Double(newValue), forKey: Key.clipSyncLanFailMs) }
+    }
+
+    /// 键盘进程容易被系统回收：开启剪贴板记录时将 ≤ 64 KB 的文字待发条目暂存这里，送达/过期/关同步时删除
+    var clipSyncPendingOutboxData: Data? {
+        get { defaults.data(forKey: Key.clipSyncPendingOutbox) }
+        set {
+            if let newValue {
+                defaults.set(newValue, forKey: Key.clipSyncPendingOutbox)
+            } else {
+                defaults.removeObject(forKey: Key.clipSyncPendingOutbox)
+            }
+        }
     }
 
     var clipSyncLastPeerFetchMs: Int64 {

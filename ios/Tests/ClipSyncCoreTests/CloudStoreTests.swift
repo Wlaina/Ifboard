@@ -191,22 +191,50 @@ final class CloudStoreTests: XCTestCase {
         )
 
         let now: Int64 = 1_765_000_000_000
+        let fourHoursMs: Int64 = 4 * 60 * 60 * 1000
         // 首次收到 "files"：等待 15 秒
         XCTAssertEqual(RimeSyncSchedule.notifySyncWaitMs(lastNotifySyncMs: 0, nowMs: now), 15_000)
-        // 刚同步完 5 分钟：需等到 30 分钟冷却结束（还剩 25 分钟）
+        // 刚同步完 5 分钟：需等到 4 小时冷却结束（还剩 235 分钟）
         XCTAssertEqual(
             RimeSyncSchedule.notifySyncWaitMs(lastNotifySyncMs: now - 5 * 60 * 1000, nowMs: now),
-            25 * 60 * 1000
+            235 * 60 * 1000
         )
-        // 距离上次 29 分 55 秒：冷却只剩 5 秒，仍需至少等 15 秒防抖
+        // 距离上次 3 小时 59 分 55 秒：冷却只剩 5 秒，仍需至少等 15 秒防抖
         XCTAssertEqual(
-            RimeSyncSchedule.notifySyncWaitMs(lastNotifySyncMs: now - (30 * 60 * 1000 - 5_000), nowMs: now),
+            RimeSyncSchedule.notifySyncWaitMs(lastNotifySyncMs: now - (fourHoursMs - 5_000), nowMs: now),
             15_000
         )
-        // 超过 30 分钟：等待 15 秒
+        // 超过 4 小时：等待 15 秒
         XCTAssertEqual(
-            RimeSyncSchedule.notifySyncWaitMs(lastNotifySyncMs: now - 31 * 60 * 1000, nowMs: now),
+            RimeSyncSchedule.notifySyncWaitMs(lastNotifySyncMs: now - (fourHoursMs + 60_000), nowMs: now),
             15_000
         )
+        // 系统时钟往回调时封顶不超过 4 小时冷却时长
+        XCTAssertEqual(
+            RimeSyncSchedule.notifySyncWaitMs(lastNotifySyncMs: now + 24 * 60 * 60 * 1000, nowMs: now),
+            fourHoursMs
+        )
+    }
+
+    func testQuietHeaderOnCloudStoreRequests() throws {
+        let keys = try ClipSyncKeys.fromSecret(secret)
+        let access = CloudStoreAccess(
+            baseUrl: "https://relay.example.workers.dev",
+            room: keys.room,
+            store: keys.store,
+            token: keys.token,
+            dev: "dev-a"
+        )
+        let normalStore = CloudStore(access: access)
+        let normalPut = try normalStore.makeRequest(urlString: "https://relay.example.workers.dev/v1/\(keys.room)/f/abc", method: "PUT")
+        let normalDel = try normalStore.makeRequest(urlString: "https://relay.example.workers.dev/v1/\(keys.room)/f/abc", method: "DELETE")
+        XCTAssertNil(normalPut.value(forHTTPHeaderField: "X-Ifb-Quiet"))
+        XCTAssertNil(normalDel.value(forHTTPHeaderField: "X-Ifb-Quiet"))
+
+        let quietStore = CloudStore(access: access, quiet: true)
+        let quietPut = try quietStore.makeRequest(urlString: "https://relay.example.workers.dev/v1/\(keys.room)/f/abc", method: "PUT")
+        let quietDel = try quietStore.makeRequest(urlString: "https://relay.example.workers.dev/v1/\(keys.room)/f/abc", method: "DELETE")
+        XCTAssertEqual(quietPut.value(forHTTPHeaderField: "X-Ifb-Quiet"), "1")
+        XCTAssertEqual(quietDel.value(forHTTPHeaderField: "X-Ifb-Quiet"), "1")
     }
 }

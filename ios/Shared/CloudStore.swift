@@ -401,11 +401,14 @@ public final class CloudStore: RemoteSettingsStore {
     public private(set) var used: Int64 = 0
     public private(set) var quota: Int64 = 0
 
+    /// 为 true 时写入和删除带 X-Ifb-Quiet: 1，避免通知触发的同步再次广播 "files" 引起多设备互相触发
+    private let quiet: Bool
     /// 写入后让中转只通知这一件事（如 `"pins"`），不让别的设备以为词库也变了；旧版中转不认识，照常通知 `"files"`
     private let notice: String?
 
-    public init(access: CloudStoreAccess, timeout: TimeInterval = 30.0, notice: String? = nil) {
+    public init(access: CloudStoreAccess, timeout: TimeInterval = 30.0, quiet: Bool = false, notice: String? = nil) {
         self.access = access
+        self.quiet = quiet
         self.notice = notice
         var base = access.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
@@ -422,12 +425,15 @@ public final class CloudStore: RemoteSettingsStore {
         session.invalidateAndCancel()
     }
 
-    private func makeRequest(urlString: String, method: String) throws -> URLRequest {
+    func makeRequest(urlString: String, method: String) throws -> URLRequest {
         guard let url = URL(string: urlString) else { throw CloudStoreError.invalidURL }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("Bearer \(access.token)", forHTTPHeaderField: "Authorization")
         req.setValue(access.dev, forHTTPHeaderField: "X-Ifb-Dev")
+        if quiet {
+            req.setValue("1", forHTTPHeaderField: "X-Ifb-Quiet")
+        }
         req.setValue("Ifboard-iOS", forHTTPHeaderField: "User-Agent")
         return req
     }

@@ -44,6 +44,7 @@ let package = Package(
                 "CandidateGestures.swift",
                 "ChineseUserDict.swift",
                 "ClipSyncCrypto.swift",
+                "ClipSyncOutbox.swift",
                 "ClipboardStore.swift",
                 "CloudStore.swift",
                 "CloudXfer.swift",
