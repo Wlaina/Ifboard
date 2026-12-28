@@ -150,6 +150,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     /** 图标要问系统要，放后台；第一次还没拿到时先显示小钥匙 */
     private fun loadAutofillApp() {
+        if (org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(context)) return
         service.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             val app = AutofillApp.load(context)
             if (app === shownAutofillApp) return@launch
@@ -315,7 +316,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             expandToolbarByDefault == isToolbarManuallyToggled -> IdleUi.State.Empty
             else -> IdleUi.State.Toolbar
         }
-        idleUi.setAutofillKeyVisible(isInlineSuggestionPresent && newState != IdleUi.State.InlineSuggestion, newState)
+        idleUi.setAutofillKeyVisible((isInlineSuggestionPresent || org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(context)) && newState != IdleUi.State.InlineSuggestion, newState)
         if (newState == idleUi.currentState) return
         idleUi.updateState(newState, fromUser)
     }
@@ -468,7 +469,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             }
         }
         // 菜单栏最右边的按钮可能变了，图标要换地方
-        idleUi.setAutofillKeyVisible(isInlineSuggestionPresent && idleUi.currentState != IdleUi.State.InlineSuggestion)
+        idleUi.setAutofillKeyVisible((isInlineSuggestionPresent && idleUi.currentState != IdleUi.State.InlineSuggestion) || org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(context))
     }
 
     private val onQuickLayoutChanged: () -> Unit = { refreshToolbar() }
@@ -596,10 +597,14 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             }
             inlineSuggestionsBar.onSwipedAway = { setInlineShown(false) }
             for (b in listOf(autofillKey, autofillSlot, autofillNumberKey)) b.setOnClickListener {
-                numberRowState = NumberRowState.Auto
-                // 刚复制的内容提示排在前面，点了就让位
-                isClipboardFresh = false
-                setInlineShown(true)
+                if (org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(context)) {
+                    inputView.toggleVaultOverlay()
+                } else {
+                    numberRowState = NumberRowState.Auto
+                    // 刚复制的内容提示排在前面，点了就让位
+                    isClipboardFresh = false
+                    setInlineShown(true)
+                }
             }
             // 它占着别的按钮的位置，长按仍然是那个按钮的功能
             autofillSlot.setOnLongClickListener { v ->
@@ -926,7 +931,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         val field = "${info.packageName}/${info.fieldId}/${info.inputType}"
         if (field != inlineField) inlineChoice = null
         inlineField = field
-        idleUi.setAutofillKeyVisible(false)
+        idleUi.setAutofillKeyVisible(org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(context))
         numberRowState = NumberRowState.Auto
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             idleUi.inlineSuggestionsBar.clear()

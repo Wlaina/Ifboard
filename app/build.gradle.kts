@@ -1,3 +1,8 @@
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
 plugins {
     id("org.fcitx.fcitx5.android.app-convention")
     id("org.fcitx.fcitx5.android.native-app-convention")
@@ -41,9 +46,9 @@ android {
 
     buildTypes {
         release {
+            resValue("string", "app_name", "@string/app_name_release")
             resValue("mipmap", "app_icon", "@mipmap/ic_launcher")
             resValue("mipmap", "app_icon_round", "@mipmap/ic_launcher_round")
-            resValue("string", "app_name", "@string/app_name_release")
             proguardFile("proguard-rules.pro")
         }
         debug {
@@ -79,6 +84,55 @@ fcitxComponent {
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
+
+// Ifboard: kotpass 0.13.0 fat jar 内嵌了 5 个与 commons-compress 传递依赖 commons-lang3 同名的类，
+// 不能简单排除外部 commons-lang3（tar 解压仍需 SystemProperties），故在构建期从官方 jar 剔除这 5 个重复类。
+// 仓库不提交二改二进制；先校验 Maven Central 官方 jar 的 SHA-256，许可证见 app/licenses/libraries/kotpass.json。
+val kotpassUpstream = configurations.create("kotpassUpstream") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+dependencies.add("kotpassUpstream", libs.kotpass.get())
+val stripKotpassTask = tasks.register("stripKotpassDuplicateClasses") {
+    val duplicateEntries = setOf(
+        "org/apache/commons/lang3/ArrayUtils.class",
+        "org/apache/commons/lang3/ClassUtils.class",
+        "org/apache/commons/lang3/ObjectUtils.class",
+        "org/apache/commons/lang3/ObjectUtils\$Null.class",
+        "org/apache/commons/lang3/StringEscapeUtils.class"
+    )
+    val officialSha256 = "3a010e5d24933ca01c130def73ac57b24ce77eef3d9d89caf1c497a6407f24ac"
+    val outputJar = layout.buildDirectory.file("generated/kotpass/kotpass-0.13.0.jar")
+    inputs.files(kotpassUpstream)
+    outputs.file(outputJar)
+    doLast {
+        val upstreamJar = kotpassUpstream.files.single()
+        val digest = MessageDigest.getInstance("SHA-256").digest(upstreamJar.readBytes())
+        val actualSha = digest.joinToString("") { "%02x".format(it) }
+        check(actualSha == officialSha256) {
+            "Unexpected kotpass SHA-256: $actualSha (expected $officialSha256)"
+        }
+        val outFile = outputJar.get().asFile
+        outFile.parentFile.mkdirs()
+        ZipFile(upstreamJar).use { zip ->
+            ZipOutputStream(outFile.outputStream().buffered()).use { out ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    val isSignatureFile = name.startsWith("META-INF/") &&
+                        (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA"))
+                    if (name in duplicateEntries || isSignatureFile || entry.isDirectory) continue
+                    out.putNextEntry(ZipEntry(name))
+                    zip.getInputStream(entry).use { it.copyTo(out) }
+                    out.closeEntry()
+                }
+            }
+        }
+    }
+}
+val strippedKotpassFiles = files(layout.buildDirectory.file("generated/kotpass/kotpass-0.13.0.jar")).builtBy(stripKotpassTask)
 
 dependencies {
     ksp(project(":codegen"))
@@ -120,6 +174,9 @@ dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     // Ifboard: WebDAV sync and GitHub update check
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Ifboard: 键盘内只读加载 WebDAV .kdbx（MIT，内置密码学实现，不依赖 GPL 的 KeepassLib）
+    implementation(strippedKotpassFiles)
+    implementation("com.squareup.okio:okio-jvm:3.15.0")
     implementation(libs.arrow.core)
     implementation(libs.arrow.functions)
     implementation(libs.imagecropper)

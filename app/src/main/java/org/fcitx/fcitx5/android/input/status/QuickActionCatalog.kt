@@ -80,7 +80,11 @@ object QuickActionCatalog {
         add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_tune_24))
         add(entry(Type.Keyboard, context.getString(R.string.virtual_keyboard), R.drawable.ic_baseline_keyboard_24))
         add(entry(Type.ReloadConfig, context.getString(R.string.reload_config), R.drawable.ic_gb_refresh))
-        passwordManagerLabel(context)?.let { add(entry(Type.PasswordManager, it, R.drawable.ic_gb_key)) }
+        if (org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(context)) {
+            add(entry(Type.PasswordManager, context.getString(R.string.ifb_vault_title), R.drawable.ic_gb_key))
+        } else {
+            passwordManagerLabel(context)?.let { add(entry(Type.PasswordManager, it, R.drawable.ic_gb_key)) }
+        }
     }
 
     // ---------------------------------------------------------------- 编辑布局时用

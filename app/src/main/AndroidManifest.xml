@@ -177,6 +177,34 @@
             android:theme="@style/Theme.DialogTheme"
             android:windowSoftInputMode="stateAlwaysVisible|adjustPan" />
 
+        <!-- 接收浏览器分享链接以匹配密码库条目（不在最近任务里留痕） -->
+        <activity
+            android:name=".ifboard.vault.VaultShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/ifb_vault_share_label"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".ifboard.vault.VaultUrlAccessibilityService"
+            android:exported="true"
+            android:label="@string/ifb_vault_a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/vault_accessibility_config" />
+        </service>
+
         <service
             android:name=".input.FcitxInputMethodService"
             android:directBootAware="true"
