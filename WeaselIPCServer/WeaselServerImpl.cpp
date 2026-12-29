@@ -188,8 +188,14 @@ int ServerImpl::Run() {
   // auto listener = boost::bind(&PipeServer::Listen, channel.get(), handler);
   //
   auto listener = [this](PipeMessage msg, PipeServer::Respond resp) -> void {
-    std::lock_guard guard(g_api_mutex);
-    HandlePipeMessage(msg, resp);
+    DWORD result;
+    {
+      std::lock_guard guard(g_api_mutex);
+      result = HandlePipeMessage(msg);
+    }
+    // 回话要等对方读走才返回，不能拿着锁等：对方退出或挂起时，
+    // 别的程序会跟着全部卡住。正文放在各线程自己的缓冲区里，放开锁也不会串
+    resp(result);
   };
   pipeThread = std::make_unique<boost::thread>(
       [this, &listener]() { channel->Listen(listener); });
@@ -392,8 +398,7 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
   __result = _result;                     \
   }
 
-template <typename _Resp>
-void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
+DWORD ServerImpl::HandlePipeMessage(PipeMessage pipe_msg) {
   DWORD result;
 
   MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
@@ -417,7 +422,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   END_MAP_PIPE_MSG_HANDLE(result);
 
-  resp(result);
+  return result;
 }
 
 PipeServer::PipeServer(std::wstring&& pn_cmd, SECURITY_ATTRIBUTES* s)
@@ -448,7 +453,7 @@ void PipeServer::_ProcessPipeThread(HANDLE pipe, ServerHandler const& handler) {
     for (;;) {
       Res msg;
       _Receive(pipe, &msg, sizeof(msg));
-      handler(msg, [this, pipe](Msg resp) { _Send(pipe, resp); });
+      handler(msg, [this, pipe](Msg resp) { _Send(pipe, resp, false); });
     }
   } catch (...) {
     _FinalizePipe(pipe);

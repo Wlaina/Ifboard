@@ -106,8 +106,17 @@ HANDLE PipeChannelBase::_ConnectServerPipe(std::wstring& pn) {
       CreateNamedPipe(pn.c_str(), PIPE_ACCESS_DUPLEX,
                       PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
                       PIPE_UNLIMITED_INSTANCES, buff_size, buff_size, 0, sa);
-  if (pipe == INVALID_HANDLE_VALUE || !::ConnectNamedPipe(pipe, NULL)) {
+  if (pipe == INVALID_HANDLE_VALUE) {
     _ThrowLastError;
+  }
+  // 客户端可能在建好管道、还没开始等的时候就连上了，这时返回
+  // ERROR_PIPE_CONNECTED，是连好了，不是出错
+  if (!::ConnectNamedPipe(pipe, NULL)) {
+    const DWORD err = ::GetLastError();
+    if (err != ERROR_PIPE_CONNECTED) {
+      ::CloseHandle(pipe);
+      _ThrowCode(err);
+    }
   }
   return pipe;
 }

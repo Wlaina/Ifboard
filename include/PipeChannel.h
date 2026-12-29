@@ -148,7 +148,9 @@ class PipeChannel : public PipeChannelBase {
   }
 
  protected:
-  void _Send(HANDLE pipe, Msg& msg) {
+  /* reconnect: 只有客户端发不出去时才能重连。服务端重连会连到自己头上，
+     再给自己回话，没有人读，就一直卡在那里 */
+  void _Send(HANDLE pipe, Msg& msg, bool reconnect = true) {
     auto ctx = _GetContext();
     char* pbuff = ctx->buffer.get();
     DWORD lwritten = 0;
@@ -168,6 +170,10 @@ class PipeChannel : public PipeChannelBase {
     try {
       _WritePipe(pipe, data_sz, pbuff);
     } catch (...) {
+      if (!reconnect) {
+        ClearBufferStream();
+        throw;
+      }
       _Reconnect();
       try {
         _WritePipe(*_GetPipeHandle(), data_sz, pbuff);
