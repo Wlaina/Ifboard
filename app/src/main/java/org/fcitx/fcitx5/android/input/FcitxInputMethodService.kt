@@ -1120,6 +1120,19 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         } else commitText("\n")
     }
 
+    /**
+     * Ifboard: 密码库专用填入——直接写入宿主输入框，绕过 textInterceptor、自动空格与成对补全，不经过剪贴板、不触发引擎学词。
+     */
+    fun commitSecretText(text: String) {
+        if (text.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        resetComposingState()
+        ic.withBatchEdit {
+            finishComposingText()
+            commitText(text, 1)
+        }
+    }
+
     fun commitText(text: String, cursor: Int = -1) {
         textInterceptor?.let { it.onCommit(text); return }
         settleInk()
@@ -1305,6 +1318,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        inputView?.closeVaultPanel()
         leavePenBar()
         HostAppearance.onWindowVisible(false)
         inputView?.stopBeam()
@@ -2041,6 +2055,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         // 收起键盘时必须停止语音识别，否则识别器会自动续听并一直占用麦克风
         inputView?.stopInlineVoice()
         inputView?.closeClipboardSearch()
+        inputView?.closeVaultPanel()
         inputView?.showInkCandidates(emptyList())
         penBar?.show(emptyList())
         org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onKeyboardHidden()
@@ -2080,6 +2095,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         MiuiBottomBar.unlisten(this)
         inputView?.stopInlineVoice()
         inputView?.closeClipboardSearch()
+        inputView?.closeVaultPanel()
         screenshotDebounceJob?.cancel()
         mediaScreenshotObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
         smsOtpObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }

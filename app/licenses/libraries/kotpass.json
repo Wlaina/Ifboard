@@ -1,0 +1,10 @@
+{
+    "uniqueId": "keemobile/kotpass",
+    "artifactVersion": "0.13.0",
+    "description": "Read-only KeePass KDBX database parsing for keyboard vault",
+    "name": "keemobile/kotpass",
+    "website": "https://github.com/keemobile/kotpass",
+    "licenses": [
+        "MIT"
+    ]
+}

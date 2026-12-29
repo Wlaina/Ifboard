@@ -247,7 +247,12 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 notifyEntriesChanged()
                 toast(if (org.fcitx.fcitx5.android.ifboard.PrivateMode.active) "隐私模式已打开：不记词、不记剪贴板，也不同步" else "隐私模式已关闭")
             }
-            Type.PasswordManager -> openPasswordManager()
+            Type.PasswordManager -> {
+                if (org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(context)) {
+                    dismissMenus()
+                    inputView.openVaultOverlay()
+                } else openPasswordManager()
+            }
             Type.SwitchInputMethod -> windowManager.attachWindow(
                 org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow()
             )

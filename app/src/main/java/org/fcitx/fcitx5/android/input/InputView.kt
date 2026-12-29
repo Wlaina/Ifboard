@@ -311,6 +311,108 @@ class InputView(
         }
     }
 
+    private val vaultPanelLazy = lazy {
+        org.fcitx.fcitx5.android.ifboard.vault.VaultPanel(themedContext, theme, service, service.lifecycleScope).apply {
+            hostSwitcher = { mode -> applyVaultHost(mode) }
+        }
+    }
+
+    /**
+     * mode = 0：挂在工具栏上方 inlinePanelsContainer（键盘上方突出一块，用于解锁输密码）
+     * mode = 1：铺满 windowManager.view 覆盖主键盘（手动点「列表」查看完整条目）
+     * mode = 2：精确覆盖在工具栏 kawaiiBar.view 上（密码候选栏，高度与工具栏完全一致，不挡输入框也不遮按键）
+     */
+    private fun applyVaultHost(mode: Int) {
+        val overlay = vaultPanelLazy.value.root
+        (overlay.parent as? android.view.ViewGroup)?.removeView(overlay)
+        when (mode) {
+            1 -> {
+                if (!windowManager.isAttached(keyboardWindow)) {
+                    windowManager.attachWindow(KeyboardWindow)
+                }
+                closeClipboardSearch()
+                (keyboardView as androidx.constraintlayout.widget.ConstraintLayout).addView(
+                    overlay,
+                    lParams(0, 0) {
+                        topToTopOf(windowManager.view)
+                        bottomToBottom = windowManager.view.id
+                        startToStartOf(windowManager.view)
+                        endToEndOf(windowManager.view)
+                    }
+                )
+            }
+            2 -> {
+                if (!windowManager.isAttached(keyboardWindow)) {
+                    windowManager.attachWindow(KeyboardWindow)
+                }
+                closeClipboardSearch()
+                (keyboardView as androidx.constraintlayout.widget.ConstraintLayout).addView(
+                    overlay,
+                    lParams(0, 0) {
+                        topToTopOf(kawaiiBar.view)
+                        bottomToBottom = kawaiiBar.view.id
+                        startToStartOf(kawaiiBar.view)
+                        endToEndOf(kawaiiBar.view)
+                    }
+                )
+            }
+            else -> {
+                closeClipboardSearch()
+                inlinePanelsContainer.addView(
+                    overlay,
+                    android.widget.LinearLayout.LayoutParams(matchParent, wrapContent)
+                )
+            }
+        }
+        overlay.bringToFront()
+        overlay.visibility = android.view.View.VISIBLE
+    }
+
+    private val vaultOpenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            if (intent?.action != org.fcitx.fcitx5.android.ifboard.vault.VaultShareActivity.ACTION_OPEN_VAULT) return
+            org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.pendingOpenOverlay = true
+            keyboardView.postDelayed({ openVaultOverlay() }, 200)
+        }
+    }
+
+    private var vaultReceiverRegistered = false
+
+    private fun ensureVaultReceiverRegistered() {
+        if (vaultReceiverRegistered) return
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                context,
+                vaultOpenReceiver,
+                android.content.IntentFilter(org.fcitx.fcitx5.android.ifboard.vault.VaultShareActivity.ACTION_OPEN_VAULT),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            vaultReceiverRegistered = true
+        }
+    }
+
+    fun openVaultOverlay() {
+        if (!org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isEnabled(themedContext)) {
+            android.widget.Toast.makeText(context, "请先在设置 → 密码与自动填充 里开启键盘密码库", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        vaultPanelLazy.value.open()
+    }
+
+    fun toggleVaultOverlay() {
+        if (vaultPanelLazy.isInitialized() && vaultPanelLazy.value.isOpen) {
+            vaultPanelLazy.value.close()
+        } else {
+            openVaultOverlay()
+        }
+    }
+
+    fun closeVaultPanel() {
+        if (vaultPanelLazy.isInitialized()) {
+            vaultPanelLazy.value.close()
+        }
+    }
+
     private val voiceBarLazy = lazy {
         org.fcitx.fcitx5.android.input.inline.VoiceBar(themedContext, theme, service) {
             val ime = fcitx.runImmediately { inputMethodEntryCached }
@@ -1020,7 +1122,7 @@ class InputView(
 
         customBackground.imageDrawable = theme.backgroundDrawable(keyBorder)
 
-        keyboardView = constraintLayout {
+        val kv = constraintLayout {
             id = View.generateViewId()
             // allow MotionEvent to be delivered to keyboard while pressing on padding views.
             // although it should be default for apps targeting Honeycomb (3.0, API 11) and higher,
@@ -1070,6 +1172,7 @@ class InputView(
                  * set start and end constrain in [updateKeyboardSize]
                  */
             })
+
             add(bottomPaddingSpace, lParams {
                 startToEndOf(leftPaddingSpace)
                 endToStartOf(rightPaddingSpace)
@@ -1087,6 +1190,7 @@ class InputView(
             })
         }
 
+        keyboardView = kv
         keyboardView.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (!isFloating) return@addOnLayoutChangeListener
             if (l == oldL && t == oldT && r == oldR && b == oldB) return@addOnLayoutChangeListener
@@ -1117,6 +1221,7 @@ class InputView(
                 it !is org.fcitx.fcitx5.android.input.candidates.expanded.window.BaseExpandedCandidateWindow<*>
             ) {
                 closeClipboardSearch()
+                closeVaultPanel()
             }
         }
 
@@ -1146,6 +1251,9 @@ class InputView(
         listOf(keyboardPrefs.floatingOpacity, keyboardPrefs.floatingOpacityLandscape)
             .forEach { it.registerOnChangeListener(onOpacityChangedListener) }
         oneHandedPref.registerOnChangeListener(onOneHandedChangedListener)
+
+        // 密码库面板按需懒加载；此处只注册浏览器分享广播接收器
+        ensureVaultReceiverRegistered()
     }
 
     private var navBarBottomInsetPx = 0
@@ -1681,6 +1789,9 @@ class InputView(
         } else if (!restarting) {
             stopResize()
         }
+        if (vaultPanelLazy.isInitialized() || org.fcitx.fcitx5.android.ifboard.vault.VaultSettings.isReady(themedContext)) {
+            vaultPanelLazy.value.onInputStarted(info, restarting)
+        }
     }
 
     override fun onStartHandleFcitxEvent() {
@@ -1752,6 +1863,10 @@ class InputView(
     fun adoptInlineSuggestions(old: InputView) = kawaiiBar.adoptInlineSuggestions(old.kawaiiBar)
 
     override fun onDetachedFromWindow() {
+        if (vaultReceiverRegistered) {
+            runCatching { context.unregisterReceiver(vaultOpenReceiver) }
+            vaultReceiverRegistered = false
+        }
         oneHandedAnimator?.cancel()
         glassAnimator?.cancel()
         beam?.stop()
