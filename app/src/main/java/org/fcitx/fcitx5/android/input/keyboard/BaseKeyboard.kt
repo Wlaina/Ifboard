@@ -993,8 +993,10 @@ abstract class BaseKeyboard(
         heldLetters.forEach { (p, c) -> if (p != id) typed.append(c) }
         val want = SmartTarget.resolve(hit, x, y, g, typed, model, tuning)
         if (want == hit) return
-        heldLetters[id] = want
         val target = letterKeys.entries.firstOrNull { it.value == want && it.key.isShown }?.key ?: return
+        // 目标键已经被另一根手指按住：再把新手指挪过去会被 ViewGroup 合并成同键多指而漏掉一次按键
+        if (target in pressedLetters.values) return
+        heldLetters[id] = want
         letterKeyAt(x, y)?.let { touchedKeys[target] = it }
         keyRectOf(target, glideRect)
         // 挪到目标键里面一点点，离边缘留出抖动的余地
@@ -1030,6 +1032,7 @@ abstract class BaseKeyboard(
     private var glidePointerId = -1
     private var glideDownTime = 0L
     private var glideStartKey: KeyView? = null
+    private var glidePressedKey: KeyView? = null
     private var glideLeftStart = false
     private var glideXY = FloatArray(1024)
     private var glideT = LongArray(512)
@@ -1183,6 +1186,7 @@ abstract class BaseKeyboard(
 
     private fun beginGlide(ev: MotionEvent) {
         glideState = GlideState.Gliding
+        pressedLetters.clear()
         // cancel whatever the key under the finger was doing (preview bubble, long press, swipe)
         val cancel = MotionEvent.obtain(ev)
         cancel.action = MotionEvent.ACTION_CANCEL
@@ -1199,6 +1203,7 @@ abstract class BaseKeyboard(
 
     private fun finishGlide(commit: Boolean) {
         glideState = GlideState.Idle
+        glidePressedKey = null
         onGlideCancel()
         if (commit && glideN >= 2) {
             glideGeometry()?.let { onGlideGesture(glideXY.copyOf(2 * glideN), glideN, it) }
@@ -1210,12 +1215,61 @@ abstract class BaseKeyboard(
     private var lastTapUp = 0L
     private var typingBusy = 0f
 
+    private fun applyTapSlack(busy: Float) {
+        typingBusy = busy
+        val width = glideGeometry()?.keyW ?: return
+        val slack = GlideGate.tapSlack(glideSensitivity, busy) * width
+        letterKeys.keys.forEach {
+            it.letterWidth = width
+            // 两指交叠时，第二根手指按下不能缩小第一根手指已有的容差。
+            it.tapSlack = if (it.isPressed) maxOf(it.tapSlack, slack) else slack
+        }
+    }
+
     private fun beforeDown(ev: MotionEvent) {
         val i = ev.actionIndex
         letterKeyAt(ev.getX(i), ev.getY(i))?.let { touchedKeys.remove(it) }
-        typingBusy = (1f - (ev.eventTime - lastTapUp) / 350f).coerceIn(0f, 1f)
-        val slack = GlideGate.tapSlack(glideSensitivity, typingBusy) * (glideGeometry()?.keyW ?: return)
-        letterKeys.keys.forEach { it.tapSlack = slack }
+        val overlapping = ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN && pressedLetters.isNotEmpty()
+        applyTapSlack(GlideGate.typingBusy(ev.eventTime, lastTapUp, overlapping))
+    }
+
+    private fun obtainSinglePointerDown(ev: MotionEvent, index: Int): MotionEvent {
+        ev.getPointerProperties(index, shiftProps[0])
+        ev.getPointerCoords(index, shiftCoords[0])
+        return MotionEvent.obtain(
+            ev.eventTime, ev.eventTime, MotionEvent.ACTION_DOWN, 1,
+            shiftProps, shiftCoords, ev.metaState, ev.buttonState,
+            ev.xPrecision, ev.yPrecision, ev.deviceId, ev.edgeFlags, ev.source, ev.flags
+        )
+    }
+
+    /** 刚误进滑行不久即有第二根手指落在别的字母键上：撤销滑行，补发首字母并把第二指作为新按下交给按键 */
+    private fun recoverEarlyGlide(ev: MotionEvent, secondIndex: Int, secondId: Int): Boolean {
+        val firstKey = glidePressedKey ?: return true
+        val firstId = glidePointerId
+        trailVisible = false
+        finishGlide(false)
+        glideState = GlideState.Rejected
+        if (firstId in 0 until MAX_POINTERS) {
+            lastTapX = pointerDownX[firstId]
+            lastTapY = pointerDownY[firstId]
+            lastTapHit = pointerHit[firstId]
+            heldLetters.remove(firstId)
+        }
+        firstKey.performClick()
+        lastTapUp = ev.eventTime
+        applyTapSlack(1f)
+        if (secondId in 0 until MAX_POINTERS) {
+            lastTapX = pointerDownX[secondId]
+            lastTapY = pointerDownY[secondId]
+            lastTapHit = pointerHit[secondId]
+        }
+        val synthDown = obtainSinglePointerDown(ev, secondIndex)
+        return try {
+            toKeys(synthDown)
+        } finally {
+            synthDown.recycle()
+        }
     }
 
     /** 「在整个键盘上滑」：字母、九键上横着滑也选词。滑行输入开着时字母要留给滑行 */
@@ -1309,7 +1363,7 @@ abstract class BaseKeyboard(
                         lastTapX = pointerDownX[p]
                         lastTapY = pointerDownY[p]
                         lastTapHit = pointerHit[p]
-                        if (key.releaseEarly()) {
+                        if (key.releaseEarly(ev.eventTime)) {
                             pressedLetters.remove(p)
                             heldLetters.remove(p)
                         }
@@ -1371,8 +1425,14 @@ abstract class BaseKeyboard(
                 glideLeftStart = false
                 trailVisible = false
                 val key = letterKeyAt(ev.x, ev.y)
+                val id0 = ev.getPointerId(0)
                 glideStartKey = key
-                glidePointerId = ev.getPointerId(0)
+                glidePressedKey = if (key != null && id0 in 0 until MAX_POINTERS) {
+                    letterKeyAt(ev.x + shiftX[id0], ev.y + shiftY[id0]) ?: key
+                } else {
+                    key
+                }
+                glidePointerId = id0
                 glideDownTime = ev.eventTime
                 glideState =
                     // the word list may still be loading: the gesture is decoded once it is ready
@@ -1380,7 +1440,19 @@ abstract class BaseKeyboard(
                 glideAdd(ev.x, ev.y, ev.eventTime)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (glideState == GlideState.Gliding) return true
+                if (glideState == GlideState.Gliding) {
+                    val i = ev.actionIndex
+                    val id = ev.getPointerId(i)
+                    val secondKey = letterKeyAt(ev.getX(i), ev.getY(i))
+                    val otherLetter = secondKey != null && secondKey !== glideStartKey && secondKey !== glidePressedKey
+                    if (glidePressedKey != null && GlideGate.shouldRecoverAsOverlapTap(
+                            glidePathLen, ev.eventTime - glideDownTime, glideGeometry()?.keyW ?: 0f, otherLetter
+                        )
+                    ) {
+                        return recoverEarlyGlide(ev, i, id)
+                    }
+                    return true
+                }
                 glideState = GlideState.Rejected
             }
             MotionEvent.ACTION_MOVE -> {
@@ -1418,12 +1490,14 @@ abstract class BaseKeyboard(
                 return true
             } else {
                 glideState = GlideState.Idle
+                glidePressedKey = null
             }
             MotionEvent.ACTION_CANCEL -> if (glideState == GlideState.Gliding) {
                 finishGlide(false)
                 return true
             } else {
                 glideState = GlideState.Idle
+                glidePressedKey = null
             }
         }
         return toKeys(ev)

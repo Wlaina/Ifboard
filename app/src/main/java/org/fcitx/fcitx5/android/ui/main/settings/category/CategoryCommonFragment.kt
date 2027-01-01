@@ -35,7 +35,7 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
         screen.addSection("启用键盘") {
             enablePref = addKeyedPreference(
                 key = "ifb_common_enable_ime",
-                title = "启用与切换 Ifboard 键盘"
+                title = "启用与切换键盘"
             ) {
                 when {
                     !InputMethodUtil.isEnabled() -> InputMethodUtil.startSettingsActivity(ctx)
@@ -80,8 +80,8 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
         refreshBgStartSummary()
         photoPref?.summary = when (Screenshots.access(context ?: return)) {
             Screenshots.Access.Full -> "已允许 · 截图会出现在键盘的剪贴板里"
-            Screenshots.Access.Partial -> "只允许了选中的几张，看不到新截图。点此改成允许全部"
-            Screenshots.Access.None -> "未允许 · 截图不会出现在剪贴板里。想用的话点此允许"
+            Screenshots.Access.Partial -> "照片权限受限，无法读取新截图。点击调整权限"
+            Screenshots.Access.None -> "未授权，无法添加截图"
         }
     }
 
@@ -92,15 +92,15 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
         when {
             !enabled -> {
                 pref.title = "尚未启用 Ifboard 键盘"
-                pref.summary = "在系统设置里勾选 Ifboard"
+                pref.summary = "请在系统设置中启用 Ifboard"
             }
             !selected -> {
                 pref.title = "已启用，尚未设为默认输入法"
-                pref.summary = "点这里选中 Ifboard"
+                pref.summary = "选择 Ifboard"
             }
             else -> {
                 pref.title = "Ifboard 键盘已就绪"
-                pref.summary = "点这里可以切换到别的输入法"
+                pref.summary = "切换输入法"
             }
         }
     }
@@ -110,8 +110,8 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
         val allowed = BackgroundStart.isAllowed(ctx)
         bgStartPref?.summary = when (allowed) {
             true -> "已允许 · 可正常从键盘打开设置、语音授权与剪贴板编辑页"
-            false -> "未允许 · 小米 / vivo 等机型默认拦截，点此前往系统权限页开启「后台弹出界面」"
-            null -> "若点击键盘里的设置或剪贴板编辑没有反应，点此检查系统「后台弹出界面」权限"
+            false -> "未授权，请在系统设置中允许「后台弹出界面」"
+            null -> "无法打开设置或剪贴板编辑时，请检查「后台弹出界面」权限"
         }
     }
 }

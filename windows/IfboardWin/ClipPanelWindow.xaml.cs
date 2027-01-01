@@ -787,7 +787,7 @@ public partial class ClipPanelWindow : Window
         ApplyLayout(snapshot.Any(e => e.Pinned));
 
         var searching = SearchBox.Text.Trim().Length > 0;
-        EmptyHint.Text = searching ? "没有找到。" : "还没有记录。电脑和手机上复制的内容会出现在这里。";
+        EmptyHint.Text = searching ? "没有找到。" : "暂无剪贴板记录";
         EmptyHint.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         PinEmptyHint.Visibility = _pins.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearButton.Visibility = _rows.Count > 0 && !searching ? Visibility.Visible : Visibility.Collapsed;
@@ -963,7 +963,7 @@ public partial class ClipPanelWindow : Window
         if (target == IntPtr.Zero) return;
         if (Elevation.BlocksInput(targetPid))
         {
-            (System.Windows.Application.Current as App)?.ShowTrayNotification("已复制，请自己按 Ctrl+V", "这个窗口是用管理员身份打开的，Windows 不允许 Ifboard 替你粘贴。" + (once ? "这条还没有删除。" : ""));
+            (System.Windows.Application.Current as App)?.ShowTrayNotification("已复制，请按 Ctrl+V 粘贴", "这个窗口是用管理员身份打开的，Windows 不允许 Ifboard 替你粘贴。" + (once ? "这条还没有删除。" : ""));
             return;
         }
         if (GetForegroundWindow() != target)

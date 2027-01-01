@@ -34,6 +34,27 @@ public static class SkinStyle
     /// <summary>null = 用皮肤自己的间距</summary>
     public static LayoutDensity? Density(AppSettings s, ImportedSkin? skin) => OwnsSpacing(skin) ? skin!.Density : s.Density;
 
+    /// <summary>规范化拼音位置枚举，未知值回退为跟随皮肤</summary>
+    public static PreeditPosition NormalizePreeditPosition(PreeditPosition value) => value switch
+    {
+        PreeditPosition.Inline => PreeditPosition.Inline,
+        PreeditPosition.CandidateWindow => PreeditPosition.CandidateWindow,
+        _ => PreeditPosition.FollowSkin
+    };
+
+    /// <summary>皮肤自身声明的 inline_preedit：false 表示候选窗内，未声明或内置皮肤默认为 true（输入框内）</summary>
+    public static bool SkinInlinePreedit(ImportedSkin? skin) =>
+        skin?.Style.GetValueOrDefault("inline_preedit") is not { } v ||
+        SkinImport.CleanStyle("inline_preedit", v) != "false";
+
+    /// <summary>计算当前生效的 inline_preedit：true = 输入框内，false = 候选窗内</summary>
+    public static bool ResolveInlinePreedit(AppSettings s, ImportedSkin? skin) => NormalizePreeditPosition(s.PreeditPosition) switch
+    {
+        PreeditPosition.Inline => true,
+        PreeditPosition.CandidateWindow => false,
+        _ => SkinInlinePreedit(skin)
+    };
+
     public static int FontMax(ImportedSkin? skin) => Math.Max(18, OwnInt(skin, "font_point") ?? 0);
     public static int FontMin(ImportedSkin? skin) => Math.Min(10, OwnInt(skin, "font_point") ?? 10);
     public static int CornerMax(ImportedSkin? skin) => Math.Max(14, OwnInt(skin, "layout/corner_radius") ?? 0);
@@ -77,15 +98,33 @@ public static class SkinStyle
                 if (SkinImport.CleanStyle(k, v) is { } ok) own[k] = ok;
 
         var res = new List<KeyValuePair<string, string>>();
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
         void Set(string k, object v)
         {
             own.Remove(k);
-            res.Add(new(k, v as string ?? Convert.ToString(v, CultureInfo.InvariantCulture)!));
+            var text = v as string ?? Convert.ToString(v, CultureInfo.InvariantCulture)!;
+            if (!emitted.Add(k))
+            {
+                var idx = res.FindIndex(p => p.Key == k);
+                if (idx >= 0) res[idx] = new(k, text);
+                return;
+            }
+            res.Add(new(k, text));
         }
         void SetOr(string k, object fallback) => Set(k, own.TryGetValue(k, out var v) ? v : fallback);
 
-        if (!own.ContainsKey("layout/type")) SetOr("horizontal", "true");
-        SetOr("inline_preedit", "true");
+        if (!own.ContainsKey("layout/type"))
+        {
+            SetOr("horizontal", "true");
+            if (skin != null)
+            {
+                // 同步写入引擎 canonical 键 style/layout/type，防止默认 weasel.yaml 的 layout/type 覆盖皮肤的 horizontal 设置
+                var verticalText = own.GetValueOrDefault("vertical_text") == "true" || own.GetValueOrDefault("text_orientation") == "vertical";
+                var horizontal = res.Last(p => p.Key == "horizontal").Value == "true";
+                Set("layout/type", verticalText ? "vertical_text" : horizontal ? "horizontal" : "vertical");
+            }
+        }
+        Set("inline_preedit", ResolveInlinePreedit(s, skin) ? "true" : "false");
 
         // 自己选了字体就都用它（编号和注释也是），没选才用皮肤写的
         var picked = PickedFont(s);
@@ -109,19 +148,68 @@ public static class SkinStyle
             SetOr("layout/border_width", 1);
             foreach (var (k, v) in Spacing(density.Value)) Set(k, v);
         }
+        else if (skin != null && own.TryGetValue("layout/hilite_padding", out var hilitePad))
+        {
+            // 皮肤只写了 layout/hilite_padding 时显式展开为 x/y，防止默认 weasel.yaml 的 hilite_padding_x/y 覆盖它并触发贴边直角
+            if (!own.ContainsKey("layout/hilite_padding_x")) Set("layout/hilite_padding_x", hilitePad);
+            if (!own.ContainsKey("layout/hilite_padding_y")) Set("layout/hilite_padding_y", hilitePad);
+        }
+
+        if (skin != null)
+        {
+            // 同时写出 layout/border，防止默认 weasel.yaml 里的 style/layout/border 覆盖 layout/border_width（如 border: 0 变外框白线）
+            string? borderVal = res.LastOrDefault(p => p.Key == "layout/border_width").Value ?? own.GetValueOrDefault("layout/border_width");
+            if (borderVal != null) Set("layout/border", borderVal);
+        }
 
         var corner = Corner(s, skin);
         Set("layout/corner_radius", corner);
-        if (OwnInt(skin, "layout/round_corner") is { } round && OwnInt(skin, "layout/corner_radius") is { } outer)
-            Set("layout/round_corner", corner == outer || outer == 0 ? round : (int)Math.Round((double)round * corner / outer));
-        else SetOr("layout/round_corner", Math.Max(2, corner - 2));
+        var roundVal = OwnInt(skin, "layout/round_corner") is { } round && OwnInt(skin, "layout/corner_radius") is { } outer
+            ? (corner == outer || outer == 0 ? round : (int)Math.Round((double)round * corner / outer)).ToString(CultureInfo.InvariantCulture)
+            : own.TryGetValue("layout/round_corner", out var ownRound) ? ownRound : Math.Max(2, corner - 2).ToString(CultureInfo.InvariantCulture);
+        Set("layout/round_corner", roundVal);
+        if (skin != null)
+        {
+            // 同步写出引擎 canonical 键 round_corner_ex 与 hilited_corner_radius，防止默认 weasel.yaml 覆盖圆角并导致首选触发贴边直角
+            Set("layout/round_corner_ex", corner);
+            Set("layout/hilited_corner_radius", roundVal);
+        }
 
-        foreach (var (k, v) in own) res.Add(new(k, v));
+        foreach (var (k, v) in own)
+            if (emitted.Add(k)) res.Add(new(k, v));
         return res;
     }
 
-    private static string WithFallbackFont(string faces) =>
-        FontFiles.ParseFaces(faces).Any(f => f.Family.Equals(FallbackFont, StringComparison.OrdinalIgnoreCase)) ? faces : faces + ", " + FallbackFont;
+    private static string WithFallbackFont(string faces)
+    {
+        var specs = FontFiles.ParseFaceSpecs(faces).ToList();
+        var hasFullFallback = specs.Any(f => f.Family.Equals(FallbackFont, StringComparison.OrdinalIgnoreCase) && f.Covers('的') && f.Covers('们'));
+        return hasFullFallback ? faces : faces + "," + FallbackFont;
+    }
+
+    /// <summary>检查已有 weasel.custom.yaml 是否仍是旧版格式（缺少引擎 canonical 键或字体含逗号后空格），供启动自愈自动重新部署</summary>
+    public static bool NeedsImportedCustomRepair(AppSettings settings, string customYamlText)
+    {
+        var skin = Active(settings);
+        if (skin == null) return false;
+        var resolved = Resolve(settings, skin);
+        foreach (var key in new[] { "layout/border", "layout/hilited_corner_radius", "layout/round_corner_ex", "layout/hilite_padding_x", "layout/hilite_padding_y", "layout/type" })
+        {
+            if (resolved.Any(p => p.Key == key) && !customYamlText.Contains($"style/{key}:", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        foreach (var k in SkinImport.FontKeys)
+        {
+            var prefix = $"style/{k}:";
+            foreach (var raw in customYamlText.Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && line.Contains(", ", StringComparison.Ordinal))
+                    return true;
+            }
+        }
+        return false;
+    }
 
     // ---------------------------------------------------------------- 字体
 
@@ -190,6 +278,8 @@ public static class SkinStyle
         var cand = Get("candidate_text_color", text);
         var candBack = Get("candidate_back_color", none);
         Get("border_color", text);
+        Get("candidate_border_color", none);
+        Get("hilited_candidate_border_color", none);
         var hiText = Get("hilited_text_color", text);
         var hiBack = Get("hilited_back_color", back);
         var hiCand = Get("hilited_candidate_text_color", hiText);
@@ -211,14 +301,22 @@ public static class SkinStyle
 
     // ---------------------------------------------------------------- 写进配置
 
-    public static void AppendScheme(StringBuilder sb, string id, ImportedSkin skin, Dictionary<string, string> colors)
+    public static void AppendScheme(StringBuilder sb, string id, ImportedSkin skin, Dictionary<string, string> colors, bool borderless = false)
     {
         sb.AppendLine($"  preset_color_schemes/{id}:");
         sb.AppendLine($"    name: {Quote(skin.Name)}");
         if (!string.IsNullOrEmpty(skin.Author)) sb.AppendLine($"    author: {Quote(skin.Author)}");
         sb.AppendLine("    color_format: rgba");
         foreach (var k in SkinImport.ColorKeys)
+        {
+            if (borderless && k == "border_color")
+            {
+                // 皮肤要求无边框时，同时写出透明 border_color 作为双保险，避免旧引擎或默认边框色绘出白线
+                sb.AppendLine("    border_color: 0x00000000");
+                continue;
+            }
             if (SkinImport.ParseColor(colors.GetValueOrDefault(k), "rgba") is { } v) sb.AppendLine($"    {k}: 0x{v:X8}");
+        }
         sb.AppendLine();
     }
 

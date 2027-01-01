@@ -27,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.ifboard.voice.DoubaoVoice
@@ -59,6 +60,7 @@ class VoiceBar(
     private var sessionSeq = 0
     private var finalizedSeq = -1
     private var lastPartial = ""
+    private var punctSpace = false
     private var eosMs = 0L
     private var currentLang = ""
     /** 这次用谁来认：手机系统的识别服务、本机离线模型（sherpa-onnx），或者豆包 */
@@ -82,9 +84,65 @@ class VoiceBar(
     private class Waiting(val prefix: String, val draft: String)
     private val waiting = ArrayDeque<Waiting>()
 
+    private fun format(text: String) = if (punctSpace) VoiceText.replacePunctuation(text) else text
+
+    /** 第一次出字时记住句间分隔，后续光标前已经是本句的临时文字。 */
+    private var segPrefix: String? = null
+    /** 本次听写已上屏的末字。光标前的字变了，就按接在输入框原文后处理。 */
+    private var lastCommittedChar: Char? = null
+
+    private val hostOutput = object : VoiceOutput {
+        override fun textBeforeCursor(): CharSequence? = service.currentInputConnection?.getTextBeforeCursor(1, 0)
+
+        override fun setComposing(text: String) {
+            service.currentInputConnection?.setComposingText(text, 1)
+        }
+
+        override fun commit(text: String, composingAfter: String) {
+            val ic = service.currentInputConnection ?: return
+            ic.beginBatchEdit()
+            ic.commitText(text, 1)
+            if (composingAfter.isNotEmpty()) ic.setComposingText(composingAfter, 1)
+            ic.endBatchEdit()
+        }
+
+        override fun finishComposing() {
+            service.currentInputConnection?.finishComposingText()
+        }
+
+        override fun cancelComposing() {
+            service.currentInputConnection?.setComposingText("", 1)
+        }
+    }
+
+    private var output: VoiceOutput = hostOutput
+    private var activeLanguageProvider: () -> String = languageProvider
+
+    private enum class StopExit { Finish, Cancel, Abort }
+
+    private fun prefixFor(text: String): String {
+        if (text.isEmpty() || (mode == Mode.System && !punctSpace)) return ""
+        segPrefix?.let { return it }
+
+        val pending = waiting.lastOrNull { it.draft.isNotEmpty() }?.draft ?: settled.takeIf { it.isNotEmpty() }
+        val before = pending ?: output.textBeforeCursor()
+
+        return VoiceText.separator(
+            before, text, punctSpace = punctSpace,
+            afterExistingText = pending == null && before?.lastOrNull() != lastCommittedChar
+        ).also { segPrefix = it }
+    }
+
+    private fun showPartial(text: String) {
+        val shown = format(text)
+        lastPartial = prefixFor(shown) + shown
+        showComposing(lastPartial)
+        say(shown)
+    }
+
     /** 输入框里的组合文字：定下来但还没上屏的 + 等着改准的 + 正在说的 */
     private fun showComposing(partial: String) {
-        service.currentInputConnection?.setComposingText(settled.toString() + waiting.joinToString("") { it.prefix + it.draft } + partial, 1)
+        output.setComposing(settled.toString() + waiting.joinToString("") { it.prefix + it.draft } + partial)
     }
 
     /** 一句话定下来了 */
@@ -94,48 +152,46 @@ class VoiceBar(
             showComposing(partial)
             return
         }
-        val ic = service.currentInputConnection ?: return
-        ic.beginBatchEdit()
-        ic.commitText(text, 1)
-        if (waiting.isNotEmpty() || partial.isNotEmpty()) showComposing(partial)
-        ic.endBatchEdit()
+        val composingAfter = if (waiting.isNotEmpty() || partial.isNotEmpty()) {
+            settled.toString() + waiting.joinToString("") { it.prefix + it.draft } + partial
+        } else ""
+        output.commit(text, composingAfter)
+        if (punctSpace && text.isNotEmpty()) lastCommittedChar = text.last()
     }
 
     /** 没等到最后结果，就用眼前的字 */
     private fun keepPartial() {
-        if (held) settled.append(lastPartial) else service.currentInputConnection?.finishComposingText()
+        if (held) {
+            settled.append(lastPartial)
+        } else {
+            output.finishComposing()
+
+            // 离线识别回传空串时，输入框里可能还留着上一次显示的临时文字。
+            if (punctSpace && (segPrefix != null || settled.isNotEmpty())) {
+                lastCommittedChar = lastPartial.lastOrNull() ?: output.textBeforeCursor()?.lastOrNull()
+            }
+        }
+
         lastPartial = ""
     }
 
     private val streamListener = object : OfflineAsr.Listener {
         override fun onReady() {
             ready = true
-            segPrefix = null
             say("正在听取…")
             showScheme(true)
             Timber.i("IfboardVoiceT %s ready +%dms", mode, System.currentTimeMillis() - sessionStartMs)
         }
 
-        private fun prefixFor(text: String) = segPrefix ?: VoiceText.separator(
-            waiting.lastOrNull()?.draft ?: settled.takeIf { it.isNotEmpty() }
-                ?: service.currentInputConnection?.getTextBeforeCursor(1, 0), text
-        ).also { segPrefix = it }
-
-        /** 本句前要补的分隔（空格或逗号），在这一句开始出字时根据光标前的文字定下来 */
-        private var segPrefix: String? = null
-
         override fun onPartial(text: String) {
             if (!active) return
-            lastPartial = text
-            if (text.isEmpty()) return
-            lastPartial = prefixFor(text) + text
-            showComposing(lastPartial)
-            say(text)
+            if (text.isEmpty()) lastPartial = "" else showPartial(text)
         }
 
         override fun onSentence(draft: String) {
             if (!active) return
-            waiting.addLast(Waiting(prefixFor(draft), draft))
+            val shown = format(draft)
+            waiting.addLast(Waiting(prefixFor(shown), shown))
             segPrefix = null
             lastPartial = ""
             showComposing("")
@@ -144,7 +200,9 @@ class VoiceBar(
         override fun onFinal(text: String) {
             if (!active) return
             val w = waiting.removeFirstOrNull()
-            commitSentence(w?.prefix.orEmpty() + text, lastPartial)
+            val shown = format(text)
+            val prefix = if (punctSpace && shown.isEmpty()) "" else w?.prefix.orEmpty()
+            commitSentence(prefix + shown, lastPartial)
             if (!finishing && lastPartial.isEmpty()) say("正在听取…")
             showScheme(true) // AI 接口中途连不上时会自动不用它，标签要跟着变
         }
@@ -166,15 +224,14 @@ class VoiceBar(
             stopEngine()
             val failed = mode
             listening = false
-            if (failed == Mode.Doubao && offlineFits(languageProvider()) && !message.contains("权限")) return takeOverFromDoubao()
+            if (failed == Mode.Doubao && offlineFits(activeLanguageProvider()) && !message.contains("权限")) return takeOverFromDoubao()
             waiting.forEach { settled.append(it.prefix).append(it.draft) }
             waiting.clear()
             val nothing = lastPartial.isEmpty() && settled.isEmpty()
             keepPartial()
             if (!held) settled.setLength(0)
             if (message.contains("权限")) {
-                holdOver()
-                notice(message)
+                requestMicPermission(message)
                 return
             }
             if (finishing) {
@@ -228,9 +285,13 @@ class VoiceBar(
     }
 
     private val giveUp = Runnable { stop() }
+    private val permissionStopRunnable = Runnable {
+        stopInternal(if (output.cancelOnBack) StopExit.Cancel else StopExit.Finish)
+    }
 
     private fun pulseTo(rmsdB: Float) {
         if (held) onLevel?.invoke(rmsdB)
+        output.onLevel(rmsdB)
         // at most 38dp across, the bar is 40dp high
         val s = 1f + (rmsdB.coerceIn(0f, 10f) / 10f) * (MaxPulse - 1f)
         // 每秒回调 ~10~20 次：变化不明显时不再新建动画，省掉无效的重绘
@@ -345,7 +406,12 @@ class VoiceBar(
         imageTintList = ColorStateList.valueOf(theme.keyTextColor)
         scaleType = ImageView.ScaleType.CENTER
         contentDescription = "关闭语音输入"
-        setOnClickListener { finish() }
+        setOnClickListener { if (output.cancelOnBack) cancel() else finish() }
+    }
+
+    private fun applyBackButtonStyle(cancel: Boolean) {
+        back.setImageResource(if (cancel) R.drawable.ic_gb_close else R.drawable.ic_baseline_arrow_back_24)
+        back.contentDescription = if (cancel) "取消语音输入" else "关闭语音输入"
     }
 
     private val row = VoiceBarRow(ctx, scheme, status, "正在听取…")
@@ -371,6 +437,16 @@ class VoiceBar(
     }
 
     private val listener = object : RecognitionListener {
+        private fun commitResult(result: String) {
+            val shown = format(result)
+            val text = if (result.isEmpty()) lastPartial else prefixFor(shown) + shown
+            if (text.isNotEmpty() || lastPartial.isNotEmpty()) commitSentence(text)
+            else if (!held) output.finishComposing()
+
+            segPrefix = null
+            lastPartial = ""
+        }
+
         override fun onReadyForSpeech(params: Bundle?) {
             ready = true
             say("正在听取…")
@@ -417,8 +493,7 @@ class VoiceBar(
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                     // 有的识别服务自己没有麦克风权限，也报这个错：Ifboard 有权限就换一个试试
                     if (granted()) nextService(error) else {
-                        holdOver()
-                        notice("需要麦克风权限")
+                        requestMicPermission("需要麦克风权限")
                     }
                 // 连不上识别服务、服务出错、不认这种语言、正忙着：都换下一个试
                 else -> nextService(error)
@@ -433,10 +508,8 @@ class VoiceBar(
                 return
             }
             val finalText = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            val text = finalText.ifEmpty { lastPartial }
             finalizedSeq = sessionSeq
-            lastPartial = ""
-            if (text.isNotEmpty()) commitSentence(text) else if (!held) service.currentInputConnection?.finishComposingText()
+            commitResult(finalText)
             Timber.i("IfboardVoiceT final +%dms after end of speech", if (eosMs > 0) System.currentTimeMillis() - eosMs else -1)
             again()
         }
@@ -454,10 +527,8 @@ class VoiceBar(
                 }
                 lastPartialMs = now
                 partialSeenInSegment = true
-                lastPartial = text
                 worked = true
-                showComposing(text)
-                say(text)
+                showPartial(text)
             }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -466,7 +537,7 @@ class VoiceBar(
         override fun onSegmentResults(segmentResults: Bundle) {
             handler.removeCallbacks(endFallbackRunnable)
             val text = segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull().orEmpty().ifEmpty { lastPartial }
+                ?.firstOrNull().orEmpty()
             if (text.isNotEmpty() && !partialSeenInSegment) {
                 // 识别服务在分段模式下不推送实时文字时，出字反而要等整段说完：之后改回逐句模式（有实时文字）
                 segmentedUnsupported = true
@@ -478,8 +549,7 @@ class VoiceBar(
             Timber.i("IfboardVoiceT segment +%dms after last partial", if (lastPartialMs > 0) System.currentTimeMillis() - lastPartialMs else -1)
             partialSeenInSegment = false
             firstPartialLogged = false
-            lastPartial = ""
-            if (text.isNotEmpty()) commitSentence(text) else if (!held) service.currentInputConnection?.finishComposingText()
+            commitResult(text)
             say("正在听取…")
         }
 
@@ -493,11 +563,11 @@ class VoiceBar(
     }
 
     /**
-     * 键盘语言（输入法）切换后，用新语言重新开始识别；已识别出的内容先上屏，避免切换后无法输出。
+     * 键盘语言（输入法）或翻译源语言切换后，用新语言重新开始识别；已识别出的内容先保留，避免切换后无法输出。
      */
     fun onLanguageChanged() {
         if (!active) return
-        val lang = languageProvider()
+        val lang = activeLanguageProvider()
         if (lang == currentLang) return
         // 离线模型和豆包本身中英混合，中英之间切换不用重开
         if (mode != Mode.System && pickMode(lang) == mode) {
@@ -514,23 +584,43 @@ class VoiceBar(
         runCatching { recognizer?.cancel() }
         listening = false
         mode = pickMode(lang)
+        if (mode == Mode.System) probeOfflineSupport()
         handler.postDelayed({ if (active && !listening) listen() }, 60)
+    }
+
+    /** 仅当当前语音会话正服务于 [target] 时刷新识别语言 */
+    fun onLanguageChangedIfTargeting(target: VoiceOutput) {
+        if (active && output === target) onLanguageChanged()
     }
 
     /** 点麦克风：开始听；已经在听就停下 */
     fun start() {
-        if (active) stop() else begin(hold = false)
+        if (active) stop() else begin(hold = false, target = hostOutput, langProvider = languageProvider)
+    }
+
+    /** 翻译面板等内部目标点击语音：已在为该目标听写时收尾停止，否则切换到该目标开始听写 */
+    fun toggleFor(target: VoiceOutput, langProvider: () -> String) {
+        if (active && output === target) {
+            finish()
+            return
+        }
+        if (active) stopInternal(StopExit.Finish)
+        begin(hold = false, target = target, langProvider = langProvider)
     }
 
     /** 按住空格开始说。本来就在听的话，当作要停下，返回 false */
-    fun startHeld(): Boolean {
+    fun startHeld(): Boolean = startHeldFor(hostOutput, languageProvider)
+
+    /** 为指定目标按住说话 */
+    fun startHeldFor(target: VoiceOutput, langProvider: () -> String): Boolean {
         // 上一句还在收尾就先收掉，马上听新的
-        if (active && finishing) stop()
+        if (active && finishing) stopInternal(StopExit.Finish)
         if (active) {
-            stop()
-            return false
+            val sameTarget = output === target
+            stopInternal(StopExit.Finish)
+            if (sameTarget) return false
         }
-        begin(hold = true)
+        begin(hold = true, target = target, langProvider = langProvider)
         return held
     }
 
@@ -541,22 +631,30 @@ class VoiceBar(
         settled.setLength(0)
         waiting.clear()
         lastPartial = ""
-        service.currentInputConnection?.setComposingText("", 1)
-        stop()
+        stopInternal(StopExit.Cancel)
     }
 
     /** 按住说话中途进行不下去了：已经说的留下，之后松手也不再管，让提示能看完 */
     private fun holdOver() {
         if (!held) return
-        service.currentInputConnection?.finishComposingText()
+        output.finishComposing()
         settled.setLength(0)
         held = false
         onHoldEnd?.invoke()
     }
 
-    private fun begin(hold: Boolean) {
+    private fun begin(
+        hold: Boolean,
+        target: VoiceOutput = hostOutput,
+        langProvider: () -> String = languageProvider
+    ) {
+        output = target
+        activeLanguageProvider = langProvider
+        applyBackButtonStyle(cancel = target.cancelOnBack)
         active = true
         held = hold
+        punctSpace = PreferenceManager.getDefaultSharedPreferences(service).getBoolean(VoiceText.PREF_PUNCT_SPACE, false)
+        lastCommittedChar = null
         settled.setLength(0)
         waiting.clear()
         services = emptyList()
@@ -572,8 +670,9 @@ class VoiceBar(
         mic.animate().scaleX(1f).scaleY(1f).setDuration(260)
             .setInterpolator(android.view.animation.OvershootInterpolator(2.5f)).start()
         say("请稍候…")
+        target.onListeningChanged(true)
         onActiveChanged?.invoke(true)
-        mode = pickMode(languageProvider())
+        mode = pickMode(activeLanguageProvider())
         systemServicePkg = null
         showScheme(false)
         if (mode == Mode.System) probeOfflineSupport()
@@ -588,7 +687,7 @@ class VoiceBar(
      */
     private fun probeOfflineSupport() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val lang = languageProvider()
+        val lang = activeLanguageProvider()
         if (offlineLangs != null && lang in probedLangs) return
         probedLangs += lang
         val probe = createSpeechRecognizer(service) ?: return
@@ -683,18 +782,25 @@ class VoiceBar(
         else showUnavailable(error)
     }
 
+    private fun requestMicPermission(message: String = "需要麦克风权限，请在弹出的窗口中允许") {
+        holdOver()
+        notice(message)
+        output.onPermissionRequired()
+        runCatching { org.fcitx.fcitx5.android.ui.main.MicPermissionActivity.launch(service) }
+        handler.removeCallbacks(permissionStopRunnable)
+        handler.postDelayed(permissionStopRunnable, 1500)
+    }
+
     /** [heard] 见 [OfflineAsr.start] */
     private fun listen(heard: List<FloatArray> = emptyList()) {
+        segPrefix = null
         if (!granted()) {
             // a fresh install has no microphone permission yet: ask for it like Gboard does
-            holdOver()
-            notice("需要麦克风权限，请在弹出的窗口中允许")
-            runCatching { org.fcitx.fcitx5.android.ui.main.MicPermissionActivity.launch(service) }
-            handler.postDelayed({ stop() }, 1500)
+            requestMicPermission()
             return
         }
         if (mode != Mode.System) {
-            currentLang = languageProvider()
+            currentLang = activeLanguageProvider()
             if (!finishing) say("正在准备…")
             ready = false
             listening = true
@@ -709,7 +815,7 @@ class VoiceBar(
             if (recognizer == null) serviceIndex++
         }
         val r = recognizer ?: return showUnavailable(0)
-        val lang = languageProvider()
+        val lang = activeLanguageProvider()
         currentLang = lang
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -768,12 +874,12 @@ class VoiceBar(
         val none = services.isEmpty() || resolveRecognitionService(service) == null
         notice(
             when {
-                !offline && none -> "手机没带识别，点这里装离线语音"
+                !offline && none -> "未检测到系统识别服务，点击下载离线语音"
                 !offline && (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) ->
-                    "网络不通，点这里下载离线语音"
-                !offline -> "系统识别用不了，点这里装离线语音"
-                !OfflineVoiceModel.enabled(service) -> "系统识别用不了，点这里用离线语音"
-                else -> "这种语言认不了，点这里看设置"
+                    "网络不可用，点击下载离线语音"
+                !offline -> "系统识别不可用，点击下载离线语音"
+                !OfflineVoiceModel.enabled(service) -> "系统识别不可用，点击切换至离线语音"
+                else -> "不支持此语言，点击查看设置"
             }
         )
         status.setOnClickListener {
@@ -788,7 +894,7 @@ class VoiceBar(
         if (!listening || finishing) return stop()
         finishing = true
         // 多半一眨眼就好
-        say(lastPartial.trim(' ', ',', '，').ifEmpty { if (settled.isEmpty()) "正在识别…" else "好了" })
+        say(lastPartial.trim(' ', ',', '，').ifEmpty { if (settled.isEmpty()) "正在识别…" else "完成" })
         pulse.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
         when (mode) {
             Mode.Offline -> OfflineAsr.finish()
@@ -798,8 +904,35 @@ class VoiceBar(
         handler.postDelayed(giveUp, if (mode == Mode.System) SystemWaitMs else FinishTimeoutMs)
     }
 
-    fun stop() {
+    /** 取消听写：立刻停止识别并丢弃未定稿/本次会话文本 */
+    fun cancel() = stopInternal(StopExit.Cancel)
+
+    /** 仅当当前语音会话正服务于 [target] 时取消退出 */
+    fun cancelIfTargeting(target: VoiceOutput) {
+        if (active && output === target) stopInternal(StopExit.Cancel)
+    }
+
+    /** 仅当当前语音会话正服务于 [target] 时静默中止（面板关闭/收起） */
+    fun abortIfTargeting(target: VoiceOutput) {
+        if (active && output === target) stopInternal(StopExit.Abort)
+    }
+
+    /** 仅当当前语音会话正服务于 [target] 时正常收尾停止 */
+    fun stopIfTargeting(target: VoiceOutput) {
+        if (active && output === target) stopInternal(StopExit.Finish)
+    }
+
+    /** 键盘收起或销毁时停止：主键盘维持原有收尾上屏；翻译面板静默中止，不写宿主也不触发额外翻译 */
+    fun stopForHide() {
         if (!active) return
+        stopInternal(if (output === hostOutput) StopExit.Finish else StopExit.Abort)
+    }
+
+    fun stop() = stopInternal(StopExit.Finish)
+
+    private fun stopInternal(exit: StopExit) {
+        if (!active) return
+        val out = output
         active = false
         finishing = false
         handler.removeCallbacksAndMessages(null)
@@ -813,16 +946,25 @@ class VoiceBar(
         recognizer = null
         listening = false
         lastPartial = ""
-        // 组合文字原样留下，就是上屏
-        service.currentInputConnection?.finishComposingText()
+        lastCommittedChar = null
+        when (exit) {
+            StopExit.Finish -> out.finishComposing()
+            StopExit.Cancel -> out.cancelComposing()
+            StopExit.Abort -> out.abortComposing()
+        }
         settled.setLength(0)
         waiting.clear()
         if (held) onHoldEnd?.invoke()
         held = false
+        // 恢复默认宿主输出和键盘语言，避免下一次主键盘语音受影响
+        output = hostOutput
+        activeLanguageProvider = languageProvider
+        applyBackButtonStyle(cancel = false)
         pulse.animate().cancel()
         pulse.scaleX = 1f; pulse.scaleY = 1f
         root.animate().cancel()
         root.animate().alpha(0f).setDuration(140).withEndAction { if (!active) root.visibility = View.GONE }.start()
+        out.onListeningChanged(false)
         onActiveChanged?.invoke(false)
     }
 

@@ -14,8 +14,13 @@ object PreeditEdit {
     private const val TYPE = 2
     private const val REPLACE_AT = 3
     private const val REPLACE_TAIL = 4
+    private const val PIN_AT = 5
+    private const val PIN_TAIL = 6
 
     private fun op(op: Int, arg: Int = 0) = KeySym(BASE + (op shl 16) + arg.coerceIn(0, 0xFFFF))
+
+    /** 是否属于 Ifboard 拼音编辑扩展键值（ifb_caret.lua） */
+    fun isEditOp(sym: KeySym): Boolean = sym.sym in BASE until (BASE + (7 shl 16))
 
     /** 光标放到拼音栏第 [offset] 个字符处 */
     fun caret(offset: Int) = op(CARET, offset)
@@ -27,6 +32,14 @@ object PreeditEdit {
 
     /** 末尾 [count] 个字母换成 [text] */
     fun replaceTail(count: Int, text: String): List<KeySym> = text.map { op(TYPE, it.code) } + op(REPLACE_TAIL, count)
+
+    /** 14/18 键：拼音栏第 [offset] 个字符所在的音节换成代表码 [text]，并把开头锁定为精确拼音 [syllable] */
+    fun pinAt(offset: Int, text: String, syllable: String): List<KeySym> =
+        "$text|$syllable".map { op(TYPE, it.code) } + op(PIN_AT, offset)
+
+    /** 14/18 键：末尾 [count] 个代表字母换成 [text]，并把开头锁定为精确拼音 [syllable] */
+    fun pinTail(count: Int, text: String, syllable: String): List<KeySym> =
+        "$text|$syllable".map { op(TYPE, it.code) } + op(PIN_TAIL, count)
 
     /** 拼音栏里的一个音节：[start, end) 是在 [text] 里的位置 */
     data class Syllable(val text: String, val start: Int, val end: Int, /** 后面还有几个字母 */ val lettersAfter: Int)

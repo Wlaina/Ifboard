@@ -82,6 +82,8 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.cursor.CursorMover
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
+import org.fcitx.fcitx5.android.input.cursor.InlinePreeditCursor
+import org.fcitx.fcitx5.android.input.preedit.PreeditEdit
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.fcitx.fcitx5.android.utils.alpha
 import org.fcitx.fcitx5.android.utils.forceShowSelf
@@ -119,6 +121,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private val navbarMgr = NavigationBarManager()
     private val inputDeviceMgr = InputDeviceManager { isVirtualKeyboard ->
+        if (!isVirtualKeyboard) {
+            resetPanelPreeditState()
+        } else if (!inlinePreedit() && isRimeIme()) {
+            syncPanelPreeditIfNeeded(fcitx.runImmediately { inputPanelCached.preedit })
+        }
         postFcitxJob {
             setCandidatePagingMode(if (isVirtualKeyboard) 0 else 1)
         }
@@ -142,13 +149,81 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     val currentInputSelection: CursorRange
         get() = selection.latest
 
+    private enum class PreeditCursorOwner {
+        None,
+        HostComposing,
+        PanelPreedit
+    }
+
     private val composing = CursorRange()
     private var composingText = FormattedText.Empty
+    private val inlineCursor = InlinePreeditCursor()
+    @Volatile
+    private var preeditCursorOwner = PreeditCursorOwner.None
+    private val swallowedInlineKeyCodes = HashSet<Int>()
 
     private fun resetComposingState() {
         composing.clear()
         composingText = FormattedText.Empty
         inkPlaced = false
+        preeditCursorOwner = PreeditCursorOwner.None
+        inlineCursor.reset()
+    }
+
+    private fun resetHostComposingState() {
+        composing.clear()
+        composingText = FormattedText.Empty
+        inkPlaced = false
+        if (preeditCursorOwner == PreeditCursorOwner.HostComposing) {
+            preeditCursorOwner = PreeditCursorOwner.None
+            inlineCursor.reset()
+        }
+    }
+
+    private fun resetPanelPreeditState() {
+        if (preeditCursorOwner == PreeditCursorOwner.PanelPreedit) {
+            preeditCursorOwner = PreeditCursorOwner.None
+            inlineCursor.reset()
+        }
+    }
+
+    /** 输入框里是否正有未落定的组字（行内拼音、英文组字或手写） */
+    fun hasActiveComposing(): Boolean = composing.isNotEmpty()
+
+    /** 是否处于「拼音写在输入框里」且当前有未落定拼音的状态 */
+    fun hasInlineComposing(): Boolean = inlinePreedit() && !inkPlaced && composing.isNotEmpty()
+
+    private fun canUsePanelPreedit(): Boolean =
+        !inlinePreedit() && inputDeviceMgr.isVirtualKeyboard && isRimeIme()
+
+    /** 是否处于「独立拼音栏」且当前有未落定 Rime 拼音的状态（与宿主 composing 区分） */
+    fun hasPanelPreedit(): Boolean =
+        canUsePanelPreedit() && preeditCursorOwner == PreeditCursorOwner.PanelPreedit && inlineCursor.hasText()
+
+    /** 清掉输入框里正在打的拼音/组字，不碰输入框里的其他文字 */
+    fun clearComposing(): Boolean {
+        val ic = currentInputConnection
+        val hadComposing = composing.isNotEmpty()
+        if (ic == null || !hadComposing) {
+            resetComposingState()
+            return hadComposing
+        }
+        val start = composing.start
+        val cursor = selection.latest
+        ic.beginBatchEdit()
+        try {
+            if (cursor.isEmpty() && composing.contains(cursor.start) &&
+                checkHostComposingMatch(ic, cursor.start) == HostComposingMatch.Match
+            ) {
+                ic.setComposingRegion(composing.start, composing.end)
+            }
+            selection.predict(start)
+            resetComposingState()
+            ic.setComposingText("", 1)
+        } finally {
+            ic.endBatchEdit()
+        }
+        return true
     }
 
     // ---------------------------------------------------------------- 手写
@@ -186,7 +261,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             resetComposingState()
             currentInputConnection?.finishComposingText()
         }
+        if (hasPanelPreedit()) clearPanelPreeditDeferred()
         postFcitxJob {
+            clearDeferredCursorOnFcitxThread()
             if (isEmpty()) return@postFcitxJob
             if (!letters) select(0)
             if (!isEmpty()) focusOutIn()
@@ -325,14 +402,21 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.expandKeypressArea,
         prefs.advanced.disableAnimation,
         prefs.advanced.ignoreSystemWindowInsets,
-        // 重建键盘视图，让面板返回键位置、候选字号和拼音显示设置生效
+        // 重建键盘视图，让面板返回键位置、候选字号、拼音显示与已学习标记设置生效
         prefs.keyboard.panelBackButtonRight,
         prefs.keyboard.candidateFontSize,
         prefs.keyboard.candidateWeight,
         prefs.keyboard.candidateShowPinyin,
+        prefs.keyboard.candidateLearnedMark,
         // ?123 页只建一次、一直留着，不重建就还是旧的排法
         prefs.keyboard.symbolPagePicker,
     )
+
+    @Keep
+    private val learnedMarkListener = ManagedPreference.OnChangeListener<org.fcitx.fcitx5.android.input.candidates.CandidateLearnedMark> { _, v ->
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.syncMarkFlag(this, v)
+        replaceCandidateView(ThemeManager.activeTheme)
+    }
 
     /** 设置页里「试打」弹着键盘时，改了这些马上重建键盘；没弹着的话下次弹出自己会按新的来 */
     @Keep
@@ -485,6 +569,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         recreateInputViewPrefs.forEach {
             it.registerOnChangeListener(recreateInputViewListener)
         }
+        prefs.keyboard.candidateLearnedMark.registerOnChangeListener(learnedMarkListener)
         liveLayoutPrefs.forEach { it.registerOnChangeListener(liveLayoutListener) }
         prefs.candidates.registerOnChangeListener(recreateCandidatesViewListener)
         ThemeManager.addOnChangedListener(onThemeChangeListener)
@@ -572,7 +657,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             is FcitxEvent.CommitStringEvent -> {
                 if (event.data.cursor == -1) commitTyped(event.data.text)
                 else commitText(event.data.text, event.data.cursor)
-                if (inputDeviceMgr.isVirtualKeyboard) inputView?.onCommitted(event.data.text)
+                val tracked = inputDeviceMgr.isVirtualKeyboard && inputView?.onCommitted(event.data.text) == true
+                if (!tracked && currentIm == "rime") {
+                    org.fcitx.fcitx5.android.ifboard.DictLearnManager.onRimeCommitted(this, event.data.text)
+                }
             }
             is FcitxEvent.KeyEvent -> event.data.let event@{
                 inputView?.endPredict()
@@ -592,6 +680,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                         FcitxKeyMapping.FcitxKey_Up -> handleVerticalArrow(KeyEvent.KEYCODE_DPAD_UP)
                         FcitxKeyMapping.FcitxKey_Down -> handleVerticalArrow(KeyEvent.KEYCODE_DPAD_DOWN)
                         else -> if (it.unicode > 0) {
+                            org.fcitx.fcitx5.android.ifboard.DictLearnManager.flushPending(this)
                             commitTyped(Character.toString(it.unicode))
                         } else {
                             Timber.w("Unhandled Virtual KeyEvent: $it")
@@ -601,6 +690,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                     // KeyEvent from physical keyboard (or input method engine forwardKey)
                     // use cached event if available
                     cachedKeyEvents.remove(it.timestamp)?.let { keyEvent ->
+                        if (keyEvent.action == KeyEvent.ACTION_DOWN) {
+                            if (keyEvent.keyCode == KeyEvent.KEYCODE_DEL && composing.isEmpty()) {
+                                org.fcitx.fcitx5.android.ifboard.DictLearnManager.onBackspaceCommitted(this, 1)
+                            } else if (!KeyEvent.isModifierKey(keyEvent.keyCode)) {
+                                org.fcitx.fcitx5.android.ifboard.DictLearnManager.flushPending(this)
+                            }
+                        }
                         /**
                          * intercept the KeyEvent which would cause the default [android.text.method.QwertyKeyListener]
                          * to show a Gingerbread-style CharacterPickerDialog
@@ -682,15 +778,34 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 // 拼音由下面的 InputPanelEvent 写进输入框，这里总是空的，别把它清掉
                 else if (!event.data.isEmpty() || !inlinePreedit()) updateComposingText(event.data)
             }
-            is FcitxEvent.InputPanelEvent -> if (inlinePreedit()) {
+            is FcitxEvent.InputPanelEvent -> {
                 val p = event.data.preedit
-                if (inkPlaced) {
-                    if (p.isEmpty()) return
-                    settleInk()
+                if (inlinePreedit()) {
+                    if (inkPlaced) {
+                        if (p.isEmpty()) return
+                        settleInk()
+                    }
+                    if (preeditCursorOwner == PreeditCursorOwner.PanelPreedit) {
+                        inlineCursor.reset()
+                    }
+                    preeditCursorOwner = if (p.isEmpty()) PreeditCursorOwner.None else PreeditCursorOwner.HostComposing
+                    val visualCursor = inlineCursor.onInputPanelPreedit(p.toString(), p.cursor)
+                    updateComposingText(
+                        FormattedText(p.strings, IntArray(p.flags.size) { p.flags[it] or TextFormatFlag.Underline.flag }, visualCursor)
+                    )
+                } else if (canUsePanelPreedit()) {
+                    if (preeditCursorOwner == PreeditCursorOwner.HostComposing) {
+                        inlineCursor.reset()
+                    }
+                    val text = p.toString()
+                    val visualCursor = inlineCursor.onInputPanelPreedit(text, p.cursor)
+                    preeditCursorOwner = if (text.isEmpty()) PreeditCursorOwner.None else PreeditCursorOwner.PanelPreedit
+                    if (text.isNotEmpty() && visualCursor >= 0) {
+                        inputView?.updatePanelPreeditCursor(text, visualCursor)
+                    }
+                } else {
+                    resetPanelPreeditState()
                 }
-                updateComposingText(
-                    FormattedText(p.strings, IntArray(p.flags.size) { p.flags[it] or TextFormatFlag.Underline.flag }, p.cursor)
-                )
             }
             is FcitxEvent.DeleteSurroundingEvent -> {
                 val (before, after) = event.data
@@ -699,6 +814,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             is FcitxEvent.IMChangeEvent -> {
                 rememberInputMethod(event.data.uniqueName)
                 currentIm = event.data.uniqueName
+                if (event.data.uniqueName != "rime") {
+                    resetPanelPreeditState()
+                }
                 applyPrivacy()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     val im = event.data.uniqueName
@@ -741,9 +859,18 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private fun handleBackspaceKey() {
         val lastSelection = selection.latest
         if (lastSelection.isNotEmpty()) {
+            val selected = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+            if (selected.isNotEmpty()) {
+                org.fcitx.fcitx5.android.ifboard.DictLearnManager.onWordDeleted(this, selected)
+            } else {
+                org.fcitx.fcitx5.android.ifboard.DictLearnManager.onBackspaceCommitted(this, (lastSelection.end - lastSelection.start).coerceAtLeast(1))
+            }
             selection.predict(lastSelection.start)
         } else if (lastSelection.start > 0) {
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onBackspaceCommitted(this, 1)
             selection.predictOffset(-1)
+        } else {
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onBackspaceCommitted(this, 1)
         }
         // In practice nobody (apart from ourselves) would set `privateImeOptions` to our
         // `DeleteSurroundingFlag`, leading to a behavior of simulating backspace key pressing
@@ -770,6 +897,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun handleReturnKey() {
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.flushPending(this)
         currentInputEditorInfo.run {
             if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL ||
                 imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_ENTER_ACTION)
@@ -790,6 +918,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun handleArrowKey(keyCode: Int) {
+        if (handleInlineDirectionKey(keyCode)) return
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.flushPending(this)
         val type = currentInputEditorInfo.inputType and InputType.TYPE_MASK_CLASS
         val variation = currentInputEditorInfo.inputType and InputType.TYPE_MASK_VARIATION
         if (type == InputType.TYPE_NULL ||
@@ -804,6 +934,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     /** Ifboard: 触控板上下移动 */
     private fun handleVerticalArrow(keyCode: Int) {
+        if (handleInlineDirectionKey(keyCode)) return
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.flushPending(this)
         // 单行输入框没有上下行，发过去只会把光标甩到头尾或把焦点移走
         val type = currentInputEditorInfo.inputType
         if (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
@@ -851,10 +983,291 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private val preeditInline by AppPrefs.getInstance().keyboard.preeditInline
 
+    private fun isRimeIme(): Boolean =
+        runCatching { fcitx.runImmediately { inputMethodEntryCached }.uniqueName == "rime" }.getOrDefault(false)
+
     /** 现在的拼音是不是写在应用的输入框里：用户打开了、在打中文、这个输入框也支持 */
     fun inlinePreedit(): Boolean = preeditInline && textInterceptor == null &&
-        capabilityFlags.has(CapabilityFlag.Preedit) &&
-        runCatching { fcitx.runImmediately { inputMethodEntryCached }.uniqueName == "rime" }.getOrDefault(false)
+        capabilityFlags.has(CapabilityFlag.Preedit) && isRimeIme()
+
+    private enum class HostComposingMatch { Match, Mismatch, Unknown }
+
+    private fun checkHostComposingMatch(ic: InputConnection, cursor: Int): HostComposingMatch {
+        val expected = composingText.toString()
+        if (expected.isEmpty()) return HostComposingMatch.Mismatch
+        val pos = cursor - composing.start
+        if (pos !in 0..expected.length) return HostComposingMatch.Mismatch
+        val before = if (pos == 0) "" else ic.getTextBeforeCursor(pos, 0)?.toString() ?: return HostComposingMatch.Unknown
+        val afterLen = expected.length - pos
+        val after = if (afterLen == 0) "" else ic.getTextAfterCursor(afterLen, 0)?.toString() ?: return HostComposingMatch.Unknown
+        return if (before.length == pos && after.length == afterLen && before + after == expected) {
+            HostComposingMatch.Match
+        } else {
+            HostComposingMatch.Mismatch
+        }
+    }
+
+    private fun moveInlineCursor(direction: InlinePreeditCursor.Move): Boolean {
+        if (!hasInlineComposing()) return false
+        val ic = currentInputConnection ?: return false
+        val cur = selection.latest
+        return when (val r = inlineCursor.move(direction, composing.start, composing.end, cur.start, cur.end)) {
+            InlinePreeditCursor.MoveResult.Ignored -> false
+            InlinePreeditCursor.MoveResult.Clamp -> true
+            is InlinePreeditCursor.MoveResult.MoveTo -> {
+                selection.predict(r.target)
+                ic.setSelection(r.target, r.target)
+                true
+            }
+        }
+    }
+
+    private fun movePanelCursor(direction: InlinePreeditCursor.Move): Boolean {
+        if (!hasPanelPreedit()) return false
+        return when (val r = inlineCursor.move(direction)) {
+            InlinePreeditCursor.MoveResult.Ignored -> false
+            InlinePreeditCursor.MoveResult.Clamp -> true
+            is InlinePreeditCursor.MoveResult.MoveTo -> {
+                inputView?.updatePanelPreeditCursor(inlineCursor.currentUiText(), r.offset)
+                true
+            }
+        }
+    }
+
+    /** 视图重建或从实体键盘切回虚拟键盘时，把独立拼音栏当前缓存同步给状态机 */
+    fun syncPanelPreeditIfNeeded(preedit: FormattedText) {
+        if (!canUsePanelPreedit()) return
+        val text = preedit.toString()
+        if (text.isEmpty()) {
+            resetPanelPreeditState()
+            return
+        }
+        if (preeditCursorOwner == PreeditCursorOwner.PanelPreedit && inlineCursor.currentUiText() == text) return
+        if (preeditCursorOwner == PreeditCursorOwner.HostComposing) inlineCursor.reset()
+        preeditCursorOwner = PreeditCursorOwner.PanelPreedit
+        inlineCursor.onInputPanelPreedit(text, preedit.cursor)
+    }
+
+    /** 给独立拼音栏渲染使用的视觉光标偏移（不改动引擎光标） */
+    fun panelPreeditCursorFor(preedit: FormattedText): Int {
+        val text = preedit.toString()
+        if (text.isEmpty() || !hasPanelPreedit()) return preedit.cursor
+        return inlineCursor.visualCursorFor(text) ?: preedit.cursor
+    }
+
+    /** 点击独立拼音栏停放光标：先保留整串候选，不立刻发给引擎；直到实际编辑时再同步光标 */
+    fun tapPanelPreedit(offset: Int, preeditText: String) {
+        if (!canUsePanelPreedit() || preeditText.isEmpty()) return
+        if (preeditCursorOwner != PreeditCursorOwner.PanelPreedit || inlineCursor.currentUiText() != preeditText) {
+            val cached = fcitx.runImmediately { inputPanelCached.preedit }
+            if (cached.toString() != preeditText) return
+            if (preeditCursorOwner == PreeditCursorOwner.HostComposing) inlineCursor.reset()
+            preeditCursorOwner = PreeditCursorOwner.PanelPreedit
+            inlineCursor.onInputPanelPreedit(preeditText, cached.cursor)
+        }
+        val clamped = offset.coerceIn(0, preeditText.length)
+        if (!inlineCursor.isEngineAtEnd() && clamped == preeditText.length) {
+            clearPanelPreeditDeferred()
+            postFcitxJob {
+                if (inputMethodEntryCached.uniqueName != "rime") return@postFcitxJob
+                sendKey(PreeditEdit.caretToEnd(), KeyStates.Virtual)
+            }
+            return
+        }
+        inlineCursor.onCursorMoved(clamped)
+        inputView?.updatePanelPreeditCursor(preeditText, inlineCursor.activeOffset(preeditText.length))
+    }
+
+    /** 按队列顺序安全清理独立拼音栏延迟光标，避免抢先覆盖排在前面的 postInlineEdit */
+    fun clearPanelPreeditDeferred() {
+        if (preeditCursorOwner != PreeditCursorOwner.PanelPreedit) return
+        if (!inlineCursor.hasDeferred()) return
+        val text = inlineCursor.currentUiText()
+        inlineCursor.beginClearDeferred()
+        if (text.isNotEmpty()) {
+            inputView?.updatePanelPreeditCursor(text, inlineCursor.activeOffset(text.length))
+        }
+        postFcitxJob {
+            inlineCursor.finishClearDeferred()
+        }
+    }
+
+    /** 供 Fcitx 队列任务（reset / commitAndReset 等）清理独立拼音栏延迟光标 */
+    fun clearDeferredCursorOnFcitxThread() {
+        if (preeditCursorOwner != PreeditCursorOwner.HostComposing) {
+            inlineCursor.clearDeferred()
+        }
+    }
+
+    fun handleInlineDirectionKey(keyCode: Int): Boolean {
+        val direction = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> InlinePreeditCursor.Move.Left
+            KeyEvent.KEYCODE_DPAD_RIGHT -> InlinePreeditCursor.Move.Right
+            KeyEvent.KEYCODE_MOVE_HOME -> InlinePreeditCursor.Move.Home
+            KeyEvent.KEYCODE_MOVE_END -> InlinePreeditCursor.Move.End
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> InlinePreeditCursor.Move.Stay
+            else -> return false
+        }
+        return when {
+            hasInlineComposing() -> moveInlineCursor(direction)
+            hasPanelPreedit() -> movePanelCursor(direction)
+            else -> false
+        }
+    }
+
+    private fun postInlineEdit(
+        kind: InlinePreeditCursor.EditKind,
+        sendEdit: suspend FcitxAPI.() -> Unit
+    ) {
+        postFcitxJob {
+            val cur = inputPanelCached.preedit
+            when (val decision = inlineCursor.prepareEdit(kind, cur.toString(), cur.cursor)) {
+                InlinePreeditCursor.EditDecision.Swallow -> return@postFcitxJob
+                InlinePreeditCursor.EditDecision.PassThrough -> {
+                    sendEdit()
+                    return@postFcitxJob
+                }
+                is InlinePreeditCursor.EditDecision.SyncCaretThenEdit -> {
+                    var token: InlinePreeditCursor.AnchorToken? = null
+                    var finished = false
+                    try {
+                        val caretKey = if (decision.caretAtEnd) {
+                            PreeditEdit.caretToEnd()
+                        } else {
+                            PreeditEdit.caret(decision.caretCodePoint)
+                        }
+                        sendKey(caretKey, KeyStates.Virtual)
+                        sendEdit()
+                        val edited = inputPanelCached.preedit
+                        token = inlineCursor.afterEditBeforeCaretEnd(edited.toString(), edited.cursor)
+                        if (token != null) {
+                            sendKey(PreeditEdit.caretToEnd(), KeyStates.Virtual)
+                            val afterEnd = inputPanelCached.preedit
+                            inlineCursor.afterCaretEnd(token, afterEnd.toString(), afterEnd.cursor)
+                        }
+                        finished = true
+                    } finally {
+                        if (!finished) inlineCursor.abortEdit(token)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 行内拼音或独立拼音栏输入时的字母/分隔符按键处理：
+     * - 行内模式：宿主正有非空选区时先安全结束 composing，避免替换错位；
+     * - 独立拼音栏：不触碰宿主选区与 composing，非编辑键按队列顺序清理延迟光标；
+     * - 光标停在拼音中间时先同步挂起光标再编辑，并送回末尾更新整串候选。
+     */
+    fun handleInlinePreeditKey(act: String, states: KeyStates, code: Int): Boolean {
+        if (hasInlineComposing()) {
+            if (!InlinePreeditCursor.isInlineEditText(act)) {
+                inlineCursor.clearDeferred()
+                return false
+            }
+            if (selection.latest.isNotEmpty()) {
+                org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.clear()
+                finishComposing()
+                postFcitxJob {
+                    reset()
+                    sendKey(act, states.states, code)
+                }
+                return true
+            }
+            if (!inlineCursor.hasDeferred()) return false
+            org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.clear()
+            postInlineEdit(InlinePreeditCursor.EditKind.Insert) {
+                sendKey(act, states.states, code)
+            }
+            return true
+        }
+        if (hasPanelPreedit()) {
+            if (!InlinePreeditCursor.isInlineEditText(act)) {
+                clearPanelPreeditDeferred()
+                return false
+            }
+            if (!inlineCursor.hasDeferred()) return false
+            org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.clear()
+            postInlineEdit(InlinePreeditCursor.EditKind.Insert) {
+                sendKey(act, states.states, code)
+            }
+            return true
+        }
+        return false
+    }
+
+    /**
+     * 行内拼音或独立拼音栏输入时的功能键/方向键处理：
+     * - 左右/首尾/触控板上下只在拼音内移动光标，不发给引擎，保持整串候选且边界不提交；
+     * - 退格在拼音最前时拦截不删正文；在拼音中间时同步光标后删除并重算整串候选；
+     * - 空格/回车/Esc（及独立拼音栏的音节替换键值）清理延迟光标，按引擎末尾整串上屏或取消。
+     */
+    fun handleInlinePreeditSym(sym: KeySym, states: KeyStates): Boolean {
+        if (hasInlineComposing()) {
+            return when (sym.sym) {
+                FcitxKeyMapping.FcitxKey_Left -> moveInlineCursor(InlinePreeditCursor.Move.Left)
+                FcitxKeyMapping.FcitxKey_Right -> moveInlineCursor(InlinePreeditCursor.Move.Right)
+                FcitxKeyMapping.FcitxKey_Up, FcitxKeyMapping.FcitxKey_Down -> {
+                    if (states.virtual) moveInlineCursor(InlinePreeditCursor.Move.Stay) else false
+                }
+                FcitxKeyMapping.FcitxKey_BackSpace -> {
+                    if (selection.latest.isNotEmpty()) {
+                        org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.clear()
+                        finishComposing()
+                        postFcitxJob { reset() }
+                        deleteSelection()
+                        return true
+                    }
+                    if (inlineCursor.isAtStart()) return true
+                    if (!inlineCursor.hasDeferred()) return false
+                    org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.clear()
+                    postInlineEdit(InlinePreeditCursor.EditKind.Backspace) {
+                        sendKey(sym, states)
+                    }
+                    true
+                }
+                FcitxKeyMapping.FcitxKey_space,
+                FcitxKeyMapping.FcitxKey_Return,
+                FcitxKeyMapping.FcitxKey_Escape -> {
+                    inlineCursor.clearDeferred()
+                    false
+                }
+                else -> false
+            }
+        }
+        if (hasPanelPreedit()) {
+            return when (sym.sym) {
+                FcitxKeyMapping.FcitxKey_Left -> movePanelCursor(InlinePreeditCursor.Move.Left)
+                FcitxKeyMapping.FcitxKey_Right -> movePanelCursor(InlinePreeditCursor.Move.Right)
+                FcitxKeyMapping.FcitxKey_Up, FcitxKeyMapping.FcitxKey_Down -> {
+                    if (states.virtual) movePanelCursor(InlinePreeditCursor.Move.Stay) else false
+                }
+                FcitxKeyMapping.FcitxKey_BackSpace -> {
+                    if (inlineCursor.isAtStart()) return true
+                    if (!inlineCursor.hasDeferred()) return false
+                    org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.clear()
+                    postInlineEdit(InlinePreeditCursor.EditKind.Backspace) {
+                        sendKey(sym, states)
+                    }
+                    true
+                }
+                FcitxKeyMapping.FcitxKey_space,
+                FcitxKeyMapping.FcitxKey_Return,
+                FcitxKeyMapping.FcitxKey_Escape -> {
+                    clearPanelPreeditDeferred()
+                    false
+                }
+                else -> {
+                    if (PreeditEdit.isEditOp(sym)) {
+                        clearPanelPreeditDeferred()
+                    }
+                    false
+                }
+            }
+        }
+        return false
+    }
 
     /** 当前是英文键盘 */
     private fun isEnglishInput(): Boolean = runCatching {
@@ -1216,6 +1629,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     /** 清空输入框：选中内容与光标前后全部文字，作为一次批量编辑 */
     fun deleteAllText() {
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.onBackspaceCommitted(this, Int.MAX_VALUE / 2)
         val ic = currentInputConnection ?: return
         ic.beginBatchEdit()
         try {
@@ -1241,6 +1655,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     fun deleteSelection() {
         val lastSelection = selection.latest
         if (lastSelection.isEmpty()) return
+        val selected = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+        if (selected.isNotEmpty()) {
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onWordDeleted(this, selected)
+        } else {
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onBackspaceCommitted(this, (lastSelection.end - lastSelection.start).coerceAtLeast(1))
+        }
         selection.predict(lastSelection.start)
         currentInputConnection?.commitText("", 1)
     }
@@ -1300,7 +1720,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        postFcitxJob { reset() }
+        resetPanelPreeditState()
+        postFcitxJob {
+            clearDeferredCursorOnFcitxThread()
+            reset()
+        }
         /**
          * skip keyboard|keyboardHidden changes, because we have [inputDeviceMgr]
          * skip uiMode (system light/dark mode) changes, because we have [onThemeChangeListener]
@@ -1483,14 +1907,163 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onEvaluateFullscreenMode() = false
 
     private fun forwardKeyEvent(event: KeyEvent): Boolean {
-        // reason to use a self increment index rather than timestamp:
-        // KeyUp and KeyDown events actually can happen on the same time
-        val timestamp = cachedKeyEventIndex++
-        cachedKeyEvents.put(timestamp, event)
+        val up = event.action == KeyEvent.ACTION_UP
+        if (up && swallowedInlineKeyCodes.remove(event.keyCode)) {
+            return true
+        }
         val sym = KeySym.fromKeyEvent(event)
         if (sym != null) {
             val states = KeyStates.fromKeyEvent(event)
-            val up = event.action == KeyEvent.ACTION_UP
+            if (!up && hasInlineComposing() && !states.ctrl && !states.alt && !states.meta && !states.shift) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_DPAD_RIGHT,
+                    KeyEvent.KEYCODE_MOVE_HOME,
+                    KeyEvent.KEYCODE_MOVE_END -> {
+                        if (handleInlineDirectionKey(event.keyCode)) {
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DEL -> {
+                        if (selection.latest.isNotEmpty()) {
+                            finishComposing()
+                            postFcitxJob { reset() }
+                            deleteSelection()
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                        if (inlineCursor.isAtStart()) {
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                        if (inlineCursor.hasDeferred()) {
+                            val timestamp = cachedKeyEventIndex++
+                            cachedKeyEvents.put(timestamp, event)
+                            postInlineEdit(InlinePreeditCursor.EditKind.Backspace) {
+                                sendKey(sym, states, event.scanCode, false, timestamp)
+                            }
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_FORWARD_DEL -> {
+                        if (selection.latest.isNotEmpty()) {
+                            finishComposing()
+                            postFcitxJob { reset() }
+                            deleteSelection()
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                        if (inlineCursor.isAtEnd()) {
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                        if (inlineCursor.hasDeferred()) {
+                            val timestamp = cachedKeyEventIndex++
+                            cachedKeyEvents.put(timestamp, event)
+                            postInlineEdit(InlinePreeditCursor.EditKind.ForwardDelete) {
+                                sendKey(sym, states, event.scanCode, false, timestamp)
+                            }
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_SPACE,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_ESCAPE -> inlineCursor.clearDeferred()
+                    else -> {
+                        val ch = event.unicodeChar
+                        if (ch in 1..0xFFFF && InlinePreeditCursor.isInlineEditText(ch.toChar().toString())) {
+                            if (selection.latest.isNotEmpty()) {
+                                finishComposing()
+                                val timestamp = cachedKeyEventIndex++
+                                cachedKeyEvents.put(timestamp, event)
+                                postFcitxJob {
+                                    reset()
+                                    sendKey(sym, states, event.scanCode, false, timestamp)
+                                }
+                                swallowedInlineKeyCodes.add(event.keyCode)
+                                return true
+                            }
+                            if (inlineCursor.hasDeferred()) {
+                                val timestamp = cachedKeyEventIndex++
+                                cachedKeyEvents.put(timestamp, event)
+                                postInlineEdit(InlinePreeditCursor.EditKind.Insert) {
+                                    sendKey(sym, states, event.scanCode, false, timestamp)
+                                }
+                                swallowedInlineKeyCodes.add(event.keyCode)
+                                return true
+                            }
+                        }
+                    }
+                }
+            } else if (!up && hasPanelPreedit() && !states.ctrl && !states.alt && !states.meta && !states.shift) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_DPAD_RIGHT,
+                    KeyEvent.KEYCODE_MOVE_HOME,
+                    KeyEvent.KEYCODE_MOVE_END -> {
+                        if (handleInlineDirectionKey(event.keyCode)) {
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DEL -> {
+                        if (inlineCursor.isAtStart()) {
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                        if (inlineCursor.hasDeferred()) {
+                            val timestamp = cachedKeyEventIndex++
+                            cachedKeyEvents.put(timestamp, event)
+                            postInlineEdit(InlinePreeditCursor.EditKind.Backspace) {
+                                sendKey(sym, states, event.scanCode, false, timestamp)
+                            }
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_FORWARD_DEL -> {
+                        if (inlineCursor.isAtEnd()) {
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                        if (inlineCursor.hasDeferred()) {
+                            val timestamp = cachedKeyEventIndex++
+                            cachedKeyEvents.put(timestamp, event)
+                            postInlineEdit(InlinePreeditCursor.EditKind.ForwardDelete) {
+                                sendKey(sym, states, event.scanCode, false, timestamp)
+                            }
+                            swallowedInlineKeyCodes.add(event.keyCode)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_SPACE,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_ESCAPE -> clearPanelPreeditDeferred()
+                    else -> {
+                        val ch = event.unicodeChar
+                        if (ch in 1..0xFFFF && InlinePreeditCursor.isInlineEditText(ch.toChar().toString())) {
+                            if (inlineCursor.hasDeferred()) {
+                                val timestamp = cachedKeyEventIndex++
+                                cachedKeyEvents.put(timestamp, event)
+                                postInlineEdit(InlinePreeditCursor.EditKind.Insert) {
+                                    sendKey(sym, states, event.scanCode, false, timestamp)
+                                }
+                                swallowedInlineKeyCodes.add(event.keyCode)
+                                return true
+                            }
+                        } else if (ch > 0 && inlineCursor.hasDeferred()) {
+                            clearPanelPreeditDeferred()
+                        }
+                    }
+                }
+            }
+            // reason to use a self increment index rather than timestamp:
+            // KeyUp and KeyDown events actually can happen on the same time
+            val timestamp = cachedKeyEventIndex++
+            cachedKeyEvents.put(timestamp, event)
             postFcitxJob {
                 sendKey(sym, states, event.scanCode, up, timestamp)
             }
@@ -1578,17 +2151,24 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      * Rime 不看这个标志，见 [org.fcitx.fcitx5.android.ifboard.PrivateMode]。
      */
     private fun CapabilityFlags.forPrivacy(): CapabilityFlags {
-        val on = org.fcitx.fcitx5.android.ifboard.PrivateMode.active && !currentIm.startsWith("keyboard-")
+        val on = org.fcitx.fcitx5.android.ifboard.DictLearnManager.learningBlocked && !currentIm.startsWith("keyboard-")
         return CapabilityFlags(if (on) flags + CapabilityFlag.Sensitive else flags - CapabilityFlag.Sensitive)
     }
 
-    /** 隐私模式开关了，或者换了输入法 */
+    /** 隐私模式或词库学习锁定开关了，或者换了输入法 */
     fun applyPrivacy() {
         if (currentInputEditorInfo?.isTypeNull() != false) return
         val flags = capabilityFlags.forPrivacy()
         if (flags == capabilityFlags) return
         capabilityFlags = flags
         postFcitxJob { setCapFlags(flags) }
+    }
+
+    /** 通知 Rime Lua 立即处理恢复/取消队列并刷新当前候选 */
+    fun notifyRimeLearnSync() {
+        postFcitxJob {
+            sendKey(org.fcitx.fcitx5.android.ifboard.DictLearnManager.SYNC_KEY_SYM, KeyStates.Virtual)
+        }
     }
 
     private fun rememberInputMethod(im: String) {
@@ -1681,8 +2261,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         // 换了输入框：不再跟踪上一个框里的网址后缀
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.flushPending(this)
         resetDomainTracking()
         cursorMover.reset()
+        swallowedInlineKeyCodes.clear()
         if (!restarting) autoPair.reset()
         // 在键盘显示之前就去要字色，尽量不让人看到换色
         if (!attribute.isTypeNull()) {
@@ -1856,7 +2438,73 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             it.onEditorSelectionChanged(newSelStart, newSelEnd, newComposingStart, newComposingEnd)
             return
         }
-        if (selection.consume(newSelStart, newSelEnd)) {
+        if (newSelStart < 0 || newSelEnd < 0) return
+        val selStart = minOf(newSelStart, newSelEnd)
+        val selEnd = maxOf(newSelStart, newSelEnd)
+        val inlineActive = hasInlineComposing()
+        val matched = selection.consume(selStart, selEnd)
+        if (!matched) {
+            // cursor update can't match any prediction: it's treated as a user input
+            selection.resetTo(selStart, selEnd)
+        }
+        if (inlineActive) {
+            val decision = inlineCursor.evaluateHostSelection(
+                composingStart = composing.start,
+                composingEnd = composing.end,
+                composingLen = composingText.length,
+                rawSelStart = selStart,
+                rawSelEnd = selEnd,
+                rawCandStart = newComposingStart,
+                rawCandEnd = newComposingEnd,
+                predictionMatched = matched
+            )
+            if (decision.calibratedStart != null && decision.calibratedEnd != null) {
+                composing.update(decision.calibratedStart, decision.calibratedEnd)
+            }
+            when (val action = decision.action) {
+                InlinePreeditCursor.SelectionAction.Ignore -> return
+                InlinePreeditCursor.SelectionAction.RestoreComposingOnly -> {
+                    currentInputConnection?.let { ic ->
+                        if (checkHostComposingMatch(ic, selStart) == HostComposingMatch.Match) {
+                            ic.setComposingRegion(composing.start, composing.end)
+                        }
+                    }
+                    return
+                }
+                is InlinePreeditCursor.SelectionAction.Park -> {
+                    if (ignoreSystemCursor) return
+                    if (inputView?.editPreeditT9(action.offset, composingText.toString()) == true) return
+                    inlineCursor.onCursorMoved(action.offset)
+                    return
+                }
+                is InlinePreeditCursor.SelectionAction.RestoreComposingAndPark -> {
+                    currentInputConnection?.let { ic ->
+                        when (checkHostComposingMatch(ic, selStart)) {
+                            HostComposingMatch.Match -> ic.setComposingRegion(composing.start, composing.end)
+                            HostComposingMatch.Mismatch -> {
+                                // 宿主已经改写/清空了输入框内容，不能强行恢复 composing，安全结束组字
+                                resetComposingState()
+                                postFcitxJob { reset() }
+                                return
+                            }
+                            HostComposingMatch.Unknown -> {}
+                        }
+                    }
+                    if (ignoreSystemCursor) return
+                    if (inputView?.editPreeditT9(action.offset, composingText.toString()) == true) return
+                    inlineCursor.onCursorMoved(action.offset)
+                    return
+                }
+                InlinePreeditCursor.SelectionAction.FinishComposing -> {
+                    Timber.d("handleCursorUpdate: inline cursor outside composing")
+                    resetComposingState()
+                    currentInputConnection?.finishComposingText()
+                    postFcitxJob { reset() }
+                    return
+                }
+            }
+        }
+        if (matched) {
             // try restore composing range in case it was dropped by InputFilter
             // but only when prediction matches, since InputFilter can also change editor content
             // ref:
@@ -1866,36 +2514,30 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 currentInputConnection?.setComposingRegion(composing.start, composing.end)
             }
             return // do nothing if prediction matches
-        } else {
-            // cursor update can't match any prediction: it's treated as a user input
-            selection.resetTo(newSelStart, newSelEnd)
         }
         // skip selection range update, we only care about selection cursor (zero width) here
-        if (newSelStart != newSelEnd) return
+        if (selStart != selEnd) return
         // do reset if composing is empty && input panel is not empty
         if (composing.isEmpty()) {
+            if (hasPanelPreedit()) clearPanelPreeditDeferred()
             postFcitxJob {
                 if (!isEmpty()) {
                     Timber.d("handleCursorUpdate: reset")
+                    clearDeferredCursorOnFcitxThread()
                     reset()
                 }
             }
             return
         }
         // check if cursor inside composing text
-        if (composing.contains(newSelStart)) {
+        if (composing.contains(selStart)) {
             if (ignoreSystemCursor) return
             // fcitx cursor position is relative to client preedit (composing text)
-            val position = newSelStart - composing.start
+            val position = selStart - composing.start
             // move fcitx cursor when cursor position changed
             if (position != composingText.cursor) {
                 // cursor in InvokeActionEvent counts by "UTF-8 characters"
                 val codePointPosition = composingText.codePointCountUntil(position)
-                if (inlinePreedit()) {
-                    // 拼音写在输入框里时，点它和点拼音栏一样
-                    inputView?.editPreedit(position, composingText.toString())
-                    return
-                }
                 postFcitxJob {
                     if (updateIndex != cursorUpdateIndex) return@postFcitxJob
                     Timber.d("handleCursorUpdate: move fcitx cursor to $codePointPosition")
@@ -1907,11 +2549,6 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             resetComposingState()
             // cursor outside composing range, finish composing as-is
             currentInputConnection?.finishComposingText()
-            if (inlinePreedit()) {
-                // 字母已经留在原处，引擎那边直接清掉；走失焦的话会在新位置再上屏一次
-                postFcitxJob { reset() }
-                return
-            }
             // `fcitx.reset()` here would commit preedit after new cursor position
             // since we have `ClientUnfocusCommit`, focus out and in would do the trick
             postFcitxJob {
@@ -1936,10 +2573,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             // update cursor only when it's not empty AND cursor position is valid
             if (text.length > 0 && text.cursor >= 0) {
                 val p = text.cursor + composing.start
-                if (p != lastSelection.start) {
+                if (lastSelection.isEmpty() && p != lastSelection.start) {
                     Timber.d("updateComposingText: set Android selection ($p, $p)")
-                    ic.setSelection(p, p)
                     selection.predict(p)
+                    ic.setSelection(p, p)
                 }
             }
         } else {
@@ -1956,9 +2593,15 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                     selection.predict(composing.start)
                     composing.clear()
                 }
+                if (inlinePreedit() || preeditCursorOwner == PreeditCursorOwner.HostComposing) {
+                    if (preeditCursorOwner == PreeditCursorOwner.HostComposing) {
+                        preeditCursorOwner = PreeditCursorOwner.None
+                    }
+                    inlineCursor.reset()
+                }
                 ic.setComposingText("", 1)
             } else {
-                val start = if (composing.isEmpty()) lastSelection.start else composing.start
+                val start = if (composing.isEmpty()) lastSelection.start.coerceAtLeast(0) else composing.start
                 composing.update(start, start + text.length)
                 // skip cursor reposition when:
                 // - preedit cursor is at the end
@@ -1968,6 +2611,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                     ic.setComposingText(text.toSpannedString(highlightColor, plainWhole = true), 1)
                 } else {
                     val p = text.cursor + composing.start
+                    selection.predict(composing.end)
                     selection.predict(p)
                     ic.setComposingText(text.toSpannedString(highlightColor, plainWhole = true), 1)
                     ic.setSelection(p, p)
@@ -1986,8 +2630,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     fun finishComposing() {
         val ic = currentInputConnection ?: return
         if (composing.isEmpty()) return
-        composing.clear()
-        composingText = FormattedText.Empty
+        resetHostComposingState()
         ic.finishComposingText()
     }
 
@@ -2067,6 +2710,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             monitorCursorAnchor(false)
         }
         resetComposingState()
+        swallowedInlineKeyCodes.clear()
         // 收起键盘时必须停止语音识别，否则识别器会自动续听并一直占用麦克风
         inputView?.stopInlineVoice()
         inputView?.closeClipboardSearch()
@@ -2075,6 +2719,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onKeyboardHidden()
         org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.onKeyboardHidden()
         inputView?.endPredict()
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.flushPending(this)
         org.fcitx.fcitx5.android.ifboard.predict.NextWords.flush(applicationContext)
         postFcitxJob {
             focusOutIn()
@@ -2096,6 +2741,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         cachedKeyEvents.evictAll()
         cachedKeyEventIndex = 0
         cursorUpdateIndex = 0
+        swallowedInlineKeyCodes.clear()
         // currentInputBinding can be null on some devices under some special Multi-screen mode
         val uid = currentInputBinding?.uid ?: return
         Timber.d("onUnbindInput: uid=$uid")
@@ -2115,6 +2761,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         recreateInputViewPrefs.forEach {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }
+        prefs.keyboard.candidateLearnedMark.unregisterOnChangeListener(learnedMarkListener)
         liveLayoutPrefs.forEach { it.unregisterOnChangeListener(liveLayoutListener) }
         prefs.candidates.unregisterOnChangeListener(recreateCandidatesViewListener)
         ThemeManager.removeOnChangedListener(onThemeChangeListener)

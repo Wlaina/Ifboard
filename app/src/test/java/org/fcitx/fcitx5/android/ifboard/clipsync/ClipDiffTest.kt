@@ -49,6 +49,6 @@ class ClipDiffTest {
     @Test
     fun summaryText() {
         assertEquals("收到 2 条，传出 1 条", ClipDiff.summary(2, 1))
-        assertEquals("都已经同步好了", ClipDiff.summary(0, 0))
+        assertEquals("同步完成", ClipDiff.summary(0, 0))
     }
 }

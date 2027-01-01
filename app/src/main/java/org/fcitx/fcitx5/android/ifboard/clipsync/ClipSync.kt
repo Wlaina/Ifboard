@@ -652,7 +652,7 @@ object ClipSync {
         }
         if (item.hist && s != null && s.alive) return null
         if (!hasInternet()) {
-            setStatus(if (item.hist) "没有网络，截图还没同步" else "没有网络，刚才复制的等连上后补发")
+            setStatus(if (item.hist) "网络不可用，截图尚未同步" else "没有网络，刚才复制的等连上后补发")
             return null
         }
         if (SyncPlan.oneDriveOn()) {
@@ -2507,7 +2507,7 @@ object ClipSync {
                 SyncPlan.oneDriveOn() -> cloudSendFiles(uris, target ?: peers().firstOrNull { it.hub }?.id, progress)
                 cloudAccess() != null && creds() == null -> SendResult(
                     0, uris.size,
-                    "还不认识你的电脑：请在电脑上打开 Ifboard 并连上云中转（或让手机和电脑连一次同一个 Wi-Fi），再发送"
+                    "请先将电脑端 Ifboard 连接至云中转，或将手机和电脑接入同一 Wi-Fi"
                 )
                 target == null || peers().firstOrNull { it.id == target }?.hub == true -> fallbackDav(uris)
                 else -> SendResult(0, uris.size, "没连上电脑：发给其他手机要经电脑转发，请让手机和电脑连同一网络，或登录 OneDrive 跨网络发送")
@@ -2552,7 +2552,7 @@ object ClipSync {
                 }
             }
             if (failed == 0 && relayed > 0) SendResult(
-                ok, 0, if (relayOffline) "电脑已收下 $ok 个文件，$targetName 上线后自动转发过去"
+                ok, 0, if (relayOffline) "电脑已接收 $ok 个文件，将在 $targetName 上线后转发"
                 else "已发送 $ok 个文件到 $targetName（经电脑转发）"
             )
             else if (failed == 0) SendResult(ok, 0, "已发送 $ok 个文件到 ${s.peerName}（电脑「下载\\Ifboard」）")
@@ -2640,7 +2640,7 @@ object ClipSync {
                     when {
                         !w.relayed -> "已送达"
                         w.targetOnline -> "已交给电脑，正在转发"
-                        else -> "电脑已收下，对方上线后转发"
+                        else -> "电脑已接收，等待对方上线后转发"
                     }
                 )
             )
@@ -2723,7 +2723,7 @@ object ClipSync {
         bgLanFails = 0
         scope.launch {
             val s = ensureSession()
-            val msg = if (s != null) "已连上 ${s.peerName}：电脑排队要发的文件会自动收下（保持 2 分钟）"
+            val msg = if (s != null) "已连接 ${s.peerName}，自动接收待传文件（保持连接 2 分钟）"
             else "没找到电脑：请确认手机和电脑在同一网络"
             main.post { android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_LONG).show() }
             if (!keyboardVisible) {

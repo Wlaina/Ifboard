@@ -60,7 +60,7 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
 
     private val empty by lazy {
         TextView(context).apply {
-            text = "还没有常用语\n点右上角的「＋」，把常用的一句话、邮箱、地址存进来"
+            text = "暂无常用语\n点击右上角「＋」添加"
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(theme.altTextOnPanel)

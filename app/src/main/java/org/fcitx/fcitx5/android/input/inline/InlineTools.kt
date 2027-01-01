@@ -77,6 +77,8 @@ class TranslatePanel(
 
     private val buffer = StringBuilder()
     private var composing = ""
+    /** 翻译面板语音听写中的实时组合文本，与输入法预编辑分开保存，避免被 fcitx 重置清掉 */
+    private var voiceComposing = ""
     /** 当前以 composing（下划线）形式放在编辑框里的译文，Gboard 同款：回车 / 关闭翻译时才定稿 */
     private var lastInserted = ""
     /** lastInserted 对应的原文，用于判断译文是否已是最新 */
@@ -85,12 +87,40 @@ class TranslatePanel(
     /** 按了回车、还在等译文的上一句；它写完之前不动编辑框 */
     private var finishing: Job? = null
     private var lastOffline = false
+    private var lastVoicePulse = 1f
 
     var active = false
         private set
 
+    var voiceActive = false
+        private set
+
     var onActiveChanged: ((Boolean) -> Unit)? = null
     var popupListener: PopupActionListener? = null
+    var voiceHost: TranslateVoiceHost? = null
+
+    private val voiceSession = TranslateVoiceSession(
+        readBuffer = { buffer.toString() },
+        replaceBuffer = { text ->
+            buffer.setLength(0)
+            buffer.append(text)
+        },
+        appendBuffer = { text -> buffer.append(text) },
+        setComposingText = { text -> voiceComposing = text },
+        onTextChanged = { bufferChanged ->
+            updateInput()
+            if (bufferChanged) retranslate()
+        },
+        onPermissionRequiredCallback = {
+            showStatus("需要麦克风权限，点击授权") { toggleVoice() }
+        },
+        onListeningChangedCallback = { on ->
+            voiceActive = on
+            updateVoiceButton(on)
+            if (on) showScheme()
+        },
+        onLevelCallback = { level -> pulseVoice(level) }
+    )
 
     private fun name(code: String) = TranslateLangs.name(code)
 
@@ -113,7 +143,7 @@ class TranslatePanel(
         gravity = Gravity.CENTER_VERTICAL
         setTextColor(theme.keyTextColor)
         setHintTextColor(theme.candidateCommentColor)
-        hint = "在这里输入要翻译的内容"
+        hint = "请输入待翻译文本"
         background = GradientDrawable().apply {
             cornerRadius = ctx.dpf(20f)
             setColor(theme.keyBackgroundColor)
@@ -153,16 +183,72 @@ class TranslatePanel(
         scheme.show(if (via == null) Translate.plan(ctx) else Translate.used(ctx, via), via != null)
     }
 
-    private fun showStatus(text: String?, settings: Boolean = false) {
+    private fun showStatus(text: String?, settings: Boolean = false, onClick: (() -> Unit)? = null) {
         if (text != null) scheme.visibility = View.GONE
+        val action = onClick ?: if (settings) ({ openSettings() }) else null
         status.text = text.orEmpty()
-        status.setTextColor(if (settings) theme.genericActiveBackgroundColor else theme.candidateCommentColor)
+        status.setTextColor(if (action != null) theme.genericActiveBackgroundColor else theme.candidateCommentColor)
         status.visibility = if (text == null) View.GONE else View.VISIBLE
-        status.setOnClickListener(if (settings) View.OnClickListener { openSettings() } else null)
-        status.isClickable = settings
+        status.setOnClickListener(action?.let { fn -> View.OnClickListener { fn() } })
+        status.isClickable = action != null
     }
 
     private fun openSettings() = AppUtil.launchMainToTranslate(ctx)
+
+    private val voicePulse = View(ctx).apply {
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(theme.genericActiveBackgroundColor)
+        }
+        alpha = 0.28f
+        visibility = View.GONE
+    }
+
+    private val voiceButtonBg = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(theme.keyBackgroundColor)
+        setStroke(ctx.dpi(1), theme.genericActiveBackgroundColor)
+    }
+
+    private val voiceButton = ImageView(ctx).apply {
+        setImageResource(R.drawable.ic_gb_mic)
+        imageTintList = ColorStateList.valueOf(theme.keyTextColor)
+        background = voiceButtonBg
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val p = ctx.dpi(8)
+        setPadding(p, p, p, p)
+        contentDescription = "翻译语音输入"
+        setOnClickListener { toggleVoice() }
+    }
+
+    private fun updateVoiceButton(listening: Boolean) {
+        if (listening) {
+            voiceButtonBg.setColor(theme.genericActiveBackgroundColor)
+            voiceButtonBg.setStroke(0, Color.TRANSPARENT)
+            voiceButton.imageTintList = ColorStateList.valueOf(theme.genericActiveForegroundColor)
+            voiceButton.contentDescription = "停止翻译语音输入"
+            voicePulse.visibility = View.VISIBLE
+            input.hint = "正在听取…"
+        } else {
+            voiceButtonBg.setColor(theme.keyBackgroundColor)
+            voiceButtonBg.setStroke(ctx.dpi(1), theme.genericActiveBackgroundColor)
+            voiceButton.imageTintList = ColorStateList.valueOf(theme.keyTextColor)
+            voiceButton.contentDescription = "翻译语音输入"
+            voicePulse.animate().cancel()
+            voicePulse.scaleX = 1f
+            voicePulse.scaleY = 1f
+            lastVoicePulse = 1f
+            voicePulse.visibility = View.GONE
+            input.hint = "请输入待翻译文本"
+        }
+    }
+
+    private fun pulseVoice(rmsdB: Float) {
+        val s = 1f + (rmsdB.coerceIn(0f, 10f) / 10f) * 0.16f
+        if (kotlin.math.abs(s - lastVoicePulse) < 0.03f) return
+        lastVoicePulse = s
+        voicePulse.animate().scaleX(s).scaleY(s).setDuration(90).start()
+    }
 
     private fun iconButton(icon: Int, desc: String, onClick: () -> Unit) = ImageView(ctx).apply {
         setImageResource(icon)
@@ -193,17 +279,27 @@ class TranslatePanel(
                 LinearLayout.LayoutParams(ctx.dpi(40), ctx.dpi(36)))
         }
         addView(langRow, LinearLayout.LayoutParams(-1, ctx.dpi(38)))
-        addView(FrameLayout(ctx).apply {
-            addView(input, FrameLayout.LayoutParams(-1, -1))
-            addView(tail, FrameLayout.LayoutParams(-2, -1, Gravity.END))
-        }, LinearLayout.LayoutParams(-1, ctx.dpi(42)).apply { topMargin = ctx.dpi(4) })
+        val inputRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(FrameLayout(ctx).apply {
+                addView(input, FrameLayout.LayoutParams(-1, -1))
+                addView(tail, FrameLayout.LayoutParams(-2, -1, Gravity.END))
+            }, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(FrameLayout(ctx).apply {
+                clipChildren = false
+                addView(voicePulse, FrameLayout.LayoutParams(ctx.dpi(36), ctx.dpi(36), Gravity.CENTER))
+                addView(voiceButton, FrameLayout.LayoutParams(ctx.dpi(36), ctx.dpi(36), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(ctx.dpi(42), ctx.dpi(42)).apply { marginStart = ctx.dpi(6) })
+        }
+        addView(inputRow, LinearLayout.LayoutParams(-1, ctx.dpi(42)).apply { topMargin = ctx.dpi(4) })
     }
 
     init {
-        srcButton.setOnClickListener { src = next(src, allowSame = false); save(); retranslate() }
+        srcButton.setOnClickListener { src = next(src, allowSame = false); save(); retranslate(); onSourceLanguageChanged() }
         dstButton.setOnClickListener { dst = next(dst, allowSame = false); save(); retranslate() }
         attachLangSlidePicker(srcButton, { src }) { picked ->
-            if (picked == dst) swap() else { src = picked; save(); retranslate() }
+            if (picked == dst) swap() else { src = picked; save(); retranslate(); onSourceLanguageChanged() }
         }
         attachLangSlidePicker(dstButton, { dst }) { picked ->
             if (picked == src) swap() else { dst = picked; save(); retranslate() }
@@ -276,7 +372,28 @@ class TranslatePanel(
     }
 
     private fun swap() {
-        val t = src; src = dst; dst = t; save(); retranslate()
+        val t = src; src = dst; dst = t; save(); retranslate(); onSourceLanguageChanged()
+    }
+
+    private fun onSourceLanguageChanged() {
+        if (voiceActive) voiceHost?.onLanguageChanged(voiceSession)
+    }
+
+    /** 切换翻译面板语音输入：听写结果只进入翻译输入框，不写宿主、不自动发送 */
+    fun toggleVoice() {
+        if (!active) return
+        voiceHost?.toggle(voiceSession) { TranslateVoice.languageTag(src) }
+    }
+
+    /** 翻译面板打开期间按住空格/麦克风说话：同样送到翻译输入框 */
+    fun startHeldVoice(): Boolean {
+        if (!active) return false
+        return voiceHost?.startHeld(voiceSession) { TranslateVoice.languageTag(src) } == true
+    }
+
+    /** 取消翻译面板语音输入并退出监听 */
+    fun cancelVoice() {
+        voiceHost?.cancel(voiceSession)
     }
 
     private fun save() {
@@ -295,17 +412,20 @@ class TranslatePanel(
         if (on == active) return
         active = on
         if (on) {
-            buffer.clear(); composing = ""; lastInserted = ""; translatedFor = ""
+            buffer.clear(); composing = ""; voiceComposing = ""; lastInserted = ""; translatedFor = ""
             langs = TranslateLangs.shown(ctx)
             showScheme()
             service.textInterceptor = this
         } else {
             if (service.textInterceptor === this) service.textInterceptor = null
+            // 关闭翻译面板时立即中止翻译语音，释放麦克风且不触发额外翻译
+            voiceHost?.abort(voiceSession)
+            voiceSession.abortComposing()
             job?.cancel()
             finishing?.cancel()
             // 关闭翻译时保留已经出现在编辑框里的译文
             commitOutput()
-            buffer.clear(); composing = ""
+            buffer.clear(); composing = ""; voiceComposing = ""
             popupListener?.apply {
                 onPopupAction(PopupAction.DismissAction(srcButton.id))
                 onPopupAction(PopupAction.DismissAction(dstButton.id))
@@ -362,10 +482,11 @@ class TranslatePanel(
     }
 
     private fun updateInput() {
-        input.text = buffer.toString() + composing
+        input.text = buffer.toString() + composing + voiceComposing
     }
 
     override fun onCommit(text: String) {
+        voiceSession.onManualEdit()
         buffer.append(text); composing = ""; updateInput(); retranslate()
     }
 
@@ -379,6 +500,8 @@ class TranslatePanel(
      */
     override fun onBackspace(): Boolean {
         if (buffer.isEmpty()) {
+            // 正在语音听写或有未定稿语音文字时，吞掉退格避免误删宿主编辑框正文
+            if (voiceComposing.isNotEmpty() || voiceActive) return true
             // 原文已空但编辑框里还留着未定稿译文（例如网络返回晚了）：先把它删掉
             if (lastInserted.isNotEmpty()) {
                 job?.cancel()
@@ -388,16 +511,19 @@ class TranslatePanel(
             }
             return false
         }
+        voiceSession.onManualEdit()
         buffer.deleteCharAt(buffer.length - 1)
         updateInput(); retranslate()
         return true
     }
 
     override fun onReturn(): Boolean {
-        if (buffer.isEmpty()) return false
+        val wasVoice = voiceActive
+        if (wasVoice) voiceHost?.stop(voiceSession)
+        if (buffer.isEmpty()) return wasVoice
         // 定稿当前译文，开始新的一句；若译文还没回来，等它回来再定稿
         val q = buffer.toString()
-        buffer.clear(); composing = ""
+        buffer.clear(); composing = ""; voiceComposing = ""
         updateInput()
         job?.cancel()
         if (q == translatedFor) {
@@ -436,12 +562,14 @@ class TranslatePanel(
         if (lastInserted.isNotEmpty() && composingStart < 0 && composingEnd < 0) {
             job?.cancel()
             lastInserted = ""; translatedFor = ""
+            voiceSession.onManualEdit()
             buffer.clear(); composing = ""
             updateInput()
         }
     }
 
     private fun retranslate() {
+        if (!active) return
         job?.cancel()
         val q = buffer.toString()
         if (q.isBlank()) {

@@ -145,7 +145,7 @@ class GuideUi(private val context: Context) {
             val open = inside.visibility != View.VISIBLE
             inside.visibility = if (open) View.VISIBLE else View.GONE
             head.title.text = if (open) "$title  ▴" else "$title  ▾"
-            head.note.text = if (open) "点这里收起" else note
+            head.note.text = if (open) "收起" else note
         }
         to.addView(inside, LinearLayout.LayoutParams(-1, -2))
         return inside

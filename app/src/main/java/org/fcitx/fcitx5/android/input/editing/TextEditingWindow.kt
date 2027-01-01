@@ -38,6 +38,7 @@ class TextEditingWindow : InputWindow.ExtendedInputWindow<TextEditingWindow>(),
     private var userSelection = false
 
     private fun sendDirectionKey(keyEventCode: Int) {
+        if (!hasSelection && !userSelection && service.handleInlineDirectionKey(keyEventCode)) return
         service.sendCombinationKeyEvents(keyEventCode, shift = hasSelection || userSelection)
     }
 

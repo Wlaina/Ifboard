@@ -217,6 +217,8 @@
     <string name="ifb_remember_number_pad">Remember last number pad</string>
     <string name="ifb_letter_key_shape">Letter key shape</string>
     <string name="ifb_grid_key_shape">T9 key shape</string>
+    <string name="ifb_t9_swap_return">九键回车键置于底排</string>
+    <string name="ifb_english_compact_layout">英文键盘紧凑布局</string>
     <string name="ifb_number_pad_wide_punct">Number pad: wide comma and period</string>
     <string name="ifb_key_shape_gboard">Rounded (Gboard)</string>
     <string name="ifb_key_shape_square">Square</string>
@@ -374,6 +376,9 @@
     <string name="gb_auto_capitalize">English auto-capitalization</string>
     <string name="gb_double_space_period">Double-space period (English)</string>
     <string name="auto_space_after_period">Add a space after \".\" and \",\"</string>
+    <string name="ifb_es_commit_first_candidate">Spanish space/punctuation auto-commit</string>
+    <string name="ifb_es_auto_correct">Spanish auto-correction</string>
+    <string name="ifb_es_backspace_undo">Spanish backspace undo</string>
     <string name="ifb_auto_pair">Auto-close brackets and quotes</string>
     <string name="ifb_route_quick_actions">Toolbar and tiles</string>
     <string name="ifb_border_beam">Border light</string>

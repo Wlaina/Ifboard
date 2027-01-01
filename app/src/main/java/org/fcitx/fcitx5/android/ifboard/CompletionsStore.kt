@@ -259,7 +259,7 @@ object CompletionsStore {
             return Validation.Invalid("请输入内容")
         }
         if (trigger.isEmpty() && value.contains('\n')) {
-            return Validation.Invalid("多行内容要填触发字母，打字时才找得到")
+            return Validation.Invalid("多行内容需设置触发字母")
         }
         if (value.contains('\t')) {
             return Validation.Invalid("内容不能包含制表符（Tab）")
@@ -276,7 +276,7 @@ object CompletionsStore {
                 return Validation.Invalid("触发字母不能包含空格")
             }
             if (trigger.any { it.code > 0x7F || !it.isLetterOrDigit() }) {
-                return Validation.Invalid("触发字母只能用英文字母和数字，这样键盘才打得出来")
+                return Validation.Invalid("触发字符仅限英文字母和数字")
             }
             if (trigger.length < MIN_ALIAS_LENGTH) {
                 return Validation.Invalid("触发字母太短，至少需要 $MIN_ALIAS_LENGTH 个字符")

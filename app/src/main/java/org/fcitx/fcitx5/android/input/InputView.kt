@@ -6,6 +6,7 @@
 package org.fcitx.fcitx5.android.input
 
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.res.Configuration
@@ -301,6 +302,33 @@ class InputView(
     val translatePanel by lazy {
         org.fcitx.fcitx5.android.input.inline.TranslatePanel(themedContext, theme, service, service.lifecycleScope).apply {
             popupListener = popup.listener
+            voiceHost = object : org.fcitx.fcitx5.android.input.inline.TranslateVoiceHost {
+                override fun toggle(
+                    output: org.fcitx.fcitx5.android.input.inline.VoiceOutput,
+                    languageProvider: () -> String
+                ) = voiceBar.toggleFor(output, languageProvider)
+
+                override fun startHeld(
+                    output: org.fcitx.fcitx5.android.input.inline.VoiceOutput,
+                    languageProvider: () -> String
+                ) = voiceBar.startHeldFor(output, languageProvider)
+
+                override fun cancel(output: org.fcitx.fcitx5.android.input.inline.VoiceOutput) {
+                    if (voiceBarLazy.isInitialized()) voiceBar.cancelIfTargeting(output)
+                }
+
+                override fun abort(output: org.fcitx.fcitx5.android.input.inline.VoiceOutput) {
+                    if (voiceBarLazy.isInitialized()) voiceBar.abortIfTargeting(output)
+                }
+
+                override fun stop(output: org.fcitx.fcitx5.android.input.inline.VoiceOutput) {
+                    if (voiceBarLazy.isInitialized()) voiceBar.stopIfTargeting(output)
+                }
+
+                override fun onLanguageChanged(output: org.fcitx.fcitx5.android.input.inline.VoiceOutput) {
+                    if (voiceBarLazy.isInitialized()) voiceBar.onLanguageChangedIfTargeting(output)
+                }
+            }
         }
     }
 
@@ -419,25 +447,30 @@ class InputView(
     /** 上一个上屏的词，用来记住常接着打的词。点了别处、删了字就断开 */
     private var lastCommitted = ""
     private var predictAllowed = false
-    private val predictLearns get() = !org.fcitx.fcitx5.android.ifboard.PrivateMode.active
+    private val predictLearns get() = !org.fcitx.fcitx5.android.ifboard.DictLearnManager.learningBlocked
     private val predictTimeout = Runnable { endPredict() }
 
-    /** 一个词上屏了：猜下一个 */
-    fun onCommitted(text: String) {
+    /** 一个词上屏了：猜下一个。返回 true 表示已由本方法向 DictLearnManager 登记本次上屏 */
+    fun onCommitted(text: String): Boolean {
         val previous = lastCommitted
         endPredict()
-        if (!predictAllowed || !NextWords.enabled(context) || service.textInterceptor != null) return
-        if (voiceBarLazy.isInitialized() && voiceBar.active) return
+        if (!predictAllowed || !NextWords.enabled(context) || service.textInterceptor != null) return false
+        if (voiceBarLazy.isInitialized() && voiceBar.active) return false
         lastCommitted = text
-        val before = textBefore() ?: return
-        if (predictLearns) NextWords.onWord(context, text)
-        // 中间挪过光标的话，两个词并不挨着
-        if (predictLearns && previous.isNotEmpty() && before.endsWith(previous + text)) NextWords.onTyped(context, previous, text)
+        val before = textBefore() ?: return false
+        val chainPrev = if (previous.isNotEmpty() && before.endsWith(previous + text)) previous else null
+        org.fcitx.fcitx5.android.ifboard.DictLearnManager.onRimeCommitted(
+            ctx = context,
+            text = text,
+            nextWordPrev = chainPrev,
+            recordNextWord = predictLearns
+        )
         predictAfter(text, before)
+        return true
     }
 
-    /** 长句子不用全读回来，够查前文就行 */
-    private fun textBefore() = service.currentInputConnection?.getTextBeforeCursor(8, 0)?.toString()
+    /** 长句子不用全读回来，够查前文和当前分句语境就行 */
+    private fun textBefore() = service.currentInputConnection?.getTextBeforeCursor(24, 0)?.toString()
 
     private fun predictAfter(text: String, before: String) {
         if (!windowManager.isAttached(keyboardWindow)) return
@@ -480,6 +513,7 @@ class InputView(
     private fun pickPredicted(s: NextWords.Suggestion) {
         endPredict()
         service.commitText(s.word)
+        if (s.punctuation) return
         if (predictLearns) NextWords.onPicked(context, s)
         lastCommitted = s.word
         predictAfter(s.word, textBefore() ?: return)
@@ -498,7 +532,7 @@ class InputView(
                 NextWords.hide(context, s)
                 if (!predictBarLazy.value.drop(s)) endPredict()
             }
-            menu.item("关掉自动联想") {
+            menu.item("关闭自动联想") {
                 NextWords.setEnabled(context, false)
                 endPredict()
             }
@@ -573,7 +607,7 @@ class InputView(
 
     /** 键盘收起 / 销毁时彻底停止语音识别，释放麦克风（未创建过语音条时不触发懒加载） */
     fun stopInlineVoice() {
-        if (voiceBarLazy.isInitialized()) voiceBar.stop()
+        if (voiceBarLazy.isInitialized()) voiceBar.stopForHide()
     }
     private val horizontalCandidate = HorizontalCandidateComponent()
     val keyboardWindow = KeyboardWindow()
@@ -754,8 +788,66 @@ class InputView(
 
     val resizing get() = resizeOverlay != null
 
+    /** 长按忘记/删除候选后的顶部恢复提示条（按需懒加载） */
+    private val deleteRestoreBannerLazy = lazy {
+        org.fcitx.fcitx5.android.input.candidates.DeleteRestoreBanner(
+            themedContext,
+            theme,
+            onRestore = { item -> restoreDeletedCandidate(item) },
+            onDismiss = { updateKeyboardSize() }
+        ).also { banner ->
+            inlinePanelsContainer.addView(
+                banner,
+                android.widget.LinearLayout.LayoutParams(matchParent, wrapContent).apply {
+                    val m = dp(6)
+                    setMargins(m, dp(4), m, dp(2))
+                }
+            )
+        }
+    }
+
+    override fun onCandidateDeleted(item: org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedCandidate) {
+        notifyCandidateDeleted(item)
+    }
+
+    fun notifyCandidateDeleted(item: org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedCandidate) {
+        if (!org.fcitx.fcitx5.android.ifboard.DictLearnManager.deleteRestoreEnabled) return
+        deleteRestoreBannerLazy.value.show(item)
+        updateKeyboardSize()
+    }
+
+    private fun hideDeleteRestoreBanner() {
+        if (deleteRestoreBannerLazy.isInitialized() && deleteRestoreBannerLazy.value.isVisible) {
+            deleteRestoreBannerLazy.value.hide()
+            updateKeyboardSize()
+        }
+    }
+
+    private fun restoreDeletedCandidate(item: org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedCandidate) {
+        updateKeyboardSize()
+        service.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val ok = org.fcitx.fcitx5.android.ifboard.DictLearnManager.restoreCandidate(context, item)
+            if (!ok) return@launch
+            if (item.kind != org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedKind.RIME_USERDB) {
+                org.fcitx.fcitx5.android.ifboard.IfboardSync.requestLightPush(context)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                when (item.kind) {
+                    org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedKind.ENGLISH_LEARNED ->
+                        horizontalCandidate.refreshAfterRestore()
+                    org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedKind.RIME_BLOCK,
+                    org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedKind.RIME_USERDB ->
+                        service.notifyRimeLearnSync()
+                }
+            }
+        }
+    }
+
     /** 离开输入框或收起键盘 */
-    fun onLeaveField() = kawaiiBar.onLeaveField()
+    fun onLeaveField() {
+        hideDeleteRestoreBanner()
+        kawaiiBar.onLeaveField()
+    }
 
     @Keep
     private val onKeyboardSizeChangeListener = ManagedPreferenceProvider.OnChangeListener { key ->
@@ -1835,22 +1927,25 @@ class InputView(
         return x.coerceIn(pad, maxX) to y.coerceIn(minY, maxY)
     }
 
-    /** 点了拼音的第 [offset] 个字符：九键换这个音节的拼法，别的键盘把光标放过去 */
+    /** 仅刷新独立拼音栏里的视觉光标，不动宿主输入框 */
+    fun updatePanelPreeditCursor(preeditText: String, cursor: Int) {
+        preedit.updateCursor(preeditText, cursor)
+    }
+
+    /** 点了拼音的第 [offset] 个字符：九键/14/18 键换这个音节的拼法，别的键盘先在独立拼音栏停放光标保持整串候选 */
     fun editPreedit(offset: Int, preeditText: String) {
-        val t9 = keyboardWindow.t9Keyboard
-        if (t9 != null) {
-            val syllable = org.fcitx.fcitx5.android.input.preedit.PreeditEdit.syllableAt(preeditText, offset)
-            t9.onEditingChanged = { s -> preedit.ui.mark(s?.let { it.start until it.end }) }
-            t9.editSyllable(syllable)
-            return
-        }
-        service.postFcitxJob {
-            if (inputMethodEntryCached.uniqueName != "rime") return@postFcitxJob
-            val at = preeditText.codePointCount(0, offset.coerceIn(0, preeditText.length))
-            val key = if (offset >= preeditText.length) org.fcitx.fcitx5.android.input.preedit.PreeditEdit.caretToEnd()
-            else org.fcitx.fcitx5.android.input.preedit.PreeditEdit.caret(at)
-            sendKey(key, org.fcitx.fcitx5.android.core.KeyStates.Virtual)
-        }
+        if (editPreeditT9(offset, preeditText)) return
+        service.tapPanelPreedit(offset, preeditText)
+    }
+
+    /** 九键/14/18 键下点拼音：选中对应音节并在左侧列出其他拼法；不是这类键盘时返回 false */
+    fun editPreeditT9(offset: Int, preeditText: String): Boolean {
+        val t9 = keyboardWindow.syllablePickerKeyboard ?: return false
+        if (!service.inlinePreedit()) service.clearPanelPreeditDeferred()
+        val syllable = org.fcitx.fcitx5.android.input.preedit.PreeditEdit.syllableAt(preeditText, offset)
+        t9.onEditingChanged = { s -> preedit.ui.mark(s?.let { it.start until it.end }) }
+        t9.editSyllable(syllable)
+        return true
     }
 
     private fun currentClampedFloatingPosition(cardW: Int): Pair<Int, Int> {
@@ -1998,6 +2093,7 @@ class InputView(
         val inputPanelData = fcitx.runImmediately { inputPanelCached }
         val inputMethodEntry = fcitx.runImmediately { inputMethodEntryCached }
         val statusAreaActions = fcitx.runImmediately { statusAreaActionsCached }
+        service.syncPanelPreeditIfNeeded(inputPanelData.preedit)
         arrayOf(
             FcitxEvent.InputPanelEvent(inputPanelData),
             FcitxEvent.IMChangeEvent(inputMethodEntry),
@@ -2036,7 +2132,11 @@ class InputView(
             }
             is FcitxEvent.StatusAreaEvent -> {
                 punctuation.updatePunctuationMapping(it.data.actions)
-                org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.cacheRimeSchemasFromActions(it.data.actions)
+                org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.cacheRimeSchemasFromActions(
+                    it.data.actions,
+                    rimeDir = org.fcitx.fcitx5.android.ifboard.WordLearner.rimeDir(context),
+                    sharedDir = org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.defaultSharedRimeDir()
+                )
                 org.fcitx.fcitx5.android.input.status.PunctSwitch.onStatus(it.data.actions) { id ->
                     fcitx.launchOnReady { f -> f.activateAction(id) }
                 }

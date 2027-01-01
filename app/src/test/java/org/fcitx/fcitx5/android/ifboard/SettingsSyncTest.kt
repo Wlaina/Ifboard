@@ -399,4 +399,13 @@ class SettingsSyncTest {
         assertEquals(want, File(b, name).readLines().filter { it.isNotBlank() }.toSet())
         assertEquals(want, File(a, name).readLines().filter { it.isNotBlank() }.toSet())
     }
+
+    @Test
+    fun imported_dict_sync_and_backup_prefs_are_marked_local_only() {
+        assertTrue(SettingsSync.isLocalOnlyPrefKey(ImportedDictSync.PREF_ENABLED))
+        assertTrue(SettingsSync.isLocalOnlyPrefKey("ifb_sync_imported_dicts"))
+        assertTrue(SettingsSync.isLocalOnlyPrefKey("ifb_backup_imported_dicts"))
+        val syncedFiles = SettingsSync.Scope.entries.flatMap { it.files }
+        assertFalse(syncedFiles.any { it.contains("ifb_sync_imported_dicts") || it.contains("ifb_backup_imported_dicts") })
+    }
 }

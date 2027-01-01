@@ -116,7 +116,7 @@ object AccentPicker {
             addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16f) })
         }
         AlertDialog.Builder(ctx)
-            .setTitle("自己调颜色")
+            .setTitle("自定义颜色")
             .setView(content)
             .setPositiveButton("用这个颜色") { _, _ -> onPicked(color) }
             .setNegativeButton(android.R.string.cancel, null)
@@ -145,7 +145,7 @@ object AccentPicker {
         private var onBar = false
 
         init {
-            contentDescription = "调色盘，也可以在下面直接填色号"
+            contentDescription = "选择颜色或输入色号"
         }
 
         fun setColor(color: Int) {

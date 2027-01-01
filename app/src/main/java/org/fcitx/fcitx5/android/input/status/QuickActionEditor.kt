@@ -6,6 +6,8 @@ package org.fcitx.fcitx5.android.input.status
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -83,16 +85,16 @@ class QuickActionEditor(
         fun put(keys: List<String>, button: Boolean = false) =
             keys.forEach { k -> all[k]?.let { rows.add(Row.Entry(it, button)) } }
         rows.clear()
-        rows.add(Row.Header(SECTION_TOOLBAR, "菜单栏", "最多 ${QuickActionLayout.maxToolbar} 个 · 轻点移到磁贴，按住拖动排序"))
+        rows.add(Row.Header(SECTION_TOOLBAR, "菜单栏", "最多 ${QuickActionLayout.maxToolbar} 个 · 点击移至磁贴，长按拖动排序"))
         put(layout.toolbar, button = true)
         val end = AppPrefs.getInstance().keyboard.toolbarEndButton.getValue()
         if (end != ToolbarEndButton.None) {
             rows.add(Row.Pinned(end))
             rows.add(Row.PinnedNote(end))
         }
-        rows.add(Row.Header(SECTION_TILES, "磁贴", "轻点移到菜单栏 · 拖到最下面隐藏"))
+        rows.add(Row.Header(SECTION_TILES, "磁贴", "点击移至菜单栏 · 长按拖至底部隐藏"))
         put(layout.tiles)
-        rows.add(Row.Header(SECTION_HIDDEN, "已隐藏", "不在菜单栏和磁贴里显示 · 轻点恢复"))
+        rows.add(Row.Header(SECTION_HIDDEN, "已隐藏", "点击恢复至磁贴"))
         put(layout.hidden)
         rows.add(Row.Footer)
         adapter.notifyDataSetChanged()
@@ -294,6 +296,23 @@ class QuickActionEditor(
         }, icon, pill.label)
     }
 
+    private var dragged: Row.Entry? = null
+    private var dragStart = -1
+    private var minDragY = 0f
+    private var handledDrop = false
+    private val dropHeight = context.dp(44)
+    private val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 14f * context.resources.displayMetrics.scaledDensity
+        textAlign = Paint.Align.CENTER
+        typeface = palette.typeface
+    }
+
+    // 隐藏区固定在可见底边。列表再长、已隐藏列表为空时也能直接放下。
+    private fun dropBottom(rv: RecyclerView) = rv.height - rv.paddingBottom
+    private fun overHide(rv: RecyclerView) = dragged != null &&
+        fingerX >= 0 && fingerX < rv.width &&
+        fingerY >= dropBottom(rv) - dropHeight && fingerY >= minDragY + context.dp(8)
+
     private val dragHelper = ItemTouchHelper(object : ItemTouchHelper.Callback() {
         private var moved = false
         private var full = false
@@ -321,11 +340,18 @@ class QuickActionEditor(
             )
         }
 
+        // GridLayoutManager 默认会按目标行重新定位列表，跨行拖动时与边缘自动滚动冲突。
+        override fun onMoved(
+            recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder, fromPos: Int,
+            target: RecyclerView.ViewHolder, toPos: Int, x: Int, y: Int
+        ) = Unit
+
         override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+            if (overHide(rv)) return false
             val from = vh.bindingAdapterPosition
             // 不能移到第一个标题之前，也不能移到「恢复默认」之后
             val over = target.bindingAdapterPosition
-            if (from < 0 || over <= 0 || rows[over] == Row.Footer) return false
+            if (from !in rows.indices || over !in 1 until rows.size || rows[over] == Row.Footer) return false
             val pinned = rows.indexOfFirst { it is Row.Pinned }
             // 固定的按钮一直在最右边：从下面拖上来的排到它前面，菜单栏里的拖不过它
             val to = if (pinned >= 0 && from > pinned && over in pinned..pinned + 2) pinned else over
@@ -348,7 +374,16 @@ class QuickActionEditor(
 
         override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
             super.onSelectedChanged(viewHolder, actionState)
-            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
+            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) {
+                dragged = null
+                view.invalidate()
+                return
+            }
+            dragStart = viewHolder?.bindingAdapterPosition ?: -1
+            dragged = rows.getOrNull(dragStart) as? Row.Entry
+            minDragY = fingerY
+            handledDrop = false
+            view.invalidate()
             moved = false
             full = false
             viewHolder?.itemView?.apply {
@@ -361,15 +396,15 @@ class QuickActionEditor(
         override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
             super.clearView(recyclerView, viewHolder)
             viewHolder.itemView.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-            if (full) toast(full())
-            if (!moved) return
+            if (full && !handledDrop) toast(full())
+            if (!moved && !handledDrop) return
             moved = false
             // 跨区移动后条目的样子（圆钮 / 磁贴）和占位宽度都要变，整体刷新一次
             recyclerView.post {
                 rows.forEachIndexed { i, r -> if (r is Row.Entry) r.button = sectionOf(i) == SECTION_TOOLBAR }
                 adapter.notifyDataSetChanged()
             }
-            save()
+            if (!handledDrop) save()
         }
     })
 
@@ -381,6 +416,24 @@ class QuickActionEditor(
     private var tileSpan = SPANS / 2
 
     val view: RecyclerView = object : RecyclerView(context) {
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            if (dragged == null) return
+            val active = overHide(this)
+            val bottom = dropBottom(this).toFloat()
+            val top = bottom - dropHeight
+            val radius = dropHeight / 2f
+            dropPaint.color = if (active) palette.accent else palette.tile
+            canvas.drawRoundRect(paddingLeft.toFloat(), top, (width - paddingRight).toFloat(),
+                bottom, radius, radius, dropPaint)
+            dropPaint.color = if (active) {
+                if (androidx.core.graphics.ColorUtils.calculateLuminance(palette.accent) > 0.18) android.graphics.Color.BLACK
+                else android.graphics.Color.WHITE
+            } else palette.text
+            canvas.drawText(if (active) "松开隐藏" else "拖至此处隐藏", width / 2f,
+                (top + bottom - dropPaint.ascent() - dropPaint.descent()) / 2f, dropPaint)
+        }
+
         override fun onMeasure(widthSpec: Int, heightSpec: Int) {
             val widthDp = MeasureSpec.getSize(widthSpec) / resources.displayMetrics.density
             toolbarSpan = if (widthDp >= 600) SPANS / 12 else SPANS / 7
@@ -391,6 +444,27 @@ class QuickActionEditor(
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             fingerX = ev.x
             fingerY = ev.y
+            val entry = dragged
+            if (entry != null) {
+                minDragY = minOf(minDragY, fingerY)
+                invalidate()
+                // ItemTouchHelper 在 UP 时会清空选中项，先记下落点；取消手势还原原位。
+                val hide = ev.actionMasked == MotionEvent.ACTION_UP && overHide(this)
+                val cancel = ev.actionMasked == MotionEvent.ACTION_CANCEL
+                if (!hide && !cancel) return super.dispatchTouchEvent(ev)
+                val from = rows.indexOf(entry)
+                handledDrop = true
+                val to = if (cancel) dragStart else rows.lastIndex - 1 // Footer 之前
+                if (from >= 0 && to in 1 until rows.lastIndex && from != to) {
+                    rows.add(to, rows.removeAt(from))
+                    this@QuickActionEditor.adapter.notifyItemMoved(from, to)
+                }
+                if (hide && from >= 0) {
+                    save()
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    toast("已隐藏「${entry.item.label}」")
+                }
+            }
             return super.dispatchTouchEvent(ev)
         }
     }.apply {

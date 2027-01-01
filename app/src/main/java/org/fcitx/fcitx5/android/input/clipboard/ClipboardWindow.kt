@@ -206,7 +206,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                     true
                 }
             }
-            menu.add(0, 2, 3, "同步设置向导").setOnMenuItemClickListener {
+            menu.add(0, 2, 3, "同步向导").setOnMenuItemClickListener {
                 openSyncSetup()
                 true
             }

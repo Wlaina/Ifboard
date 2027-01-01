@@ -42,13 +42,13 @@ class CategoryFeedbackFragment : CategoryPreferenceFragment(AppPrefs.getInstance
         pref.isVisible = why != null
         when (why) {
             InputFeedbacks.Silence.TouchSoundOff -> {
-                pref.title = "现在不会响，点这里改成「启用」"
-                pref.summary = "「按键音」选的是「跟随系统设置」，而手机关了触摸提示音"
+                pref.title = "按键音不可用，点击改为「启用」"
+                pref.summary = "已跟随系统，系统触摸提示音未开启"
                 pref.isSelectable = true
             }
             InputFeedbacks.Silence.PhoneMuted -> {
-                pref.title = "手机静音了，现在不会响"
-                pref.summary = "按键音跟着手机的系统音量走，关掉静音或振动、把系统音量调大就有了"
+                pref.title = "静音模式下按键音不可用"
+                pref.summary = "请检查静音模式和系统音量"
                 pref.isSelectable = false
             }
             null -> {}

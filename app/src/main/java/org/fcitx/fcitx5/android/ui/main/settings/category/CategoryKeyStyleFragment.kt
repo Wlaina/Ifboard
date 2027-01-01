@@ -24,8 +24,13 @@ class CategoryKeyStyleFragment : CategoryPreferenceFragment(ThemeManager.prefs) 
         screen.addSection("形状") {
             addManaged(theme, "ifb_letter_key_shape", "ifb_grid_key_shape", "key_radius", "ifb_key_pill_shape")
         }
+        screen.addSection("字母键盘") {
+            addManaged(theme, "ifb_english_compact_layout")
+            screen.findPreference<androidx.preference.Preference>("ifb_english_compact_layout")?.summary =
+                "缩小英文 QWERTY 第二排留白。默认底排的逗号键移至空格右侧。"
+        }
         screen.addSection("数字键盘") {
-            addManaged(theme, "ifb_number_pad_wide_punct")
+            addManaged(theme, "ifb_number_pad_wide_punct", "ifb_t9_swap_return")
             addPreference(StripSymbolsPreference(context, StripSymbols.Number, R.string.ifb_number_strip))
             addPreference(StripSymbolsPreference(context, StripSymbols.T9, R.string.ifb_t9_strip))
         }

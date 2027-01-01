@@ -364,7 +364,7 @@ object RimeIceDict {
         val tagged = DictSources.orNull(tag) ?: throw DictSources.allFailed(failure)
         // 正式发布常落后好几个月：备用源上没有更新的，不等于已经最新，不能说「已是最新」
         if (compareVersionDates(tagged.date, localDate) <= 0) {
-            error(DictSources.githubProblem(failure) + "，备用源上暂时没有比现在更新的词库，过一会儿再试")
+            error(DictSources.githubProblem(failure) + "，备用源暂无更新版本，请稍后重试")
         }
         return tagged
     }
@@ -447,7 +447,7 @@ object RimeIceDict {
 
         // 获取该 commit 的文件树以读取每个 cn_dicts 里各词典的精确大小与 Git blob SHA-1
         val treeFiles = HashMap<String, Pair<Long, String>>()
-        runCatching {
+        DictSources.orNull {
             val treeUrl = GITHUB_TREE_API_FMT.format(commitSha)
             IfboardSync.executeFriendly(IfboardHttp.shared, githubReq(treeUrl)).use { resp ->
                 if (resp.isSuccessful) {
@@ -466,9 +466,11 @@ object RimeIceDict {
             }
         }
 
+        // 即使提交接口正常，文件树也可能被限流。改查同一提交的清单，禁止降级为无摘要下载。
+        if (!treeFiles.keys.containsAll(DICT_FILES)) return jsDelivrRemote(commitSha, date)
         val files = DICT_FILES.map { name ->
-            val meta = treeFiles[name]
-            RemoteFile(name = name, size = meta?.first ?: 0L, gitBlobSha1 = meta?.second)
+            val (size, sha) = treeFiles.getValue(name)
+            RemoteFile(name, size, sha)
         }
         return Remote(
             version = date,
@@ -549,29 +551,19 @@ object RimeIceDict {
         try {
             var latestHeaderDate = remote.date
             // 查更新时 GitHub 就连不上的，下载先走镜像，不用每个文件都等它超时
-            var mirrorFirst = remote.source != "GitHub"
+            var preferred = if (remote.source == "GitHub") 0 else 1
             for (rf in remote.files) {
                 ensureActive()
                 val file = File(staging, rf.name)
-                mirrorFirst = downloadOneFile(remote.ref, rf, file, mirrorFirst) { fileDone ->
-                    onProgress((accumulated + fileDone).coerceAtMost(total), total, rf.name)
+                IfboardHttp.requireSpace(file.parentFile, rf.size * 2)
+                var reported = 0L
+                val (source, headDate) = downloadVerified(remote.ref, rf, file, preferred) { url ->
+                    downloadOneFile(url, file, rf.size) { fileDone ->
+                        reported = maxOf(reported, fileDone)
+                        onProgress((accumulated + reported).coerceAtMost(total), total, rf.name)
+                    }
                 }
-                // 1. 有摘要就严格比对
-                if (rf.hasDigest && !digestMatches(rf, file)) {
-                    error("词典 ${rf.name} 校验失败（摘要不匹配）")
-                }
-                // 2. 校验 Rime 词典头与正文结构
-                val head = file.inputStream().use { readDictHead(it) }.toByteArray()
-                if (!isValidDictContent(rf.name, head)) {
-                    error("词典 ${rf.name} 内容格式校验失败")
-                }
-                // 镜像不给摘要时至少看看大小：比现在用的小一半以上，多半是没下完
-                if (!rf.hasDigest && file.length() < effectiveFile(ctx, rf.name).length() / 2) {
-                    error("词典 ${rf.name} 没有下载完整")
-                }
-                val headDate = normalizeDate(
-                    extractVersionFromHeader(head.decodeToString())
-                )
+                preferred = source
                 if (compareVersionDates(headDate, latestHeaderDate) > 0) latestHeaderDate = headDate
 
                 accumulated += file.length()
@@ -651,57 +643,77 @@ object RimeIceDict {
         }
     }
 
-    /** @return 是从镜像下到的，后面的文件也先走镜像 */
-    private suspend fun downloadOneFile(
-        ref: String,
-        rf: RemoteFile,
-        dest: File,
-        mirrorFirst: Boolean,
-        onProgress: (Long) -> Unit
-    ): Boolean {
-        val mirror = "https://cdn.jsdelivr.net/gh/$REPO@$ref/cn_dicts/${rf.name}"
-        val urls = listOf("https://raw.githubusercontent.com/$REPO/$ref/cn_dicts/${rf.name}", mirror)
-            .let { if (mirrorFirst) it.reversed() else it }
-        var lastError: Throwable? = null
-        for (url in urls) {
+    /** 每个来源都必须通过相同校验。只重试当前文件，后续优先使用上次成功的节点。 */
+    internal suspend fun downloadVerified(
+        ref: String, rf: RemoteFile, dest: File, preferred: Int, download: suspend (String) -> Unit
+    ): Pair<Int, String> {
+        require(rf.hasDigest) { "缺少词库校验信息" }
+        val path = "$REPO@$ref/cn_dicts/${rf.name}"
+        val urls = listOf(
+            "https://raw.githubusercontent.com/$REPO/$ref/cn_dicts/${rf.name}",
+            "https://cdn.jsdelivr.net/gh/$path",
+            "https://fastly.jsdelivr.net/gh/$path"
+        )
+        var invalid = false
+        var last: Exception? = null
+        for (index in urls.indices.sortedBy { it != preferred }) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
-                    .build()
-                IfboardSync.executeFriendly(IfboardHttp.download, req).use { resp ->
-                    DictSources.requireOk(resp.code)
-                    val body = resp.body ?: error("响应为空")
-                    // 新文件下完才替换旧文件，两份会同时存在
-                    IfboardHttp.requireSpace(dest.parentFile, body.contentLength() * 2)
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    var told = 0L
-                    dest.outputStream().use { out ->
-                        body.byteStream().use { input ->
-                            while (true) {
-                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                done += n
-                                val now = android.os.SystemClock.uptimeMillis()
-                                if (now - told >= 200) {
-                                    told = now
-                                    onProgress(done)
-                                }
-                            }
+                download(urls[index])
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if ((rf.size <= 0 || dest.length() == rf.size) && digestMatches(rf, dest)) {
+                    val head = dest.inputStream().use { readDictHead(it) }
+                    if (isValidDictContent(rf.name, head.toByteArray())) {
+                        return index to normalizeDate(extractVersionFromHeader(head))
+                    }
+                }
+                invalid = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (e.message?.contains("存储空间不足") == true) throw e
+                last = e
+                Timber.w(e, "rime-ice download failed: %s", urls[index])
+            }
+            dest.delete()
+        }
+        throw IllegalStateException(
+            if (invalid) "词库文件校验失败，已保留原词库，请稍后重试"
+            else "无法下载 ${rf.name}，请检查网络后重试", last
+        )
+    }
+
+    private suspend fun downloadOneFile(url: String, dest: File, expectedSize: Long, onProgress: (Long) -> Unit) {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        IfboardSync.executeFriendly(IfboardHttp.download, req).use { resp ->
+            DictSources.requireOk(resp.code)
+            val body = resp.body ?: error("响应为空")
+            // 新文件下完才替换旧文件，两份会同时存在
+            if (expectedSize <= 0) IfboardHttp.requireSpace(dest.parentFile, body.contentLength() * 2)
+            val buf = ByteArray(64 * 1024)
+            var done = 0L
+            var told = 0L
+            dest.outputStream().use { out ->
+                body.byteStream().use { input ->
+                    while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (expectedSize > 0 && done + n > expectedSize) error("词库文件超出预期大小")
+                        out.write(buf, 0, n)
+                        done += n
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - told >= 200) {
+                            told = now
+                            onProgress(done)
                         }
                     }
                 }
-                return url == mirror
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Timber.w(e, "rime-ice file source failed: %s", url)
-                lastError = lastError ?: e
             }
         }
-        throw lastError ?: IllegalStateException("下载 ${rf.name} 失败")
     }
 }

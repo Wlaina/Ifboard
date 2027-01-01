@@ -44,11 +44,11 @@ import splitties.views.imageResource
 class T9Keyboard(
     context: Context,
     theme: Theme
-) : BaseKeyboard(context, theme, BottomRow.apply(Layout, BottomRow.current()).also {
+) : BaseKeyboard(context, theme, BottomRow.t9Layout(Layout, BottomRow.current(), ThemeManager.prefs.t9SwapReturn.getValue()).also {
     KeyMarginOverride.dp = 2.4f
     KeyMarginOverride.noPill = true
     KeyMarginOverride.radiusDp = ThemeManager.prefs.gridKeyRadiusDp().toFloat()
-}) {
+}), SyllablePickerKeyboard {
 
     init {
         KeyMarginOverride.dp = null
@@ -76,7 +76,12 @@ class T9Keyboard(
     }
 
     /** 当前尚未通过左列锁定的九键数字序列（用于实时计算左列可选音节） */
-    private val pendingDigits = StringBuilder()
+    private val composition = T9Composition()
+    private val pendingDigits get() = composition.pending
+
+    fun syncPreedit(text: String) {
+        if (composition.syncPreedit(text)) rebuildLeftStrip()
+    }
 
     private val stripColumn by lazy {
         LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -99,6 +104,7 @@ class T9Keyboard(
             }
         }.apply {
             // 滚动时才出现，停下来一会儿自己淡出
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = true
             scrollBarDefaultDelayBeforeFade = 600
@@ -126,12 +132,12 @@ class T9Keyboard(
 
     override fun onAttach() {
         editing = null
-        pendingDigits.setLength(0)
+        composition.clear()
         rebuildLeftStrip()
     }
 
     override fun onDetach() {
-        pendingDigits.setLength(0)
+        composition.clear()
         super.onDetach()
     }
 
@@ -140,7 +146,7 @@ class T9Keyboard(
     }
 
     override fun onInputMethodUpdate(ime: InputMethodEntry) {
-        pendingDigits.setLength(0)
+        composition.clear()
         rebuildLeftStrip()
         space.mainText.text = TextKeyboard.spaceLabel(ime)
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
@@ -176,42 +182,32 @@ class T9Keyboard(
             is KeyAction.FcitxKeyAction -> {
                 val ch = action.act.singleOrNull()
                 if (ch != null && ch in '2'..'9') {
-                    pendingDigits.append(ch)
+                    composition.append(ch)
                     rebuildLeftStrip()
-                } else if (ch == '1') {
-                    // 1 键在 Rime t9 中用于分词；有输入时清空当前段前缀缓冲
-                    if (pendingDigits.isNotEmpty()) {
-                        pendingDigits.setLength(0)
-                        rebuildLeftStrip()
-                    }
                 } else {
-                    if (pendingDigits.isNotEmpty()) {
-                        pendingDigits.setLength(0)
-                        rebuildLeftStrip()
-                    }
+                    composition.clear()
+                    rebuildLeftStrip()
                 }
             }
             is KeyAction.SymAction -> when (action.sym.sym) {
                 FcitxKeyMapping.FcitxKey_BackSpace -> {
-                    if (pendingDigits.isNotEmpty()) {
-                        pendingDigits.setLength(pendingDigits.length - 1)
-                        rebuildLeftStrip()
+                    val unlock = composition.backspace()
+                    rebuildLeftStrip()
+                    if (unlock != null && composing) {
+                        send(PreeditEdit.replaceTail(unlock.length, unlock))
+                        return
                     }
                 }
                 FcitxKeyMapping.FcitxKey_Escape,
                 FcitxKeyMapping.FcitxKey_space,
                 FcitxKeyMapping.FcitxKey_Return -> {
-                    if (pendingDigits.isNotEmpty()) {
-                        pendingDigits.setLength(0)
-                        rebuildLeftStrip()
-                    }
-                }
-            }
-            is KeyAction.DeleteAllAction -> {
-                if (pendingDigits.isNotEmpty()) {
-                    pendingDigits.setLength(0)
+                    composition.clear()
                     rebuildLeftStrip()
                 }
+            }
+            is KeyAction.CommitAction, is KeyAction.DeleteAllAction -> {
+                composition.clear()
+                rebuildLeftStrip()
             }
             else -> {}
         }
@@ -222,10 +218,10 @@ class T9Keyboard(
     private var editing: PreeditEdit.Syllable? = null
 
     /** 改完或打了别的键，拼音栏上的底色要去掉 */
-    var onEditingChanged: ((PreeditEdit.Syllable?) -> Unit)? = null
+    override var onEditingChanged: ((PreeditEdit.Syllable?) -> Unit)? = null
 
     /** 点了拼音栏里的一个音节；再点同一个就不改了 */
-    fun editSyllable(syllable: PreeditEdit.Syllable?) {
+    override fun editSyllable(syllable: PreeditEdit.Syllable?) {
         val next = syllable?.takeIf { it != editing }
         if (next == editing) return
         editing = next
@@ -240,23 +236,20 @@ class T9Keyboard(
     /** 还有没有没上屏的编码。候选点掉、上屏以后左侧的音节就过时了，留着再点会删到已经上屏的字 */
     private var composing = false
 
-    fun onCompositionState(active: Boolean) {
+    override fun onCompositionState(active: Boolean) {
         composing = active
         if (!active) editSyllable(null)
-        if (active || pendingDigits.isEmpty()) return
-        pendingDigits.setLength(0)
-        rebuildLeftStrip()
+        if (active) return
+        val refresh = pendingDigits.isNotEmpty()
+        composition.clear()
+        if (refresh) rebuildLeftStrip()
     }
 
     /** 左侧点了一种拼法：换掉正在改的那个音节，后面没锁定的照样能接着选 */
     private fun replaceEditing(target: PreeditEdit.Syllable, syllable: String) {
         val rest = syllableToDigits(target.text).substring(syllable.length)
         send(PreeditEdit.replaceAt(target.start, if (rest.isEmpty()) syllable else "$syllable'$rest"))
-        if (target.lettersAfter < pendingDigits.length) {
-            val tail = pendingDigits.substring(pendingDigits.length - target.lettersAfter)
-            pendingDigits.setLength(0)
-            pendingDigits.append(rest).append(tail)
-        }
+        composition.edit(target.lettersAfter, rest.length)
         editSyllable(null)
         rebuildLeftStrip()
     }
@@ -267,14 +260,13 @@ class T9Keyboard(
         val raw = pendingDigits.toString()
         if (raw.isEmpty() || syllable.length > raw.length) return
         if (!composing) {
-            pendingDigits.setLength(0)
+            composition.clear()
             rebuildLeftStrip()
             return
         }
         val remainder = raw.substring(syllable.length)
         send(PreeditEdit.replaceTail(raw.length, if (remainder.isEmpty()) syllable else "$syllable'$remainder"))
-        pendingDigits.setLength(0)
-        pendingDigits.append(remainder)
+        composition.lock(syllable.length)
         rebuildLeftStrip()
     }
 
@@ -310,18 +302,25 @@ class T9Keyboard(
             shrinkLong()
         }
 
+    private fun computeStripRect(out: Rect): Boolean {
+        val firstRow = getChildAt(0) as? ViewGroup ?: return false
+        val thirdRow = getChildAt(2) as? ViewGroup ?: return false
+        val firstRowKey = firstRow.getChildAt(0) as? KeyView ?: return false
+        val thirdRowKey = thirdRow.getChildAt(0) as? KeyView ?: return false
+        val left = firstRow.left + firstRowKey.left + firstRowKey.hMargin
+        val top = firstRow.top + firstRowKey.top + firstRowKey.vMargin
+        val right = firstRow.left + firstRowKey.right - firstRowKey.hMargin
+        val bottom = thirdRow.top + thirdRowKey.bottom - thirdRowKey.vMargin
+        if (right <= left || bottom <= top) return false
+        out.set(left, top, right, bottom)
+        return true
+    }
+
     private fun layoutStrip() {
+        val target = Rect()
+        if (!computeStripRect(target)) return
         val firstRowKey = (getChildAt(0) as? ViewGroup)?.getChildAt(0) as? KeyView ?: return
-        val thirdRowKey = (getChildAt(2) as? ViewGroup)?.getChildAt(0) as? KeyView ?: return
-        val me = IntArray(2).also { getLocationInWindow(it) }
-        val a = IntArray(2).also { firstRowKey.getLocationInWindow(it) }
-        val b = IntArray(2).also { thirdRowKey.getLocationInWindow(it) }
-        val left = a[0] - me[0] + firstRowKey.hMargin
-        val top = a[1] - me[1] + firstRowKey.vMargin
-        val right = a[0] - me[0] + firstRowKey.width - firstRowKey.hMargin
-        val bottom = b[1] - me[1] + thirdRowKey.height - thirdRowKey.vMargin
-        if (right <= left || bottom <= top) return
-        stripRect.set(left, top, right, bottom)
+        stripRect.set(target)
         // 和旁边按键的圆角保持一致（按键圆角可能随键盘大小调整过，不一定等于设置值）
         (strip.background as? GradientDrawable)?.let { bg ->
             if (bg.cornerRadius != firstRowKey.radius) {
@@ -329,18 +328,21 @@ class T9Keyboard(
                 strip.invalidateOutline()
             }
         }
-        val lp = LayoutParams(right - left, bottom - top).apply {
+        val lp = LayoutParams(target.width(), target.height()).apply {
             topToTop = LayoutParams.PARENT_ID
-            startToStart = LayoutParams.PARENT_ID
-            leftMargin = left
-            topMargin = top
+            leftToLeft = LayoutParams.PARENT_ID
+            leftMargin = target.left
+            topMargin = target.top
         }
         if (strip.parent == null) addView(strip, lp) else strip.layoutParams = lp
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (changed || strip.parent == null) post { layoutStrip() }
+        val probe = Rect()
+        if (changed || strip.parent == null || (computeStripRect(probe) && probe != stripRect)) {
+            post { layoutStrip() }
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -389,7 +391,11 @@ class T9Keyboard(
             percentWidth = 0f,
             variant = Variant.Normal
         ),
-        setOf(Behavior.Press(KeyAction.FcitxKeyAction(digit)))
+        setOf(
+            Behavior.Press(KeyAction.FcitxKeyAction(digit)),
+            Behavior.LongPress(KeyAction.CommitAction(digit)),
+            Behavior.Swipe(KeyAction.CommitAction(digit))
+        )
     )
 
     private class ResetKey : KeyDef(
@@ -440,17 +446,7 @@ class T9Keyboard(
         )
 
         /** 字母 -> T9 数字 */
-        fun letterToDigit(c: Char): Char = when (c.lowercaseChar()) {
-            'a', 'b', 'c' -> '2'
-            'd', 'e', 'f' -> '3'
-            'g', 'h', 'i' -> '4'
-            'j', 'k', 'l' -> '5'
-            'm', 'n', 'o' -> '6'
-            'p', 'q', 'r', 's' -> '7'
-            't', 'u', 'v' -> '8'
-            'w', 'x', 'y', 'z' -> '9'
-            else -> '0'
-        }
+        fun letterToDigit(c: Char): Char = T9Composition.digit(c)
 
         fun syllableToDigits(syllable: String): String =
             buildString(syllable.length) { for (c in syllable) append(letterToDigit(c)) }

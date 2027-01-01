@@ -29,7 +29,7 @@ public class HotkeyBox : StackPanel
 
     private readonly StackPanel _caps = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _button = new();
-    private readonly Button _clear = new() { Content = "关掉" };
+    private readonly Button _clear = new() { Content = "禁用" };
     private readonly Button _reset = new() { Content = "恢复默认" };
     private readonly TextBlock _message = new()
     {
@@ -87,14 +87,14 @@ public class HotkeyBox : StackPanel
     private void Render()
     {
         if (_chord is { } c) SetCaps(c.Parts());
-        else SetText("点这里设置", "WpMutedBrush");
+        else SetText("设置", "WpMutedBrush");
         _clear.Visibility = _chord == null ? Visibility.Collapsed : Visibility.Visible;
         _reset.Visibility = Action.Default.Length == 0 || _chord == Chord.Parse(Action.Default) ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetName(_button, $"{Action.Name}：{_chord?.ToString() ?? "没有设置"}");
         AutomationProperties.SetAutomationId(_button, "Hotkey_" + ActionId);
         AutomationProperties.SetAutomationId(_clear, "HotkeyClear_" + ActionId);
         AutomationProperties.SetAutomationId(_reset, "HotkeyReset_" + ActionId);
-        _button.ToolTip = "点一下，再按新的组合键";
+        _button.ToolTip = "点击后按下新的组合键";
     }
 
     private void SetCaps(IEnumerable<string> parts)
@@ -122,7 +122,7 @@ public class HotkeyBox : StackPanel
     {
         _recording = true;
         RecordingChanged?.Invoke(true);
-        SetMessage("Esc 取消，单按 Backspace 关掉", error: false);
+        SetMessage("Esc 取消，Backspace 禁用", error: false);
         _message.SetResourceReference(TextBlock.ForegroundProperty, "WpMutedBrush");
         _button.Tag = "recording";
         _clear.Visibility = _reset.Visibility = Visibility.Collapsed;

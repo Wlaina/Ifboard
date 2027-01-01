@@ -25,23 +25,42 @@ import splitties.views.gravityCenter
 
 class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
 
-    /** 修改候选字号或拼音显示设置会重建键盘视图，只需在创建时读取 */
+    /** 修改候选字号、拼音显示或已学习标记设置会重建键盘视图，只需在创建时读取 */
     private val keyboard = AppPrefs.getInstance().keyboard
     private val showPinyin = keyboard.candidateShowPinyin.getValue()
+    private val learnedMark = keyboard.candidateLearnedMark.getValue()
 
     companion object {
         private val PINYIN = Regex("^~?[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ]*[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ][a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ]*$")
 
         /** 九键、拼音提示等写在候选后面的纯拼音（yi yang、~ang、nǐ hǎo）；错音提示等别的注释不算 */
-        fun looksLikePinyin(comment: String): Boolean = PINYIN.matches(comment.trim())
+        fun looksLikePinyin(comment: String): Boolean = PINYIN.matches(CandidateLearnedMark.strip(comment).trim())
 
         /** 后面的注释显示不显示 */
-        fun showsComment(candidate: CandidateWord, showPinyin: Boolean): Boolean =
-            candidate.comment.isNotBlank() && (showPinyin || !looksLikePinyin(candidate.comment))
+        fun showsComment(candidate: CandidateWord, showPinyin: Boolean): Boolean {
+            val clean = CandidateLearnedMark.strip(candidate.comment)
+            return clean.isNotBlank() && (showPinyin || !looksLikePinyin(clean))
+        }
 
         /** 屏幕上真正会出现的文字；量宽度要用它，藏起来的注释不能占地方 */
-        fun visibleText(candidate: CandidateWord, showPinyin: Boolean): String =
-            CompletionsStore.singleLine(if (showsComment(candidate, showPinyin)) candidate.textWithComment() else candidate.text)
+        fun visibleText(
+            candidate: CandidateWord,
+            showPinyin: Boolean,
+            learnedMark: CandidateLearnedMark = CandidateLearnedMark.Off
+        ): String {
+            val cleanComment = CandidateLearnedMark.strip(candidate.comment)
+            val show = cleanComment.isNotBlank() && (showPinyin || !looksLikePinyin(cleanComment))
+            val markPad = if (learnedMark != CandidateLearnedMark.Off && CandidateLearnedMark.isMarked(candidate.comment)) "·" else ""
+            val body = buildString {
+                append(candidate.text)
+                append(markPad)
+                if (show) {
+                    if (candidate.spaceBetweenComment) append(" ")
+                    append(cleanComment)
+                }
+            }
+            return CompletionsStore.singleLine(body)
+        }
     }
 
     private val text = view(::AutoScaleTextView) {
@@ -104,17 +123,26 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
     fun updateCandidate(candidate: CandidateWord) {
         val fg = theme.candidateTextColor
         val altFg = theme.candidateCommentColor
-        val showComment = showsComment(candidate, showPinyin)
+        val cleanComment = CandidateLearnedMark.strip(candidate.comment)
+        val showComment = cleanComment.isNotBlank() && (showPinyin || !looksLikePinyin(cleanComment))
+        val markSpan = if (learnedMark != CandidateLearnedMark.Off && CandidateLearnedMark.isMarked(candidate.comment)) {
+            CandidateLearnedMark.createSpan(ctx, learnedMark, altFg, text.textSize)
+        } else null
         text.text = buildSpannedString {
             color(fg) {
                 append(CompletionsStore.singleLine(candidate.text))
+            }
+            if (markSpan != null) {
+                val start = length
+                append("\u200B")
+                setSpan(markSpan, start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             if (showComment) {
                 if (candidate.spaceBetweenComment) {
                     append(" ")
                 }
                 color(altFg) {
-                    append(candidate.comment)
+                    append(cleanComment)
                 }
             }
         }

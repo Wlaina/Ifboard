@@ -153,7 +153,7 @@ object GrammarModel {
         )
     }
 
-    private const val QWEN_UNAVAILABLE = "暂时查不到更新，已经装好的照常能用"
+    private const val QWEN_UNAVAILABLE = "暂时无法检查更新，已安装内容仍可使用"
 
     private fun githubApi(url: String): String {
         val req = Request.Builder()

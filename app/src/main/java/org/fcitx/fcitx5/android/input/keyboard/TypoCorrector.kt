@@ -45,6 +45,15 @@ object TypoCorrector {
     /** 只考虑离触点不太远的键：对数似然比最佳键差不超过该值（约 2.8σ） */
     private const val MAX_TAP_DROP = 4.0f
 
+    /** 无效串置顶允许的最大空间似然落差 */
+    private const val MAX_PROMOTE_DROP = 9f
+
+    /** 小屏单点邻键兜底允许相对「邻键中心距」多出的额外偏移（与横向邻键在 9f 下的容差一致） */
+    private const val MAX_NEIGHBOR_EXTRA_DROP = 3.45f
+
+    /** 上下排邻键超出该值时单调压缩到 MAX_PROMOTE_DROP 内，保留近键优先顺序 */
+    private const val NEIGHBOR_COMPRESS_START = 8.5f
+
     /** 词频先验权重：freq 为 GlideTyping 词典中的对数尺度先验 */
     internal const val FREQ_WEIGHT = 0.55f
 
@@ -194,8 +203,7 @@ object TypoCorrector {
             (rawX / geom.keyW) to (rawY / geom.keyH)
         } else {
             // 没有真实落点：当作正中按下，不触发纠错
-            val (cx, cy) = center(ki, geom)
-            (cx + offX[ki]) to (cy + offY[ki])
+            (centerX(ki, geom) + offX[ki]) to (centerY(ki, geom) + offY[ki])
         }
         taps.add(Tap(lower, gx, gy, hit.lowercaseChar().takeIf { it in 'a'..'z' } ?: lower))
     }
@@ -205,6 +213,7 @@ object TypoCorrector {
     internal fun setModeForTest(mode: GlideTyping.Mode) {
         this.mode = mode
         taps.clear()
+        promoted = null
     }
 
     /** 测试用：直接写入网格坐标系下的触点 */
@@ -222,9 +231,20 @@ object TypoCorrector {
     @Synchronized
     fun clear() {
         taps.clear()
+        promoted = null
     }
 
     // ------------------------------------------------------------------ 用户否掉的纠正
+
+    /** 测试用可替换的隐私模式判断；默认直连 PrivateMode.active */
+    internal var isPrivateMode: () -> Boolean = { org.fcitx.fcitx5.android.ifboard.PrivateMode.active }
+
+    /** 测试用：清空已否决纠正记录 */
+    @Synchronized
+    internal fun resetDeclinedForTest() {
+        declined.clear()
+        promoted = null
+    }
 
     /** 刚才自动顶到首位的纠正：打的什么 → 改成了什么 */
     private var promoted: Pair<String, Suggestion>? = null
@@ -239,7 +259,7 @@ object TypoCorrector {
     private fun rememberDeclined(typed: String, word: String) {
         val (t, s) = promoted ?: return
         promoted = null
-        if (t != typed || s.word == word) return
+        if (isPrivateMode() || t != typed || s.word == word) return
         val key = declinedKey(t, s.code)
         declined.remove(key)
         declined.add(key)
@@ -259,7 +279,7 @@ object TypoCorrector {
             rememberDeclined(typed, word)
             if (codeToLearn != null) {
                 learn(codeToLearn)
-                GlideLearner.onTyped(mode, codeToLearn, word)
+                if (!isPrivateMode()) GlideLearner.onTyped(mode, codeToLearn, word)
             }
             taps.clear()
             return
@@ -272,7 +292,7 @@ object TypoCorrector {
             if (drop == taps.size) rememberDeclined(typedNow(), word)
             if (codeToLearn != null) {
                 learn(codeToLearn)
-                GlideLearner.onTyped(mode, codeToLearn, word)
+                if (!isPrivateMode()) GlideLearner.onTyped(mode, codeToLearn, word)
             }
         }
         if (drop >= taps.size) {
@@ -285,8 +305,9 @@ object TypoCorrector {
     /** 选中了纠错词条：按纠正后的编码学习（这是最有价值的样本：用户真实的偏差方向） */
     @Synchronized
     fun onCorrectionSelected(code: String) {
+        promoted = null
         if (code.length == taps.size) learn(code)
-        if (code.isNotEmpty()) {
+        if (code.isNotEmpty() && !isPrivateMode()) {
             declined.remove(declinedKey(typedNow(), code))
             GlideTyping.dictFor(mode)?.let { d -> d.codeToIdx?.get(code)?.let { GlideLearner.onTyped(mode, code, d.outputs[it]) } }
         }
@@ -296,6 +317,7 @@ object TypoCorrector {
     /** 空格直接上屏 Rime 首选前调用 */
     @Synchronized
     fun onLiteralCommitted() {
+        promoted = null
         if (mode == GlideTyping.Mode.Pinyin) {
             val typed = typedNow()
             if (taps.size >= 2 && pinyinSyllableCount(typed) > 0) learn(typed)
@@ -346,9 +368,8 @@ object TypoCorrector {
                     valid = false
                     break
                 }
-                val (cx, cy) = center(k, geom)
-                val dx = taps[i].gx - cx
-                val dy = taps[i].gy - cy
+                val dx = taps[i].gx - centerX(k, geom)
+                val dy = taps[i].gy - centerY(k, geom)
                 if (abs(dx) > 1.25f || abs(dy) > 1.25f) {
                     valid = false
                     break
@@ -420,16 +441,15 @@ object TypoCorrector {
     }
 
     private fun learn(code: String) {
-        if (org.fcitx.fcitx5.android.ifboard.PrivateMode.active) return
+        if (isPrivateMode()) return
         val geom = lastGeometry
         val limit = minOf(code.length, taps.size)
         var changed = false
         for (i in 0 until limit) {
             val k = code[i] - 'a'
             if (k !in 0..25) continue
-            val (cx, cy) = center(k, geom)
-            val dx = taps[i].gx - cx
-            val dy = taps[i].gy - cy
+            val dx = taps[i].gx - centerX(k, geom)
+            val dy = taps[i].gy - centerY(k, geom)
             // 离谱的落点（很可能不是在按这个键）不参与学习
             if (abs(dx) > 0.9f || abs(dy) > 0.9f) continue
             offX[k] = (offX[k] + LEARN_RATE * (dx - offX[k])).coerceIn(-MAX_OFFSET, MAX_OFFSET)
@@ -600,18 +620,16 @@ object TypoCorrector {
         return res.outcome to jsonToPush
     }
 
-    private fun center(k: Int, g: GlideTyping.Geometry?): Pair<Float, Float> =
-        if (g != null && g.present[k] && g.keyW > 0f && g.keyH > 0f) {
-            (g.cx[k] / g.keyW) to (g.cy[k] / g.keyH)
-        } else {
-            defaultGx[k] to defaultGy[k]
-        }
+    private fun centerX(k: Int, g: GlideTyping.Geometry?): Float =
+        if (g != null && g.present[k] && g.keyW > 0f && g.keyH > 0f) g.cx[k] / g.keyW else defaultGx[k]
+
+    private fun centerY(k: Int, g: GlideTyping.Geometry?): Float =
+        if (g != null && g.present[k] && g.keyW > 0f && g.keyH > 0f) g.cy[k] / g.keyH else defaultGy[k]
 
     /** ln P(tap | key)（省略常数项） */
     private fun tapLogLik(t: Tap, k: Int, g: GlideTyping.Geometry?): Float {
-        val (cx, cy) = center(k, g)
-        val dx = (t.gx - cx - offX[k]) / SIGMA_X
-        val dy = (t.gy - cy - offY[k]) / SIGMA_Y
+        val dx = (t.gx - centerX(k, g) - offX[k]) / SIGMA_X
+        val dy = (t.gy - centerY(k, g) - offY[k]) / SIGMA_Y
         return -0.5f * (dx * dx + dy * dy)
     }
 
@@ -629,6 +647,62 @@ object TypoCorrector {
     private class KeyCand(val k: Int, val ll: Float)
     private class Pair2(val code: String, val ll: Float)
     private class Partial(val code: String, val ll: Float)
+
+    /**
+     * 小屏上可能直接点到邻键中心，原来的触点筛选会在查词前排除它。
+     * 只在整串无法拼读时额外查一次单点替换，不扩展整棵候选树。
+     * 上下排邻键（含交错排）中心距本身接近置顶阈值，按相对中心距的额外偏移放行，
+     * 并将有效落差单调压进置顶上限内以保留近键排序。
+     */
+    private fun neighborCorrections(
+        typed: String,
+        geometry: GlideTyping.Geometry?,
+        literalLl: Float,
+        cands: Array<List<KeyCand>>,
+        fromIndex: Int = 0,
+        toIndexExclusive: Int = typed.length,
+        exists: (String) -> Boolean
+    ): List<Pair<String, Float>> {
+        val start = fromIndex.coerceAtLeast(0)
+        val end = toIndexExclusive.coerceAtMost(typed.length)
+        if (start >= end) return emptyList()
+        val result = ArrayList<Pair<String, Float>>()
+        val chars = typed.toCharArray()
+        for (i in start until end) {
+            val actual = typed[i] - 'a'
+            if (actual !in 0..25 || geometry != null && !geometry.present[actual]) continue
+            val x = centerX(actual, geometry)
+            val y = centerY(actual, geometry)
+            val original = tapLogLik(taps[i], actual, geometry)
+            val bestLl = cands[i].firstOrNull()?.ll ?: original
+            for (k in 0 until 26) {
+                if (k == actual || geometry != null && !geometry.present[k]) continue
+                val nx = centerX(k, geometry)
+                val ny = centerY(k, geometry)
+                val dx = nx - x
+                val dy = ny - y
+                val d2 = dx * dx + dy * dy
+                if (d2 > 1.56f) continue
+                val ll = tapLogLik(taps[i], k, geometry)
+                val drop = original - ll
+                val centerDrop = 0.5f * ((dx / SIGMA_X) * (dx / SIGMA_X) + (dy / SIGMA_Y) * (dy / SIGMA_Y))
+                val maxDrop = max(MAX_PROMOTE_DROP, centerDrop + MAX_NEIGHBOR_EXTRA_DROP)
+                if (bestLl - ll <= MAX_TAP_DROP || drop > maxDrop) continue
+                val effectiveDrop = if (drop <= NEIGHBOR_COMPRESS_START || maxDrop <= NEIGHBOR_COMPRESS_START) {
+                    min(drop, MAX_PROMOTE_DROP)
+                } else {
+                    NEIGHBOR_COMPRESS_START +
+                        (MAX_PROMOTE_DROP - NEIGHBOR_COMPRESS_START) * (drop - NEIGHBOR_COMPRESS_START) /
+                        (maxDrop - NEIGHBOR_COMPRESS_START)
+                }
+                chars[i] = 'a' + k
+                val code = String(chars)
+                if (exists(code)) result.add(code to literalLl - effectiveDrop)
+            }
+            chars[i] = typed[i]
+        }
+        return result
+    }
 
     /** 每个触点的可能键（按似然降序） */
     private fun keyCandidates(t: Tap, g: GlideTyping.Geometry?): List<KeyCand> {
@@ -665,13 +739,15 @@ object TypoCorrector {
         if (n !in listOf(2, 4, 6, 8)) return emptyList()
 
         val typed = buildString(n) { taps.forEach { append(it.ch) } }
-        var hasInvalidSyllable = false
+        var invalidSylIdx = -1
+        var invalidSylCount = 0
         for (k in 0 until n / 2) {
             if (typed.substring(2 * k, 2 * k + 2) !in validSyl) {
-                hasInvalidSyllable = true
-                break
+                if (invalidSylIdx < 0) invalidSylIdx = k
+                invalidSylCount++
             }
         }
+        val hasInvalidSyllable = invalidSylCount > 0
         // 单字(2键)仅当音节本身非法时才尝试纠错，避免正常单字被干扰
         val hitCode = hitCode()
         if (n == 2 && !hasInvalidSyllable && hitCode == null) return emptyList()
@@ -682,7 +758,7 @@ object TypoCorrector {
         val rimeTopIncomplete = rimeCandidates.isEmpty() || topCjkCount < expectedChars
         val fuzzyCovered = fuzzyEnabled && !rimeTopIncomplete
         val promotePrimary = (hasInvalidSyllable && !fuzzyCovered) || rimeTopIncomplete
-        if (n == 2 && !promotePrimary && hitCode() == null) return emptyList()
+        if (n == 2 && !promotePrimary && hitCode == null) return emptyList()
 
         // 原样输入的空间似然与词频，作为比较基准
         var literalLl = 0f
@@ -714,6 +790,15 @@ object TypoCorrector {
 
         val all = beam.mapTo(ArrayList(beam.size + n)) { it.code to it.ll }
         if (hasInvalidSyllable) {
+            if (n >= 4 && !fuzzyCovered && invalidSylCount == 1) {
+                all.addAll(
+                    neighborCorrections(
+                        typed, geom, literalLl, cands,
+                        fromIndex = invalidSylIdx * 2,
+                        toIndexExclusive = invalidSylIdx * 2 + 2
+                    ) { it in codeToIdx }
+                )
+            }
             // 相邻两键打反了（ju 打成 uj）：换过来就全是合法音节的才算
             for (i in 0 until n - 1) {
                 if (typed[i] == typed[i + 1]) continue
@@ -761,7 +846,15 @@ object TypoCorrector {
 
         val cands = Array(n) { keyCandidates(taps[it], geom) }
         // 整串切不成拼音：除了按偏，还可能是两个字母打反、漏了一个或多打一个
-        val edited = if (invalid && n >= 4) editedCodes(typed, cands, sorted, literalLl) else emptyList()
+        val edited = if (invalid && n >= 4) {
+            var reach = 0
+            while (reach < n && hasPrefix(sorted, typed.substring(0, reach + 1))) reach++
+            editedCodes(typed, sorted, literalLl, reach) +
+                neighborCorrections(
+                    typed, geom, literalLl, cands,
+                    toIndexExclusive = min(reach + 1, n)
+                ) { it in codeToIdx }
+        } else emptyList()
         var beam = listOf(Partial("", 0f))
         for (i in 0 until n) {
             val next = ArrayList<Partial>(beam.size * 4)
@@ -789,11 +882,8 @@ object TypoCorrector {
     internal var DOUBLE_COST = 3.5f
 
     /** 恰好改一处（打反 / 漏一个 / 多一个）后仍是词典编码的串；其余字母照手指按到的算 */
-    private fun editedCodes(typed: String, cands: Array<List<KeyCand>>, sorted: Array<String>, literalLl: Float): List<Pair<String, Float>> {
+    private fun editedCodes(typed: String, sorted: Array<String>, literalLl: Float, reach: Int): List<Pair<String, Float>> {
         val n = typed.length
-        // 先算出前缀最远能走到哪：改动点必须在它之前或正好在那里
-        var reach = 0
-        while (reach < n && hasPrefix(sorted, typed.substring(0, reach + 1))) reach++
         val out = HashMap<String, Float>()
         fun add(code: String, cost: Float) {
             if (isCode(sorted, code)) out[code] = max(out[code] ?: -Float.MAX_VALUE, literalLl - cost)
@@ -862,7 +952,7 @@ object TypoCorrector {
             // ln [P(纠错词 | 触点) / P(原串 | 触点)]
             val logRatio = -spatialDrop + FREQ_WEIGHT * (freq - literalPrior)
             val promote = when {
-                promotePrimary -> spatialDrop <= 9f
+                promotePrimary -> spatialDrop <= MAX_PROMOTE_DROP
                 // 原串里有猜出来的字母：那只是边打边猜的结果，看到整词后更可能是别的，就听整词的
                 hitCode != null && logRatio >= GUESSED_MIN_RATIO -> true
                 // 原串只是 Rime 拼出来的句子，而触点几乎压在键边界上、纠错词又常用得多：直接顶到首位

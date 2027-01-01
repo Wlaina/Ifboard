@@ -214,7 +214,7 @@ class StylusWriting(private val service: FcitxInputMethodService, private val on
         val sp = PreferenceManager.getDefaultSharedPreferences(service)
         if (sp.getBoolean(PREF_TOLD, false)) return
         sp.edit { putBoolean(PREF_TOLD, true) }
-        Toast.makeText(service, "想用笔直接在输入框里写字，可以到 Ifboard 设置 →「手写」里打开", Toast.LENGTH_LONG).show()
+        Toast.makeText(service, "可在 Ifboard「手写」设置中启用输入框手写", Toast.LENGTH_LONG).show()
     }
 
     companion object {

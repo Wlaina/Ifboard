@@ -16,7 +16,7 @@ enum class SwipeKey(val code: Char, val label: String, val up: Boolean = true, v
     Language('L', "地球键（中英键）"),
     Space('W', "空格键"),
     Return('E', "回车键"),
-    Backspace('B', "删除键", upNote = "清空输入框"),
+    Backspace('B', "删除键", upNote = "先清除未上屏内容，再次上滑清空输入框"),
     Caps('S', "大写键");
 
     companion object {

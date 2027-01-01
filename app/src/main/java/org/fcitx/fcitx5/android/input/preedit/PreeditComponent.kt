@@ -123,6 +123,31 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
         }
     }
 
+    private fun renderInputPanel(data: FcitxEvent.InputPanelEvent.Data) {
+        if (service.inlinePreedit()) {
+            ui.update(data.copy(preedit = FormattedText.Empty))
+            return
+        }
+        val visualCursor = service.panelPreeditCursorFor(data.preedit)
+        val display = if (visualCursor != data.preedit.cursor) {
+            data.copy(preedit = data.preedit.copy(cursor = visualCursor))
+        } else {
+            data
+        }
+        ui.update(display)
+    }
+
+    /** 仅刷新独立拼音栏的视觉光标（不向引擎发送按键，保持整串候选） */
+    fun updateCursor(preeditText: String, cursor: Int) {
+        if (glidePreviewing || service.inlinePreedit()) return
+        val data = lastInputPanelData ?: return
+        if (data.preedit.isEmpty() || data.preedit.toString() != preeditText) return
+        val clamped = cursor.coerceIn(0, preeditText.length)
+        if (ui.preeditText() == preeditText && ui.cursorOffset() == clamped) return
+        ui.update(data.copy(preedit = data.preedit.copy(cursor = clamped)))
+        syncRootVisibility()
+    }
+
     fun showGlidePreview(text: String) {
         if (text.isNotEmpty()) {
             glidePreviewing = true
@@ -135,7 +160,7 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
         glidePreviewing = false
         val cached = lastInputPanelData
         if (cached != null) {
-            ui.update(cached)
+            renderInputPanel(cached)
         } else {
             ui.updateOverride("")
         }
@@ -148,7 +173,7 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
         }
         glidePreviewing = false
         lastInputPanelData = data
-        ui.update(if (service.inlinePreedit()) data.copy(preedit = FormattedText.Empty) else data)
+        renderInputPanel(data)
         syncRootVisibility()
     }
 }

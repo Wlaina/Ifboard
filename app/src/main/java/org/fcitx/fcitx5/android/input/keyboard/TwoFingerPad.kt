@@ -31,6 +31,8 @@ internal class TwoFingerPad(private val density: Float) {
     var slopDp = TwoFingerSensitivity.Standard.slopDp
     var cursorEnabled = true
     var splitEnabled = true
+    /** 当前是否已分体；null 表示不限制（保持纯手势测试兼容） */
+    var splitActive: Boolean? = null
 
     /** 开了「按键下滑」：两个拇指一起往下划是在打符号，不当成移动光标（先按住再滑仍然可以） */
     var downForKeys = false
@@ -129,8 +131,10 @@ internal class TwoFingerPad(private val density: Float) {
         // 一左一右
         if (dot < -0.7f * a * b && abs(ax) > abs(ay) && abs(bx) > abs(by)) {
             if (!splitEnabled) return give()
+            val wantSplit = abs(xn[1] - xn[0]) > abs(x0[1] - x0[0])
+            if (splitActive == wantSplit) return give()
             state = State.Ending
-            return if (abs(xn[1] - xn[0]) > abs(x0[1] - x0[0])) Result.Split else Result.Merge
+            return if (wantSplit) Result.Split else Result.Merge
         }
         return Result.Ignore
     }

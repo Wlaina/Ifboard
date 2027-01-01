@@ -39,7 +39,9 @@ internal object MoveSettings {
         val layout: String? = null,
         val accent: String? = null,
         val accentColor: String? = null,
-        val auto: Auto? = null
+        val auto: Auto? = null,
+        /** 模糊音原音优先开关（默认关闭；旧版导出不含该字段时为 null） */
+        val fuzzyPreferOriginal: Boolean? = null
     )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
@@ -152,6 +154,10 @@ internal object MoveSettings {
                 interval = sp.getString(SyncPlan.PREF_AUTO_INTERVAL, null)?.toIntOrNull() ?: SyncPlan.DEFAULT_INTERVAL_MIN,
                 times = sp.getString(SyncPlan.PREF_AUTO_TIMES, null).orEmpty(),
                 wifi = SyncPlan.wifiOnly()
+            ),
+            fuzzyPreferOriginal = sp.getBoolean(
+                RimeFuzzy.PREF_PREFER_ORIGINAL,
+                RimeFuzzy.DEFAULT_PREFER_ORIGINAL
             )
         )
     }
@@ -219,13 +225,25 @@ internal object MoveSettings {
         val dir = RimeSchemas.userDir(app)
         prefs.layout?.takeIf { portable(it) != null && it != currentSchema(app)?.let(::portable) }?.let { id ->
             val ok = RimeSchemas.list(app).any { it.id == id } && RimeSchemas.setEnabled(app, listOf(id) + (RimeSchemas.enabled(app) - id))
-            if (ok) selectSchema(app, id) else left += "输入方案（这台手机上没有同样的方案）"
+            if (ok) selectSchema(app, id) else left += "输入方案（本机未安装）"
         }
+        var activeFuzzy: Boolean? = null
         prefs.fuzzy?.let { keys ->
             val groups = keys.mapNotNull { RimeFuzzy.Group.fromKey(it) }.toSet()
             val report = RimeFuzzy.saveToDir(dir, RimeSchemas.enabled(app), groups)
             TypoCorrector.fuzzyEnabled = groups.isNotEmpty()
-            if (report.updatedSchemas.isEmpty() && report.skippedSchemas.isNotEmpty()) left += "模糊音（方案的补丁是自己写的，没有动）"
+            activeFuzzy = groups.isNotEmpty()
+            if (report.updatedSchemas.isEmpty() && report.skippedSchemas.isNotEmpty()) left += "模糊音（保留自定义方案补丁）"
+        }
+        val fuzzySp = PreferenceManager.getDefaultSharedPreferences(app)
+        val hasFuzzy = activeFuzzy ?: RimeFuzzy.loadFromDir(dir, RimeSchemas.enabled(app)).isNotEmpty()
+        val preferOriginal = prefs.fuzzyPreferOriginal
+        if (preferOriginal != null) {
+            fuzzySp.edit { putBoolean(RimeFuzzy.PREF_PREFER_ORIGINAL, preferOriginal) }
+            RimeFuzzy.syncPreferOriginalFlag(dir, preferOriginal = preferOriginal, activeFuzzy = hasFuzzy)
+        } else if (activeFuzzy != null) {
+            val currentPrefer = fuzzySp.getBoolean(RimeFuzzy.PREF_PREFER_ORIGINAL, RimeFuzzy.DEFAULT_PREFER_ORIGINAL)
+            RimeFuzzy.syncPreferOriginalFlag(dir, preferOriginal = currentPrefer, activeFuzzy = hasFuzzy)
         }
         withContext(Dispatchers.Main) {
             prefs.accent?.let { name -> AppAccent.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
@@ -245,7 +263,7 @@ internal object MoveSettings {
                 putString(SyncPlan.PREF_AUTO_MODE, if (a.mode == "times" && times.isNotEmpty()) "times" else "interval")
             }
         }
-        if (!IfboardSync.rimeDeploy()) left += "词库（重新部署没有成功，可以在「输入方案」里再部署一次）"
+        if (!IfboardSync.rimeDeploy()) left += "词库（部署失败，可在「输入方案」中重试）"
         return left
     }
 

@@ -98,15 +98,27 @@ public sealed partial class UserDictText
     private static string[] Tokens(string line) =>
         line.Split([' ', '\t', ',', '\u00A0', '\u3000', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
-    /// <summary>一行里没有能认的词返回 null；有词但编码不是拼音，音节为空</summary>
+    /// <summary>一行里没有能认的词返回 null；有词但编码不是拼音或带未合并规格，音节为空</summary>
     public Entry? ParseLine(string line)
     {
-        var tokens = Tokens(line);
+        var trimmed = line.Trim();
+        if (trimmed.Length == 0 || IsIniSection(trimmed)) return null;
+        var tokens = Tokens(trimmed);
         var at = Array.FindIndex(tokens, IsWord);
         if (at < 0) return null;
         var word = tokens[at];
-        // 数字（词频，可能写成 1e-05）不是编码
-        var codes = tokens.Where((t, i) => i != at && (char.IsLetter(t[0]) || t[0] == '\'') && t.All(c => c <= 0x2E80)).ToList();
+        // 数字（词频，可能写成 1e-05）不是编码；括号规格、单位等额外词元不能悄悄删掉
+        var codes = new List<string>();
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            if (i == at) continue;
+            var t = tokens[i];
+            if (PureNumber().IsMatch(t)) continue;
+            if ((char.IsLetter(t[0]) || t[0] == '\'') && t.All(c => c <= 0x2E80))
+                codes.Add(t);
+            else
+                return new Entry(word, []);
+        }
         return new Entry(word, (codes.Count == 0 ? Guess(word) : ParseCode(codes, Length(word))) ?? []);
     }
 
@@ -137,13 +149,19 @@ public sealed partial class UserDictText
             else if (line == "...") header = false;
             else if (!header && line.Length > 0 && line[0] != '#' && line[0] != ';')
             {
+                var trimmed = line.Trim();
+                if (IsIniSection(trimmed)) continue;
                 if (ParsePhrase(line) is { } phrase)
                 {
                     codes++;
                     codeSink(phrase);
                     continue;
                 }
-                if (ParseLine(line) is not { } entry) continue;
+                if (ParseLine(line) is not { } entry)
+                {
+                    if (ContainsHan(trimmed)) bad++;
+                    continue;
+                }
                 if (entry.Syllables.Count == 0)
                 {
                     var table = ParseTable(line);
@@ -199,6 +217,12 @@ public sealed partial class UserDictText
 
     private static bool IsHan(int c) =>
         c is >= 0x4E00 and <= 0x9FFF or >= 0x3400 and <= 0x4DBF or >= 0x20000 and <= 0x3FFFF or >= 0xF900 and <= 0xFAFF or 0x3005 or 0x3007;
+
+    private static bool IsIniSection(string trimmed) =>
+        trimmed.Length >= 2 && trimmed[0] == '[' && trimmed[^1] == ']' &&
+        trimmed.IndexOf(']') == trimmed.Length - 1 && !trimmed.Contains('\t');
+
+    private static bool ContainsHan(string s) => s.EnumerateRunes().Any(r => IsHan(r.Value));
 
     /// <summary>全是汉字的才算词</summary>
     internal static bool IsWord(string s) => s.Length > 0 && s.EnumerateRunes().All(r => IsHan(r.Value));
@@ -279,6 +303,10 @@ public sealed partial class UserDictText
         }
         return lines;
     }
+
+    /// <summary>纯数字词频（含科学计数法），避免把 0.5g 等规格误当成词频丢弃</summary>
+    [GeneratedRegex(@"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")]
+    private static partial Regex PureNumber();
 
     /// <summary>码表里的编码：一串不分隔的字母，五笔、音形最多也就几码</summary>
     [GeneratedRegex("^[A-Za-z;]{1,8}$")]

@@ -88,13 +88,13 @@ public sealed class SkinListWindow : Window
     internal static string Question(AppSettings s, ImportedSkin? skin, SkinStyle.Removal plan)
     {
         var lines = new List<string>();
-        if (skin != null) lines.Add($"删除皮肤「{skin.Name}」？" + (skin.Id == s.SkinId ? "候选窗会换回原来的内置皮肤。" : ""));
+        if (skin != null) lines.Add($"删除皮肤「{skin.Name}」？" + (skin.Id == s.SkinId ? "将恢复原内置皮肤。" : ""));
         else lines.Add($"删除这些字体？{Names(plan.Delete)}（{Megabytes(plan.Delete)}）");
-        if (skin != null && plan.Delete.Count > 0) lines.Add($"导入时装的字体也会一起删掉：{Names(plan.Delete)}（{Megabytes(plan.Delete)}）。别的软件如果在用，也会用不了。");
-        if (plan.Keep.Count > 0) lines.Add($"{Names(plan.Keep)} 还有别的皮肤在用，会留着。");
-        if (plan.ResetsPicked) lines.Add("你选的「候选字体」也在里面，会改回「跟随皮肤」。");
+        if (skin != null && plan.Delete.Count > 0) lines.Add($"同时删除随皮肤安装的字体：{Names(plan.Delete)}（{Megabytes(plan.Delete)}）。其他程序也将无法使用这些字体。");
+        if (plan.Keep.Count > 0) lines.Add($"{Names(plan.Keep)} 正由其他皮肤使用，将予以保留。");
+        if (plan.ResetsPicked) lines.Add("当前候选字体将重置为「跟随皮肤」。");
         if (plan.Delete.Count > 0) lines.Add("输入法可能会断开一两秒。");
-        if (skin != null) lines.Add("你下载的皮肤文件不会动，以后还可以重新导入。");
+        if (skin != null) lines.Add("保留原皮肤文件，可重新导入。");
         return string.Join("\n\n", lines);
     }
 
@@ -107,7 +107,7 @@ public sealed class SkinListWindow : Window
         try
         {
             var note = await _main.RemoveSkinAsync(skin, StopEngine);
-            _main.ShowToast(note ?? "另一项任务还在进行，等一下再删");
+            _main.ShowToast(note ?? "其他任务正在进行，请稍后删除");
             await (Filled = FillAsync());
         }
         finally { _rows.IsEnabled = true; }

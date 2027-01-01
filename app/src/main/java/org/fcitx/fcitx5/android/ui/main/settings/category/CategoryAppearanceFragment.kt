@@ -109,7 +109,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
             addManaged(themePrefs, "ifb_follow_host_appearance", "ifb_theme_panel", "ifb_keep_key_color")
             keepKeyColorPref = findPreference("ifb_keep_key_color")
             themePanelPref = findPreference("ifb_theme_panel")
-            pickColorPref = addKeyedPreference("ifb_pick_color", "选颜色", "键盘用什么颜色在这页最上面选，点这里跳过去") {
+            pickColorPref = addKeyedPreference("ifb_pick_color", "选颜色", "前往键盘配色设置") {
                 scrollToPreference(AppPrefs.getInstance().advanced.appAccent.key)
             }
             if (HostColorService.supported) {
@@ -120,7 +120,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
 
         screen.addSection("面板质感") {
             addManaged(themePrefs, "ifb_panel_corners")
-            squarePref = addKeyedPreference("ifb_square_apps", "用直角的应用") { editSquareApps() }
+            squarePref = addKeyedPreference("ifb_square_apps", "直角键盘应用列表") { editSquareApps() }
             preeditPlacePref = PreeditPlacePreference(context).also { addPreference(it) }
             refreshCorners()
             addManaged(themePrefs, "ifb_glass_effect", "ifb_glass_auto", "ifb_glass_clear", "navbar_background")
@@ -174,16 +174,16 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         (themePanelPref as? SwitchPreference)?.isChecked = ThemeManager.prefs.themePanel.getValue()
         val pref = exactColorPref ?: return
         pref.isVisible = followHost.getValue()
-        pref.summary = if (HostColorService.isEnabled(pref.context)) "已开启，键盘会带上页面的色调"
-        else if (ExactColorKeeper.isLost(pref.context)) "被系统关掉了，点这里重新打开"
-        else "未开启。开启后键盘带上页面的色调，需要无障碍权限"
+        pref.summary = if (HostColorService.isEnabled(pref.context)) "已开启，键盘跟随应用配色"
+        else if (ExactColorKeeper.isLost(pref.context)) "权限已失效，请重新授权"
+        else "开启后跟随应用配色，需授予无障碍权限"
     }
 
     private fun refreshCorners() {
         squarePref?.isVisible = ThemeManager.prefs.panelCorners.getValue()
         val n = HostAppearance.squareApps().size
         squarePref?.summary = if (n == 0) "圆角外面颜色对不上时，在那个应用里打开键盘的菜单，点「此应用直角」"
-        else "已有 $n 个，点这里可以改回圆角"
+        else "已设置 $n 个应用"
         preeditPlacePref?.refresh()
     }
 
@@ -193,9 +193,9 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         val apps = HostAppearance.squareApps()
             .map { pkg -> pkg to (runCatching { pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString() }.getOrDefault(pkg)) }
             .sortedBy { it.second }
-        val dialog = AlertDialog.Builder(ctx).setTitle("用直角的应用")
+        val dialog = AlertDialog.Builder(ctx).setTitle("直角键盘应用列表")
         if (apps.isEmpty()) {
-            dialog.setMessage("还没有。\n\n在哪个应用里觉得圆角外面的颜色不好看，就在那里打开键盘的菜单，点「此应用直角」。只管那一个应用，再点一次变回圆角。")
+            dialog.setMessage("暂无应用。\n\n在目标应用的键盘菜单中启用「此应用直角」，再次点击可恢复圆角。")
                 .setPositiveButton(android.R.string.ok, null)
         } else {
             val keep = BooleanArray(apps.size) { true }
@@ -215,7 +215,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         if (!unified.getValue()) return navigateWithAnim(SettingsRoute.Theme(slot))
         AlertDialog.Builder(requireContext())
             .setTitle("给键盘单独选皮肤？")
-            .setMessage("键盘现在跟着主色。单独选皮肤会关掉「软件和键盘用同一个颜色」，以后换主色，键盘不会跟着变。")
+            .setMessage("单独选择皮肤将关闭「应用与键盘共用主色」。")
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton("单独选") { _, _ ->
                 unified.setValue(false)
@@ -257,7 +257,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
             .setTitle("开启精确取色")
             .setMessage(
                 "在接下来的无障碍设置里找到「Ifboard 精确取色」并打开。一般要往下翻，在「已下载的应用」或「已下载的服务」里。\n\n" +
-                    "它做什么：键盘弹出时截一张屏，只读键盘上沿和屏幕底部那几行像素的颜色，读完立刻丢掉，不保存、不上传，也不读取界面上的文字。\n\n" +
+                    "键盘弹出时截屏，仅读取键盘上沿和屏幕底部的像素颜色。截图随即丢弃，不保存、不上传，不读取文字。\n\n" +
                     "系统会提示它能「查看和控制屏幕」，这是对所有无障碍服务的统一说法。\n\n" +
                     "如果开关点不动：到系统的应用信息页打开 Ifboard，点右上角菜单，选「允许受限制的设置」。\n\n" +
                     "有些银行、支付类应用发现手机开着无障碍服务会提醒或限制使用，遇到时可以先关掉。"

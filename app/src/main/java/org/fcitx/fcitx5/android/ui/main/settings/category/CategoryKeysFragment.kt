@@ -50,14 +50,21 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
         screen.addSection("按键") {
             addKeyedPreference(
                 key = "ifb_keys_long_press", titleRes = R.string.ifb_route_long_press,
-                summary = "弹不弹小窗，里面放什么，每个键的符号也能自己填"
+                summary = "设置弹窗内容与自定义符号"
             ) { navigateWithAnim(SettingsRoute.LongPress) }
-            addManaged(kb, "keyboard_long_press_delay", "ifb_letters_case", "ifb_caps_separator", "ifb_caps_temp_english")
+            addManaged(
+                kb,
+                "keyboard_long_press_delay",
+                "ifb_letters_case",
+                "ifb_caps_separator",
+                "ifb_caps_temp_english",
+                "ifb_multi_letter_pinyin_strip"
+            )
         }
         screen.addSection("最下面一排") {
             addKeyedPreference(
                 key = "ifb_keys_bottom_row", titleRes = R.string.ifb_route_bottom_row,
-                summary = "拖动换顺序，也能调每个键的宽度"
+                summary = "调整顺序与键宽"
             ) { navigateWithAnim(SettingsRoute.BottomRow) }
             addManaged(kb, "ifb_split_symbol_key", SHAPE, "ifb_symbol_page_picker", "ifb_return_long_press")
             findPreference<Preference>(SHAPE)?.isVisible = split.getValue()

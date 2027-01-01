@@ -88,13 +88,13 @@ public sealed partial class ClipboardSyncService
         var dirs = list.Count(Directory.Exists);
         if (files.Count == 0)
         {
-            RaiseNotify("没有可发送的文件", dirs > 0 ? "暂不支持直接发送文件夹，请选中里面的文件。" : "找不到要发送的文件。");
+            RaiseNotify("没有可发送的文件", dirs > 0 ? "暂不支持发送文件夹，请选择文件。" : "找不到要发送的文件。");
             return;
         }
         var cur = Current;
         if (cur == null)
         {
-            RaiseNotify("还没有连上手机", IsPaired
+            RaiseNotify("未连接手机", IsPaired
                 ? $"文件传输没有启动，当前状态：{Status}。请稍后再试，或在控制中心的「同步与传输」页检查。"
                 : "请先在控制中心的「同步与传输」页完成配对。");
             return;
@@ -117,7 +117,7 @@ public sealed partial class ClipboardSyncService
         if (!started && target != null && cur.CfReady)
         {
             cur.KickCf();
-            RaiseNotify("已加入发送队列", $"{files.Count} 个文件{skipped}。{targetName}在局域网会直接发；不在的话几秒后经云中转发出，对方联网后自动接收。");
+            RaiseNotify("已加入发送队列", $"{files.Count} 个文件{skipped}。优先通过局域网发送至 {targetName}，无法直连时使用云中转，待对方上线后送达。");
         }
         else if (!started)
             RaiseNotify("已加入发送队列", cur._sessions.Keys.Any(x => !x.CanXfer)
@@ -470,7 +470,7 @@ public sealed partial class ClipboardSyncService
                 Log($"relay file {inc.Size}B queued (target online={online})");
                 await SendAsync(s, SessionMsg(s, "fdone", [new("id", id), new("ok", true), new("file", inc.Name), new("relay", true), new("online", online)]), ct);
                 RaiseXfer(new XferProgress("in-" + id, inc.Name, IncomingLabel(inc), false, inc.Size, inc.Size, XferState.Relayed,
-                    online ? "电脑已收下，正在转发" : $"电脑已收下，{targetName}上线后转发"));
+                    online ? "电脑已接收，正在转发" : $"电脑已接收，待 {targetName} 上线后转发"));
                 var key = NewId();
                 lock (PendingSends) PendingSends.Add(new OutItem(final, to, inc.FromName, true, key, NowMs()));
                 if (!online && CfReady) KickCf();
@@ -486,7 +486,7 @@ public sealed partial class ClipboardSyncService
             await SendAsync(s, SessionMsg(s, "fdone", [new("id", id), new("ok", true), new("file", Path.GetFileName(final))]), ct);
             UpdateIdleStatus();
             RaiseXfer(new XferProgress("in-" + id, Path.GetFileName(final), inc.FromName, false, inc.Size, inc.Size, XferState.Done, "已存到 下载\\Ifboard", final));
-            RaiseNotify($"收到 {inc.FromName} 的文件", $"{Path.GetFileName(final)}（已存到 下载\\Ifboard，点此打开）", final);
+            RaiseNotify($"收到 {inc.FromName} 的文件", $"{Path.GetFileName(final)}（下载\\Ifboard，点击打开）", final);
         }
         catch (Exception e)
         {

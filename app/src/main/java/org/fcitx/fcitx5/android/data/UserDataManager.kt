@@ -4,6 +4,8 @@
  */
 package org.fcitx.fcitx5.android.data
 
+import android.content.Context
+import androidx.preference.PreferenceManager
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -21,7 +23,6 @@ import org.fcitx.fcitx5.android.ifboard.SecretStore
 import org.fcitx.fcitx5.android.utils.Const
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.errorRuntime
-import org.fcitx.fcitx5.android.utils.extract
 import org.fcitx.fcitx5.android.utils.versionCodeCompat
 import org.fcitx.fcitx5.android.utils.withTempDir
 import timber.log.Timber
@@ -36,7 +37,12 @@ import java.util.zip.ZipOutputStream
 
 object UserDataManager {
 
-    private val json = Json { prettyPrint = true }
+    const val PREF_BACKUP_IMPORTED_DICTS = ImportedDictBackup.PREF_BACKUP_IMPORTED_DICTS
+
+    private val json = Json {
+        prettyPrint = true
+        ignoreUnknownKeys = true
+    }
 
     private val SYNC_STATES = listOf("ifboard_settings_sync.json", "ifboard_settings_sync_cf.json", "ifboard_settings_sync_od.json")
 
@@ -45,31 +51,57 @@ object UserDataManager {
         val packageName: String,
         val versionCode: Long,
         val versionName: String,
-        val exportTime: Long
+        val exportTime: Long,
+        val includesImportedDicts: Boolean? = null
     )
+
+    data class Inspection(
+        val metadata: Metadata,
+        val secrets: ByteArray?,
+        val includesImportedDicts: Boolean
+    )
+
+    /** 本地导出与云端备份是否包含手动导入词库（默认关闭） */
+    fun isBackupImportedDictsEnabled(ctx: Context = appContext): Boolean =
+        PreferenceManager.getDefaultSharedPreferences(ctx)
+            .getBoolean(PREF_BACKUP_IMPORTED_DICTS, ImportedDictBackup.DEFAULT_BACKUP_IMPORTED_DICTS)
 
     private fun writeFileTree(srcDir: File, destPrefix: String, dest: ZipOutputStream, skip: (String) -> Boolean = { false }) {
         dest.putNextEntry(ZipEntry("$destPrefix/"))
-        srcDir.walkTopDown().onEnter { !skip(it.relativeTo(srcDir).invariantSeparatorsPath) }.forEach { f ->
+        dest.closeEntry()
+        if (!srcDir.isDirectory) return
+        val canonicalRoot = runCatching { srcDir.canonicalPath }.getOrNull() ?: return
+        val canonicalRootWithSep = if (canonicalRoot.endsWith(File.separator)) canonicalRoot else canonicalRoot + File.separator
+        fun withinRoot(f: File): Boolean {
+            val c = runCatching { f.canonicalPath }.getOrNull() ?: return false
+            return c == canonicalRoot || c.startsWith(canonicalRootWithSep)
+        }
+        srcDir.walkTopDown().onEnter { dir ->
+            withinRoot(dir) && !skip(dir.relativeTo(srcDir).invariantSeparatorsPath)
+        }.forEach { f ->
             val related = f.relativeTo(srcDir).invariantSeparatorsPath
-            if (related.isEmpty() || skip(related)) return@forEach
+            if (related.isEmpty() || !withinRoot(f) || skip(related)) return@forEach
             if (f.isDirectory) {
                 dest.putNextEntry(ZipEntry("$destPrefix/$related/"))
+                dest.closeEntry()
             } else if (f.isFile) {
                 // 带上文件原来的修改时间：恢复后和云端比新旧时才不会把旧内容当成新的
                 dest.putNextEntry(ZipEntry("$destPrefix/$related").apply { time = f.lastModified() })
                 f.inputStream().use { it.copyTo(dest) }
+                dest.closeEntry()
             }
         }
     }
 
     /** 能重新下载或重新生成的、只属于这台设备的，都不放进备份 */
-    private fun skipExternal(cloud: Boolean): (String) -> Boolean = { path ->
-        path == "data/rime/build" || path == "data/rime/installation.yaml" || path == "data/rime/.temp.userdb" ||
+    private fun skipExternal(cloud: Boolean, includeImportedDicts: Boolean): (String) -> Boolean = { path ->
+        ImportedDictBackup.shouldSkipExternalForImportedDicts(path, includeImportedDicts) ||
+            path == "data/rime/build" || path == "data/rime/installation.yaml" || path == "data/rime/.temp.userdb" ||
             path.endsWith(".gram") || path.endsWith(".part") ||
             path in downloadedDirs || path == "data/anthy/anthy.dic" ||
             (path.startsWith("data/") && FcitxChineseData.owns(path.removePrefix("data/"))) ||
-            File(externalDir, path).let { it.isFile && it.length() > MAX_FILE } ||
+            (!ImportedDictBackup.isImportedDictExternalPath(path) &&
+                File(externalDir, path).let { it.isFile && it.length() > MAX_FILE }) ||
             // 云端本来就有各设备的词库快照
             (cloud && path == "data/rime/sync")
     }
@@ -115,11 +147,16 @@ object UserDataManager {
 
     /**
      * [cloud]：存到云端的那份，不含剪贴板历史和云端已有的词库快照。
-     * [secrets]：用备份密码加密好的密码、配对、登录和接口密钥，用户选了要带才有
+     * [secrets]：用备份密码加密好的密码、配对、登录和接口密钥，用户选了要带才有。
+     * [includeImportedDicts]：是否包含手动导入词库源文件、分类与派生包（默认读取本机开关，默认关闭；撤销快照强制开启）
      */
     @OptIn(ExperimentalSerializationApi::class)
     fun export(
-        dest: OutputStream, timestamp: Long = System.currentTimeMillis(), cloud: Boolean = false, secrets: ByteArray? = null
+        dest: OutputStream,
+        timestamp: Long = System.currentTimeMillis(),
+        cloud: Boolean = false,
+        secrets: ByteArray? = null,
+        includeImportedDicts: Boolean = isBackupImportedDictsEnabled()
     ) = runCatching {
         ZipOutputStream(dest.buffered()).use { zipStream ->
             // shared_prefs
@@ -128,23 +165,28 @@ object UserDataManager {
             if (mainPrefs.isFile) {
                 zipStream.putNextEntry(ZipEntry("shared_prefs/${mainPrefs.name}"))
                 zipStream.write(PrefsBackup.withoutPrivate(mainPrefs.readBytes()))
+                zipStream.closeEntry()
             }
             // databases
             if (!cloud) writeFileTree(dataBasesDir, "databases", zipStream)
             // external
-            writeFileTree(externalDir, "external", zipStream, skipExternal(cloud))
+            writeFileTree(externalDir, "external", zipStream, skipExternal(cloud, includeImportedDicts))
             // 有这个目录，恢复时才知道「没有某个文件」是原来就没有，不是旧版备份漏了
             zipStream.putNextEntry(ZipEntry("files/"))
+            zipStream.closeEntry()
             learnedFiles.map { File(appContext.filesDir, it) }.filter { it.isFile }.forEach { f ->
                 zipStream.putNextEntry(ZipEntry("files/${f.name}").apply { time = f.lastModified() })
                 f.inputStream().use { it.copyTo(zipStream) }
+                zipStream.closeEntry()
             }
             zipStream.putNextEntry(ZipEntry("files/${Redownload.FILE}"))
             // 只是一张清单，看漏了也不该让备份失败
             zipStream.write(runCatching { Redownload.toBackup(appContext) }.getOrDefault(emptyList()).joinToString("\n").toByteArray())
+            zipStream.closeEntry()
             if (secrets != null) {
                 zipStream.putNextEntry(ZipEntry(BackupSecrets.ENTRY))
                 zipStream.write(secrets)
+                zipStream.closeEntry()
             }
             // recently_used moved to SharedPreference and shoud not be exported
             // metadata
@@ -154,7 +196,8 @@ object UserDataManager {
                 pkgInfo.packageName,
                 pkgInfo.versionCodeCompat,
                 Const.versionName,
-                timestamp
+                timestamp,
+                includesImportedDicts = includeImportedDicts
             )
             json.encodeToStream(metadata, zipStream)
             zipStream.closeEntry()
@@ -207,10 +250,10 @@ object UserDataManager {
     private fun saveUndo(check: (File) -> Unit) {
         // 上次换到一半，现在的样子是坏的，要留着的是换之前那份
         if (halfway) return check(undoFile).also { newFiles.resume() }
-        // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏
+        // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏。撤销快照强制完整包含手动导入词库
         val tmp = File(undoFile.parentFile, undoFile.name + ".tmp")
         try {
-            tmp.outputStream().use { export(it).getOrThrow() }
+            tmp.outputStream().use { export(it, includeImportedDicts = true).getOrThrow() }
             check(tmp)
             if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
             undoPrivateDir.deleteRecursively()
@@ -229,7 +272,10 @@ object UserDataManager {
     }
 
     /** 看看选的是不是 Ifboard 的备份，不是就抛错。返回里面加密的那部分，没有就是 null */
-    fun inspect(zip: File): ByteArray? {
+    fun inspect(zip: File): ByteArray? = inspectBackup(zip).secrets
+
+    /** 校验备份包结构、路径安全与元数据，返回加密凭据及是否包含手动导入词库 */
+    fun inspectBackup(zip: File): Inspection {
         val file = try {
             ZipFile(zip)
         } catch (e: IOException) {
@@ -237,15 +283,22 @@ object UserDataManager {
             errorRuntime(R.string.exception_user_data_metadata)
         }
         return file.use { z ->
-            fun read(name: String) = z.getEntry(name)?.let { e -> z.getInputStream(e).use { it.readBytes() } }
-            val metadata = read("metadata.json")
+            ImportedDictBackup.validateZipEntryPaths(z)
+            fun read(name: String, maxBytes: Int) =
+                z.getEntry(name)?.let { e -> ImportedDictBackup.readZipEntryBounded(z, e, maxBytes) }
+            val metadataBytes = read("metadata.json", ImportedDictBackup.MAX_METADATA_BYTES)
             // 电脑的备份里是 manifest.json 和 app/settings.json
-            if (metadata == null && z.getEntry("manifest.json") != null && z.getEntry("app/settings.json") != null)
+            if (metadataBytes == null && z.getEntry("manifest.json") != null && z.getEntry("app/settings.json") != null)
                 errorRuntime(R.string.ifb_backup_from_pc)
-            if (metadata == null) errorRuntime(R.string.exception_user_data_metadata)
-            if (json.decodeFromString<Metadata>(metadata.decodeToString()).packageName != BuildConfig.APPLICATION_ID)
+            if (metadataBytes == null) errorRuntime(R.string.exception_user_data_metadata)
+            val metadata = runCatching { json.decodeFromString<Metadata>(metadataBytes.decodeToString()) }
+                .getOrElse { errorRuntime(R.string.exception_user_data_metadata) }
+            if (metadata.packageName != BuildConfig.APPLICATION_ID)
                 errorRuntime(R.string.exception_user_data_package_name_mismatch)
-            read(BackupSecrets.ENTRY)
+            ImportedDictBackup.validateAndroidBackupEntries(z)
+            val secrets = read(BackupSecrets.ENTRY, ImportedDictBackup.MAX_SECRETS_BYTES)
+            val includesDicts = metadata.includesImportedDicts ?: ImportedDictBackup.zipHasImportedDictArtifacts(z)
+            Inspection(metadata = metadata, secrets = secrets, includesImportedDicts = includesDicts)
         }
     }
 
@@ -265,16 +318,24 @@ object UserDataManager {
         }
         ZipInputStream(src).use { zipStream ->
             withTempDir { tempDir ->
-                val extracted = zipStream.extract(tempDir)
-                val metadataFile = extracted.find { it.name == "metadata.json" }
+                val extracted = ImportedDictBackup.extractZipSafely(zipStream, tempDir)
+                val metadataFile = extracted.find { it.name == "metadata.json" && it.isFile }
                     ?: errorRuntime(R.string.exception_user_data_metadata)
-                val metadata = json.decodeFromString<Metadata>(metadataFile.readText())
+                val metadata = runCatching { json.decodeFromString<Metadata>(metadataFile.readText()) }
+                    .getOrElse { errorRuntime(R.string.exception_user_data_metadata) }
                 if (metadata.packageName != BuildConfig.APPLICATION_ID)
                     errorRuntime(R.string.exception_user_data_package_name_mismatch)
                 val external = File(tempDir, "external")
                 // 旧版备份里可能带着设备号和编译结果
                 File(external, "data/rime/installation.yaml").delete()
                 File(external, "data/rime/build").deleteRecursively()
+                val restoreMode = ImportedDictBackup.resolveRestoreMode(metadata.includesImportedDicts, external)
+                if (restoreMode == ImportedDictBackup.RestoreMode.PRESERVE_LOCAL) {
+                    // 未包含手动导入词库：忽略并移除任何夹带项，保护本机现有词库、分类与派生包
+                    ImportedDictBackup.stripImportedDicts(external)
+                } else {
+                    ImportedDictBackup.stripImportedDictTemps(external)
+                }
                 File(tempDir, "shared_prefs/${mainPrefs.name}").takeIf { it.isFile }?.let { f ->
                     f.writeBytes(PrefsBackup.merge(f.readBytes(), local, fresh?.sync, dropSync = !keepUndo && undoNoSync.isFile))
                 }
@@ -303,6 +364,13 @@ object UserDataManager {
                     dataBasesDir.listFiles { f -> f.name.startsWith("clbdb") }?.forEach { it.delete() }
                 }
                 copyDir(databases, dataBasesDir)
+                if (restoreMode != ImportedDictBackup.RestoreMode.PRESERVE_LOCAL) {
+                    // 恢复会替换整个目录，旧同步记录不能把备份中缺少的词库当成主动删除。
+                    appContext.filesDir.listFiles { _, name ->
+                        name.startsWith("ifboard_settings_sync") && name.endsWith("_imported_dicts.json")
+                    }?.forEach { check(it.delete()) { "无法重置词库同步记录" } }
+                    ImportedDictBackup.clearImportedDicts(externalDir)
+                }
                 copyDir(external, externalDir)
                 WanxiangDict.dropIfMissing(appContext)
                 // 恢复的配置可能比编译结果旧，删掉编译结果让引擎重新准备

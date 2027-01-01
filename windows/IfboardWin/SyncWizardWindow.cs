@@ -10,7 +10,7 @@ using IfboardWin.Services;
 namespace IfboardWin;
 
 /// <summary>
-/// 同步设置向导（规格 A）：
+/// 同步向导（规格 A）：
 /// · 支持主同步方式：Cloudflare 云中转 / 自建中继服务器 / WebDAV / OneDrive / 仅局域网；
 /// · 换方式绝不删除其他方式已经填好的配置；点进去看一眼直接关闭什么都不变；
 /// · 只有「测试并保存成功 / 部署成功 / 确认保存」时才写入 ifb_sync_method；
@@ -20,7 +20,7 @@ public sealed class SyncWizardWindow : Window
 {
     private enum Step { Role, JoinInvite, ChooseMethod, ConfigCloudflare, ConfigSelfHosted, SelfHostedKey, ConfigWebDav, ConfigOneDrive, Backup, Done }
 
-    /// <summary>打开同步设置向导；如果用户实际保存了改动返回 true</summary>
+    /// <summary>打开同步向导；如果用户实际保存了改动返回 true</summary>
     public static bool Run(Window? owner, bool startAtMethodSelect = false, string? directMethod = null)
     {
         var w = new SyncWizardWindow(owner, startAtMethodSelect, directMethod);
@@ -44,7 +44,7 @@ public sealed class SyncWizardWindow : Window
 
     private SyncWizardWindow(Window? owner, bool startAtMethodSelect, string? directMethod)
     {
-        Title = "同步设置向导";
+        Title = "同步向导";
         Owner = owner;
         Width = 600;
         SizeToContent = SizeToContent.Height;
@@ -181,18 +181,18 @@ public sealed class SyncWizardWindow : Window
     {
         _stepBadge.Text = "第 1 步 · 开始";
         _titleText.Text = "配置多设备同步";
-        _subtitleText.Text = "词库、个人设置、剪贴板和文件都会先在本机加密，再在你的电脑和手机之间同步。点进去看看再退出不会改掉任何已有设置。";
+        _subtitleText.Text = "词库、个人设置、剪贴板和文件均在本机加密后同步。未保存的更改不会生效。";
 
         _body.Children.Add(MakeChoiceCard(
             "选择或更换同步方式",
-            "在 Cloudflare 云中转、自建中继服务器、WebDAV、OneDrive 或仅局域网之间选择。换方式不会删除其他方式已经填好的账号或地址。",
+            "支持 Cloudflare、自建中转、WebDAV、OneDrive 和局域网。切换后保留已有配置。",
             "选择方式",
             primary: true,
             onClick: () => ShowStep(Step.ChooseMethod)));
 
         _body.Children.Add(MakeChoiceCard(
             "加入已有设备",
-            "手机或其他电脑已经配好同步了，用手机扫一下二维码，或者粘贴配对信息就能连上。",
+            "扫码或粘贴配对信息，加入已有同步组。",
             "加入",
             primary: false,
             onClick: () => ShowStep(Step.JoinInvite)));
@@ -208,7 +208,7 @@ public sealed class SyncWizardWindow : Window
 
         _body.Children.Add(MakeChoiceCard(
             "让手机来扫",
-            "在这里显示二维码，用已经设置好的手机扫一下，再在手机上点「允许」。",
+            "使用已配对的手机扫码并确认授权。",
             "显示二维码",
             primary: true,
             onClick: () => { if (JoinWindow.ShowCode(this, gives: false)) FinishJoined(); }));
@@ -293,7 +293,7 @@ public sealed class SyncWizardWindow : Window
 
         _stepBadge.Text = "第 2 步 · 选择主同步方式";
         _titleText.Text = "选择一种主同步方式";
-        _subtitleText.Text = $"当前使用：{SyncPolicy.MethodDisplayName(current)}。更换方式会保留其他方式已经填好的账号和地址，随时可以切回。";
+        _subtitleText.Text = $"当前方式：{SyncPolicy.MethodDisplayName(current)}。切换后保留原有账号和地址。";
 
         string StatusTag(string method)
         {
@@ -309,28 +309,28 @@ public sealed class SyncWizardWindow : Window
 
         _body.Children.Add(MakeChoiceCard(
             "Cloudflare 云中转" + StatusTag(SyncPolicy.MethodCloudflare),
-            "免费部署到自己的 Cloudflare 账号，支持实时同步剪贴板、词库、设置与文件，跨网络最省心。",
+            "使用个人 Cloudflare 账号部署，支持跨网络实时同步。",
             "配置 Cloudflare",
             primary: current == SyncPolicy.MethodCloudflare,
             onClick: () => ShowStep(Step.ConfigCloudflare)));
 
         _body.Children.Add(MakeChoiceCard(
             "自建中继服务器" + StatusTag(SyncPolicy.MethodSelfHosted),
-            "使用自己部署的 Ifboard 中继，跨网络同步剪贴板、词库、设置和文件。",
+            "通过自建中转服务器跨网络同步剪贴板、词库、设置和文件。",
             "填写中继地址",
             primary: current == SyncPolicy.MethodSelfHosted,
             onClick: () => ShowStep(Step.ConfigSelfHosted)));
 
         _body.Children.Add(MakeChoiceCard(
             "WebDAV" + StatusTag(SyncPolicy.MethodWebDav),
-            "Koofr、坚果云、自己搭的 Nextcloud / 群晖等，用自己的 WebDAV 服务器同步词库、设置与备份。",
+            "支持 Koofr、坚果云、Nextcloud、群晖等 WebDAV 服务，同步词库、设置和备份。",
             "配置 WebDAV",
             primary: current == SyncPolicy.MethodWebDav,
             onClick: () => ShowStep(Step.ConfigWebDav)));
 
         _body.Children.Add(MakeChoiceCard(
             "OneDrive" + StatusTag(SyncPolicy.MethodOneDrive),
-            "登录微软账号，词库和设置存在 OneDrive 专属应用目录（Ifboard/），不碰你的其他文件。",
+            "使用微软账号登录，仅访问 OneDrive 应用文件夹中的 Ifboard/ 目录。",
             "配置 OneDrive",
             primary: current == SyncPolicy.MethodOneDrive,
             onClick: () => ShowStep(Step.ConfigOneDrive)));
@@ -357,12 +357,12 @@ public sealed class SyncWizardWindow : Window
     {
         _stepBadge.Text = "主同步 · Cloudflare 云中转";
         _titleText.Text = "配置 Cloudflare 云中转";
-        _subtitleText.Text = "部署成功或确认使用已有地址后，才会将主同步切换为 Cloudflare；此时取消不会改变任何设置。";
+        _subtitleText.Text = "部署成功或确认已有地址后生效。取消将保留原设置。";
 
         var deployCard = MakeCard();
         var dCol = new StackPanel();
         dCol.Children.Add(MakeSectionHeading("方式一：一键自动部署"));
-        dCol.Children.Add(MakeHint("1. 没有 Cloudflare 账号可先免费注册。\n2. 点「打开令牌页面」，权限已帮你勾好，直接拉到底部创建并复制令牌。\n3. 把令牌粘贴到下面，点「开始部署」。令牌只在这一次部署里用，用完立刻清空。"));
+        dCol.Children.Add(MakeHint("1. 注册或登录 Cloudflare。\n2. 打开令牌页面，核对权限后创建并复制令牌。\n3. 粘贴令牌并选择「开始部署」。令牌仅用于本次部署，用后清除。"));
 
         var linkRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 10) };
         var signUpBtn = MakeButton("注册 Cloudflare", primary: false);
@@ -382,7 +382,7 @@ public sealed class SyncWizardWindow : Window
         dCol.Children.Add(tokenBox);
 
         var accountPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 8) };
-        accountPanel.Children.Add(MakeFieldLabel("检测到多个账号，请选择要部署到哪一个"));
+        accountPanel.Children.Add(MakeFieldLabel("请选择部署账号"));
         var accountCombo = new ComboBox { DisplayMemberPath = "Name", Padding = new Thickness(8, 6, 8, 6) };
         _accountCombo = accountCombo;
         accountPanel.Children.Add(accountCombo);
@@ -392,7 +392,7 @@ public sealed class SyncWizardWindow : Window
         statusText.Visibility = Visibility.Collapsed;
         var deployBtnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
         var deployBtn = MakeButton("开始部署", primary: true);
-        var skipWaitBtn = MakeButton("先继续，稍后会自动连上", primary: false);
+        var skipWaitBtn = MakeButton("继续，稍后自动连接", primary: false);
         skipWaitBtn.Margin = new Thickness(8, 0, 0, 0);
         skipWaitBtn.Visibility = Visibility.Collapsed;
         deployBtnRow.Children.Add(deployBtn);
@@ -447,7 +447,7 @@ public sealed class SyncWizardWindow : Window
                         accountCombo.ItemsSource = accounts;
                         accountCombo.SelectedIndex = 0;
                         accountPanel.Visibility = Visibility.Visible;
-                        statusText.Text = "选好账号后，再点一次「开始部署」。";
+                        statusText.Text = "选择账号后再次点击「开始部署」。";
                         keepTokenForAccountPick = true;
                         return;
                     }
@@ -564,7 +564,7 @@ public sealed class SyncWizardWindow : Window
             var url = selfHosted ? SyncInvite.ServerOrigin(raw) : ClipboardSyncService.NormalizeRelayUrl(raw);
             if (url == null || SyncInvite.IsSelfHosted(url))
             {
-                urlStatus.Text = selfHosted ? "请只填写服务器域名，可带端口，不要附加路径或密钥。公网服务器必须用 HTTPS。" : "请检查中继地址和所选同步方式。";
+                urlStatus.Text = selfHosted ? "请输入域名及可选端口，不含路径和密钥。公网服务器须使用 HTTPS。" : "请检查中继地址和所选同步方式。";
                 urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
                 urlStatus.Visibility = Visibility.Visible;
                 return;
@@ -585,7 +585,7 @@ public sealed class SyncWizardWindow : Window
                 ct.ThrowIfCancellationRequested();
                 if (!ok)
                 {
-                    urlStatus.Text = selfHosted ? "未能验证 Ifboard 中继，请检查域名、网络和服务器版本。" : "连不上这个地址。请检查网址有没有写错，或者等部署完成再试。";
+                    urlStatus.Text = selfHosted ? "未能验证 Ifboard 中继，请检查域名、网络和服务器版本。" : "无法连接，请核对地址或等待部署完成后重试。";
                     urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
                     return;
                 }
@@ -686,7 +686,7 @@ public sealed class SyncWizardWindow : Window
     {
         _stepBadge.Text = "主同步 · WebDAV";
         _titleText.Text = "配置 WebDAV 同步";
-        _subtitleText.Text = "Koofr、坚果云、自己搭的 Nextcloud / 群晖等。测试通过并保存后才会切换主同步，已有的 Cloudflare 和 OneDrive 配置都会保留。";
+        _subtitleText.Text = "支持坚果云、Koofr、Nextcloud 和群晖等服务。测试并保存后生效，保留已有配置。";
 
         var cfg = WebDavService.LoadConfig();
         var (card, readConfig, status) = BuildWebDavFormCard(cfg, "WizMainDavProv");
@@ -742,13 +742,13 @@ public sealed class SyncWizardWindow : Window
     {
         _stepBadge.Text = "主同步 · OneDrive";
         _titleText.Text = "配置 OneDrive 同步";
-        _subtitleText.Text = "词库、设置和备份会保存在 OneDrive 应用文件夹下的 Ifboard/ 目录中，不碰你的其他文件。测试通过并保存后才会切换主同步。";
+        _subtitleText.Text = "仅访问 OneDrive 应用文件夹中的 Ifboard/ 目录。测试并保存后生效。";
 
         var card = MakeCard();
         var col = new StackPanel();
         var od = OneDriveService.Current;
         var acctText = MakeSectionHeading(od != null ? $"当前已登录：{od.Account}" : "尚未登录微软账号");
-        var hint = MakeHint("点「登录 OneDrive」后按提示在浏览器输入验证码即可。其他设备登录同一个微软账号即可互通。");
+        var hint = MakeHint("请在浏览器中输入验证码，各设备需使用同一微软账号。");
         var status = MakeHint("");
         status.Visibility = Visibility.Collapsed;
 
@@ -777,7 +777,7 @@ public sealed class SyncWizardWindow : Window
             saveBtn.IsEnabled = cur != null;
             if (cur != null)
             {
-                status.Text = "登录成功，点击下方「测试并保存」即可启用 OneDrive 主同步。";
+                status.Text = "登录成功。选择「测试并保存」启用 OneDrive 主同步。";
                 status.Foreground = (Brush)FindResource("WpSageBrush");
                 status.Visibility = Visibility.Visible;
             }
@@ -826,7 +826,7 @@ public sealed class SyncWizardWindow : Window
         var currentBackup = SyncPolicy.ResolveBackupMethod();
         _stepBadge.Text = "第 3 步 · 备用同步（可选）";
         _titleText.Text = "配置备用同步（可跳过）";
-        _subtitleText.Text = $"当前主同步是「{SyncPolicy.MethodDisplayName(primary)}」。你可以额外选一个备用通道：主同步连不上时自动改走备用，平时每 7 天顺带同步一次。";
+        _subtitleText.Text = $"主同步：{SyncPolicy.MethodDisplayName(primary)}。主同步不可用时自动使用备用方式，平时每 7 天同步一次。";
 
         var segCard = MakeCard();
         var segCol = new StackPanel();
@@ -1006,7 +1006,7 @@ public sealed class SyncWizardWindow : Window
             {
                 if (ClipboardSyncService.CopySensitiveText(invite))
                 {
-                    copyHint.Text = $"已复制（不会记入剪贴板历史，也不会同步） · 钥匙指纹：{fp}";
+                    copyHint.Text = $"已复制，不记录、不参与同步 · 密钥指纹：{fp}";
                     copyHint.Foreground = (Brush)FindResource("WpSageBrush");
                 }
             }

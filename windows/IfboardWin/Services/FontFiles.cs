@@ -84,8 +84,40 @@ public static class FontFiles
                || string.Equals(Core(wanted), Core(actual), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>拆开「PingFang SC:bold, Segoe UI:30:39」：家族名，加上要的粗细（没写是 null）</summary>
-    public static IEnumerable<(string Family, int? Weight)> ParseFaces(string? faces)
+    /// <summary>一条字体配置：家族名、可选粗细、以及生效的 Unicode 码点范围（与引擎 d2d.cpp 一致）</summary>
+    public sealed record FaceSpec(string Family, int? Weight, uint First = 0, uint Last = 0x10FFFF)
+    {
+        public bool IsFullRange => First == 0 && Last >= 0x10FFFF;
+        public bool Covers(int codePoint) => (uint)codePoint >= First && (uint)codePoint <= Last;
+        public bool CoversAny(string text)
+        {
+            foreach (var rune in text.EnumerateRunes())
+                if (Covers(rune.Value)) return true;
+            return false;
+        }
+    }
+
+    private static readonly HashSet<string> FontStyleOrStretchTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "normal", "italic", "oblique",
+        "undefined", "ultra_condensed", "extra_condensed", "condensed", "semi_condensed",
+        "normal_stretch", "medium_stretch", "semi_expanded", "expanded", "extra_expanded", "ultra_expanded"
+    };
+
+    private static int? ParseWeightTag(string tag) =>
+        tag.Trim().ToLowerInvariant().Replace("ultra_", "extra_").Replace("demi_", "semi_") switch
+        {
+            "thin" => 100, "extra_light" => 200, "light" => 300, "semi_light" => 350, "normal" => 400, "medium" => 500,
+            "semi_bold" => 600, "bold" => 700, "extra_bold" => 800, "black" or "heavy" or "extra_black" => 900, _ => null
+        };
+
+    private static bool IsHexToken(string s) => s.Length > 0 && s.All(Uri.IsHexDigit);
+
+    private static uint ParseHexOr(string s, uint fallback) =>
+        uint.TryParse(s, System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+
+    /// <summary>拆开「PingFang SC:bold, Segoe UI:30:39, SimSun:20000:2ffff」：家族名、粗细及生效码点范围</summary>
+    public static IEnumerable<FaceSpec> ParseFaceSpecs(string? faces)
     {
         foreach (var part in (faces ?? "").Split(','))
         {
@@ -93,15 +125,37 @@ public static class FontFiles
             var family = bits[0].Trim();
             if (family.Length == 0) continue;
             int? weight = null;
-            foreach (var b in bits.Skip(1))
-                weight ??= b.Trim().ToLowerInvariant().Replace("ultra_", "extra_").Replace("demi_", "semi_") switch
+            var rangeParts = new List<string>();
+            foreach (var raw in bits.Skip(1))
+            {
+                var token = raw.Trim();
+                var w = ParseWeightTag(token);
+                if (w != null)
                 {
-                    "thin" => 100, "extra_light" => 200, "light" => 300, "semi_light" => 350, "medium" => 500,
-                    "semi_bold" => 600, "bold" => 700, "extra_bold" => 800, "black" or "heavy" or "extra_black" => 900, _ => null
-                };
-            yield return (family, weight);
+                    weight = w;
+                    continue;
+                }
+                if (FontStyleOrStretchTags.Contains(token)) continue;
+                // 与引擎 styleorweight 正则一致：含非十六进制字符的修饰符不作为码点范围
+                if (token.Length == 0 || IsHexToken(token)) rangeParts.Add(token);
+            }
+            uint first = 0, last = 0x10FFFF;
+            if (rangeParts.Count == 1)
+            {
+                first = rangeParts[0].Length == 0 ? 0u : ParseHexOr(rangeParts[0], 0u);
+            }
+            else if (rangeParts.Count >= 2)
+            {
+                first = rangeParts[0].Length == 0 ? 0u : ParseHexOr(rangeParts[0], 0u);
+                last = rangeParts[1].Length == 0 ? 0x10FFFFu : ParseHexOr(rangeParts[1], 0x10FFFFu);
+            }
+            yield return new FaceSpec(family, weight, first, last);
         }
     }
+
+    /// <summary>拆开「PingFang SC:bold, Segoe UI:30:39」：家族名，加上要的粗细（没写是 null）</summary>
+    public static IEnumerable<(string Family, int? Weight)> ParseFaces(string? faces) =>
+        ParseFaceSpecs(faces).Select(f => (f.Family, f.Weight));
 
     // ---------------------------------------------------------------- 这台电脑装了哪些
 

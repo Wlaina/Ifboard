@@ -301,7 +301,7 @@ public static class WanxiangDictService
         CancellationToken ct = default)
     {
         if (!IsSha256(remote.Sha256))
-            throw new InvalidDataException($"有新版 v{remote.Version}，但没拿到校验信息，没法确认下载的文件是不是完好，为了安全先不更新。过一会儿再试。");
+            throw new InvalidDataException($"新版本 v{remote.Version} 缺少校验信息，已暂停更新。");
 
         var targetRime = rimeDir ?? Paths.RimeUserDir;
         var dictDir = Path.Combine(targetRime, DirName);

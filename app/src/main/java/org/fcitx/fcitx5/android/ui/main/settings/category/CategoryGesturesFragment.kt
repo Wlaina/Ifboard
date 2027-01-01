@@ -39,8 +39,8 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
             addManaged(kb, "glide_typing", "glide_sensitivity", "glide_typing_trail", "ifb_glide_delete_word")
             addPreference(SwitchPreferenceCompat(screen.context).apply {
                 key = GlideLearner.PREF
-                title = "记住滑错的词"
-                summary = "滑出来不对，删掉改成想要的词，下次同样滑就先出它"
+                title = "学习滑行输入纠正结果"
+                summary = "优先显示手动纠正后的词"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 setDefaultValue(true)
@@ -57,8 +57,8 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
             // 「往哪边滑」和「每个键滑出什么」在同一页里调
             addKeyedPreference(
                 key = "ifb_keys_swipe_actions",
-                title = "按键上滑 / 下滑",
-                summary = "字母键滑出符号，也能给每个键指定动作或文字"
+                title = "按键上下滑动",
+                summary = "自定义滑动动作、符号和文字"
             ) {
                 navigateWithAnim(SettingsRoute.KeySwipe)
             }
@@ -93,7 +93,7 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
         val app = context?.applicationContext ?: return
         lifecycleScope.launch {
             val n = withContext(Dispatchers.IO) { GlideTyping.learnedCount(app) }
-            clearGlidePref?.summary = if (n == 0) "还没有学到词" else "已学到 $n 个词"
+            clearGlidePref?.summary = if (n == 0) "暂无学习记录" else "已学到 $n 个词"
         }
     }
 

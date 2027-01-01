@@ -37,7 +37,7 @@ internal sealed class JoinWindow : Window
     }
 
     private const string Expired = "这个二维码已经过期。请在那台设备上点「换一个码」。";
-    private const string Unreachable = "连不上那台设备。可能是二维码已经用过或过期，也可能两台设备不在同一个 Wi-Fi。" +
+    private const string Unreachable = "无法连接。请检查二维码是否失效，以及两台设备是否连接同一 Wi-Fi。" +
         "有的 Wi-Fi（酒店、公司、访客网络）不让设备互相连接，这时请改用粘贴配对信息。";
 
     private readonly StackPanel _panel = new() { Margin = new Thickness(28, 24, 28, 24) };
@@ -148,17 +148,17 @@ internal sealed class JoinWindow : Window
     {
         var t = JoinTicket.Parse(text, out var problem);
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (t == null) Failed(problem == JoinTicket.Problem.TooNew ? "那台设备的 Ifboard 版本更新，这台要先升级。" : "内容不完整，请重新复制一次。");
+        if (t == null) Failed(problem == JoinTicket.Problem.TooNew ? "另一台设备的版本较新，请先更新本机 Ifboard。" : "内容不完整，请重新复制一次。");
         // 差十分钟以上才不试：两台设备的钟可能不一样准
         else if (t.Expired(now - 10 * 60_000)) Failed(Expired);
-        else if (!t.Gives && !ClipboardSyncService.IsPaired) Failed("两台设备都还没有设置过同步。先在其中一台上选「这是第一台设备」，设置好再来。");
+        else if (!t.Gives && !ClipboardSyncService.IsPaired) Failed("请先在一台设备上选择「这是第一台设备」并完成配置。");
         else if (t.Gives && ClipboardSyncService.IsPaired) ConfirmReplace(() => Connect(t));
         else Connect(t);
     }
 
     private void ConfirmReplace(Action onYes)
     {
-        Page("换成那台设备的配对？", "这台已经配对过了。继续的话，会改用那台设备的配对信息，和原来那些设备的同步会断开。");
+        Page("更换配对信息？", "更换后将断开与原设备组的同步连接。");
         Buttons(("取消", false, Close), ("继续", true, onYes));
     }
 
@@ -181,8 +181,8 @@ internal sealed class JoinWindow : Window
     private void ShowPage(bool gives)
     {
         Page(gives ? "用新手机扫这个码" : "用设置好的手机扫这个码",
-            gives ? "在新手机上打开 Ifboard 的「同步设置向导」，选「我已经在别的设备上设置过」，再点「扫一扫」。"
-                : "在已经设置好的手机上打开 Ifboard 的「同步设置向导」，选「再加一台设备」，再点「扫一扫」。");
+            gives ? "请在新设备的「同步向导」中选择「已有同步设备 → 扫一扫」。"
+                : "在已经设置好的手机上打开 Ifboard 的「同步向导」，选「添加设备」，再点「扫一扫」。");
         var settings = AppSettingsService.Load();
         // 只有免费中转的地址能放进二维码；自建中继的地址里有访问密钥
         var relay = gives && SyncPolicy.ResolvePrimaryMethod(settings) == SyncPolicy.MethodCloudflare &&
@@ -194,7 +194,7 @@ internal sealed class JoinWindow : Window
             var ticket = host.Ticket();
             if (ticket.Lan.Count == 0 && relay == null)
             {
-                Failed("这台电脑没有连上网络。连到和另一台设备同一个网络再试。");
+                Failed("请将两台设备连接至同一网络后重试。");
                 return;
             }
             var text = ticket.Text();
@@ -202,11 +202,11 @@ internal sealed class JoinWindow : Window
             var left = Note("");
             left.TextAlignment = TextAlignment.Center;
             left.FontSize = 15;
-            Note("这个码能让别的设备加入你的同步，别截图发给别人。用过一次、过了 5 分钟或关掉窗口，它就作废。");
+            Note("二维码仅限本人设备使用，请勿分享。使用一次、超过 5 分钟或关闭窗口后失效。");
             var copied = Note("另一台设备不能扫码（比如也是电脑）：点「复制」，粘贴到那台的「输入配对信息」里。");
             Buttons(
                 ("复制", false, () => copied.Text = ClipboardSyncService.CopySensitiveText(text)
-                    ? "已复制，粘贴到另一台设备的「输入配对信息」里。这串字不会进剪贴板历史，也不会同步出去。"
+                    ? "配对信息已复制，请在另一台设备上粘贴。此内容不记录、不参与同步。"
                     : "复制失败，请再点一次。"),
                 ("关闭", true, Close));
 
@@ -236,8 +236,8 @@ internal sealed class JoinWindow : Window
     private async Task GivePeerAsync(JoinSession s, CancellationToken ct)
     {
         var answer = new TaskCompletionSource<bool>();
-        Page($"让「{s.PeerName}」加入？", "允许以后，它能看到你同步的剪贴板、词库和文件。");
-        Card($"核对数字  {s.Code}", "那台设备上显示的数字应该一样。不一样，或者不是你自己的设备，就不要允许。");
+        Page($"让「{s.PeerName}」加入？", "授权后，该设备可访问同步的剪贴板、词库和文件。");
+        Card($"核对数字  {s.Code}", "请核对两台设备上的数字。数字不一致或设备非本人所有时，请拒绝。");
         Buttons(("不允许", false, () => answer.TrySetResult(false)), ("允许", true, () => answer.TrySetResult(true)));
         bool ok;
         try { ok = await answer.Task.WaitAsync(JoinFlow.Decide, ct); }
@@ -262,7 +262,7 @@ internal sealed class JoinWindow : Window
         {
             s.Close();
             // 配对信息可能已经送到，只是回话没收到
-            Page("连接断开了", $"「{s.PeerName}」可能已经加入，看那台设备上的提示。没有加入的话，再来一次。");
+            Page("连接断开了", $"请在「{s.PeerName}」上确认是否已加入，未加入时可重试。");
             Buttons(("关闭", true, Close));
             return;
         }
@@ -272,13 +272,13 @@ internal sealed class JoinWindow : Window
             Failed($"「{s.PeerName}」没有加入成功，原因看那台设备上的提示。");
             return;
         }
-        Page($"「{s.PeerName}」已经加入", "它会问要不要把这台的设置搬过去。选好之前，先别关掉这个窗口。");
+        Page($"「{s.PeerName}」已经加入", "等待对方选择是否迁移设置，请勿关闭此窗口。");
         var st = Note("");
         var moved = await JoinFlow.ServeAsync(s,
             (kind, _) => MoveSettings.PackAsync(kind == JoinFlow.Full, ct),
             p => st.Text = p == 0 ? "正在整理设置和词库…" : $"正在搬过去 {p}%", ct);
         ct.ThrowIfCancellationRequested();
-        Page("好了", moved ? $"设置已经搬到「{s.PeerName}」。" : $"「{s.PeerName}」已经加入同步。");
+        Page("完成", moved ? $"设置已经搬到「{s.PeerName}」。" : $"「{s.PeerName}」已经加入同步。");
         Buttons(("完成", true, Close));
     }
 
@@ -315,7 +315,7 @@ internal sealed class JoinWindow : Window
         catch (IOException)
         {
             s.Close();
-            Done(login, $"这台电脑已经加入同步，但和「{s.PeerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。");
+            Done(login, $"已加入同步，与「{s.PeerName}」的连接中断，设置未迁移。", "可通过备份与恢复迁移设置。");
             return;
         }
         await AskMoveAsync(s, login, ct);
@@ -327,8 +327,8 @@ internal sealed class JoinWindow : Window
         var method = i.Method is SyncPolicy.MethodCloudflare or SyncPolicy.MethodSelfHosted or SyncPolicy.MethodWebDav or SyncPolicy.MethodOneDrive ? i.Method : SyncPolicy.MethodLan;
         if (SyncPolicy.IsRelay(method))
         {
-            if (i.Relay == null) throw new InvalidOperationException("那台设备没有给中转地址，什么都没有改。");
-            if (!await RelayDeployer.CheckAddressAsync(i.Relay, ct)) throw new InvalidOperationException("这台电脑连不上中转地址，什么都没有改。检查网络后再试一次。");
+            if (i.Relay == null) throw new InvalidOperationException("未收到中转地址，原配置已保留。");
+            if (!await RelayDeployer.CheckAddressAsync(i.Relay, ct)) throw new InvalidOperationException("无法连接中转服务器，原配置已保留。请检查网络后重试。");
         }
         if (ClipboardSyncService.CurrentPairingCode() != i.Code) ClipboardSyncService.SetPairing(i.Code);
         var s = AppSettingsService.Load();
@@ -360,13 +360,13 @@ internal sealed class JoinWindow : Window
         var answer = new TaskCompletionSource<bool>();
         Page("已经加入", $"要把「{s.PeerName}」上的设置也搬过来吗？只搬这一次，以后各用各的。");
         Card("会搬过来", full
-            ? "输入方案、模糊音、皮肤、主色、短语、自己导入的词库和学过的词。会换掉这台现在的设置，换之前自动存一份，不满意可以换回来。"
-            : "模糊音、全拼还是双拼、主色、自动同步的时间，还有学过的词、短语和个人补全词条。词是加进来的，这台原来的词还在。搬之前自动存一份，不满意可以换回来。");
-        var row = Buttons(("不用", false, () => answer.TrySetResult(false)), ("搬过来", true, () => answer.TrySetResult(true)));
+            ? "将覆盖本机输入方案、模糊音、皮肤、主色、短语、导入词库和已学习词条。操作前自动备份，支持撤销。"
+            : "迁移模糊音、拼音方案、主色、同步时间、已学习词条、短语和个人补全词条。合并时保留本机词条。");
+        var row = Buttons(("跳过", false, () => answer.TrySetResult(false)), ("搬过来", true, () => answer.TrySetResult(true)));
         if (!await answer.Task.WaitAsync(ct))
         {
             await JoinFlow.ByeAsync(s);
-            Done(login, "这台电脑已经加入同步。");
+            Done(login, "已加入同步。");
             return;
         }
         _panel.Children.Remove(row);
@@ -375,22 +375,22 @@ internal sealed class JoinWindow : Window
         {
             var data = await JoinFlow.FetchAsync(s, full ? JoinFlow.Full : JoinFlow.Shared, p => st.Text = $"正在搬过来 {p}%", ct);
             await JoinFlow.ByeAsync(s);
-            st.Text = "正在换上，请不要关掉窗口…";
+            st.Text = "正在应用设置，请勿关闭窗口…";
             _locked = true;
             var left = await MoveSettings.ApplyAsync(full, data, CancellationToken.None);
             WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, AppSettingsService.Load());
             _locked = false;
             Done(login, left.Count == 0 ? "设置已经搬过来了。" : $"设置已经搬过来，除了：{string.Join("、", left)}。",
-                "不满意的话，在「备份与恢复」里点「换回去」。");
+                "可在「备份与恢复」中撤销迁移。");
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             _locked = false;
             s.Close();
             if (e is MoveSettings.HalfwayException)
-                Done(login, $"这台电脑已经加入同步，但设置只搬了一部分：{e.Message}", "想回到搬之前的样子，在「备份与恢复」里点「换回去」。");
+                Done(login, $"已加入同步，部分设置迁移失败：{e.Message}", "可在「备份与恢复」中撤销迁移。");
             else
-                Done(login, $"这台电脑已经加入同步，但设置没有搬过来：{e.Message}", "可以在那台设备上备份，再到这台恢复。");
+                Done(login, $"已加入同步，设置迁移失败：{e.Message}", "可通过备份与恢复迁移设置。");
         }
         finally
         {
@@ -400,14 +400,14 @@ internal sealed class JoinWindow : Window
 
     private void Done(string? login, string text, string more = "")
     {
-        Page("好了", more.Length == 0 ? text : text + "\n" + more);
+        Page("完成", more.Length == 0 ? text : text + "\n" + more);
         if (login == null)
         {
             Buttons(("完成", true, Close));
             return;
         }
         var name = SyncPolicy.MethodDisplayName(login);
-        Note($"那台设备用的是 {name}。在这台上也登录同一个账号，不在同一个 Wi-Fi 时才能同步。");
+        Note($"对方使用 {name}，跨网络同步需登录同一账号。");
         Buttons(("以后再说", false, Close), ($"登录 {name}", true, () =>
         {
             _login = login;

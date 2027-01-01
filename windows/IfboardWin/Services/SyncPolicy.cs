@@ -196,7 +196,7 @@ public static class SyncPolicy
             return new(false, false, "WebDAV 服务器地址格式不对，请填写完整网址（例如 https://dav.example.com/dav/）。");
 
         if (!string.IsNullOrEmpty(uri.UserInfo))
-            return new(false, false, "服务器地址里不要包含账号和密码，请填在下方的账号密码栏中。");
+            return new(false, false, "服务器地址不能包含账号和密码，请在相应字段中填写。");
 
         if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
             return new(true, false, null);

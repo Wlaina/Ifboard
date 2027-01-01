@@ -243,7 +243,7 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
         if (learn) {
             val head = before.dropLast(word.length + 1).trimEnd(' ')
             val sentenceStart = head.isEmpty() || head.last() in ".!?\n。！？"
-            org.fcitx.fcitx5.android.ifboard.WordLearner.learn(word, sentenceStart)
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onEnglishSpaceWord(service, word, sentenceStart)
         }
         val typed = EnglishTapCorrector.take(word)
         if (!correct || known) return

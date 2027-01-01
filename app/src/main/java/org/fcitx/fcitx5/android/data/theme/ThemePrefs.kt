@@ -204,6 +204,8 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
     val gridKeyShape = enumList(R.string.ifb_grid_key_shape, "ifb_grid_key_shape", GridKeyShape.Square)
 
     /** 九宫格数字键盘：逗号、句号和数字键一样宽。默认关，是 Gboard 的排法；只给需要的人开 */
+    val t9SwapReturn = switch(R.string.ifb_t9_swap_return, "ifb_t9_swap_return", true)
+    val englishCompactLayout = switch(R.string.ifb_english_compact_layout, "ifb_english_compact_layout", false)
     val numberPadWidePunct = switch(R.string.ifb_number_pad_wide_punct, "ifb_number_pad_wide_punct", false)
 
     val keyRadius = int(

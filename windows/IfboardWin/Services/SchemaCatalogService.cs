@@ -84,11 +84,6 @@ public static class SchemaCatalogService
         "installation.yaml", "user.yaml", "default.yaml", "default.custom.yaml", "weasel.yaml", "weasel.custom.yaml"
     };
 
-    private static readonly HashSet<string> AllowedImportExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".yaml", ".txt", ".lua", ".json", ".ocd2", ".db", ".gram", ".bin"
-    };
-
     public static string InstalledMetaFile(string? dataDir = null) =>
         Path.Combine(dataDir ?? Paths.IfboardDataDir, "schemas_installed.json");
 
@@ -534,88 +529,23 @@ public static class SchemaCatalogService
 
     // ---------------------------------------------------------------- 本地导入方案（zip / yaml）
 
-    public sealed record ImportSchemaResult(List<string> SchemaIds, int FileCount, int BackedUpCount);
+    public sealed record ImportSchemaResult(
+        List<string> SchemaIds,
+        int FileCount,
+        int BackedUpCount,
+        List<string>? SkippedFiles = null,
+        SchemaPackService.ImportedPack? Pack = null,
+        string? DefaultSchema = null);
 
     public static ImportSchemaResult ImportFromFile(string sourcePath, string? rimeDir = null)
     {
-        var targetDir = rimeDir ?? Paths.RimeUserDir;
-        Directory.CreateDirectory(targetDir);
-        var staging = Path.Combine(Path.GetTempPath(), $"ifb-import-schema-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(staging);
-
-        try
-        {
-            if (sourcePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            {
-                using var zip = ZipFile.OpenRead(sourcePath);
-                var rootFull = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
-                foreach (var e in zip.Entries)
-                {
-                    if (string.IsNullOrEmpty(e.Name)) continue;
-                    var dest = Path.GetFullPath(Path.Combine(staging, e.FullName.Replace('\\', '/')));
-                    if (!dest.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException($"方案包里包含不安全路径：{e.FullName}");
-                    if (!AllowedImportExtensions.Contains(Path.GetExtension(dest))) continue;
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                    e.ExtractToFile(dest, overwrite: true);
-                }
-            }
-            else
-            {
-                var name = Path.GetFileName(sourcePath);
-                if (!AllowedImportExtensions.Contains(Path.GetExtension(name)))
-                    throw new InvalidOperationException("只支持导入 .zip 方案包或 .schema.yaml / .yaml 文件。");
-                File.Copy(sourcePath, Path.Combine(staging, name), overwrite: true);
-            }
-
-            var schemas = Directory.GetFiles(staging, "*.schema.yaml", SearchOption.AllDirectories);
-            if (schemas.Length == 0)
-                throw new InvalidDataException("没有找到输入方案文件（*.schema.yaml）。");
-
-            var root = schemas
-                .OrderBy(p => Path.GetRelativePath(staging, p).Count(c => c == Path.DirectorySeparatorChar || c == '/'))
-                .Select(Path.GetDirectoryName)
-                .First()!;
-
-            var bakDir = Path.Combine(targetDir, "ifb_import_backup", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
-            var fileCount = 0;
-            var backedUp = 0;
-            using (var swap = new SafeFileReplacer.FileSwapSession())
-            {
-                foreach (var src in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
-                {
-                    var rel = Path.GetRelativePath(root, src).Replace('\\', '/');
-                    var top = rel.Contains('/') ? rel[..rel.IndexOf('/')] : rel;
-                    if (ProtectedFiles.Contains(rel) || top.Equals("build", StringComparison.OrdinalIgnoreCase) ||
-                        top.Equals("sync", StringComparison.OrdinalIgnoreCase) || top.EndsWith(".userdb", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    var dst = Path.Combine(targetDir, rel.Replace('/', Path.DirectorySeparatorChar));
-                    if (File.Exists(dst))
-                    {
-                        var bak = Path.Combine(bakDir, rel.Replace('/', Path.DirectorySeparatorChar));
-                        Directory.CreateDirectory(Path.GetDirectoryName(bak)!);
-                        File.Copy(dst, bak, overwrite: true);
-                        backedUp++;
-                    }
-                    swap.StageCopy(src, dst);
-                    fileCount++;
-                }
-                swap.Apply();
-                swap.Commit();
-            }
-
-            var ids = Directory.GetFiles(root, "*.schema.yaml", SearchOption.TopDirectoryOnly)
-                .Select(p => Path.GetFileName(p)[..^".schema.yaml".Length])
-                .Where(id => !RimeSchemaCatalog.HelperOnly.Contains(id))
-                .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            return new ImportSchemaResult(ids, fileCount, backedUp);
-        }
-        finally
-        {
-            try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); } catch { }
-        }
+        var res = SchemaPackService.ImportFromFile(sourcePath, rimeDir);
+        return new ImportSchemaResult(
+            res.Schemas,
+            res.FileCount,
+            res.BackedUpCount,
+            res.Skipped,
+            res.Pack,
+            res.DefaultSchema);
     }
 }

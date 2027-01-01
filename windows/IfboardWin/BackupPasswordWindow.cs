@@ -19,7 +19,11 @@ public static class BackupPasswordWindow
     /// 备份前询问是否加密带上配对、同步密码与登录信息。
     /// 返回 null 表示用户取消（不执行任何备份操作）。
     /// </summary>
-    public static BackupOptions? AskBackupOptions(Window? owner, string title = "备份选项")
+    public static BackupOptions? AskBackupOptions(
+        Window? owner,
+        string title = "备份选项",
+        bool includeImportedDicts = BackupService.DefaultBackupImportedDicts,
+        bool cloud = false)
     {
         // 没配对也没登录过，没什么好问的
         if (BackupSecrets.CollectFromMachine(AppSettingsService.Load()).IsEmpty) return new BackupOptions(false, null);
@@ -50,7 +54,7 @@ public static class BackupPasswordWindow
         {
             Content = new TextBlock
             {
-                Text = "带上配对、同步密码和登录",
+                Text = "包含配对、同步密码和登录信息",
                 FontSize = 14,
                 FontWeight = FontWeights.Medium,
                 Foreground = (Brush)dlg.FindResource("WpTextBrush"),
@@ -64,7 +68,14 @@ public static class BackupPasswordWindow
 
         cardPanel.Children.Add(new TextBlock
         {
-            Text = "换电脑后不用重新配对和登录。会用下面的密码加密，忘了密码就只能重新登录。",
+            Text = "凭据使用备份密码加密。忘记密码后需重新登录。",
+            Style = (Style)dlg.FindResource("HintTextStyle"),
+            Margin = new Thickness(0, 6, 0, 0)
+        });
+
+        cardPanel.Children.Add(new TextBlock
+        {
+            Text = BackupService.ExportDictNotice(includeImportedDicts, cloud),
             Style = (Style)dlg.FindResource("HintTextStyle"),
             Margin = new Thickness(0, 6, 0, 0)
         });
@@ -198,7 +209,7 @@ public static class BackupPasswordWindow
     /// 恢复时发现备份包内含加密凭据：要求输入密码解开，或选择跳过这部分、或取消整次恢复。
     /// 密码验证通过并解开后才会关闭窗口返回载荷；取消则不修改任何本机文件。
     /// </summary>
-    public static RestoreSecretsDecision AskRestorePassword(Window? owner, byte[] secretsBlob)
+    public static RestoreSecretsDecision AskRestorePassword(Window? owner, byte[] secretsBlob, bool? includesImportedDicts = null)
     {
         var decision = new RestoreSecretsDecision(Cancel: true, Payload: null);
         var dlg = CreateDialogWindow(owner, "输入备份密码", width: 460);
@@ -213,9 +224,12 @@ public static class BackupPasswordWindow
             Foreground = (Brush)dlg.FindResource("WpTextBrush"),
             Margin = new Thickness(0, 0, 0, 8)
         });
+        var restoreHint = "输入备份密码将覆盖本机配对、同步密码和登录信息。跳过则保留本机凭据。";
+        if (includesImportedDicts.HasValue)
+            restoreHint += "\n" + BackupService.RestoreDictNotice(includesImportedDicts.Value);
         root.Children.Add(new TextBlock
         {
-            Text = "这份备份带着配对、同步密码和登录。输入备份时设的密码，就会换成备份里的；跳过则保留这台电脑现在的。",
+            Text = restoreHint,
             Style = (Style)dlg.FindResource("HintTextStyle"),
             Margin = new Thickness(0, 0, 0, 14)
         });

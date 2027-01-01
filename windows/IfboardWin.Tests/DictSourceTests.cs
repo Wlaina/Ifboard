@@ -105,10 +105,10 @@ public class DictSourceTests
     public void WanxiangIgnoresOddRedirects(string to) => Assert.Null(WanxiangDictService.VersionFromReleaseUrl(to));
 
     [Theory]
-    [InlineData(403, "次数用完")]
-    [InlineData(429, "次数用完")]
-    [InlineData(500, "没连上")]
-    [InlineData(0, "没连上")]
+    [InlineData(403, "请求已达上限")]
+    [InlineData(429, "请求已达上限")]
+    [InlineData(500, "无法连接 GitHub")]
+    [InlineData(0, "无法连接 GitHub")]
     public async Task EverythingDownGivesPlainWords(int github, string expected)
     {
         using var http = new HttpClient(new Net(url => github != 0 && url.StartsWith("https://api.github.com/") ? Code(github) : null));
@@ -124,7 +124,7 @@ public class DictSourceTests
                 var text = NetErrors.Describe(ex);
                 AssertPlain(text);
                 Assert.Contains(expected, text);
-                Assert.Contains("备用源也没连上", text);
+                Assert.Contains("备用源不可用", text);
             }
         }
         finally { Directory.Delete(dir, recursive: true); }
@@ -232,7 +232,8 @@ public class DictSourceTests
                 : url == RimeIceDictUpdater.CommitFeed ? githubPageUp ? Ok(Feed) : null
                 : url == RimeIceDictUpdater.JsDelivrVersions ? Ok("""{"versions":[{"version":"2026.06.30"},{"version":"2026.12.20"},{"version":"nightly"}]}""")
                 : url == $"{RimeIceDictUpdater.JsDelivrVersions}@{at}?structure=flat" ? Ok(Listing(Remote))
-                : url == $"https://cdn.jsdelivr.net/gh/iDvel/rime-ice@{at}/cn_dicts/ext.dict.yaml" ? Ok(served)
+                : url == $"https://cdn.jsdelivr.net/gh/iDvel/rime-ice@{at}/cn_dicts/ext.dict.yaml" ? Ok(githubPageUp ? served : "坏掉的内容")
+                : url == $"https://fastly.jsdelivr.net/gh/iDvel/rime-ice@{at}/cn_dicts/ext.dict.yaml" ? Ok(served)
                 : null);
             using var http = new HttpClient(net);
 
@@ -257,7 +258,7 @@ public class DictSourceTests
                 // 备用源上只有落后的正式发布：不往回退，也不谎称「已是最新」
                 var stale = await Assert.ThrowsAsync<HttpRequestException>(() => RimeIceDictUpdater.CheckUpdateAsync(http, rimeDir: dir));
                 AssertPlain(NetErrors.Describe(stale));
-                Assert.Contains("没有比现在更新的", stale.Message);
+                Assert.Contains("备用源暂无更新版本", stale.Message);
             }
         }
         finally { Directory.Delete(dir, recursive: true); }

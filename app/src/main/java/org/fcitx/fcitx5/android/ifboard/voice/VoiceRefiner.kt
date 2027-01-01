@@ -17,9 +17,9 @@ import timber.log.Timber
 
 /** 说完一句后 AI 做什么 */
 enum class VoiceAi(val key: String, val title: String, val summary: String) {
-    Off("off", "不用 AI", "只在手机上识别，不联网"),
-    Fix("fix", "用 AI 改文字", "手机识别完，把文字发给你设的 AI，改错字、补标点"),
-    Cloud("cloud", "用 AI 听录音", "把这句录音发给你设的接口识别，需要那家支持语音识别");
+    Off("off", "关闭 AI", "只在手机上识别，不联网"),
+    Fix("fix", "用 AI 改文字", "将识别文本发送至所选 AI 服务，校正错字与标点"),
+    Cloud("cloud", "用 AI 听录音", "将录音发送至所选服务，需支持音频识别");
 
     companion object {
         const val PREF = "ifb_voice_ai"

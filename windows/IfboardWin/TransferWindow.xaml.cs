@@ -156,7 +156,7 @@ public partial class TransferWindow : Window
     private void OnStatusChanged(string s) => Dispatcher.BeginInvoke(() =>
     {
         var running = ClipboardSyncService.Current != null;
-        SyncStatusText.Text = running ? "状态：" + s : "还没有连上：" + (s is "" or "未开启" ? "请在控制中心的「同步与传输」页检查配对和文件传输开关" : s);
+        SyncStatusText.Text = running ? "状态：" + s : "未连接：" + (s is "" or "未开启" ? "请在控制中心的「同步与传输」页检查配对和文件传输开关" : s);
         // 冷启动时窗口比同步服务先打开：服务就绪（或停止）后刷新设备列表
         if (running != _hadService)
         {
@@ -219,13 +219,13 @@ public partial class TransferWindow : Window
         if (r is { Selectable: false })
         {
             TargetTitle.Text = "本机：" + r.Name.Replace("（本机）", "");
-            TargetDetail.Text = "右键可以给本机改名，改名会同步到所有手机。要发文件，请在左侧选一台手机。";
+            TargetDetail.Text = "右键可重命名本机，名称将同步至所有手机。请在左侧选择接收设备。";
         }
         else if (r == null)
         {
-            TargetTitle.Text = DeviceList.Items.Count <= 1 ? "还没有手机连过这台电脑" : "选择左侧的设备";
+            TargetTitle.Text = DeviceList.Items.Count <= 1 ? "暂无已连接的手机" : "选择左侧的设备";
             TargetDetail.Text = DeviceList.Items.Count <= 1
-                ? "在手机的 Ifboard「设置 → 同步」里输入这台电脑的配对信息，弹出键盘即可连上。"
+                ? "请在手机端「同步与传输」中完成配对。"
                 : "";
         }
         else
@@ -246,7 +246,7 @@ public partial class TransferWindow : Window
     {
         if (_staged.Count == 0)
         {
-            DropHint.Text = "把文件拖到这里发送";
+            DropHint.Text = "拖入待发送文件";
             SendStagedButton.Visibility = Visibility.Collapsed;
             return;
         }

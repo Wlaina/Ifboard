@@ -83,7 +83,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             masterPref = SwitchPreferenceCompat(ctx).apply {
                 key = AppPrefs.getInstance().clipboard.clipboardListening.key
                 title = "剪贴板"
-                summary = "关掉后不再记录，相关按钮和同步一起收起"
+                summary = "关闭后停止记录并隐藏相关入口"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 isPersistent = false
@@ -127,26 +127,26 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
             }.also { addPreference(it); syncExtras += it }
-            syncShotsPref = switch(ClipSync.PREF_SHOTS, "截图也同步", SYNC_SHOTS_NOTE)
+            syncShotsPref = switch(ClipSync.PREF_SHOTS, "同步截图", SYNC_SHOTS_NOTE)
             if (ClipSync.canSaveImages) switch(
-                ClipSync.PREF_SAVE_IMAGES, "收到的图片存到相册",
-                "存进「下载/Ifboard」。关着也能照常粘贴和发送", default = false
+                ClipSync.PREF_SAVE_IMAGES, "接收的图片保存至相册",
+                "保存至「下载/Ifboard」。关闭后仍可粘贴和发送。", default = false
             )
-            switch(PinSync.PREF_ON, "固定的内容也同步", "固定、取消固定和删除都会同步，只限文字").setOnPreferenceChangeListener { _, on ->
+            switch(PinSync.PREF_ON, "同步固定内容", "固定、取消固定和删除都会同步，只限文字").setOnPreferenceChangeListener { _, on ->
                 if (on == true) view?.post { PinSync.check() } // 等开关存好再查
                 true
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) addKeyedPreference(
                 key = "ifb_clip_tiles",
                 titleRes = R.string.ifb_tile_settings,
-                summary = "下拉控制中心点一下，把还没同步的补齐"
+                summary = "在控制中心手动同步"
             ) { addTile() }.also { syncExtras += it }
         }
 
         historySection = screen.addSection("历史记录") {
             shotsPref = SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_clip_screenshots_here"
-                title = "截图也放进剪贴板"
+                title = "将截图加入剪贴板"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 isPersistent = false
@@ -164,8 +164,8 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
                 .filter { it != clip.clipboardListening.key }.toTypedArray())
             panelSyncPref = SwitchPreferenceCompat(ctx).apply {
                 key = ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC
-                title = "键盘剪贴板里显示连接信息"
-                summary = "标题旁显示连着哪台设备，点一下马上同步"
+                title = "在剪贴板中显示连接状态"
+                summary = "点击设备名称立即同步"
                 setDefaultValue(true)
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
@@ -173,7 +173,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             addKeyedPreference(
                 key = "ifb_sync_clear_clipboard",
                 titleRes = R.string.clear_clb_db,
-                summary = "删掉本机保存的全部记录，不能恢复"
+                summary = "永久删除本机全部历史记录"
             ) {
                 AlertDialog.Builder(ctx)
                     .setTitle(R.string.clear_clb_db)
@@ -196,7 +196,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         screen.addSection("短信验证码") {
             smsOtpPref = SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_sms_otp_ctrl"
-                title = "短信验证码自动复制"
+                title = "自动复制短信验证码"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 isPersistent = false
@@ -216,7 +216,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             smsXiaomiPref = addKeyedPreference(
                 key = "ifb_sms_otp_xiaomi",
                 title = "去打开「通知类短信」权限",
-                summary = "小米把验证码归在「通知类短信」里，没允许就收不到。" +
+                summary = "小米设备需授予「通知类短信」权限。" +
                     "位置：权限管理 → 其他权限 → 设置相关 → 通知类短信"
             ) {
                 BackgroundStart.openPermissionPage(requireActivity())
@@ -237,9 +237,9 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         val syncing = Features.clipSyncAvailable && ClipSync.isEnabled()
         syncPref?.isChecked = syncing
         syncPref?.summary = when {
-            !ClipSync.isPaired() -> "还没连接其他设备，打开后跟着向导设置"
+            !ClipSync.isPaired() -> "暂无设备，开启后进入同步向导"
             syncing -> "状态：${ClipSync.displayStatus}"
-            !Features.syncEnabled -> "「同步与传输」关着，打开时会一起打开"
+            !Features.syncEnabled -> "将同时启用「同步与传输」"
             else -> "复制的文字和图片与其他设备互通"
         }
         syncExtras.forEach { it.isVisible = syncing }
@@ -247,17 +247,17 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         val access = Screenshots.access(ctx)
         shotsPref?.isChecked = Screenshots.wanted(ctx) && access == Screenshots.Access.Full
         shotsPref?.summary = when (access) {
-            Screenshots.Access.Full -> "截完图，在键盘的剪贴板和菜单栏里点一下就能发"
+            Screenshots.Access.Full -> "截图后可从剪贴板或菜单栏发送"
             Screenshots.Access.Partial -> "现在只允许了选中的几张，看不到新截图。打开时请选允许全部照片"
-            Screenshots.Access.None -> "需要允许读取照片，打开时会问你${Screenshots.pickAll}"
+            Screenshots.Access.None -> "需授予照片读取权限${Screenshots.pickAll}"
         }
         val readable = access == Screenshots.Access.Full
         syncShotsPref?.isEnabled = readable
-        syncShotsPref?.summary = if (readable) SYNC_SHOTS_NOTE else "还没有照片权限。先打开下面的「截图也放进剪贴板」"
+        syncShotsPref?.summary = if (readable) SYNC_SHOTS_NOTE else "未授予照片权限。请先启用「将截图加入剪贴板」。"
     }
 
     private companion object {
-        const val SYNC_SHOTS_NOTE = "放进其他设备的剪贴板记录，不会换掉它们正在用的内容"
+        const val SYNC_SHOTS_NOTE = "加入其他设备的历史记录，保留当前剪贴板内容"
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.N)
@@ -299,7 +299,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         smsOtpPref?.isChecked = enabled
         smsOtpPref?.summary = when {
             !enabled -> "已关闭；开启后可自动提取短信验证码并显示在工具栏"
-            xiaomiBlocked -> "还收不到验证码 · 要再打开小米的「通知类短信」权限"
+            xiaomiBlocked -> "请授予小米「通知类短信」权限"
             granted -> "已就绪 · 收到验证码短信将自动复制并在工具栏一键粘贴"
             else -> "已开启，等待授予「读取/接收短信」权限（重新开关一次或前往系统权限页授权）"
         }

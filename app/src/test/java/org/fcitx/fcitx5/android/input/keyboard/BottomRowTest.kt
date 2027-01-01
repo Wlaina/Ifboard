@@ -118,4 +118,28 @@ class BottomRowTest {
         assertEquals(",", PunctCaps.of(",", false))
         assertEquals("?", PunctCaps.of("?", true))
     }
+
+    @Test
+    fun t9SwapRespectsCustomOrderAndWidths() {
+        val layout = T9Keyboard.Layout
+        assertSame(layout, BottomRow.t9Layout(layout, BottomRow.Options(), false))
+        val options = BottomRow.Options(orderT9 = BottomRow.DefaultT9.reversed())
+        val original = BottomRow.t9Layout(layout, options, false)
+        val changed = BottomRow.t9Layout(layout, options, true)
+        assertTrue(changed[2].last() is SymbolKey)
+        assertEquals(".", (changed[2].last() as SymbolKey).symbol)
+        assertTrue(changed.last().first() is ReturnKey)
+        assertEquals(1, changed.flatten().count { it is ReturnKey })
+        assertEquals(original.flatten().map { it.appearance.percentWidth }, changed.flatten().map { it.appearance.percentWidth })
+    }
+
+    @Test
+    fun splitCornerFollowsPositionRatherThanLabel() {
+        for (reverse in listOf(false, true)) {
+            val pair = last(BottomRow.Options(split = true, numberFirst = reverse,
+                shape = BottomRow.Shape.OuterBottom)).filter { it.appearance.splitKey }
+            assertEquals(listOf(KeyFrame.BOTTOM_LEFT, KeyFrame.BOTTOM_RIGHT), pair.map { it.appearance.splitCorner })
+            assertEquals(listOf(true, false), pair.map { it.appearance.leftSplit })
+        }
+    }
 }

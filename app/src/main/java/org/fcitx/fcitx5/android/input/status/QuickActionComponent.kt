@@ -127,7 +127,16 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
     }
 
     private fun performFcitx(action: Action, anchor: View) {
-        val actions = action.menu
+        val actions = if (action.name == org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.RIME_IM_ACTION) {
+            val raw = action.menu
+            if (raw.isNullOrEmpty()) null else org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.filterRimeImMenu(
+                raw,
+                org.fcitx.fcitx5.android.ifboard.WordLearner.rimeDir(context),
+                org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.defaultSharedRimeDir()
+            ).toTypedArray()
+        } else {
+            action.menu
+        }
         if (actions.isNullOrEmpty()) {
             activateAction(action)
             return
@@ -197,7 +206,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             Type.Voice -> {
                 // 说话时要能看到、能用字母键盘
                 windowManager.attachWindow(KeyboardWindow)
-                if (!inputView.startVoiceInput()) toast("密码框里不能用语音输入")
+                if (!inputView.startVoiceInput()) toast("密码框不支持语音输入")
             }
             Type.HideKeyboard -> service.requestHideSelf(0)
             Type.EditLayout -> windowManager.attachWindow(QuickActionEditWindow())
@@ -308,7 +317,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
     private fun openPasswordManager() {
         val intents = QuickActionCatalog.passwordManagerIntents(context)
         if (intents.isEmpty()) {
-            toast("还没有选密码软件（系统设置 → 密码与自动填充）")
+            toast("未选择密码管理器，请前往「系统设置 → 密码与自动填充」")
             return
         }
         // 前一种打不开就试下一种
@@ -328,7 +337,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
 
         /** 关 → 开（回到上次用的那一侧，默认右手）；开 → 关。横屏时不生效，说一声就好，别留到竖屏才突然变 */
         fun toggle(context: Context) {
-            if (!available(context)) return context.toast("单手模式只在竖屏能用")
+            if (!available(context)) return context.toast("单手模式仅支持竖屏")
             val prefs = AppPrefs.getInstance()
             val mode = prefs.internal.oneHandedMode
             if (mode.getValue() != OFF) return mode.setValue(OFF)

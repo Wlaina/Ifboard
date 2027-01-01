@@ -91,7 +91,7 @@
                              TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown" />
                     <DockPanel DockPanel.Dock="Bottom" Margin="22,8,12,14">
                         <Button x:Name="QuickDeployBtn" DockPanel.Dock="Right" Style="{StaticResource GhostButtonStyle}" Content="重新部署" MinHeight="32" Padding="14,0"
-                                ToolTip="设置改动会自动部署；改了自定义短语等文件后可手动点这里" Click="QuickDeploy_Click" />
+                                ToolTip="设置自动生效，手动修改配置文件后需重新部署" Click="QuickDeploy_Click" />
                         <TextBlock x:Name="DeviceBadgeText" Text="v1.7.0" Margin="0,0,8,0" FontSize="12" VerticalAlignment="Center"
                                    Foreground="{DynamicResource WpMutedBrush}" TextTrimming="CharacterEllipsis" />
                     </DockPanel>
@@ -169,8 +169,8 @@
                             <TextBlock Text="启动与系统" Style="{StaticResource PageTitleStyle}" />
                             <Border x:Name="GrammarOptionalBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
                                 <StackPanel>
-                                    <TextBlock Text="还没装语法模型（不装也能正常打字）" FontWeight="SemiBold" FontSize="13" />
-                                    <TextBlock Text="装上后打整句更会选词。我们测过，日常句子一次打对的比例从约六成升到约七成。只打单个词的话不用装。下载完自动启用，断了能接着下。"
+                                    <TextBlock Text="语法模型未安装" FontWeight="SemiBold" FontSize="13" />
+                                    <TextBlock Text="用于优化整句候选。支持断点续传，下载后自动启用。"
                                                Style="{StaticResource HintTextStyle}" Margin="0,4,0,10" />
                                     <WrapPanel>
                                         <Button x:Name="BannerDownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}"
@@ -183,28 +183,28 @@
                             </Border>
                             <Border x:Name="StaleEngineBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
                                 <StackPanel>
-                                    <TextBlock Text="有程序还在用更新前的输入法" FontWeight="SemiBold" FontSize="13" />
+                                    <TextBlock Text="部分程序仍在使用旧版输入引擎" FontWeight="SemiBold" FontSize="13" />
                                     <TextBlock x:Name="StaleEngineText" Style="{StaticResource HintTextStyle}" Margin="0,4,0,10" />
                                     <WrapPanel>
-                                        <Button Style="{StaticResource BrandButtonStyle}" Content="再看一次" Margin="0,0,8,0" Click="CheckStaleEngine_Click" />
-                                        <Button Style="{StaticResource TextButtonStyle}" Content="知道了" Click="DismissStaleEngine_Click" />
+                                        <Button Style="{StaticResource BrandButtonStyle}" Content="重新检测" Margin="0,0,8,0" Click="CheckStaleEngine_Click" />
+                                        <Button Style="{StaticResource TextButtonStyle}" Content="确定" Click="DismissStaleEngine_Click" />
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
                             <TextBlock Text="试打" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}" Padding="18,16">
-                                <TextBox x:Name="TryBox" Style="{StaticResource WarmTextBoxStyle}" Tag="在这里打字试试" ToolTip="改完设置后，等状态显示「已生效」再试" />
+                                <TextBox x:Name="TryBox" Style="{StaticResource WarmTextBoxStyle}" Tag="键盘测试" ToolTip="设置生效后可测试输入" />
                             </Border>
                             <TextBlock Text="启动与任务栏" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="开机自动启动" Hint="登录后在后台运行，不弹窗口。关掉后要先打开一次控制中心，才有剪贴板面板、自动同步和自动换肤。" Keywords="开机 启动 自启 托盘 后台">
+                                    <theme:SettingRow Title="开机自动启动" Hint="关闭后需手动启动控制中心才能使用剪贴板面板和自动同步。" Keywords="开机 启动 自启 托盘 后台">
                                         <CheckBox x:Name="AutoStartCheck" Style="{StaticResource PillSwitchStyle}" Click="AutoStartCheck_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="任务栏显示「中 / 英」图标" Hint="控制任务栏右下角的输入指示器。" Keywords="任务栏 托盘 图标 指示器">
+                                    <theme:SettingRow Title="任务栏显示「中 / 英」图标"  Keywords="任务栏 托盘 图标 指示器">
                                         <CheckBox x:Name="ShowTaskbarImeIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ImeIconSetting_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="任务栏显示 Ifboard 图标" Hint="平时不用开：右键任务栏的「中 / 英」选「打开 Ifboard」就能回到这里。关着也照常在后台同步。" Keywords="任务栏 托盘 图标 隐藏 控制中心">
+                                    <theme:SettingRow Title="任务栏显示 Ifboard 图标" Hint="也可右键单击「中 / 英」打开控制中心。" Keywords="任务栏 托盘 图标 隐藏 控制中心">
                                         <CheckBox x:Name="ShowTrayIconCheck" Style="{StaticResource PillSwitchStyle}" Click="ShowTrayIconCheck_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -225,13 +225,16 @@
                             <TextBlock Text="拼音与双拼" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="默认中文方案" Hint="按类别折叠整理：全拼、双拼（含小鹤）、形码、注音与方言、自己导入的。几套双拼和全拼共用词库，换方案不会丢学过的词。" Keywords="全拼 双拼 小鹤 雾凇 自然码 微软 搜狗 智能ABC 紫光 拼音加加 墨奇 音形 形码 注音 方言 导入 schema" Stacked="True">
+                                    <theme:SettingRow Title="默认中文方案" Hint="支持全拼、双拼、形码、注音、方言和自定义方案。" Keywords="全拼 双拼 小鹤 雾凇 自然码 微软 搜狗 智能ABC 紫光 拼音加加 墨奇 音形 形码 注音 方言 导入 schema" Stacked="True">
                                         <StackPanel x:Name="SchemaCategoriesPanel" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="导入自定义方案" Hint="支持从本地 .zip 方案包或单个 .schema.yaml 文件导入，导入后会归类到「自己导入的」。" Keywords="导入方案 zip yaml 自定义方案">
+                                    <theme:SettingRow Title="导入自定义方案" Hint="支持 .zip 方案包及 .schema.yaml 文件。" Keywords="导入方案 zip yaml 自定义方案">
                                         <Button x:Name="ImportSchemaBtn" Style="{StaticResource GhostButtonStyle}" Content="导入方案…" Click="ImportSchema_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="KeepBothSchemasRow" Title="方案菜单里再留一套" Hint="打开后，按 F4 或 Ctrl+` 可以临时切换：默认是全拼就留小鹤双拼，默认是其他方案就留全拼。" Keywords="切换方案 F4">
+                                    <theme:SettingRow x:Name="ImportedPacksRow" Title="已导入方案包" Hint="集中管理已导入方案包的启用、停用与安全整包移除。" Keywords="已导入方案包 方案包 白霜 停用 移除 删除 卸载 pack" Visibility="Collapsed">
+                                        <Button x:Name="ManagePacksBtn" Style="{StaticResource GhostButtonStyle}" Content="管理方案包…" Click="ManageSchemaPacks_Click" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="KeepBothSchemasRow" Title="保留备用输入方案" Hint="按 F4 或 Ctrl+` 临时切换全拼与小鹤双拼。" Keywords="方案菜单里再留一套 切换方案 F4">
                                         <CheckBox x:Name="KeepBothSchemasCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -239,10 +242,10 @@
                             <TextBlock Text="标点与空格" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="AsciiPunctRow" Title="中文输入默认用英文标点" Hint="关闭时打出 ，。？；打开后默认打出 , . ?。随时可按 Ctrl+. 临时切换。" Keywords="标点 半角 全角 符号">
+                                    <theme:SettingRow x:Name="AsciiPunctRow" Title="中文模式使用英文标点" Hint="可通过快捷键临时切换。" Keywords="中文输入默认用英文标点 标点 半角 全角 符号">
                                         <CheckBox x:Name="AsciiPunctDefaultCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="英文模式下「.」「,」后自动加空格" Hint="接着打下一个单词时自动补空格；3.14、1,000、e.g.、网址和句末回车不受影响。" Keywords="空格 英文 句点 逗号 autospace">
+                                    <theme:SettingRow Title="英文句点和逗号后自动空格" Hint="输入下一个单词时生效，数字、缩写等除外。" Keywords="英文模式下「.」「,」后自动加空格 空格 英文 句点 逗号 autospace">
                                         <CheckBox x:Name="AsciiAutoSpaceCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -250,7 +253,7 @@
                             <TextBlock Text="模糊音" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="声母模糊音" Hint="选中后两边互通，与手机端使用同一份配置规则（例如选了 z = zh，打 zi 也能出 zhi）。" Keywords="模糊音 平翘舌 声母 z zh c ch s sh n l f h r l" Stacked="True">
+                                    <theme:SettingRow Title="声母模糊音" Hint="双向匹配，例如 z 与 zh。" Keywords="模糊音 平翘舌 声母 z zh c ch s sh n l f h r l" Stacked="True">
                                         <WrapPanel>
                                             <CheckBox x:Name="FuzzyZZhCheck" Style="{StaticResource ChipCheckStyle}" Content="z = zh" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                             <CheckBox x:Name="FuzzyCChCheck" Style="{StaticResource ChipCheckStyle}" Content="c = ch" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
@@ -260,7 +263,7 @@
                                             <CheckBox x:Name="FuzzyRLCheck" Style="{StaticResource ChipCheckStyle}" Content="r = l" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                         </WrapPanel>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="韵母模糊音" Hint="前后鼻音互通，每一组都可以单独开关。" Keywords="模糊音 前后鼻音 韵母 an ang en eng in ing ian iang uan uang" Stacked="True">
+                                    <theme:SettingRow Title="韵母模糊音"  Keywords="模糊音 前后鼻音 韵母 an ang en eng in ing ian iang uan uang" Stacked="True">
                                         <WrapPanel>
                                             <CheckBox x:Name="FuzzyAnAngCheck" Style="{StaticResource ChipCheckStyle}" Content="an = ang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                             <CheckBox x:Name="FuzzyEnEngCheck" Style="{StaticResource ChipCheckStyle}" Content="en = eng" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
@@ -268,6 +271,9 @@
                                             <CheckBox x:Name="FuzzyIanIangCheck" Style="{StaticResource ChipCheckStyle}" Content="ian = iang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                             <CheckBox x:Name="FuzzyUanUangCheck" Style="{StaticResource ChipCheckStyle}" Content="uan = uang" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                         </WrapPanel>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="FuzzyPreferOriginalRow" Title="模糊音原音优先" Hint="开启模糊音时优先显示与所输拼音一致的候选；关闭则按词频自然排序。" Keywords="模糊音 原音优先 本音 降权 排序 prefer_original">
+                                        <CheckBox x:Name="FuzzyPreferOriginalCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
@@ -279,7 +285,7 @@
                             <TextBlock Text="拼音词库" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="PinyinDictRow" Title="使用的词库" Hint="不确定就用雾凇。万象的人名、地名更全，建议配语法模型一起用，单独用时长句会差一点；要下载约 26 MB，由 amzxyz 制作（CC BY 4.0，已去掉声调）。学过的词换了也保留。" Keywords="词库 雾凇 万象 词典 wanxiang">
+                                    <theme:SettingRow x:Name="PinyinDictRow" Title="拼音词库" Hint="万象词库建议搭配语法模型。" Keywords="使用的词库 词库 雾凇 万象 词典 wanxiang">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="DictRimeIceRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PinyinDict" Content="雾凇" Checked="PinyinDict_Changed" />
@@ -287,29 +293,32 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="CheckDictUpdateRow" Title="更新当前拼音词库" Hint="检查雾凇或万象词库的新版本，下载后校验摘要，失败自动回滚。" Keywords="更新词库 雾凇更新 万象更新">
+                                    <theme:SettingRow x:Name="CheckDictUpdateRow" Title="检查拼音词库更新" Hint="下载后校验，失败自动回滚。" Keywords="更新当前拼音词库 更新词库 雾凇更新 万象更新">
                                         <Button x:Name="CheckDictUpdateBtn" Style="{StaticResource GhostButtonStyle}" Content="检查词库更新" Click="CheckDictUpdate_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="DeleteWanxiangRow" Title="删除万象词库文件" Hint="现在用的是雾凇词库，删掉下载好的万象词库可以释放约 60 MB，需要时再下载。" Visibility="Collapsed">
+                                    <theme:SettingRow x:Name="DeleteWanxiangRow" Title="删除万象词库文件" Hint="可释放约 60 MB，支持重新下载。" Visibility="Collapsed">
                                         <Button x:Name="DeleteWanxiangBtn" Style="{StaticResource GhostButtonStyle}" Content="删除" Click="DeleteWanxiang_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="自己的词库" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="自定义词库" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="导入词库" Hint="搜狗 .scel、.txt、.ini、.yaml 都可以，全拼和双拼都能用。五笔、音形这类自带编码的词库，打完整的编码就会出来。" Keywords="导入 词库 搜狗 百度 scel 细胞词库 小鹤 音形 五笔 码表 自定义短语 ini txt">
+                                    <theme:SettingRow Title="导入词库" Hint="支持 .scel、.txt、.ini 和 .yaml。五笔、音形词库需输入完整编码。" Keywords="导入 词库 搜狗 百度 scel 细胞词库 小鹤 音形 五笔 码表 自定义短语 ini txt">
                                         <Button x:Name="ImportDictBtn" Style="{StaticResource GhostButtonStyle}" Content="选择文件…" Click="ImportDict_Click" />
                                     </theme:SettingRow>
                                     <StackPanel x:Name="UserDictList" />
-                                    <theme:SettingRow x:Name="CodePlaceRow" Title="自带编码的字词排在哪" Hint="打出完整编码时，这些字词放在候选的什么位置。" Keywords="音形 五笔 码表 位置 首选 置顶" Visibility="Collapsed">
+                                    <theme:SettingRow x:Name="CodePlaceRow" Title="自定义编码候选顺序"  Keywords="自带编码的字词排在哪 音形 五笔 码表 位置 首选 置顶" Visibility="Collapsed">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
-                                                <RadioButton x:Name="CodePlaceAutoRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="CodePlace" Content="按词库写的" Tag="auto" Checked="CodePlace_Changed" />
+                                                <RadioButton x:Name="CodePlaceAutoRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="CodePlace" Content="词库默认" Tag="auto" Checked="CodePlace_Changed" />
                                                 <RadioButton x:Name="CodePlaceFirstRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="CodePlace" Content="总在最前" Tag="first" Checked="CodePlace_Changed" />
                                                 <RadioButton x:Name="CodePlaceSecondRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="CodePlace" Content="从第二位起" Tag="second" Checked="CodePlace_Changed" />
                                             </StackPanel>
                                         </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="SyncUserDictsShortcutRow" Title="同步导入词库" Hint="仅在 Windows 电脑之间同步，不与安卓混用。" Keywords="导入词库 云同步 单独同步 仅同步词库" Visibility="Collapsed">
+                                        <Button x:Name="SyncUserDictsShortcutBtn" Style="{StaticResource GhostButtonStyle}" Content="仅同步导入词库" Click="SyncImportedDictsNow_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
@@ -322,13 +331,13 @@
                             </Grid>
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="用语法模型排序整句" Hint="打开后，长句和双拼的首选更准。要先在下面下载模型。" Keywords="语法模型 万象 Qwen gram 长句 预测">
+                                    <theme:SettingRow Title="使用语法模型优化整句排序" Hint="需下载模型。" Keywords="用语法模型排序整句 语法模型 万象 Qwen gram 长句 预测">
                                         <CheckBox x:Name="GrammarEnabledCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="ContextRow" Title="参考刚打的字" Hint="一个词一个词地打时，会看你刚打出的字来排候选，更准。同样的拼音，候选顺序可能随前文变化。" Keywords="上文 前文 语境 接上文 语法模型 contextual">
+                                    <theme:SettingRow x:Name="ContextRow" Title="根据上文调整候选顺序"  Keywords="参考刚打的字 上文 前文 语境 接上文 语法模型 contextual">
                                         <CheckBox x:Name="ContextCheck" Style="{StaticResource PillSwitchStyle}" Checked="ContextCheck_Changed" Unchecked="ContextCheck_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="GrammarKindRow" Title="用哪个模型" Keywords="语法模型 万象 Qwen 小模型 省空间">
+                                    <theme:SettingRow x:Name="GrammarKindRow" Title="语法模型" Keywords="用哪个模型 语法模型 万象 Qwen 小模型 省空间">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="GrammarWanxiangRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="GrammarKind" Content="万象 · 最准" Checked="GrammarKind_Changed" />
@@ -337,7 +346,7 @@
                                         </Border>
                                     </theme:SettingRow>
                                     <StackPanel Margin="0,14,0,10">
-                                        <TextBlock Text="打整句时更会选词。我们测过，日常句子一次打对的比例从约六成升到约七成；只打单个词的话不用装。断了能接着下。" Style="{StaticResource HintTextStyle}"
+                                        <TextBlock Text="下载支持断点续传。" Style="{StaticResource HintTextStyle}"
                                                    Foreground="{DynamicResource WpTextSecondaryBrush}" FontSize="13" />
                                         <TextBlock x:Name="GrammarDetailText" Text="正在读取本地模型…" Style="{StaticResource HintTextStyle}" Margin="0,6,0,14" />
                                         <WrapPanel>
@@ -352,16 +361,16 @@
                             <TextBlock Text="短语与学词" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="全拼短语" Hint="自己加的常用短语（全拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 custom_phrase">
+                                    <theme:SettingRow Title="全拼短语" Hint="保存后需重新部署。" Keywords="短语 自定义 custom_phrase">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditFullPhrase_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="双拼短语" Hint="自己加的常用短语（双拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 双拼 custom_phrase_double">
+                                    <theme:SettingRow Title="双拼短语" Hint="保存后需重新部署。" Keywords="短语 自定义 双拼 custom_phrase_double">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditDoublePhrase_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="常用语" Hint="邮箱、常用地址等，打到前 4 个字母就会出现在候选里；也可以写「缩写 = 内容」。和手机共用，保存即生效并马上同步。" Keywords="常用语 个人补全词条 补全词条 补全 邮箱 自学习 个人词条 completions ifb_completions">
+                                    <theme:SettingRow Title="常用语" Hint="输入前 4 个字母或自定义缩写显示候选。" Keywords="常用语 个人补全词条 补全词条 补全 邮箱 自学习 个人词条 completions ifb_completions">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditCompletions_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="学到的词" Hint="查看或删除自动学到的中文和英文词，也可以恢复忘记过的词；改动会同步到其他设备。" Keywords="学到的词 自学习 新词 屏蔽 删除 清除 learned block 中文 英文">
+                                    <theme:SettingRow Title="已学习的词" Hint="删除与恢复操作会同步至其他设备。" Keywords="学到的词 学到的词 自学习 新词 屏蔽 删除 清除 learned block 中文 英文">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="管理" Click="ManageLearnedWords_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -374,17 +383,17 @@
                             <TextBlock Text="中英切换" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="单按 Shift 切换中英文" Hint="总是误触就选「不切换」。Ctrl+Space 一直能切换。" Keywords="shift 禁用 关闭 锁定 误触 中英文 切换键 左右">
+                                    <theme:SettingRow Title="单按 Shift 切换中英文" Hint="Ctrl+Space 始终有效。" Keywords="shift 禁用 关闭 锁定 误触 中英文 切换键 左右">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="ShiftOffRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="不切换" Checked="ShiftSwitch_Changed" />
                                                 <RadioButton x:Name="ShiftLeftRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="左 Shift" Checked="ShiftSwitch_Changed" />
                                                 <RadioButton x:Name="ShiftRightRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="右 Shift" Checked="ShiftSwitch_Changed" />
-                                                <RadioButton x:Name="ShiftBothRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="都可以" Checked="ShiftSwitch_Changed" />
+                                                <RadioButton x:Name="ShiftBothRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftSwitch" Content="左右 Shift" Checked="ShiftSwitch_Changed" />
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="ShiftComposingRow" Title="打到一半按 Shift" Hint="还没选词时，已经打的字母怎么处理。" Keywords="shift 上屏 清空 字母 编码 切换键">
+                                    <theme:SettingRow x:Name="ShiftComposingRow" Title="拼音输入时按 Shift" Hint="指定未确认拼音的处理方式。" Keywords="打到一半按 Shift shift 上屏 清空 字母 编码 切换键">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="ShiftCodeRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ShiftComposing" Content="字母上屏" Checked="RimeControl_Changed" />
@@ -393,7 +402,7 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="切换时在光标旁提示" Hint="切换中英文时弹出「中 / 英」，换输入方案时弹出方案名字，一会儿就消失。" Keywords="浮动提示 图标 中英 方案 f4 show_notifications">
+                                    <theme:SettingRow Title="切换时在光标旁提示" Hint="显示当前语言或输入方案。" Keywords="浮动提示 图标 中英 方案 f4 show_notifications">
                                         <CheckBox x:Name="ShowAsciiSwitchTipCheck" Style="{StaticResource PillSwitchStyle}" Click="ImeIconSetting_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -401,7 +410,7 @@
                             <TextBlock Text="选词与翻页" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="方向键" Hint="左右选词：← → 换候选，停在第一个词再按 ← 才移动光标。上下选词：↑ ↓ 换候选，← → 移动光标。" Keywords="方向键 左右 上下 箭头 选词 光标 分割 候选栏">
+                                    <theme:SettingRow Title="方向键" Hint="左右选词时，在首选词处按 ← 移动光标。上下选词时，← → 移动光标。" Keywords="方向键 左右 上下 箭头 选词 光标 分割 候选栏">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="ArrowsHorizontalRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="ArrowMode" Content="左右选词" Checked="RimeControl_Changed" />
@@ -409,10 +418,10 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="ExpandCandidatesRow" Title="按 ↓ 展开更多候选词" Hint="一次显示好几行，再用上下左右选，数字键选高亮那一行，Esc 收起。关闭后 ↑ ↓ 用来翻页。选「上下选词」时没有这一项。刚更新过的话，正开着的程序要重开一次才有。" Keywords="展开 更多 候选 网格 多行 下键 方向键 翻页 微信">
+                                    <theme:SettingRow x:Name="ExpandCandidatesRow" Title="按 ↓ 展开候选" Hint="方向键选词，数字键选择当前行候选，Esc 收起。关闭后 ↑ ↓ 翻页。" Keywords="按 ↓ 展开更多候选词 展开 更多 候选 网格 多行 下键 方向键 翻页 微信">
                                         <CheckBox x:Name="ExpandCandidatesCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="翻页键" Hint="PageUp / PageDown 始终可用。Tab 往后翻，Shift+Tab 往前翻；选了 [ ] 后，它们不再用来取词的首字和末字。" Keywords="翻页 tab 减号 等号 逗号 句号 中括号 上一页 下一页" Stacked="True">
+                                    <theme:SettingRow Title="翻页键" Hint="PageUp / PageDown 始终有效。Tab 下一页，Shift+Tab 上一页。" Keywords="翻页 tab 减号 等号 逗号 句号 中括号 上一页 下一页" Stacked="True">
                                         <WrapPanel>
                                             <CheckBox x:Name="TabPageFlipCheck" Style="{StaticResource ChipCheckStyle}" Content="Tab" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                             <CheckBox x:Name="MinusEqualPageCheck" Style="{StaticResource ChipCheckStyle}" Content="-  =" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
@@ -420,7 +429,7 @@
                                             <CheckBox x:Name="BracketPageCheck" Style="{StaticResource ChipCheckStyle}" Content="[  ]" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                         </WrapPanel>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="用 ; 和 ' 选第 2、3 个词" Hint="不用伸手去按数字键。" Keywords="分号 引号 二三候选 选重">
+                                    <theme:SettingRow Title="用 ; 和 ' 选第 2、3 个词"  Keywords="分号 引号 二三候选 选重">
                                         <CheckBox x:Name="SemicolonSelectCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -428,10 +437,10 @@
                             <TextBlock Text="纠错" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="拼写纠错" Hint="打开后，按错邻键时也会猜出想打的词，但可能把不想要的词排到前面。" Keywords="纠错 容错 enable_correction 智能纠错">
+                                    <theme:SettingRow Title="拼写纠错" Hint="允许匹配相邻按键，可能影响候选排序。" Keywords="纠错 容错 enable_correction 智能纠错">
                                         <CheckBox x:Name="EnableCorrectionCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="退格改词时停在原来的词" Hint="确认一个词后按退格可以重新选它。关闭时高亮回到第一个候选，打开后停在刚才选的那个词。" Keywords="退格 高亮 高光 改选 回退">
+                                    <theme:SettingRow Title="退格改词时保留原选中项" Hint="关闭后选中首个候选。" Keywords="退格改词时停在原来的词 退格 高亮 高光 改选 回退">
                                         <CheckBox x:Name="KeepHighlightCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -441,21 +450,21 @@
                         <!-- ══════════ 快捷键 ══════════ -->
                         <StackPanel x:Name="PageShortcuts" Visibility="Collapsed">
                             <TextBlock Text="快捷键" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="点右边的按键，再按下想要的组合键就改好了。除了「打字时用」那组，在任何软件里都能按。" Style="{StaticResource HintTextStyle}" Margin="4,0,0,4" />
+                            <TextBlock Text="选中快捷键后按下新组合键。除「输入时」分组外，快捷键全局生效。" Style="{StaticResource HintTextStyle}" Margin="4,0,0,4" />
                             <StackPanel x:Name="HotkeyClipSection">
                             <TextBlock Text="剪贴板与传输" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="打开剪贴板面板" Hint="再按一次收起。在哪里弹出，可以在「剪贴板」页里选。" Keywords="快捷键 剪贴板 历史 Alt+V">
+                                    <theme:SettingRow Title="打开剪贴板面板" Hint="再次按下收起。" Keywords="快捷键 剪贴板 历史 Alt+V">
                                         <theme:HotkeyBox ActionId="clip" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="打开传输文件窗口" Hint="在资源管理器或桌面上选中文件再按，会直接放进待发送。" Keywords="快捷键 传输 文件 发送 手机">
+                                    <theme:SettingRow Title="打开文件传输窗口" Hint="自动添加桌面或资源管理器中选中的文件。" Keywords="打开传输文件窗口 快捷键 传输 文件 发送 手机">
                                         <theme:HotkeyBox ActionId="transfer" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="粘贴为纯文本" Hint="去掉复制来的字体、颜色和链接，只留文字。" Keywords="快捷键 纯文本 无格式 粘贴">
+                                    <theme:SettingRow Title="粘贴为纯文本"  Keywords="快捷键 纯文本 无格式 粘贴">
                                         <theme:HotkeyBox ActionId="plain" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="粘贴第 1 个固定条目" Hint="不用打开面板，直接打出来。顺序和面板的固定区一样，从上往下数。" Keywords="快捷键 固定 置顶 常用语 粘贴">
+                                    <theme:SettingRow Title="粘贴第 1 个固定条目" Hint="按固定区从上至下的顺序编号。" Keywords="快捷键 固定 置顶 常用语 粘贴">
                                         <theme:HotkeyBox ActionId="pin1" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="粘贴第 2 个固定条目" Keywords="快捷键 固定 置顶 常用语 粘贴">
@@ -482,21 +491,21 @@
                                     <theme:SettingRow Title="重新部署" Keywords="快捷键 部署 重载 配置">
                                         <theme:HotkeyBox ActionId="deploy" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="重启输入法" Hint="候选栏卡住、打不出字时用。" Keywords="快捷键 重启 卡住 没反应 修复">
+                                    <theme:SettingRow Title="重启输入法"  Keywords="快捷键 重启 卡住 没反应 修复">
                                         <theme:HotkeyBox ActionId="restart" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="打字时用" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="输入时" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="切换中英文" Hint="Ctrl+Space 一直能用，这里可以再加一个。单按 Shift 要不要切换，在「按键与纠错」里选。" Keywords="快捷键 中英文 ctrl space shift">
+                                    <theme:SettingRow Title="切换中英文" Hint="Ctrl+Space 始终有效，单按 Shift 的行为可单独设置。" Keywords="快捷键 中英文 ctrl space shift">
                                         <theme:HotkeyBox ActionId="ime.ascii" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="切换中英文标点" Hint="Ctrl+Shift+3 也一直能用。" Keywords="快捷键 标点">
+                                    <theme:SettingRow Title="切换中英文标点" Hint="Ctrl+Shift+3 始终有效。" Keywords="快捷键 标点">
                                         <theme:HotkeyBox ActionId="ime.punct" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="切换简体 / 繁体" Hint="Ctrl+Shift+4 也一直能用。" Keywords="快捷键 简繁 繁体 简体">
+                                    <theme:SettingRow Title="切换简体 / 繁体" Hint="Ctrl+Shift+4 始终有效。" Keywords="快捷键 简繁 繁体 简体">
                                         <theme:HotkeyBox ActionId="ime.trad" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="切换全角 / 半角" Keywords="快捷键 全角 半角">
@@ -505,10 +514,10 @@
                                     <theme:SettingRow Title="开关表情候选" Keywords="快捷键 表情 emoji 候选">
                                         <theme:HotkeyBox ActionId="ime.emoji" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="打开方案选单" Hint="用 F4 时，Ctrl+` 也能打开。" Keywords="快捷键 方案 菜单 F4">
+                                    <theme:SettingRow Title="打开方案选单" Hint="设为 F4 时也可按 Ctrl+` 打开。" Keywords="快捷键 方案 菜单 F4">
                                         <theme:HotkeyBox ActionId="ime.menu" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="忘记候选词" Hint="选中不想要的词按下：打过的词先清掉学习记录，再按一次就不再出现。Ctrl+Delete 一直能用。误删了可以到「词库与联想 → 学到的词 → 已忘记」恢复。" Keywords="快捷键 忘记 删除 候选 词汇 屏蔽 不再出现 delete">
+                                    <theme:SettingRow Title="忘记候选词" Hint="首次清除学习记录，再次屏蔽。可在「已学习的词 → 已忘记」中恢复。Ctrl+Delete 始终有效。" Keywords="快捷键 忘记 删除 候选 词汇 屏蔽 不再出现 delete">
                                         <theme:HotkeyBox ActionId="ime.forget" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -516,7 +525,7 @@
                             <TextBlock Text="固定的按键" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="光标移到前 / 后一个音节" Hint="长句中间打错时，移过去改。" Keywords="快捷键 光标 音节 分割 shift 方向键">
+                                    <theme:SettingRow Title="光标移到前 / 后一个音节"  Keywords="快捷键 光标 音节 分割 shift 方向键">
                                         <StackPanel Orientation="Horizontal">
                                             <Border Style="{StaticResource KeyCapStyle}"><TextBlock Text="Shift" Style="{StaticResource KeyCapTextStyle}" /></Border>
                                             <Border Style="{StaticResource KeyCapStyle}"><TextBlock Text="← →" Style="{StaticResource KeyCapTextStyle}" /></Border>
@@ -528,7 +537,7 @@
                                             <Border Style="{StaticResource KeyCapStyle}"><TextBlock Text="Backspace" Style="{StaticResource KeyCapTextStyle}" /></Border>
                                         </StackPanel>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="全选正在输入的拼音" Hint="打拼音时第一次按 Ctrl+A 只选中拼音，按退格一次删光；再按一次 Ctrl+A 是正常全选。Ctrl+Z 撤回拼音并关掉候选窗。" Keywords="快捷键 全选 删除 拼音 清空 撤回 撤销 ctrl+z">
+                                    <theme:SettingRow Title="全选正在输入的拼音" Hint="Ctrl+A 选中拼音，再按一次全选正文。Ctrl+Z 撤销拼音并关闭候选窗。" Keywords="快捷键 全选 删除 拼音 清空 撤回 撤销 ctrl+z">
                                         <StackPanel Orientation="Horizontal">
                                             <Border Style="{StaticResource KeyCapStyle}"><TextBlock Text="Ctrl" Style="{StaticResource KeyCapTextStyle}" /></Border>
                                             <Border Style="{StaticResource KeyCapStyle}"><TextBlock Text="A" Style="{StaticResource KeyCapTextStyle}" /></Border>
@@ -563,13 +572,22 @@
                                     <Border x:Name="SkinFontNote" Style="{StaticResource NoteBoxStyle}" Margin="0,6,0,4" Visibility="Collapsed">
                                         <TextBlock x:Name="SkinFontNoteText" TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                     </Border>
-                                    <theme:SettingRow Title="导入皮肤" Hint="认 .zip 和 .yaml 的小狼毫皮肤。只用里面的配色、字体和排版，别的设置不动。" Keywords="小狼毫 weasel 主题 皮肤包 自定义 zip yaml import skin" Margin="0,8,0,0">
+                                    <theme:SettingRow Title="导入皮肤" Hint="支持小狼毫 .zip 和 .yaml 格式，仅导入配色、字体和布局。" Keywords="小狼毫 weasel 主题 皮肤包 自定义 zip yaml import skin" Margin="0,8,0,0">
                                         <Button x:Name="ImportSkinBtn" Style="{StaticResource GhostButtonStyle}" Content="选文件…" Click="ImportSkin_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow x:Name="SkinListRow" Title="已导入的皮肤" Keywords="删除皮肤 卸载 字体 管理 已导入 delete skin" Visibility="Collapsed">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="查看" Click="SkinList_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="Windows 主体色" Hint="「跟随 Windows 主体色」皮肤使用的颜色。" Keywords="强调色 accent 取色 主题色">
+                                    <theme:SettingRow x:Name="PreeditPositionRow" Title="拼音位置" Hint="手动指定后，换肤时保留所选位置。" Keywords="拼音 编码 预编辑 行内 输入框内 候选窗内 跟随皮肤 inline preedit inline_preedit">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="PreeditFollowSkinRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PreeditPosition" Content="跟随皮肤" Checked="PreeditPosition_Changed" />
+                                                <RadioButton x:Name="PreeditInlineRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PreeditPosition" Content="输入框内" Checked="PreeditPosition_Changed" />
+                                                <RadioButton x:Name="PreeditCandidateRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PreeditPosition" Content="候选窗内" Checked="PreeditPosition_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
+                                    <theme:SettingRow Title="Windows 主体色"  Keywords="强调色 accent 取色 主题色">
                                         <StackPanel Orientation="Horizontal">
                                             <Ellipse x:Name="AccentSwatchDot" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" />
                                             <TextBlock x:Name="AccentHexText" Text="#D97757" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5"
@@ -577,18 +595,18 @@
                                             <Button Style="{StaticResource GhostButtonStyle}" Content="重新取色" Margin="12,0,0,0" Click="RefreshSystemColor_Click" />
                                         </StackPanel>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="皮肤跟着 Windows 主体色自动更新" Hint="选「跟随 Windows 主体色」皮肤时，换壁纸或深浅色后候选窗自动改色。" Keywords="自动 主体色 壁纸 跟随">
+                                    <theme:SettingRow Title="自动更新 Windows 主题色" Hint="仅适用于跟随 Windows 主题色的皮肤。" Keywords="皮肤跟着 Windows 主体色自动更新 自动 主体色 壁纸 跟随">
                                         <CheckBox x:Name="AutoAccentTrayCheck" Style="{StaticResource PillSwitchStyle}" Checked="SkinControl_Changed" Unchecked="SkinControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="这个窗口" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="控制中心外观" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="主色" Hint="按钮、开关和图标的颜色。" Keywords="主色 强调色 主题色 颜色 自己调 调色 色盘 取色 accent color" Stacked="True">
+                                    <theme:SettingRow Title="主色" Hint="用于按钮、开关和图标。" Keywords="主色 强调色 主题色 颜色 自己调 调色 色盘 取色 accent color" Stacked="True">
                                         <StackPanel x:Name="AccentBox" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="深浅色" Hint="默认跟随 Windows。" Keywords="深色 浅色 暗色 夜间 主题 dark">
+                                    <theme:SettingRow Title="外观模式"  Keywords="深浅色 深色 浅色 暗色 夜间 主题 dark">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="UiAutoRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="UiMode" Content="跟随系统" Checked="UiModeRadio_Checked" />
@@ -597,7 +615,7 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="背景色晕缓慢流动" Hint="关掉后背景保持静止，更省电。" Keywords="动画 背景 流动 色晕">
+                                    <theme:SettingRow Title="背景色晕动画"  Keywords="背景色晕缓慢流动 动画 背景 流动 色晕">
                                         <CheckBox x:Name="AnimatedGlowCheck" Style="{StaticResource PillSwitchStyle}" Click="AnimatedGlow_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -609,10 +627,10 @@
                             <TextBlock Text="候选窗" Style="{StaticResource PageTitleStyle}" />
                             <Border x:Name="CandPreviewHost" Style="{StaticResource CardStyle}" Padding="18,16" />
 
-                            <TextBlock Text="显示什么" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="显示内容" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="每页候选个数" Hint="5 个更紧凑；重码多时可以调到 7 或 9。" Keywords="候选数 页 个数 page_size">
+                                    <theme:SettingRow Title="每页候选数量"  Keywords="每页候选个数 候选数 页 个数 page_size">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="PageSize5Radio" Style="{StaticResource SegmentRadioStyle}" GroupName="PageSize" Content="5" FontFamily="{StaticResource WpMonoFont}" Checked="RimeControl_Changed" />
@@ -621,7 +639,7 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="双拼显示按下的字母" Hint="打开后，输入栏显示 ui、dk 这样的双拼字母，不展开成全拼。" Keywords="双拼 编码 预编辑 preedit">
+                                    <theme:SettingRow Title="显示双拼原始编码" Hint="例如显示 ui、dk 等双拼编码。" Keywords="双拼显示按下的字母 双拼 编码 预编辑 preedit">
                                         <CheckBox x:Name="KeepRawFlypyCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -629,7 +647,7 @@
                             <TextBlock Text="字体、大小与形状" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="候选字体" Hint="默认跟着皮肤走。选了以后，换皮肤也一直用它；它没有的字用微软雅黑补上。" Keywords="字体 font 微软雅黑 苹方 宋体 楷体 换字体">
+                                    <theme:SettingRow Title="候选字体" Hint="指定字体后不随皮肤更换，缺失字符由微软雅黑补全。" Keywords="字体 font 微软雅黑 苹方 宋体 楷体 换字体">
                                         <!-- 字体多的电脑有几百种，只画看得见的几行 -->
                                         <ComboBox x:Name="CandFontCombo" Width="260" MaxDropDownHeight="380" TextSearch.TextPath="Label"
                                                   ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel"
@@ -648,7 +666,7 @@
                                             </ComboBox.ItemTemplate>
                                         </ComboBox>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="候选字号" Hint="编号和注释会跟着一起变。" Keywords="字号 字体大小 font">
+                                    <theme:SettingRow Title="候选字号" Hint="同步调整编号和注释字号。" Keywords="字号 字体大小 font">
                                         <StackPanel Orientation="Horizontal">
                                             <Button x:Name="FontMinusBtn" Style="{StaticResource StepperButtonStyle}" Content="−" Click="FontStep_Click" />
                                             <TextBlock x:Name="FontValueText" Text="12 pt" Width="58" TextAlignment="Center" VerticalAlignment="Center"
@@ -656,7 +674,7 @@
                                             <Button x:Name="FontPlusBtn" Style="{StaticResource StepperButtonStyle}" Content="+" Click="FontStep_Click" />
                                         </StackPanel>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="间距" Hint="紧凑适合高分屏；舒适留白更多。" Keywords="密度 紧凑 舒适 density">
+                                    <theme:SettingRow Title="间距"  Keywords="密度 紧凑 舒适 density">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="DensityFollowRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="Density" Content="跟随皮肤" Visibility="Collapsed" Checked="SkinControl_Changed" />
@@ -665,7 +683,7 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="候选窗圆角" Hint="高亮候选的圆角会跟着一起变。" Keywords="圆角 半径 radius">
+                                    <theme:SettingRow Title="候选窗圆角" Hint="同时调整选中项圆角。" Keywords="圆角 半径 radius">
                                         <StackPanel Orientation="Horizontal">
                                             <Slider x:Name="CornerSlider" Width="160" Minimum="0" Maximum="14" IsSnapToTickEnabled="True" TickFrequency="1"
                                                     ValueChanged="SkinSlider_ValueChanged" />
@@ -673,7 +691,7 @@
                                                        FontFamily="{StaticResource WpMonoFont}" FontSize="13" />
                                         </StackPanel>
                                     </theme:SettingRow>
-                                    <Button x:Name="ResetSkinSizesBtn" Style="{StaticResource TextButtonStyle}" Content="恢复皮肤原来的大小" HorizontalAlignment="Right"
+                                    <Button x:Name="ResetSkinSizesBtn" Style="{StaticResource TextButtonStyle}" Content="恢复皮肤默认尺寸" HorizontalAlignment="Right"
                                             Margin="0,4,0,8" Visibility="Collapsed" Click="ResetSkinSizes_Click" />
                                 </StackPanel>
                             </Border>
@@ -684,7 +702,7 @@
                             <TextBlock Text="剪贴板" Style="{StaticResource PageTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="启用剪贴板功能" Hint="关掉后，剪贴板面板、它的快捷键和剪贴板同步入口都会消失；重新打开即可恢复。" Keywords="剪贴板 总开关 Alt+V 面板 开关 clipboard">
+                                    <theme:SettingRow Title="启用剪贴板" Hint="关闭后隐藏面板、相关快捷键和同步入口。" Keywords="启用剪贴板功能 剪贴板 总开关 Alt+V 面板 开关 clipboard">
                                         <CheckBox x:Name="ClipboardFeatureCheck" Style="{StaticResource PillSwitchStyle}" Click="ClipboardFeatureCheck_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -693,13 +711,13 @@
                             <TextBlock Text="剪贴板面板" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="ClipPanelRow" Title="打开剪贴板面板" Hint="列出最近复制的内容和固定的条目。按 Enter 粘贴，直接打字就能搜索。" Keywords="剪贴板 面板 历史 Alt+V">
+                                    <theme:SettingRow x:Name="ClipPanelRow" Title="打开剪贴板面板" Hint="输入文字搜索，按 Enter 粘贴。" Keywords="剪贴板 面板 历史 Alt+V">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开面板" Click="OpenClipPanel_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="面板在哪里弹出" Hint="固定位置会出现在鼠标所在的那块屏幕上。" Keywords="剪贴板面板 位置 鼠标旁 中间 居中 左上角 右上角 左下角 右下角 屏幕 弹出 呼出">
+                                    <theme:SettingRow Title="面板位置" Hint="固定位置以鼠标所在屏幕为准。" Keywords="面板在哪里弹出 剪贴板面板 位置 鼠标旁 中间 居中 左上角 右上角 左下角 右下角 屏幕 弹出 呼出">
                                         <ComboBox x:Name="ClipPanelSpotCombo" Width="170" Padding="10,6" SelectionChanged="ClipPanelSpotCombo_SelectionChanged" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="固定的条目放在哪里" Hint="没有固定任何内容时，这一块不显示，面板会自动变窄。" Keywords="剪贴板面板 固定 置顶 位置 布局 右边 左边 上面 下面 pin">
+                                    <theme:SettingRow Title="固定区位置" Hint="无固定条目时自动隐藏。" Keywords="固定的条目放在哪里 剪贴板面板 固定 置顶 位置 布局 右边 左边 上面 下面 pin">
                                         <Border Style="{StaticResource SegmentHostStyle}">
                                             <StackPanel x:Name="ClipPinPlaceHost" Orientation="Horizontal">
                                                 <RadioButton Style="{StaticResource SegmentRadioStyle}" GroupName="ClipPinPlace" Content="右边" Tag="right" Checked="ClipPinPlace_Changed" />
@@ -721,16 +739,16 @@
                                 </StackPanel>
                             </Border>
                             <StackPanel x:Name="ClipboardSyncSectionOnClipPage">
-                                <TextBlock Text="手机和电脑互通" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="跨设备同步" Style="{StaticResource SectionTitleStyle}" />
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow Title="剪贴板同步状态" Hint="在「同步与传输」里开关和配对。" Keywords="剪贴板同步 状态 复制 粘贴 clipboard sync">
+                                        <theme:SettingRow Title="剪贴板同步状态" Hint="可在「同步与传输」中管理配对。" Keywords="剪贴板同步 状态 复制 粘贴 clipboard sync">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock x:Name="ClipboardPageStatusText" Text="未开启" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                 <Button Style="{StaticResource TextButtonStyle}" Content="去设置 ›" Margin="6,0,0,0" Click="GoSyncPage_Click" />
                                             </StackPanel>
                                         </theme:SettingRow>
-                                        <theme:SettingRow x:Name="ClipMaxFilesRow" Title="一次最多同步几个文件" Hint="选中多张图片或文件一起复制时，只把前几个发到手机，手机的剪贴板也保留这么多张图片（至少 5 张）。要传更多，用「传输文件」。" Keywords="剪贴板同步 多张图片 文件 数量 上限 限制 复制 limit">
+                                        <theme:SettingRow x:Name="ClipMaxFilesRow" Title="单次文件同步上限" Hint="超出上限时仅同步前几项。" Keywords="一次最多同步几个文件 剪贴板同步 多张图片 文件 数量 上限 限制 复制 limit">
                                             <ComboBox x:Name="ClipMaxFilesCombo" Width="130" Padding="10,6" SelectionChanged="ClipMaxFilesCombo_SelectionChanged" />
                                         </theme:SettingRow>
                                     </StackPanel>
@@ -745,7 +763,7 @@
                             <!-- 同步总开关（关掉后下面全部隐藏，只剩这一项） -->
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="启用同步功能" Hint="关掉后将断开同步连接并停止后台同步，任务栏和剪贴板面板里的同步入口全部消失；已填好的配置都会保留，重新打开即恢复。" Keywords="同步 总开关 关闭 停止 sync">
+                                    <theme:SettingRow Title="启用同步" Hint="关闭后断开连接并隐藏同步入口，保留配置。" Keywords="启用同步功能 同步 总开关 关闭 停止 sync">
                                         <CheckBox x:Name="SyncFeatureCheck" Style="{StaticResource PillSwitchStyle}" Click="SyncFeatureCheck_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -760,7 +778,7 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="发现旧版的 WebDAV 同步配置" FontWeight="SemiBold" FontSize="13" />
-                                            <TextBlock Text="可以一键填入原来的服务器和账号，并改用本机加密保存。" Style="{StaticResource HintTextStyle}" />
+                                            <TextBlock Text="导入已有服务器和账号后，凭据在本机加密保存。" Style="{StaticResource HintTextStyle}" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Style="{StaticResource BrandButtonStyle}" Content="一键填入" Click="ImportLegacyWebDav_Click" />
                                     </Grid>
@@ -768,7 +786,7 @@
 
                                 <Border x:Name="PendingRestoreBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
                                     <TextBlock Style="{StaticResource HintTextStyle}" Foreground="{DynamicResource WpTextBrush}"
-                                               Text="本机刚从备份恢复，为避免旧备份盖掉云端较新的内容，已暂缓自动同步。请点击下方「立即同步」，并选择以云端还是以备份为准。" />
+                                               Text="备份恢复后已暂停自动同步。请选择「立即同步」，确认以云端或本机数据为准。" />
                                 </Border>
 
                                 <!-- 1. 当前主同步状态与切换 -->
@@ -780,17 +798,17 @@
                                 </Grid>
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow x:Name="PrimaryMethodRow" Title="主同步方式" Hint="可选 Cloudflare、自建中继服务器、WebDAV、OneDrive 或仅局域网。更换方式不会删除其他方式已经填好的配置。" Keywords="主同步 同步方式 cloudflare 自建中继服务器 webdav onedrive 局域网">
+                                        <theme:SettingRow x:Name="PrimaryMethodRow" Title="主同步方式"  Keywords="主同步 同步方式 cloudflare 自建中继服务器 webdav onedrive 局域网">
                                             <StackPanel Orientation="Horizontal">
                                                 <Border x:Name="PrimarySyncBadge" Style="{StaticResource BadgeStyle}" Background="{DynamicResource WpGlassBgBrush}">
                                                     <TextBlock x:Name="PrimarySyncStatusText" Text="未配置" FontSize="12" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                 </Border>
                                             </StackPanel>
                                         </theme:SettingRow>
-                                        <theme:SettingRow Title="更换同步方式" Hint="在 Cloudflare 云中转、自建中继服务器、WebDAV、OneDrive 和仅局域网之间切换，或加入已有设备。" Keywords="更换 切换 向导 引导 一键部署 配对 wizard">
+                                        <theme:SettingRow Title="更换同步方式" Hint="切换后保留已有配置。" Keywords="更换 切换 向导 引导 一键部署 配对 wizard">
                                             <Button x:Name="SyncWizardBtn" Style="{StaticResource GhostButtonStyle}" Content="更换同步方式…" Click="OpenSyncWizard_Click" />
                                         </theme:SettingRow>
-                                        <theme:SettingRow x:Name="SyncNowRow" Title="立即同步词库与设置" Hint="手动同步不受自动同步间隔、固定时间或网络类型限制。" Keywords="同步 立即同步 词频 userdb 设置 短语 上传 下载">
+                                        <theme:SettingRow x:Name="SyncNowRow" Title="立即同步词库与设置" Hint="不受自动同步计划和网络类型限制。" Keywords="同步 立即同步 词频 userdb 设置 短语 上传 下载">
                                             <Button x:Name="SyncNowBtn" Style="{StaticResource BrandButtonStyle}" Content="立即同步" Click="SyncNow_Click" />
                                         </theme:SettingRow>
                                     </StackPanel>
@@ -803,7 +821,7 @@
                                     <TextBlock x:Name="RelayTitle" Text="Cloudflare 云中转" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
                                         <StackPanel>
-                                            <theme:SettingRow Title="配对信息" Hint="所有设备使用同一份配对信息才能互通，内容都在本机加密。包含配对码和中转地址，可一次填好。" Keywords="配对 配对码 配对信息 钥匙 安全 加密 pairing invite" Stacked="True">
+                                            <theme:SettingRow Title="配对信息" Hint="配对信息用于加密同步，请勿外泄。" Keywords="配对 配对码 配对信息 钥匙 安全 加密 pairing invite" Stacked="True">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="PairStatusText" Text="未配对" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                     <Button x:Name="PairShowButton" Content="查看" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairShow_Click" />
@@ -811,7 +829,7 @@
                                                     <Button Content="生成新的" Style="{StaticResource GhostButtonStyle}" Click="PairGenerate_Click" />
                                                 </StackPanel>
                                             </theme:SettingRow>
-                                            <theme:SettingRow Title="云中转地址" Hint="使用当前所选的中继。自建地址含访问密钥，请保密。" Keywords="中转 cloudflare workers relay 实时 跨网络 外网 一键部署" Stacked="True">
+                                            <theme:SettingRow Title="云中转地址" Hint="自建地址含访问密钥，请勿外泄。" Keywords="中转 cloudflare workers relay 实时 跨网络 外网 一键部署" Stacked="True">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="RelayStatusText" Text="" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                     <TextBox x:Name="RelayUrlBox" Width="340" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12" LostFocus="RelayUrlBox_LostFocus" />
@@ -835,7 +853,7 @@
                                     <TextBlock Text="WebDAV" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}" Padding="18,6,18,16">
                                         <StackPanel>
-                                            <theme:SettingRow Title="WebDAV 服务商" Hint="Koofr、坚果云、自己搭的 Nextcloud / 群晖等。" Keywords="webdav koofr 坚果云 nextcloud 群晖 自定义 服务器" ShowSeparator="False">
+                                            <theme:SettingRow Title="WebDAV 服务商" Hint="支持 Koofr、坚果云、Nextcloud、群晖等。" Keywords="webdav koofr 坚果云 nextcloud 群晖 自定义 服务器" ShowSeparator="False">
                                                 <Border Style="{StaticResource SegmentHostStyle}">
                                                     <StackPanel Orientation="Horizontal">
                                                         <RadioButton x:Name="ProviderKoofrRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="WebDavProvider" Content="Koofr" Checked="ProviderRadio_Checked" />
@@ -884,7 +902,7 @@
                                             <WrapPanel Margin="0,14,0,6">
                                                 <Button x:Name="TestDavBtn" Style="{StaticResource BrandButtonStyle}" Content="保存并测试 WebDAV" Click="TestWebDav_Click" />
                                             </WrapPanel>
-                                            <theme:SettingRow Title="局域网配对码" Hint="用于同一网络下的剪贴板与文件加密互通。" Keywords="配对 配对码">
+                                            <theme:SettingRow Title="局域网配对码" Hint="用于局域网剪贴板和文件加密传输。" Keywords="配对 配对码">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="PairStatusTextDav" Text="未配对" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                     <Button Content="查看" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairShow_Click" />
@@ -901,17 +919,17 @@
                                     <TextBlock Text="OneDrive" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
                                         <StackPanel>
-                                            <theme:SettingRow Title="微软账号" Hint="词库、设置与备份存到 OneDrive 应用目录的 Ifboard/ 文件夹下，不碰你的其他文件。" Keywords="onedrive 微软 账号 登录">
+                                            <theme:SettingRow Title="微软账号" Hint="仅访问 OneDrive 应用文件夹中的 Ifboard/ 目录。" Keywords="onedrive 微软 账号 登录">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="OneDriveStatusText" Text="未登录" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                     <Button x:Name="OneDriveButton" Content="登录" Style="{StaticResource GhostButtonStyle}" Margin="0,0,8,0" Click="OneDriveButton_Click" />
                                                     <Button x:Name="TestOneDriveBtn" Content="测试连接" Style="{StaticResource BrandButtonStyle}" Click="TestOneDrive_Click" />
                                                 </StackPanel>
                                             </theme:SettingRow>
-                                            <theme:SettingRow Title="自定义应用 ID（可选）" Hint="留空使用 Ifboard 内置的即可；仅自行申请微软应用时需要填写。" Keywords="onedrive client id 应用 azure">
+                                            <theme:SettingRow Title="自定义应用 ID（可选）" Hint="留空使用内置应用 ID。" Keywords="onedrive client id 应用 azure">
                                                 <TextBox x:Name="OneDriveClientIdBox" Width="300" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12" LostFocus="OneDriveClientIdBox_LostFocus" />
                                             </theme:SettingRow>
-                                            <theme:SettingRow Title="配对码" Hint="用于剪贴板和文件传输的端到端加密，各设备需使用同一配对码。" Keywords="配对 配对码">
+                                            <theme:SettingRow Title="配对码" Hint="设备间需使用相同的配对码，支持端到端加密。" Keywords="配对 配对码">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="PairStatusTextOd" Text="未配对" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                     <Button Content="查看" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairShow_Click" />
@@ -928,7 +946,7 @@
                                     <TextBlock Text="仅局域网同步" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
                                         <StackPanel>
-                                            <theme:SettingRow Title="配对码" Hint="不上传数据到任何云端，只在同一个 Wi-Fi / 局域网内端到端加密同步剪贴板与文件。" Keywords="局域网 lan 配对 配对码">
+                                            <theme:SettingRow Title="配对码" Hint="仅在局域网内加密同步剪贴板和文件，不上传至云端。" Keywords="局域网 lan 配对 配对码">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="PairStatusTextLan" Text="未配对" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                     <Button Content="查看" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairShow_Click" />
@@ -946,11 +964,11 @@
                                         <Expander.Header>
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock x:Name="BackupSyncHeaderText" Text="备用同步：未设置" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                <TextBlock Text="（主同步连不上时自动切换，平时每周顺带同步一次）" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                                <TextBlock Text="主同步不可用时自动切换，平时每周同步一次" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
                                             </StackPanel>
                                         </Expander.Header>
                                         <StackPanel Margin="4,12,4,4">
-                                            <theme:SettingRow Title="备用同步方式" Hint="在主同步之外可选一种备用方式（不能与主同步相同）。" Keywords="备用同步 webdav onedrive">
+                                            <theme:SettingRow Title="备用同步方式" Hint="须与主同步方式不同。" Keywords="备用同步 webdav onedrive">
                                                 <Border Style="{StaticResource SegmentHostStyle}">
                                                     <StackPanel Orientation="Horizontal">
                                                         <RadioButton x:Name="BackupNoneRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="BackupSyncMethod" Content="不使用" Checked="BackupMethodRadio_Checked" />
@@ -1007,7 +1025,7 @@
 
                                             <!-- 备用 OneDrive 面板 -->
                                             <StackPanel x:Name="BackupOneDrivePanel" Visibility="Collapsed" Margin="0,8,0,0">
-                                                <theme:SettingRow Title="备用 OneDrive 账号" Hint="词库和设置存在 OneDrive 应用目录 Ifboard/ 下。" ShowSeparator="False">
+                                                <theme:SettingRow Title="备用 OneDrive 账号" Hint="使用 OneDrive 应用目录 Ifboard/。" ShowSeparator="False">
                                                     <StackPanel Orientation="Horizontal">
                                                         <TextBlock x:Name="BakOneDriveStatusText" Text="未登录" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                         <Button x:Name="BakOneDriveBtn" Content="登录" Style="{StaticResource GhostButtonStyle}" Margin="0,0,8,0" Click="OneDriveButton_Click" />
@@ -1023,14 +1041,20 @@
                                 <TextBlock Text="同步内容" Style="{StaticResource SectionTitleStyle}" />
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow x:Name="SyncPageClipRow" Title="剪贴板同步（手机 ⇄ 电脑）" Hint="复制的文字、图片和小文件自动互通：同一网络下直连，跨网络经当前同步方式加密中转。" Keywords="剪贴板 复制 粘贴 clipboard">
+                                        <theme:SettingRow x:Name="SyncPageClipRow" Title="剪贴板同步" Hint="局域网直连，跨网络使用所选同步服务。" Keywords="剪贴板同步（手机 ⇄ 电脑） 剪贴板 复制 粘贴 clipboard">
                                             <CheckBox x:Name="ClipboardSyncCheck" Style="{StaticResource PillSwitchStyle}" Click="ClipboardSyncCheck_Click" />
                                         </theme:SettingRow>
-                                        <theme:SettingRow Title="文件传输（手机 ⇄ 电脑）" Hint="从属于同步总开关。关闭后不再收发文件，主界面和右键「发送到」里的入口都会隐藏。" Keywords="文件传输 发送 接收 互传 开关 transfer">
+                                        <theme:SettingRow Title="文件传输" Hint="关闭后停止收发文件并隐藏相关入口。" Keywords="文件传输（手机 ⇄ 电脑） 文件传输 发送 接收 互传 开关 transfer">
                                             <CheckBox x:Name="FileTransferEnabledCheck" Style="{StaticResource PillSwitchStyle}" Click="FileTransferEnabled_Click" />
                                         </theme:SettingRow>
-                                        <theme:SettingRow x:Name="TransferEntryRow" Title="传输文件" Hint="选择电脑或手机发送文件；对方离线时会自动排队，上线后送达。" Keywords="传输 发送 文件 互传">
+                                        <theme:SettingRow x:Name="TransferEntryRow" Title="传输文件" Hint="离线文件将在接收设备上线后发送。" Keywords="传输 发送 文件 互传">
                                             <Button Content="打开传输窗口" Style="{StaticResource GhostButtonStyle}" Click="OpenTransferButton_Click" />
+                                        </theme:SettingRow>
+                                        <theme:SettingRow x:Name="ImportedDictSyncRow" Title="同步手动导入词库" Hint="默认关闭，仅保存在本机，不随同步和备份传播；仅在 Windows 电脑之间同步。" Keywords="导入词库 手动导入词库 词库云同步 独立开关 仅同步词库">
+                                            <CheckBox x:Name="ImportedDictSyncCheck" Style="{StaticResource PillSwitchStyle}" Click="ImportedDictSyncCheck_Click" />
+                                        </theme:SettingRow>
+                                        <theme:SettingRow x:Name="SyncImportedDictsNowRow" Title="仅同步手动导入词库" Hint="只同步手动导入的词库，不触发词频和设置同步。" Keywords="仅同步导入词库 单独同步导入词库 手动导入词库 同步" Visibility="Collapsed">
+                                            <Button x:Name="SyncImportedDictsNowBtn" Style="{StaticResource GhostButtonStyle}" Content="同步导入词库" Click="SyncImportedDictsNow_Click" />
                                         </theme:SettingRow>
                                     </StackPanel>
                                 </Border>
@@ -1039,13 +1063,13 @@
                                 <TextBlock Text="自动同步时间" Style="{StaticResource SectionTitleStyle}" />
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow Title="哪些会同步" Hint="看看哪些自动带到别的设备，哪些留在这台电脑。" Keywords="同步范围 同步什么 备份 换电脑">
+                                        <theme:SettingRow Title="同步范围"  Keywords="哪些会同步 同步范围 同步什么 备份 换电脑">
                                             <Button Style="{StaticResource GhostButtonStyle}" Content="查看" Click="SyncScope_Click" />
                                         </theme:SettingRow>
-                                        <theme:SettingRow Title="自动同步词库与设置" Hint="开启后按下方规则在后台自动同步；常用语和删掉的学词改完就会马上同步。" Keywords="自动同步 定时 间隔 频率">
+                                        <theme:SettingRow Title="自动同步词库与设置" Hint="常用语和已学习词条的删除记录即时同步。" Keywords="自动同步 定时 间隔 频率">
                                             <CheckBox x:Name="DailyAutoSyncCheck" Style="{StaticResource PillSwitchStyle}" Checked="AutoSyncControl_Changed" Unchecked="AutoSyncControl_Changed" />
                                         </theme:SettingRow>
-                                        <theme:SettingRow x:Name="AutoSyncModeRow" Title="同步时机" Hint="可选按固定间隔，或每天在几个固定时间自动同步。" Keywords="自动同步 模式 间隔 固定时间">
+                                        <theme:SettingRow x:Name="AutoSyncModeRow" Title="同步计划"  Keywords="同步时机 自动同步 模式 间隔 固定时间">
                                             <Border Style="{StaticResource SegmentHostStyle}">
                                                 <StackPanel Orientation="Horizontal">
                                                     <RadioButton x:Name="AutoSyncModeIntervalRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="AutoSyncMode" Content="按间隔" Checked="AutoSyncControl_Changed" />
@@ -1053,16 +1077,16 @@
                                                 </StackPanel>
                                             </Border>
                                         </theme:SettingRow>
-                                        <theme:SettingRow x:Name="AutoSyncIntervalRow" Title="自动同步间隔" Hint="默认每天自动同步一次。" Keywords="间隔 30分钟 1小时 每天 每周">
+                                        <theme:SettingRow x:Name="AutoSyncIntervalRow" Title="自动同步间隔"  Keywords="间隔 30分钟 1小时 每天 每周">
                                             <ComboBox x:Name="AutoSyncIntervalCombo" Width="170" Padding="10,6" SelectionChanged="AutoSyncIntervalCombo_SelectionChanged" />
                                         </theme:SettingRow>
-                                        <theme:SettingRow x:Name="AutoSyncTimesRow" Title="每天固定时间（1~6 个）" Hint="用逗号隔开，24 小时制（例如 09:00,21:00）；错过了会在下次能同步时补一次，不连补多次。" Keywords="固定时间 定时 HH:mm" Visibility="Collapsed">
+                                        <theme:SettingRow x:Name="AutoSyncTimesRow" Title="每日同步时间" Hint="设置 1～6 个时间，以逗号分隔，例如 09:00,21:00。" Keywords="每天固定时间（1~6 个） 固定时间 定时 HH:mm" Visibility="Collapsed">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBox x:Name="AutoSyncTimesBox" Width="210" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5" LostFocus="AutoSyncTimesBox_LostFocus" />
                                                 <Button Style="{StaticResource GhostButtonStyle}" Content="保存" Margin="8,0,0,0" Click="SaveAutoSyncTimes_Click" />
                                             </StackPanel>
                                         </theme:SettingRow>
-                                        <theme:SettingRow x:Name="AutoSyncWifiOnlyRow" Title="只在非按流量计费网络下自动同步" Hint="默认关闭。打开后连接手机热点等按流量计费网络时跳过自动同步；手动「立即同步」不受限制。" Keywords="Wi-Fi 流量 计费 网络">
+                                        <theme:SettingRow x:Name="AutoSyncWifiOnlyRow" Title="仅在非计费网络下自动同步" Hint="手动同步不受限制。" Keywords="只在非按流量计费网络下自动同步 Wi-Fi 流量 计费 网络">
                                             <CheckBox x:Name="AutoSyncWifiOnlyCheck" Style="{StaticResource PillSwitchStyle}" Checked="AutoSyncControl_Changed" Unchecked="AutoSyncControl_Changed" />
                                         </theme:SettingRow>
                                     </StackPanel>
@@ -1073,19 +1097,27 @@
                         <!-- ══════════ 备份与恢复 ══════════ -->
                         <StackPanel x:Name="PageBackup" Visibility="Collapsed">
                             <TextBlock Text="备份与恢复" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="这台电脑" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="备份内容" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="导出本地备份" Hint="导出方案、模糊音、皮肤、短语、自己的词库和词频，存成 zip 文件；不包含设备号和大模型，导出时可选择加密带上配对与登录。" Keywords="本地备份 导出 zip">
+                                    <theme:SettingRow Title="备份手动导入词库" Hint="适用于本地和云端备份，默认关闭。" Keywords="备份手动导入词库 手动导入词库 导入词库 词库 备份 imported dicts">
+                                        <CheckBox x:Name="BackupImportedDictsCheck" Style="{StaticResource PillSwitchStyle}" Checked="BackupImportedDicts_Changed" Unchecked="BackupImportedDicts_Changed" />
+                                    </theme:SettingRow>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="本机设置" Style="{StaticResource SectionTitleStyle}" />
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel>
+                                    <theme:SettingRow Title="导出本地备份" Hint="不含设备号和大型模型。可选择加密保存配对与登录信息。" Keywords="本地备份 导出 zip">
                                         <Button x:Name="ExportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="导出到本地…" Click="ExportLocalBackup_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="从本地文件导入" Hint="始终保留本机设备号；若备份里带了加密的配对和登录，恢复时会询问备份密码。清空旧同步进度，下次同步前会先询问以哪边为准。" Keywords="本地恢复 导入 zip">
+                                    <theme:SettingRow Title="从本地文件导入" Hint="保留本机设备号，重置同步进度；未包含手动导入词库时保留本机现有词库。" Keywords="本地恢复 导入 zip">
                                         <Button x:Name="ImportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="从本地导入…" Click="ImportLocalBackup_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="UndoLoginRow" Title="换回恢复前的配对和登录" Hint="上次恢复时，配对、同步密码和登录换成了备份里的。点一下换回这台电脑原来的，其他内容不变。" Keywords="撤销 恢复 配对 登录 密码" Visibility="Collapsed">
+                                    <theme:SettingRow x:Name="UndoLoginRow" Title="还原配对与登录信息" Hint="恢复至上次导入备份前的状态。" Keywords="换回恢复前的配对和登录 撤销 恢复 配对 登录 密码" Visibility="Collapsed">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="换回" Click="UndoLogin_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="UndoMoveRow" Title="换回搬设置之前的样子" Hint="配对时从别的设备搬来了设置，不满意可以换回去。学过的词会留着。" Keywords="配对 搬设置 撤回 扫码" Visibility="Collapsed">
+                                    <theme:SettingRow x:Name="UndoMoveRow" Title="撤销设置迁移" Hint="保留已合并的词条。" Keywords="换回搬设置之前的样子 配对 搬设置 撤回 扫码" Visibility="Collapsed">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="换回去" Click="UndoMove_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -1094,10 +1126,10 @@
                             <TextBlock Text="云端" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="CloudBackupRow" Title="备份到云端" Hint="把备份包存到当前主同步的 _backups/ 目录，每台设备最多保留 3 份；超过 20 MB 时请改用本地备份。" Keywords="云端备份 备份到云端 _backups">
+                                    <theme:SettingRow x:Name="CloudBackupRow" Title="备份到云端" Hint="每台设备保留最近 3 份。超过云端限制请关闭词库备份或改用本地备份。" Keywords="云端备份 备份到云端 _backups">
                                         <Button x:Name="BackupCloudBtn" Style="{StaticResource GhostButtonStyle}" Content="备份到云端" Click="BackupToCloud_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="CloudRestoreRow" Title="从云端恢复" Hint="列出云端 _backups/ 里的备份供选择恢复，覆盖前自动留一份本机安全备份。" Keywords="云端恢复 还原 备份">
+                                    <theme:SettingRow x:Name="CloudRestoreRow" Title="从云端恢复" Hint="覆盖前自动备份本机数据；未包含手动导入词库时保留本机现有词库。" Keywords="云端恢复 还原 备份">
                                         <Button x:Name="RestoreCloudBtn" Style="{StaticResource GhostButtonStyle}" Content="从云端恢复…" Click="RestoreFromCloud_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -1111,7 +1143,7 @@
                             <TextBlock Text="兼容" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="不让特定应用强制切到英文" Hint="打开后，切到终端、代码编辑器时保持当前的中英状态。" Keywords="强制英文 终端 编辑器 app_options">
+                                    <theme:SettingRow Title="保留应用切换前的输入状态" Hint="切换至终端、代码编辑器等应用时保留中英文状态。" Keywords="不让特定应用强制切到英文 强制英文 终端 编辑器 app_options">
                                         <CheckBox x:Name="DisableForcedAsciiCheck" Style="{StaticResource PillSwitchStyle}" Checked="SkinControl_Changed" Unchecked="SkinControl_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -1119,16 +1151,16 @@
                             <TextBlock Text="故障排查" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="重启输入法服务" Hint="候选窗不出现或打字没反应时试试。" Keywords="重启 引擎 服务 卡住">
+                                    <theme:SettingRow Title="重启输入法服务" Hint="适用于候选窗异常或输入无响应。" Keywords="重启 引擎 服务 卡住">
                                         <Button x:Name="RestartWeaselBtn" Style="{StaticResource GhostButtonStyle}" Content="重启服务" Click="RestartWeasel_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="从磁盘重新读取设置" Hint="手动改过配置文件后，让这个窗口显示最新的值。" Keywords="重新读取 刷新">
+                                    <theme:SettingRow Title="重新加载设置"  Keywords="从磁盘重新读取设置 重新读取 刷新">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="重新读取" Click="ReloadState_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="打开配置文件夹" Hint="词库、短语和输入法配置文件都在这里。" Keywords="目录 文件夹 rime 用户">
+                                    <theme:SettingRow Title="打开配置文件夹"  Keywords="目录 文件夹 rime 用户">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开" Click="OpenRimeFolder_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="退出 Ifboard" Hint="停掉后台程序：剪贴板面板、剪贴板同步、文件传输和自动同步会停，打字不受影响。再打开一次就恢复。" Keywords="退出 关闭 后台 停止 托盘">
+                                    <theme:SettingRow Title="退出 Ifboard" Hint="停止剪贴板面板、同步和文件传输，保留输入功能。" Keywords="退出 关闭 后台 停止 托盘">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="退出" Click="ExitApp_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -1152,13 +1184,13 @@
                             <TextBlock Text="更新" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="检查更新与同步" Hint="依次检查软件、雾凇词库、万象词库、语法模型和已下载方案，并执行一次同步；有更新的可一键全部更新。" Keywords="一键检查 更新 同步 全部更新 词库更新">
+                                    <theme:SettingRow Title="检查更新与同步" Hint="检查软件、词库、语法模型和已下载方案后执行同步。" Keywords="一键检查 更新 同步 全部更新 词库更新">
                                         <Button x:Name="CheckAllUpdatesBtn" Style="{StaticResource BrandButtonStyle}" Content="检查更新与同步" Click="CheckAllUpdates_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="只检查软件更新" Hint="看看有没有新版 Ifboard。" Keywords="软件更新 新版本 升级 版本">
+                                    <theme:SettingRow Title="仅检查软件更新"  Keywords="只检查软件更新 软件更新 新版本 升级 版本">
                                         <Button x:Name="CheckAppUpdateBtn" Style="{StaticResource GhostButtonStyle}" Content="检查" Click="CheckAppUpdate_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="启动时检查新版本" Hint="只提示电脑版安装包，不提示手机版更新。" Keywords="更新 新版本 升级">
+                                    <theme:SettingRow Title="启动时检查新版本" Hint="仅提示 Windows 版更新。" Keywords="更新 新版本 升级">
                                         <CheckBox x:Name="AutoCheckUpdateCheck" Style="{StaticResource PillSwitchStyle}" Checked="AppOptionCheck_Changed" Unchecked="AppOptionCheck_Changed" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -1166,10 +1198,10 @@
                             <TextBlock Text="帮助" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="GitHub 主页" Hint="使用说明、更新记录和问题反馈。" Keywords="github 主页 反馈 源码 开源 帮助">
+                                    <theme:SettingRow Title="GitHub 主页" Hint="使用说明、更新记录与问题反馈。" Keywords="github 主页 反馈 源码 开源 帮助">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开" Click="OpenGithub_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="玩带反作弊的游戏" Hint="有些游戏（例如 Apex 英雄）的反作弊会拦第三方输入法。进游戏前先按 Win + 空格 切到系统自带的英文键盘或微软拼音，玩完再切回来。" Keywords="游戏 反作弊 apex eac 英雄 全屏" />
+                                    <theme:SettingRow Title="游戏兼容性" Hint="部分反作弊系统限制第三方输入法。进入游戏前可按 Win + 空格切换至系统键盘。" Keywords="玩带反作弊的游戏 游戏 反作弊 apex eac 英雄 全屏" />
                                 </StackPanel>
                             </Border>
                             <TextBlock Text="开源许可" Style="{StaticResource SectionTitleStyle}" />

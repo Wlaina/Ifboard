@@ -51,12 +51,12 @@ class CategorySizeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
     private fun dragToResize() {
         val ctx = requireContext()
         if (!InputMethodUtil.isSelected()) {
-            Toast.makeText(ctx, "先把当前键盘切换成 Ifboard", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, "请先切换至 Ifboard", Toast.LENGTH_SHORT).show()
             return
         }
         val editor = EditText(ctx).apply {
             inputType = InputType.TYPE_CLASS_TEXT
-            hint = "调好后可以在这里试打"
+            hint = "键盘测试"
         }
         val box = FrameLayout(ctx).apply {
             val pad = WarmPaperUi.dp(ctx, 20f)
@@ -65,9 +65,9 @@ class CategorySizeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
         }
         KeyboardResize.requested = true
         val dialog = AlertDialog.Builder(ctx)
-            .setTitle("拖动调整键盘大小")
+            .setTitle("调整键盘尺寸")
             .setView(box)
-            .setPositiveButton("好了", null)
+            .setPositiveButton("完成", null)
             .setOnDismissListener {
                 KeyboardResize.requested = false
                 // 高度、留白的数字跟着刷新

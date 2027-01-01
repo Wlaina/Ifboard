@@ -20,8 +20,8 @@ public static class NetErrors
     /// <summary>GitHub 和备用源都没成时给用户看的话</summary>
     public static HttpRequestException AllSourcesFailed(Exception github) => new(
         IsRateLimited(github)
-            ? "GitHub 的查询次数用完了，备用源也没连上，过一会儿再试。"
-            : "没连上 GitHub，备用源也没连上。检查一下网络，过一会儿再试。",
+            ? "GitHub 请求已达上限，备用源不可用，请稍后重试。"
+            : "无法连接 GitHub，备用源不可用，请稍后重试。",
         github);
 
     public static string Describe(Exception ex)
@@ -35,24 +35,24 @@ public static class NetErrors
             switch (e)
             {
                 case HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests }:
-                    return "对方服务器说查询太频繁，过一会儿再试。";
+                    return "请求过于频繁，请稍后重试。";
                 case HttpRequestException { StatusCode: HttpStatusCode.NotFound }:
-                    return "对方服务器上找不到这个文件，过几天再试。";
+                    return "服务器上未找到文件。";
                 case HttpRequestException { StatusCode: not null }:
-                    return "对方服务器暂时有问题，过一会儿再试。";
+                    return "服务暂不可用，请稍后重试。";
                 case TimeoutException or TaskCanceledException:
-                    return "等了太久没有回应，检查一下网络再试。";
+                    return "连接超时，请检查网络。";
                 case HttpRequestException or SocketException or AuthenticationException:
-                    return "没连上网络，检查一下网络再试。";
+                    return "网络不可用，请检查连接。";
                 case System.Text.Json.JsonException or KeyNotFoundException:
-                    return "对方服务器返回的内容不对，过一会儿再试。";
+                    return "服务器响应格式无效。";
                 case UnauthorizedAccessException:
-                    return "没有写入文件的权限，关掉正在占用它的程序再试。";
+                    return "无法写入文件，请检查权限及文件占用情况。";
                 case IOException:
-                    return "读写文件时出错，看看硬盘空间够不够，再试一次。";
+                    return "文件读写失败，请检查可用空间。";
             }
         }
-        return "出了点问题，过一会儿再试。";
+        return "操作失败，请稍后重试。";
     }
 
     /// <summary>系统网络库抛的：中文 Windows 上文字也是中文（「不知道这样的主机。(api.github.com:443)」），但不是给人看的</summary>

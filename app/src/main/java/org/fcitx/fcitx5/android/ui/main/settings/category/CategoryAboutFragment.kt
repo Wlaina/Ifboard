@@ -38,12 +38,12 @@ class CategoryAboutFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_check_update",
                 title = "检查更新",
-                summary = "软件、词库和模型一起查，查完顺便同步一次"
+                summary = "检查软件、词库和模型后执行同步"
             ) { startActivity(Intent(requireContext(), UpdateCenterActivity::class.java)) }
             addPreference(SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_auto_check_update"
                 title = "自动检查更新"
-                summary = "在后台检查，点了「以后再说」三天内不再提醒这一版"
+                summary = "选择稍后提醒后，3 天内不再提示此版本"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 setDefaultValue(true)
@@ -68,7 +68,7 @@ class CategoryAboutFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_storage_usage",
                 title = "空间占用",
-                summary = "查看词库、模型和缓存各占多少，可按需清理"
+                summary = "管理词库、模型和缓存"
             ) {
                 navigateWithAnim(SettingsRoute.StorageUsage)
             }
@@ -78,7 +78,7 @@ class CategoryAboutFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_about_setup_guide",
                 title = "新手引导",
-                summary = "重新走一遍：打字习惯、词库与模型、小偏好和同步"
+                summary = "重新配置输入习惯、词库和同步"
             ) {
                 startActivity(android.content.Intent(requireContext(), org.fcitx.fcitx5.android.ui.setup.SetupActivity::class.java))
             }
@@ -107,7 +107,7 @@ class CategoryAboutFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_about_privacy",
                 titleRes = R.string.privacy_policy,
-                summary = "哪些内容留在手机里，什么时候会联网"
+                summary = "本地存储与网络访问"
             ) {
                 navigateWithAnim(SettingsRoute.Privacy)
             }

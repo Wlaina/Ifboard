@@ -31,6 +31,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
@@ -39,16 +40,23 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.fragment.findNavController
+import androidx.navigation.toRoute
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.SubtypeManager
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.ifboard.FcitxChineseData
 import org.fcitx.fcitx5.android.ifboard.JapaneseDict
 import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardLanguage
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutSpec
+import org.fcitx.fcitx5.android.input.keyboard.SpanishAssist
+import org.fcitx.fcitx5.android.ui.common.SettingNotes
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.collectCalmly
 import org.fcitx.fcitx5.android.ui.common.showWarm
@@ -80,10 +88,27 @@ class KeyboardStoreFragment : Fragment() {
     /** 当前打开的语言详情弹窗刷新钩子（词典进度变化或布局增删时同步刷新弹窗内部状态） */
     private var activeDialogRefresher: (() -> Unit)? = null
     private var activeDialog: AlertDialog? = null
+    private var autoOpenedDetail = false
 
     private fun dp(v: Float) = WarmPaperUi.dp(requireContext(), v)
     private fun dpf(v: Float) = WarmPaperUi.dpf(requireContext(), v)
     private val palette get() = WarmPaperUi.palette(requireContext())
+
+    private fun detailRouteOrNull(): SettingsRoute.KeyboardLanguageDetail? = runCatching {
+        findNavController().currentBackStackEntry
+            ?.takeIf { it.destination.hasRoute<SettingsRoute.KeyboardLanguageDetail>() }
+            ?.toRoute<SettingsRoute.KeyboardLanguageDetail>()
+    }.getOrNull()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        autoOpenedDetail = savedInstanceState?.getBoolean(STATE_AUTO_OPENED_DETAIL, false) ?: false
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_AUTO_OPENED_DETAIL, autoOpenedDetail)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -199,7 +224,8 @@ class KeyboardStoreFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    LanguagePacks.states.collectCalmly({ listOf(catalogSection, activeDialog?.window?.decorView) }) {
+                    LanguagePacks.states.collectCalmly({ listOf(enabledSection, catalogSection, activeDialog?.window?.decorView) }) {
+                        renderEnabled()
                         renderCatalog()
                         activeDialogRefresher?.invoke()
                     }
@@ -219,6 +245,18 @@ class KeyboardStoreFragment : Fragment() {
                         // 下完、删掉才可能改变已启用的输入法，下载途中不用每次都去问引擎
                         if (it::class != last) refreshEnabledFromFcitx()
                         last = it::class
+                    }
+                }
+            }
+        }
+        if (!autoOpenedDetail) {
+            detailRouteOrNull()?.let { detail ->
+                KeyboardCatalog.findLanguageByCode(detail.languageCode)?.let { lang ->
+                    autoOpenedDetail = true
+                    view.post {
+                        if (isAdded && activeDialog == null) {
+                            showLanguageDialog(lang, detail.highlightKey)
+                        }
                     }
                 }
             }
@@ -327,6 +365,8 @@ class KeyboardStoreFragment : Fragment() {
                 lang != null && spec != null -> {
                     val dictHint = when {
                         lang.dictCode == null -> "内置英文词典"
+                        LanguagePacks.stateOf(lang.dictCode) is LanguagePacks.State.Deleting -> "正在删除词典…"
+                        LanguagePacks.stateOf(lang.dictCode) is LanguagePacks.State.Downloading -> "正在下载词典…"
                         LanguagePacks.installed(ctx, lang.dictCode) -> "词典已下载"
                         else -> "未下载词典（可正常打字）"
                     }
@@ -515,7 +555,7 @@ class KeyboardStoreFragment : Fragment() {
                 val enabled = JapaneseDict.IME in enabledSet
                 AlertDialog.Builder(ctx)
                     .setTitle("日语（Anthy）")
-                    .setMessage("词典已经下载好了。可以启用或移出输入法列表，或删除词典释放约 20 MB 空间。")
+                    .setMessage("词典已下载。删除后可释放约 20 MB 空间。")
                     .setPositiveButton(if (enabled) "移出列表" else "启用") { _, _ ->
                         if (enabled) {
                             JapaneseDict.disable()
@@ -575,6 +615,7 @@ class KeyboardStoreFragment : Fragment() {
 
             val dictText = when {
                 dictCode == null -> "内置词典"
+                dState is LanguagePacks.State.Deleting -> "正在删除词典…"
                 dState is LanguagePacks.State.Downloading -> {
                     val pct = if (dState.total > 0) (dState.done * 100L / dState.total).toInt().coerceIn(0, 100) else 0
                     "正在下载词典 $pct%"
@@ -614,7 +655,7 @@ class KeyboardStoreFragment : Fragment() {
 
     // ---------------------------------------------------------------- 语言详情与小键盘预览弹窗
 
-    private fun showLanguageDialog(lang: KeyboardLanguage) {
+    private fun showLanguageDialog(lang: KeyboardLanguage, highlightKey: String? = null) {
         val ctx = requireContext()
         val p = palette
         activeDialog?.dismiss()
@@ -636,9 +677,17 @@ class KeyboardStoreFragment : Fragment() {
         root.addView(subtitleView)
 
         val dictContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val assistContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
         val layoutsContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         root.addView(dictContainer, LinearLayout.LayoutParams(-1, -2))
+        root.addView(assistContainer, LinearLayout.LayoutParams(-1, -2))
         root.addView(layoutsContainer, LinearLayout.LayoutParams(-1, -2))
+
+        var spanishAssistRendered = false
+        var syncSpanishAssistSwitches: (() -> Unit)? = null
 
         fun refreshDialogContent() {
             if (!isAdded) return
@@ -648,16 +697,17 @@ class KeyboardStoreFragment : Fragment() {
             dictContainer.removeAllViews()
             val dictCode = lang.dictCode
             val pack = dictCode?.let { LanguagePacks.PACKS[it] }
+            val dictState = dictCode?.let { LanguagePacks.stateOf(it) } ?: LanguagePacks.State.Idle
+            val dictInstalled = dictCode != null && LanguagePacks.installed(c, dictCode)
             if (dictCode != null && pack != null) {
-                val st = LanguagePacks.stateOf(dictCode)
-                val installed = LanguagePacks.installed(c, dictCode)
-                val infoText = when (st) {
+                val infoText = when (dictState) {
+                    is LanguagePacks.State.Deleting -> "正在删除词典…"
                     is LanguagePacks.State.Downloading -> {
-                        val pct = if (st.total > 0) (st.done * 100L / st.total).toInt().coerceIn(0, 100) else 0
-                        "正在下载词典 $pct%（${LanguagePacks.formatSize(st.done)} / ${LanguagePacks.formatSize(st.total)}）"
+                        val pct = if (dictState.total > 0) (dictState.done * 100L / dictState.total).toInt().coerceIn(0, 100) else 0
+                        "正在下载词典 $pct%（${LanguagePacks.formatSize(dictState.done)} / ${LanguagePacks.formatSize(dictState.total)}）"
                     }
-                    is LanguagePacks.State.Failed -> "下载失败：${st.message}"
-                    else -> if (installed) {
+                    is LanguagePacks.State.Failed -> "下载失败：${dictState.message}"
+                    else -> if (dictInstalled) {
                         val sz = LanguagePacks.installedSize(c, dictCode)
                         "已下载联想词典（${LanguagePacks.formatSize(sz)}），忽略变音补全与学词合并已就绪"
                     } else {
@@ -665,24 +715,28 @@ class KeyboardStoreFragment : Fragment() {
                     }
                 }
                 val btnText = when {
-                    st is LanguagePacks.State.Downloading -> "取消"
-                    installed -> "删除词典"
+                    dictState is LanguagePacks.State.Deleting -> null
+                    dictState is LanguagePacks.State.Downloading -> "取消"
+                    dictInstalled -> "删除词典"
                     else -> "下载词典"
                 }
-                val progress = (st as? LanguagePacks.State.Downloading)?.let {
+                val progress = (dictState as? LanguagePacks.State.Downloading)?.let {
                     if (it.total > 0) (it.done * 100L / it.total).toInt().coerceIn(0, 100) else 0
                 }
                 val card = cardRow(
                     title = "语言词典",
                     subtitle = "$infoText\n${LanguagePacks.SOURCE_NOTICE}",
-                    badgeText = if (installed && st is LanguagePacks.State.Idle) "已下载" else null,
+                    badgeText = if (dictInstalled && dictState is LanguagePacks.State.Idle) "已下载" else null,
                     actionText = btnText,
-                    actionPrimary = !installed && st !is LanguagePacks.State.Downloading,
+                    actionPrimary = !dictInstalled &&
+                        dictState !is LanguagePacks.State.Downloading &&
+                        dictState !is LanguagePacks.State.Deleting,
                     progress = progress,
                     onAction = {
                         when {
-                            st is LanguagePacks.State.Downloading -> LanguagePacks.cancel(dictCode)
-                            installed -> LanguagePacks.delete(c, dictCode)
+                            dictState is LanguagePacks.State.Deleting -> Unit
+                            dictState is LanguagePacks.State.Downloading -> LanguagePacks.cancel(dictCode)
+                            dictInstalled -> LanguagePacks.delete(c, dictCode)
                             else -> LanguagePacks.download(c, dictCode)
                         }
                     },
@@ -691,7 +745,27 @@ class KeyboardStoreFragment : Fragment() {
                 dictContainer.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12f) })
             }
 
-            // 2. 布局列表（每项带自绘小键盘预览）
+            // 2. 西班牙语辅助设置（仅在已安装西班牙语词典且未处于下载/删除中时展示）
+            val showAssist = shouldShowSpanishAssist(lang.code, dictCode, dictInstalled, dictState)
+            if (!showAssist) {
+                if (spanishAssistRendered || assistContainer.childCount > 0) {
+                    assistContainer.removeAllViews()
+                    spanishAssistRendered = false
+                    syncSpanishAssistSwitches = null
+                }
+                assistContainer.visibility = View.GONE
+            } else {
+                assistContainer.visibility = View.VISIBLE
+                if (!spanishAssistRendered) {
+                    assistContainer.removeAllViews()
+                    syncSpanishAssistSwitches = buildSpanishAssistSection(c, assistContainer, highlightKey)
+                    spanishAssistRendered = true
+                } else {
+                    syncSpanishAssistSwitches?.invoke()
+                }
+            }
+
+            // 3. 布局列表（每项带自绘小键盘预览）
             layoutsContainer.removeAllViews()
             layoutsContainer.addView(TextView(c).apply {
                 text = "选择键盘布局（可同时添加多个）"
@@ -756,6 +830,146 @@ class KeyboardStoreFragment : Fragment() {
             }
             .create()
             .showWarm()
+    }
+
+    private fun buildSpanishAssistSection(
+        ctx: Context,
+        container: LinearLayout,
+        highlightKey: String?
+    ): () -> Unit {
+        val p = palette
+        val kb = AppPrefs.getInstance().keyboard
+
+        container.addView(TextView(ctx).apply {
+            text = "西班牙语辅助"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(p.muted)
+            setPadding(dp(2f), 0, dp(2f), dp(8f))
+        })
+
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxDrawable(16f, p.cardBg)
+        }
+
+        var syncing = false
+        var syncUndoEnabled: () -> Unit = {}
+
+        fun persistAndSync(pref: ManagedPreference.PBool, checked: Boolean) {
+            pref.setValue(checked)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                AppPrefs.getInstance().syncToDeviceEncryptedStorage()
+            }
+        }
+
+        fun addDivider() {
+            card.addView(View(ctx).apply {
+                setBackgroundColor(p.divider)
+            }, LinearLayout.LayoutParams(-1, maxOf(1, dp(0.75f))).apply {
+                marginStart = dp(16f)
+                marginEnd = dp(16f)
+            })
+        }
+
+        fun createSwitchRow(
+            key: String,
+            titleRes: Int,
+            pref: ManagedPreference.PBool,
+            onToggled: () -> Unit
+        ): Pair<LinearLayout, SwitchCompat> {
+            val highlighted = highlightKey == key
+            val sw = SwitchCompat(ctx).apply {
+                isChecked = pref.getValue()
+                contentDescription = ctx.getString(titleRes)
+                WarmPaperUi.styleSwitch(this)
+                setOnCheckedChangeListener { _, checked ->
+                    if (syncing) return@setOnCheckedChangeListener
+                    persistAndSync(pref, checked)
+                    onToggled()
+                }
+            }
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16f), dp(12f), dp(14f), dp(12f))
+                val shape = if (highlighted) {
+                    boxDrawable(14f, p.brandSoft, p.brand, 1.2f)
+                } else {
+                    boxDrawable(14f, Color.TRANSPARENT)
+                }
+                background = rippleDrawable(shape, 14f)
+                setOnClickListener {
+                    if (sw.isEnabled) sw.toggle()
+                }
+            }
+            val textCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            textCol.addView(TextView(ctx).apply {
+                text = ctx.getString(titleRes)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTextColor(p.text)
+            })
+            SettingNotes.notes[key]?.let { note ->
+                textCol.addView(TextView(ctx).apply {
+                    text = note
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextColor(p.muted)
+                    setLineSpacing(dpf(1.5f), 1.12f)
+                    setPadding(0, dp(3f), 0, 0)
+                })
+            }
+            row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10f) })
+            row.addView(sw, LinearLayout.LayoutParams(-2, -2))
+            card.addView(row, LinearLayout.LayoutParams(-1, -2))
+            return row to sw
+        }
+
+        val (_, commitSwitch) = createSwitchRow(
+            key = kb.spanishCommitFirstCandidate.key,
+            titleRes = R.string.ifb_es_commit_first_candidate,
+            pref = kb.spanishCommitFirstCandidate
+        ) { syncUndoEnabled() }
+
+        addDivider()
+
+        val (_, autoCorrectSwitch) = createSwitchRow(
+            key = kb.spanishAutoCorrect.key,
+            titleRes = R.string.ifb_es_auto_correct,
+            pref = kb.spanishAutoCorrect
+        ) { syncUndoEnabled() }
+
+        addDivider()
+
+        val (undoRow, undoSwitch) = createSwitchRow(
+            key = kb.spanishBackspaceUndo.key,
+            titleRes = R.string.ifb_es_backspace_undo,
+            pref = kb.spanishBackspaceUndo
+        ) {}
+
+        syncUndoEnabled = {
+            val undoEnabled = SpanishAssist.isBackspaceUndoUiEnabled(
+                commitFirstCandidate = kb.spanishCommitFirstCandidate.getValue(),
+                autoCorrect = kb.spanishAutoCorrect.getValue()
+            )
+            undoSwitch.isEnabled = undoEnabled
+            undoRow.isEnabled = undoEnabled
+            undoRow.isClickable = undoEnabled
+            undoRow.alpha = if (undoEnabled) 1f else 0.5f
+        }
+        syncUndoEnabled()
+
+        container.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12f) })
+
+        return {
+            syncing = true
+            try {
+                commitSwitch.isChecked = kb.spanishCommitFirstCandidate.getValue()
+                autoCorrectSwitch.isChecked = kb.spanishAutoCorrect.getValue()
+                undoSwitch.isChecked = kb.spanishBackspaceUndo.getValue()
+                syncUndoEnabled()
+            } finally {
+                syncing = false
+            }
+        }
     }
 
     // ---------------------------------------------------------------- UI 控件辅助
@@ -983,5 +1197,20 @@ class KeyboardStoreFragment : Fragment() {
             drawKey(pad + sw1 + gapX, by, spaceW, rowH, spec.spaceLabel, keyPaint, p.muted)
             drawKey(w - pad - sw2, by, sw2, rowH, "↵", accentPaint, p.onBrand)
         }
+    }
+
+    companion object {
+        private const val STATE_AUTO_OPENED_DETAIL = "ifb_auto_opened_detail"
+
+        /** 仅在西班牙语详情且西班牙语词典已就绪时展示西班牙语辅助选项 */
+        internal fun shouldShowSpanishAssist(
+            languageCode: String,
+            dictCode: String?,
+            dictInstalled: Boolean,
+            dictState: LanguagePacks.State
+        ): Boolean =
+            languageCode == SpanishAssist.DICT_CODE &&
+                dictCode == SpanishAssist.DICT_CODE &&
+                SpanishAssist.isDictReady(dictInstalled, dictState)
     }
 }

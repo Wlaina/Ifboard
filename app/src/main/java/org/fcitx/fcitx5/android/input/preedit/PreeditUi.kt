@@ -118,6 +118,13 @@ open class PreeditUi(
 
     fun preeditText(): String = shownPreedit
 
+    /** 当前视觉光标在拼音串里的 UTF-16 偏移（无拼音时返回 -1） */
+    fun cursorOffset(): Int = when {
+        shownPreedit.isEmpty() -> -1
+        shownCursor < 0 -> shownPreedit.length
+        else -> (shownCursor - shownPrefix).coerceIn(0, shownPreedit.length)
+    }
+
     /** 给第 [range] 个字符加底色，null 是去掉 */
     fun mark(range: IntRange?) {
         if (marked == range) return
@@ -137,6 +144,8 @@ open class PreeditUi(
 
     fun updateOverride(text: String) {
         shownPreedit = ""
+        shownPrefix = 0
+        shownCursor = -1
         marked = null
         visible = text.isNotEmpty()
         updateTextView(upView, text, visible)

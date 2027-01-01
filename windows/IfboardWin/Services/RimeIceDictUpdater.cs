@@ -69,7 +69,7 @@ public static class RimeIceDictUpdater
         catch { throw NetErrors.AllSourcesFailed(github); }
         // 正式发布常落后好几个月：备用源上没有更新的，不等于已经最新，不能说「已是最新」
         return tagged ?? throw new HttpRequestException(
-            (NetErrors.IsRateLimited(github) ? "GitHub 的查询次数用完了" : "没连上 GitHub") + "，备用源上暂时没有比现在更新的词库，过一会儿再试。", github);
+            (NetErrors.IsRateLimited(github) ? "GitHub 请求已达上限" : "无法连接 GitHub") + "，备用源暂无更新版本，请稍后重试。", github);
     }
 
     private static async Task<RemoteRelease> CheckGithubAsync(HttpClient http, string cnDir, CancellationToken ct)
@@ -258,7 +258,8 @@ public static class RimeIceDictUpdater
         foreach (var url in new[]
                  {
                      $"https://raw.githubusercontent.com/{Repo}/{commit}/cn_dicts/{file.Name}",
-                     $"https://cdn.jsdelivr.net/gh/{Repo}@{commit}/cn_dicts/{file.Name}"
+                     $"https://cdn.jsdelivr.net/gh/{Repo}@{commit}/cn_dicts/{file.Name}",
+                     $"https://fastly.jsdelivr.net/gh/{Repo}@{commit}/cn_dicts/{file.Name}"
                  })
         {
             try

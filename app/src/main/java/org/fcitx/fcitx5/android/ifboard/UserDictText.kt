@@ -62,15 +62,88 @@ class UserDictText(private val readings: Map<Int, String>, syllables: Set<String
         return out.takeIf { r -> r.all { it in valid } }
     }
 
-    /** 一行里没有能认的词返回 null；有词但编码不是拼音，音节为空 */
+    /** 保留原始词条名，按词条内的汉字（优先括号外主名）注音 */
+    private fun guessForWord(word: String): List<String>? {
+        if (isWord(word)) return guess(word)
+        val outer = extractOuterHan(word)
+        val target = outer.ifEmpty { extractHan(word) }
+        if (target.isEmpty()) return null
+        return guess(target)
+    }
+
+    /** 保留原始词条名，按全部汉字或括号外主名汉字数校验显式拼音 */
+    private fun parseCodeForWord(codes: List<String>, word: String): List<String>? {
+        if (isWord(word)) return parseCode(codes, word.codePointCount(0, word.length))
+        val allHan = extractHan(word)
+        val allCount = allHan.codePointCount(0, allHan.length)
+        if (allCount == 0) return null
+        parseCode(codes, allCount)?.let { return it }
+        val outerHan = extractOuterHan(word)
+        val outerCount = outerHan.codePointCount(0, outerHan.length)
+        if (outerCount in 1 until allCount) {
+            parseCode(codes, outerCount)?.let { return it }
+        }
+        return null
+    }
+
+    /** 一行里没有能认的词返回 null；有词但编码不是拼音或带未合并规格，音节为空 */
     fun parseLine(line: String): Entry? {
-        val tokens = line.trim().split(SPACES).filter { it.isNotEmpty() }
-        val word = tokens.firstOrNull { isWord(it) } ?: return null
-        val chars = word.codePointCount(0, word.length)
-        // 数字（词频，可能写成 1e-05）不是编码
-        val codes = tokens.filter { it !== word && (it[0].isLetter() || it[0] == '\'') && it.none { c -> c.code > 0x2E80 } }
-        if (codes.isEmpty()) return Entry(word, guess(word).orEmpty())
-        return Entry(word, parseCode(codes, chars).orEmpty())
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || isIniSection(trimmed)) return null
+        if ('\t' in trimmed) return parseTabLine(trimmed)
+        val tokens = trimmed.split(SPACES).filter { it.isNotEmpty() }
+        val wordIdx = tokens.indexOfFirst { isWord(it) || isMixedWord(it) }
+        if (wordIdx < 0) return null
+        val word = tokens[wordIdx]
+        // 数字（词频，可能写成 1e-05）不是编码；规格括号或单位等额外词元不能悄悄删掉
+        val codes = ArrayList<String>()
+        val codeIndices = ArrayList<Int>()
+        val numIndices = ArrayList<Int>()
+        for (i in tokens.indices) {
+            if (i == wordIdx) continue
+            val t = tokens[i]
+            when {
+                NUMBER.matches(t) -> numIndices += i
+                isCodeToken(t) -> {
+                    codes += t
+                    codeIndices += i
+                }
+                else -> return Entry(word, emptyList())
+            }
+        }
+        if (codeIndices.size >= 2) {
+            val firstCode = codeIndices.first()
+            val lastCode = codeIndices.last()
+            if (numIndices.any { it in (firstCode + 1) until lastCode }) {
+                return Entry(word, emptyList())
+            }
+        }
+        if (codes.isEmpty()) return Entry(word, guessForWord(word).orEmpty())
+        return Entry(word, parseCodeForWord(codes, word).orEmpty())
+    }
+
+    private fun parseTabLine(trimmed: String): Entry? {
+        val cols = trimmed.split('\t').map { it.trim() }.filter { it.isNotEmpty() }
+        val wordIndices = cols.indices.filter { containsHan(cols[it]) }
+        if (wordIndices.isEmpty()) return null
+        val wordIdx = wordIndices.first()
+        val word = cols[wordIdx]
+        if (wordIndices.size > 1 || word.any { it.isWhitespace() } || (!isWord(word) && !isMixedWord(word))) {
+            return Entry(word, emptyList())
+        }
+        val codes = ArrayList<String>()
+        for (i in cols.indices) {
+            if (i == wordIdx) continue
+            val col = cols[i]
+            if (NUMBER.matches(col)) continue
+            val subTokens = col.split(SPACES).filter { it.isNotEmpty() }
+            if (subTokens.isEmpty() || subTokens.any { !isCodeToken(it) }) {
+                return Entry(word, emptyList())
+            }
+            codes.addAll(subTokens)
+        }
+        if (codes.isEmpty()) return Entry(word, guessForWord(word).orEmpty())
+        return Entry(word, parseCodeForWord(codes, word).orEmpty())
     }
 
     /** 编码不是拼音的一行：「腌 aaod 100」「aaod 腌 腌臜」 */
@@ -94,13 +167,19 @@ class UserDictText(private val readings: Map<Int, String>, syllables: Set<String
             if (line == "---" && i < 200) header = true
             else if (line == "...") header = false
             else if (!header && line.isNotEmpty() && line[0] != '#' && line[0] != ';') {
+                val trimmed = line.trim()
+                if (isIniSection(trimmed)) continue
                 val phrase = parsePhrase(line)
                 if (phrase != null) {
                     codes++
                     codeSink(phrase)
                     continue
                 }
-                val entry = parseLine(line) ?: continue
+                val entry = parseLine(line)
+                if (entry == null) {
+                    if (containsHan(trimmed)) bad++
+                    continue
+                }
                 if (entry.syllables.isEmpty()) {
                     val table = parseTable(line)
                     if (table.isEmpty()) bad++
@@ -115,11 +194,29 @@ class UserDictText(private val readings: Map<Int, String>, syllables: Set<String
         return Report(ok, bad, codes)
     }
 
+    /** 把自定义编码词条写成可无损重新导入的文本行 */
+    fun exportCodeLine(c: Coded): String {
+        if (c.position == 0 && c.weight != 0.0 && isWord(c.text) && CODE.matches(c.code) &&
+            parseLine("${c.text}\t${c.code}")?.syllables.isNullOrEmpty()
+        ) {
+            return "${c.text}\t${c.code}\t${formatWeight(c.weight)}"
+        }
+        return exportCodeLineRaw(c)
+    }
+
     companion object {
         private val SPACES = Regex("[\\s,]+")
+        private val NUMBER = Regex("[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?")
 
         /** 码表里的编码：一串不分隔的字母，五笔、音形最多也就几码 */
         private val CODE = Regex("[A-Za-z;]{1,8}")
+
+        /** 药品、规格等混合词条里允许出现的标点（不含空白与等号） */
+        private val MIXED_PUNCT = setOf(
+            '(', ')', '（', '）', '[', ']', '【', '】',
+            '.', '%', '‰', '-', '—', '–', '+', '*', '×', '/', ':', '：',
+            '·', '•', '\'', '′', '°', '℃', '、', ','
+        )
 
         // 百度、小鹤、手心等「编码=位置,内容」；搜狗「编码,位置=内容」
         private val PHRASES = listOf(
@@ -153,10 +250,69 @@ class UserDictText(private val readings: Map<Int, String>, syllables: Set<String
             return Coded(p[0], p[3], p[1].toIntOrNull() ?: return null, p[2].toDoubleOrNull() ?: 0.0)
         }
 
+        fun exportCodeLineRaw(c: Coded): String {
+            if (c.code.isNotEmpty() && c.code[0].isLetter()) {
+                return "${c.code}=${c.position},${c.text}"
+            }
+            return if (c.weight != 0.0) "${c.text}\t${c.code}\t${formatWeight(c.weight)}" else "${c.text}\t${c.code}"
+        }
+
+        private fun formatWeight(w: Double): String =
+            if (w % 1.0 == 0.0) w.toLong().toString() else w.toString()
+
+        private fun isCodeToken(t: String): Boolean =
+            t.isNotEmpty() && (t[0].isLetter() || t[0] == '\'') && t.none { c -> c.code > 0x2E80 }
+
+        private fun isIniSection(trimmed: String): Boolean =
+            trimmed.length >= 2 && trimmed[0] == '[' && trimmed[trimmed.lastIndex] == ']' &&
+                trimmed.indexOf(']') == trimmed.lastIndex && '\t' !in trimmed
+
         private fun isHan(cp: Int) = Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN
 
-        /** 全是汉字的才算词 */
+        internal fun containsHan(s: String): Boolean = s.codePoints().anyMatch { isHan(it) }
+
+        /** 全是汉字的才算纯汉字词 */
         internal fun isWord(s: String): Boolean = s.isNotEmpty() && s.codePoints().allMatch { isHan(it) }
+
+        /** 含汉字且可带括号、数字、拉丁字母和规格符号的词条（如药品名），不含空白与等号 */
+        internal fun isMixedWord(s: String): Boolean {
+            if (s.isEmpty() || s.endsWith(':') || s.endsWith('：')) return false
+            var hasHan = false
+            var i = 0
+            while (i < s.length) {
+                val cp = s.codePointAt(i)
+                i += Character.charCount(cp)
+                if (isHan(cp)) {
+                    hasHan = true
+                    continue
+                }
+                if (Character.isWhitespace(cp) || cp == '='.code) return false
+                val ok = Character.isLetter(cp) ||
+                    Character.isDigit(cp) ||
+                    Character.getType(cp) == Character.LETTER_NUMBER.toInt() ||
+                    (cp <= 0xFFFF && cp.toChar() in MIXED_PUNCT)
+                if (!ok) return false
+            }
+            return hasHan
+        }
+
+        private fun extractHan(word: String): String = buildString {
+            word.codePoints().forEach { cp -> if (isHan(cp)) appendCodePoint(cp) }
+        }
+
+        private fun extractOuterHan(word: String): String = buildString {
+            var depth = 0
+            var i = 0
+            while (i < word.length) {
+                val cp = word.codePointAt(i)
+                i += Character.charCount(cp)
+                when (cp) {
+                    '('.code, '（'.code, '['.code, '【'.code -> depth++
+                    ')'.code, '）'.code, ']'.code, '】'.code -> if (depth > 0) depth--
+                    else -> if (depth == 0 && isHan(cp)) appendCodePoint(cp)
+                }
+            }
+        }
 
         /** 从雾凇字表读「字 → 最常用的读音」和全部音节 */
         fun from(charTable: Sequence<String>): UserDictText {

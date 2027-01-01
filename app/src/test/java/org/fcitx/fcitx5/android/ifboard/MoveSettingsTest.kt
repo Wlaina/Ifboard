@@ -9,6 +9,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class MoveSettingsTest {
     @Test
@@ -76,5 +78,43 @@ class MoveSettingsTest {
         s.put("m/_settings/shared/meta.json", byteArrayOf(1), "text/plain")
         assertEquals(listOf("phone/", "_settings/"), s.list("m"))
         assertEquals(listOf("a.userdb.txt", "b.userdb.txt"), s.list("m/phone"))
+    }
+
+    @Test
+    fun fuzzyPreferOriginalRoundTripAndLegacyPrefsMigration() {
+        // 新版导出（开启 / 关闭）往返保留精确值
+        for (prefer in listOf(false, true)) {
+            val f = File.createTempFile("ifb-move-fuzzy", ".zip")
+            try {
+                MoveSettings.zip(
+                    MoveSettings.Prefs(
+                        fuzzy = listOf("z_zh", "en_eng"),
+                        layout = "rime_ice",
+                        fuzzyPreferOriginal = prefer
+                    ),
+                    emptyMap(),
+                    f
+                )
+                val (p, _) = MoveSettings.unzip(f.inputStream())
+                assertEquals(listOf("z_zh", "en_eng"), p.fuzzy)
+                assertEquals(prefer, p.fuzzyPreferOriginal)
+            } finally {
+                f.delete()
+            }
+        }
+
+        // 旧版 prefs.json（不含 fuzzyPreferOriginal 字段）兼容反序列化为 null，不误开启
+        val legacy = File.createTempFile("ifb-move-legacy", ".zip")
+        try {
+            ZipOutputStream(legacy.outputStream().buffered()).use { z ->
+                z.putNextEntry(ZipEntry("prefs.json"))
+                z.write("""{"v":1,"fuzzy":["z_zh","n_l"],"layout":"rime_ice"}""".toByteArray(Charsets.UTF_8))
+            }
+            val (p, _) = MoveSettings.unzip(legacy.inputStream())
+            assertEquals(listOf("z_zh", "n_l"), p.fuzzy)
+            assertNull(p.fuzzyPreferOriginal)
+        } finally {
+            legacy.delete()
+        }
     }
 }

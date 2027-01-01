@@ -37,14 +37,14 @@ class SetupFragment : Fragment() {
             addView(ifLogoBadge(ctx, 56f), LinearLayout.LayoutParams(dp(56f), dp(56f)).apply { bottomMargin = dp(20f) })
         }
         if (enable) {
-            ui.heading(column, "先打开 Ifboard", "点「去打开」，在列表里找到 Ifboard，点它旁边的方框或开关（点名字没有用）。打开后会自动回到这里。")
+            ui.heading(column, "先打开 Ifboard", "在系统列表中打开 Ifboard 旁的开关，启用后自动返回。")
             tip = ui.card(
                 column, "系统会弹出一段提醒",
-                "说输入法可能会收集你打的字。每个新装的输入法都会这样提醒。Ifboard 平时打字不联网，你打的字不会传出去。"
+                "系统会提示输入法可能收集输入内容。常规输入在本机处理。"
             )
         } else {
             ui.heading(column, "设为默认键盘", "点「去选择」，在弹出的列表里选 Ifboard。")
-            tip = ui.card(column, "想换回原来的键盘？", "在系统的输入法设置里随时能换，原来的键盘不会被删掉。")
+            tip = ui.card(column, "切换回原键盘", "可在系统输入法设置中切换，原键盘仍保留。")
         }
         done = ui.card(column, if (enable) "已经打开了" else "已经是默认键盘了", "点「下一步」继续。").also { ui.select(it, true) }
         button = ui.button(column, if (enable) "去打开" else "去选择", primary = true) { page.start(requireContext()) }

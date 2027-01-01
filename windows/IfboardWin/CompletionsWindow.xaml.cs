@@ -158,7 +158,7 @@ public partial class CompletionsWindow : Window
         {
             EmptyHint.Text = _all.Count > 0
                 ? "没有找到匹配的常用语"
-                : "还没有常用语\n点右上角「添加常用语」把常用邮箱、地址加进来";
+                : "暂无常用语\n点击「添加常用语」新建";
             EmptyHint.Visibility = Visibility.Visible;
         }
         else

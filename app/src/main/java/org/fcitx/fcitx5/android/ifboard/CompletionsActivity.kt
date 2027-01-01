@@ -285,7 +285,7 @@ class CompletionsActivity : AppCompatActivity() {
         }
         MENU_MULTI_SELECT -> {
             if (document.entries.isEmpty()) {
-                Toast.makeText(this, "还没有常用语", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "暂无常用语", Toast.LENGTH_SHORT).show()
             } else if (selectionMode) {
                 exitSelectionMode()
             } else {
@@ -398,7 +398,7 @@ class CompletionsActivity : AppCompatActivity() {
             else -> {
                 summaryText.visibility = View.VISIBLE
                 summaryText.text = if (q.isBlank()) {
-                    if (canReorder()) "共 $total 条 · 按住拖动排序，左滑删除" else "共 $total 条 · 左滑删除，长按多选"
+                    if (canReorder()) "共 $total 条 · 长按拖动排序，左滑删除" else "共 $total 条 · 左滑删除，长按多选"
                 } else {
                     "找到 ${visibleEntries.size} / $total 条"
                 }
@@ -676,7 +676,7 @@ class CompletionsActivity : AppCompatActivity() {
             text = "把常打的长内容存起来"
         }
         val subTv = TextView(this).apply {
-            text = "邮箱、地址、常用回复都可以存进来。中英文输入时打出触发字母就会出现在候选栏，并自动同步到电脑和其他设备。"
+            text = "输入触发字母后显示常用语。启用同步后，常用语将在设备间同步。"
             textSize = 13.5f
             setTextColor(p.textSecondary)
             setLineSpacing(0f, 1.3f)
@@ -685,7 +685,7 @@ class CompletionsActivity : AppCompatActivity() {
         hero.addView(subTv, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f) })
 
         val examplesHeader = TextView(this).apply {
-            text = "点下面任意例子，直接改成你的内容"
+            text = "选择示例进行编辑"
             textSize = 12.5f
             setTextColor(p.muted)
         }
@@ -791,7 +791,7 @@ class CompletionsActivity : AppCompatActivity() {
 
         // 字段 1：词条
         val valueLabel = TextView(this).apply {
-            text = "内容（可以换行）"
+            text = "内容（支持换行）"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(p.textSecondary)
@@ -1051,7 +1051,7 @@ class CompletionsActivity : AppCompatActivity() {
             setPadding(dp(20f), dp(12f), dp(20f), dp(4f))
         }
         val tip = TextView(this).apply {
-            text = "每行一条，可以只写内容，也可以写「触发字母 = 内容」。重复和太短的行会自动跳过。"
+            text = "每行一条，格式为「内容」或「触发字母 = 内容」。自动跳过重复或过短的条目。"
             textSize = 13f
             setTextColor(p.textSecondary)
             setLineSpacing(0f, 1.25f)
@@ -1103,7 +1103,7 @@ class CompletionsActivity : AppCompatActivity() {
 
     private fun showExportDialog() {
         if (document.entries.isEmpty()) {
-            Toast.makeText(this, "还没有常用语可导出", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "暂无可导出的常用语", Toast.LENGTH_SHORT).show()
             return
         }
         val text = CompletionsStore.exportEntries(document.entries)

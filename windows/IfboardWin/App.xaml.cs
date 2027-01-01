@@ -393,7 +393,7 @@ public partial class App : System.Windows.Application
                 args.Cancel = true;
                 win.Hide();
                 if (win.IsOperationBusy || OperationGate.CurrentCount == 0)
-                    ShowTrayNotification("Ifboard 后台运行中", "当前任务会在后台继续，完成后会通知你。");
+                    ShowTrayNotification("Ifboard 后台运行中", "任务将在后台继续，完成后发送通知。");
                 ScheduleHiddenWindowRelease(TimeSpan.FromMinutes(3));
             };
             win.Closed += (_, _) =>
@@ -1290,6 +1290,10 @@ public partial class App : System.Windows.Application
                 ? $"；设置上传 {res.SettingsUploaded} 项，拉取 {res.SettingsDownloaded} 项"
                 : "";
             if (res.CompletionsSynced) settingsPart += "（含常用语）";
+            if (res.ImportedDicts is { } imp && (imp.Uploaded > 0 || imp.Downloaded > 0 || imp.Deleted > 0 || imp.MetadataUpdated > 0))
+                settingsPart += $"；导入词库 +{imp.Uploaded}/↓{imp.Downloaded}";
+            else if (!string.IsNullOrWhiteSpace(res.ImportedDictError))
+                settingsPart += "；导入词库同步失败";
             ShowBalloon(
                 3000,
                 $"Ifboard 同步完成（{res.Via}）",
@@ -1369,7 +1373,8 @@ public partial class App : System.Windows.Application
         if (!File.Exists(Paths.WeaselCustomYaml)) return false;
         var text = File.ReadAllText(Paths.WeaselCustomYaml, Encoding.UTF8);
         return text.Contains($"show_notifications: {(settings.ShowAsciiSwitchTip ? "true" : "false")}", StringComparison.OrdinalIgnoreCase) &&
-               text.Contains("style/display_tray_icon: false", StringComparison.OrdinalIgnoreCase);
+               text.Contains("style/display_tray_icon: false", StringComparison.OrdinalIgnoreCase) &&
+               !SkinStyle.NeedsImportedCustomRepair(settings, text);
     }
 
     private void EnsureImeIconCustomConfigOnStartup(AppSettings settings)

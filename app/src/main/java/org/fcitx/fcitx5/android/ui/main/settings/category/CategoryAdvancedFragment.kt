@@ -66,7 +66,7 @@ class CategoryAdvancedFragment : CategoryPreferenceFragment(AppPrefs.getInstance
             addKeyedPreference(
                 key = "ifb_adv_restart_fcitx",
                 titleRes = R.string.restart_fcitx_instance,
-                summary = "打字没反应时试试，不会丢设置和词库"
+                summary = "保留设置和词库"
             ) {
                 AlertDialog.Builder(ctx)
                     .setTitle(R.string.restart_fcitx_instance)

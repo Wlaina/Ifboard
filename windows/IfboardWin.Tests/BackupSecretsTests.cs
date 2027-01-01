@@ -507,7 +507,7 @@ public class BackupSecretsTests
         using (var z = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
             foreach (var n in new[] { "metadata.json", BackupSecrets.EntryName })
                 using (var w = new StreamWriter(z.CreateEntry(n).Open())) w.Write("{}");
-        Assert.Contains("手机", Assert.Throws<InvalidOperationException>(() => BackupSecrets.TryReadSecretsBlob(ms.ToArray())).Message);
+        Assert.Contains("安卓备份", Assert.Throws<InvalidOperationException>(() => BackupSecrets.TryReadSecretsBlob(ms.ToArray())).Message);
         var phone = BackupSecrets.ParsePayload("{\"v\":1,\"platform\":\"android\"}"u8.ToArray());
         var saved = false;
         await Assert.ThrowsAsync<InvalidOperationException>(() => BackupService.ImportBackupZipBytesAsync(ms.ToArray(), rime, data, null, new AppSettings(),

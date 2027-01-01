@@ -241,7 +241,7 @@ public sealed partial class ClipboardSyncService
                 if (item.DeleteAfter) try { Directory.Delete(Path.GetDirectoryName(item.Path)!, true); } catch { }
                 RaiseXfer(new XferProgress(item.Key, name, targetName, true, SafeLength(item.Path), SafeLength(item.Path), XferState.Done,
                     $"已经 OneDrive 送出，{targetName}联网后自动下载"));
-                RaiseNotify("已经 OneDrive 发送", $"{name} → {targetName}（对方联网后自动收下）");
+                RaiseNotify("已经 OneDrive 发送", $"{name} → {targetName}（等待设备上线）");
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -366,7 +366,7 @@ public sealed partial class ClipboardSyncService
             File.Move(part, final);
             Log($"cloud received file {size}B");
             RaiseXfer(new XferProgress(key, Path.GetFileName(final), fromName, false, size, size, XferState.Done, "经 OneDrive 收到，已存到 下载\\Ifboard", final));
-            RaiseNotify($"收到 {fromName} 的文件（OneDrive）", $"{Path.GetFileName(final)}（已存到 下载\\Ifboard，点此打开）", final);
+            RaiseNotify($"收到 {fromName} 的文件（OneDrive）", $"{Path.GetFileName(final)}（下载\\Ifboard，点击打开）", final);
             try { await od.DeleteAsync(blobItem.Id, ct); } catch { }
             try { await od.DeleteAsync(ev.Id, ct); } catch { }
         }

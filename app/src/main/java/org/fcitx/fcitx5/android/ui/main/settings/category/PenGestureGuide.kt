@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「笔势怎么画」——五种笔势的小图示，下面可以马上试
+ * Ifboard: 「手势示例」——五种笔势的小图示，下面可以马上试
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
@@ -84,7 +84,7 @@ object PenGestureGuide {
             setText("今天天气真好 hello world")
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f) })
         AlertDialog.Builder(ctx)
-            .setTitle("笔势怎么画")
+            .setTitle("手势示例")
             .setView(ScrollView(ctx).apply { addView(box) })
             .setPositiveButton("好", null)
             .create().showWarm()

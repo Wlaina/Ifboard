@@ -151,7 +151,7 @@ public sealed class OneDriveService : IOneDriveStoreClient
     public static async Task<DeviceCode> BeginLoginAsync(CancellationToken ct)
     {
         var cid = ClientId();
-        if (cid.Length == 0) throw new InvalidOperationException("还没有填 OneDrive 应用 ID（Client ID）");
+        if (cid.Length == 0) throw new InvalidOperationException("未填写 OneDrive 应用 ID（Client ID）");
         using var res = await Http.PostAsync($"{Authority}/devicecode",
             new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = cid, ["scope"] = Scopes }), ct);
         var body = await res.Content.ReadAsStringAsync(ct);

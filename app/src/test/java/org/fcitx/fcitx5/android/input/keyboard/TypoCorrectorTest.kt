@@ -5,8 +5,10 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import org.fcitx.fcitx5.android.core.CandidateWord
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -20,9 +22,21 @@ class TypoCorrectorTest {
 
     @Before
     fun setUp() {
+        TypoCorrector.isPrivateMode = { org.fcitx.fcitx5.android.ifboard.PrivateMode.active }
+        TypoCorrector.fuzzyEnabled = false
         TypoCorrector.setModeForTest(GlideTyping.Mode.Flypy)
         TypoCorrector.clear()
         TypoCorrector.resetOffsets()
+        TypoCorrector.resetDeclinedForTest()
+    }
+
+    @After
+    fun tearDown() {
+        TypoCorrector.isPrivateMode = { org.fcitx.fcitx5.android.ifboard.PrivateMode.active }
+        TypoCorrector.fuzzyEnabled = false
+        TypoCorrector.clear()
+        TypoCorrector.resetOffsets()
+        TypoCorrector.resetDeclinedForTest()
     }
 
     private fun loadDict() {
@@ -157,5 +171,171 @@ class TypoCorrectorTest {
         assertEquals(-1, TypoCorrector.pinyinSyllableCount("nihso"))
         assertEquals(0, TypoCorrector.pinyinSyllableCount("zhongg", allowPartialLast = true))
         assertEquals(-1, TypoCorrector.pinyinSyllableCount("nihso", allowPartialLast = true))
+    }
+
+    @Test
+    fun fullPinyinCenteredNeighborCanRecoverOneMistap() {
+        loadPinyin()
+        for (c in "nihso") tap(c)
+        assertTrue(TypoCorrector.suggest(emptyArray()).any { it.code == "nihao" })
+    }
+
+    @Test
+    fun full_pinyin_row_adjacent_mistaps_recover_real_words() {
+        loadPinyin()
+        // 你好 = nihao，小屏上下交错排误点 q 中心略偏外侧（dx=-0.10, dy=-0.12）
+        for (c in "nih") tap(c)
+        tap('q', dx = -0.10f, dy = -0.12f)
+        tap('o')
+        val nihao = TypoCorrector.suggest(emptyArray())
+        assertEquals("nihao", nihao.firstOrNull()?.code)
+        assertTrue(nihao[0].promotePrimary)
+
+        // 我们 = women，e 误点到下排交错邻键 d 中心略偏外侧（dx=+0.10, dy=+0.12）
+        TypoCorrector.clear()
+        for (c in "wom") tap(c)
+        tap('d', dx = 0.10f, dy = 0.12f)
+        tap('n')
+        val women = TypoCorrector.suggest(emptyArray())
+        assertEquals("women", women.firstOrNull()?.code)
+        assertTrue(women[0].promotePrimary)
+
+        // 中国 = zhongguo，n 误点到上排垂直邻键 j 中心略偏上（dy=-0.20）
+        TypoCorrector.clear()
+        for (c in "zho") tap(c)
+        tap('j', dy = -0.20f)
+        for (c in "gguo") tap(c)
+        val zhongguo = TypoCorrector.suggest(emptyArray())
+        assertEquals("zhongguo", zhongguo.firstOrNull()?.code)
+        assertTrue(zhongguo[0].promotePrimary)
+    }
+
+    @Test
+    fun full_pinyin_negative_far_edge_non_adjacent_and_short_jianpin_are_not_overcorrected() {
+        loadPinyin()
+        // 负例 1：q 远角（远离 a）不应硬纠成 nihao
+        for (c in "nih") tap(c)
+        tap('q', dx = -0.35f, dy = -0.35f)
+        tap('o')
+        assertTrue(TypoCorrector.suggest(emptyArray()).none { it.code == "nihao" })
+
+        // 负例 2：s 远离 a 的右侧边缘（靠向 d）不应纠成 nihao
+        TypoCorrector.clear()
+        for (c in "nih") tap(c)
+        tap('s', dx = 0.42f)
+        tap('o')
+        assertTrue(TypoCorrector.suggest(emptyArray()).none { it.code == "nihao" })
+
+        // 负例 3：非邻键误触（p 远离 a）不应凭空替换
+        TypoCorrector.clear()
+        for (c in "nihpo") tap(c)
+        assertTrue(TypoCorrector.suggest(emptyArray()).none { it.code == "nihao" })
+
+        // 负例 4：3 键简拼（sji -> 手机）居中敲击不应被单字「是」顶掉
+        TypoCorrector.clear()
+        for (c in "sji") tap(c)
+        assertTrue(TypoCorrector.suggest(arrayOf(CandidateWord("", "手机", ""))).isEmpty())
+    }
+
+    @Test
+    fun full_pinyin_existing_valid_primary_candidate_is_preserved() {
+        loadPinyin()
+        // 已有合法词典全拼（即使单个键偏到边缘），不得抢占 Rime 首选
+        for (c in "nih") tap(c)
+        tap('a', dx = 0.42f)
+        tap('o')
+        val validWord = TypoCorrector.suggest(arrayOf(CandidateWord("", pinyinWord("nihao"), "")))
+        assertTrue(validWord.none { it.promotePrimary })
+
+        // 居中敲击合法双音节拼音（ni+hai），保留原首选，不抢纠为 nihao
+        TypoCorrector.clear()
+        for (c in "nihai") tap(c)
+        assertTrue(TypoCorrector.suggest(arrayOf(CandidateWord("", "你海", ""))).isEmpty())
+
+        // 末尾仍是合法声母前缀（nihap = ni + ha + p），视为仍在输入，不打扰
+        TypoCorrector.clear()
+        for (c in "nihap") tap(c)
+        assertTrue(TypoCorrector.suggest(arrayOf(CandidateWord("", "你哈", ""))).isEmpty())
+    }
+
+    @Test
+    fun flypy_row_adjacent_mistap_and_fuzzy_boundary_are_preserved() {
+        loadDict()
+        // 小鹤双拼：我们 = womf，f 误点到上排交错邻键 r（mr 非合法音节）
+        for (c in "wom") tap(c)
+        tap('r', dx = 0.08f, dy = -0.12f)
+        val womf = TypoCorrector.suggest(emptyArray())
+        assertEquals("womf", womf.firstOrNull()?.code)
+        assertTrue(womf[0].promotePrimary)
+
+        // 开启模糊音且 Rime 已给出完整词长时，不把居中敲击强行当错码纠偏
+        TypoCorrector.clear()
+        TypoCorrector.fuzzyEnabled = true
+        for (c in "gige") tap(c)
+        assertTrue(TypoCorrector.suggest(arrayOf(CandidateWord("", "或个", ""))).isEmpty())
+    }
+
+    @Test
+    fun t9_and_absent_key_geometry_boundaries_are_respected() {
+        // 九键与多键方案不得进入 26 键邻键纠错
+        assertNull(TextKeyboard.rimeGlideMode("九键拼音"))
+        assertNull(TextKeyboard.rimeGlideMode("T9"))
+        assertNull(TextKeyboard.rimeGlideMode("14键拼音"))
+        assertNull(TextKeyboard.rimeGlideMode("18键拼音"))
+
+        // 键盘几何中缺席的字母不得被邻键纠错凭空生成
+        loadPinyin()
+        val present = g.present.copyOf().apply { this['a' - 'a'] = false }
+        val partialGeometry = GlideTyping.Geometry(g.cx.copyOf(), g.cy.copyOf(), present, g.keyW, g.keyH)
+        for (c in "nihso") {
+            val k = c - 'a'
+            TypoCorrector.recordTap(c, partialGeometry.cx[k], partialGeometry.cy[k], partialGeometry)
+        }
+        assertTrue(TypoCorrector.suggest(emptyArray(), partialGeometry).none { it.code == "nihao" })
+    }
+
+    @Test
+    fun private_mode_keeps_correction_usable_without_recording_offsets_or_declined() {
+        loadDict()
+        TypoCorrector.isPrivateMode = { true }
+        val beforeOffsets = TypoCorrector.dumpOffsets()
+
+        // 隐私模式下纠错照常可用，但选中纠错不更新个人触摸偏移
+        repeat(5) {
+            tap('g'); tap('i', dx = -0.40f); tap('g'); tap('e')
+            val s = TypoCorrector.suggest(arrayOf(CandidateWord("", "或个", "")))
+            assertEquals("guge", s.firstOrNull()?.code)
+            assertTrue(s[0].promotePrimary)
+            TypoCorrector.onCorrectionSelected("guge")
+        }
+        assertEquals(beforeOffsets, TypoCorrector.dumpOffsets())
+
+        // 隐私模式下改选引擎候选，不应把被否决记录写入 declined
+        loadPinyin()
+        for (c in "nih") tap(c)
+        tap('s', dx = -0.40f)
+        tap('o')
+        val promotedInPrivate = TypoCorrector.suggest(arrayOf(CandidateWord("", "你还是哦", "")))
+        assertEquals("nihao", promotedInPrivate.firstOrNull()?.code)
+        assertTrue(promotedInPrivate[0].promotePrimary)
+        TypoCorrector.onEngineCandidateSelected("你还是哦")
+
+        for (c in "nih") tap(c)
+        tap('s', dx = -0.40f)
+        tap('o')
+        val retryInPrivate = TypoCorrector.suggest(arrayOf(CandidateWord("", "你还是哦", "")))
+        assertEquals("nihao", retryInPrivate.firstOrNull()?.code)
+        assertTrue(retryInPrivate[0].promotePrimary)
+
+        // 退出隐私模式后，否决置顶纠错应当正常生效，再次输入不再抢首位
+        TypoCorrector.isPrivateMode = { false }
+        TypoCorrector.onEngineCandidateSelected("你还是哦")
+
+        for (c in "nih") tap(c)
+        tap('s', dx = -0.40f)
+        tap('o')
+        val afterDeclined = TypoCorrector.suggest(arrayOf(CandidateWord("", "你还是哦", "")))
+        assertEquals("nihao", afterDeclined.firstOrNull()?.code)
+        assertFalse(afterDeclined[0].promotePrimary)
     }
 }

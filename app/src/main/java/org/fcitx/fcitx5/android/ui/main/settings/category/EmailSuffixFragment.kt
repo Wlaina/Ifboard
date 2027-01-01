@@ -39,11 +39,11 @@ class EmailSuffixFragment : CategoryPreferenceFragment(AppPrefs.getInstance().ke
         screen.addSection("邮箱后缀") {
             addManaged(AppPrefs.getInstance().keyboard, "ifb_email_suffix")
             addKeyedPreference(
-                key = "ifb_email_suffix_add", title = "添加后缀", summary = "公司、学校的邮箱可以自己加"
+                key = "ifb_email_suffix_add", title = "添加后缀", summary = "添加自定义邮箱后缀"
             ) { add() }
         }
-        pinnedGroup = section(screen, "固定在最前 · 按住拖动排序")
-        usedGroup = section(screen, "按使用排序 · 按住固定在最前")
+        pinnedGroup = section(screen, "已固定 · 长按拖动排序")
+        usedGroup = section(screen, "按使用情况排序 · 长按置顶")
         render()
     }
 

@@ -1142,6 +1142,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     /** 不靠麦克风按钮，直接开始语音输入。密码框里不开，返回 false */
     fun startVoice(): Boolean {
         if (lastCapFlags?.has(CapabilityFlag.Password) == true) return false
+        if (inputView.translatePanel.active) {
+            inputView.translatePanel.toggleVoice()
+            return true
+        }
         checkVoiceRoute()
         if (!voiceGoesOut() || !switchToVoiceInput()) inputView.voiceBar.start()
         return true
@@ -1150,6 +1154,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     /** 按住空格或麦克风说话。@return 真的开始听了；换成别的语音输入法时松手就管不着了 */
     fun startHeldVoice(): Boolean {
         if (lastCapFlags?.has(CapabilityFlag.Password) == true) return false
+        if (inputView.translatePanel.active) return inputView.translatePanel.startHeldVoice()
         checkVoiceRoute()
         if (voiceGoesOut() && switchToVoiceInput()) return false
         return inputView.voiceBar.startHeld()

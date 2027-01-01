@@ -87,7 +87,7 @@ public partial class App
             var action = Hotkeys.All[id - 1];
             _blockedHotkeys[action.Id] = chord;
             if (notify && _blockedNotified.Add(action.Id + chord))
-                ShowTrayNotification($"{chord} 被占用", $"另一个程序已经占用了 {chord}。可以在「控制中心 → 快捷键」给「{action.Name}」换一个。");
+                ShowTrayNotification($"{chord} 被占用", $"{chord} 已被其他程序占用。请在「控制中心 → 快捷键」中修改「{action.Name}」。");
         }
     }
 
@@ -161,7 +161,7 @@ public partial class App
         catch (ExternalException) { text = ""; }
         if (text.Length == 0)
         {
-            ShowTrayNotification("没有可以粘贴的文字", "剪贴板里现在不是文字。");
+            ShowTrayNotification("暂无可粘贴的文本", "剪贴板里现在不是文字。");
             return;
         }
         // 当成自己写的：原来标了「不要记录」的内容（比如密码管理器复制的）不会因此进历史和同步
@@ -176,7 +176,7 @@ public partial class App
         var pinned = ClipHistory.Split(ClipHistory.Snapshot(), "").Pinned;
         if (index >= pinned.Count)
         {
-            ShowTrayNotification($"还没有第 {index + 1} 个固定条目", "在剪贴板面板里右键一条内容就能固定，固定区从上往下数。");
+            ShowTrayNotification($"未找到第 {index + 1} 个固定条目", "右键单击条目可固定，固定区从上至下编号。");
             return;
         }
         await PasteEntryAsync(target, pinned[index]);
@@ -186,13 +186,13 @@ public partial class App
     {
         if (!ClipboardSyncService.PutOnClipboard(entry))
         {
-            ShowTrayNotification("没有粘贴成功", entry.IsFile ? "这个文件已经不在了。" : "剪贴板正被别的程序占用，请再按一次。");
+            ShowTrayNotification("没有粘贴成功", entry.IsFile ? "这个文件已经不在了。" : "剪贴板正被占用，请重试。");
             return;
         }
         GetWindowThreadProcessId(target, out var pid);
         if (Elevation.BlocksInput(pid))
         {
-            ShowTrayNotification("已复制，请自己按 Ctrl+V", "这个窗口是用管理员身份打开的，Windows 不允许 Ifboard 替你粘贴。");
+            ShowTrayNotification("已复制，请按 Ctrl+V 粘贴", "目标窗口以管理员身份运行，无法自动粘贴。");
             return;
         }
         // 等手指离开快捷键，不然 Ctrl+V 会变成 Ctrl+Shift+V 之类

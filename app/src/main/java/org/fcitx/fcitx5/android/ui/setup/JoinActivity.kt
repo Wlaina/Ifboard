@@ -152,7 +152,7 @@ class JoinActivity : AppCompatActivity() {
     }
 
     private fun leave() {
-        if (locked) return toast("正在换上设置，请等一下")
+        if (locked) return toast("正在应用设置…")
         finish()
     }
 
@@ -169,13 +169,13 @@ class JoinActivity : AppCompatActivity() {
     private fun hasCamera() = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     private fun noCamera() {
-        page("没有相机权限", "扫码要用相机，画面只在这台手机上认码，不会保存。也可以返回上一页，改用粘贴。")
+        page("没有相机权限", "扫码需使用相机。图像仅在本机识别，不保存。也可返回粘贴配对信息。")
         ui.button(column, "再试一次", primary = true) {
             // 系统不再弹窗的，只能去设置里开
             if (shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) askCamera.launch(Manifest.permission.CAMERA)
             else startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
-        ui.button(column, "已经允许了，开始扫码", primary = false) { if (hasCamera()) scanPage() else toast("还没有相机权限") }
+        ui.button(column, "已经允许了，开始扫码", primary = false) { if (hasCamera()) scanPage() else toast("未授权使用相机") }
     }
 
     private lateinit var status: TextView
@@ -185,7 +185,7 @@ class JoinActivity : AppCompatActivity() {
         val v = ScanView(this, onCode = { onScanned(it, fromCamera = true) }, onError = { ui.show(status, it, error = true) })
         column.addView(v, LinearLayout.LayoutParams(-1, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
         status = ui.status(column)
-        ui.show(status, "二维码在那台设备的「同步设置向导」里：已经设置好的选「再加一台设备」，新设备选「我已经在别的设备上设置过」。")
+        ui.show(status, "请在另一台设备的「同步向导」中选择「添加设备」或「已有同步设备」。")
         scan = v
         v.start()
     }
@@ -203,12 +203,12 @@ class JoinActivity : AppCompatActivity() {
                 when {
                     // 差十分钟以上才不试：两台设备的钟可能不一样准
                     t.expired(System.currentTimeMillis() - 10 * 60_000) -> wrong(EXPIRED)
-                    !t.gives && !ClipSync.isPaired() -> wrong("两台设备都还没有设置过同步。先在其中一台上选「这是第一台设备」，设置好再扫码")
+                    !t.gives && !ClipSync.isPaired() -> wrong("请先在一台设备上选择「这是第一台设备」并完成配置")
                     t.gives && ClipSync.isPaired() -> confirmReplace { connect(t) }
                     else -> connect(t)
                 }
             }
-            JoinTicket.Parsed.TooNew -> wrong("那台设备的 Ifboard 版本更新，这台要先升级")
+            JoinTicket.Parsed.TooNew -> wrong("另一台设备的版本较新，请先更新本机 Ifboard")
             JoinTicket.Parsed.Broken ->
                 wrong(if (SyncInvite.parse(text) != null) "这是配对信息，不是二维码里的内容。请返回上一页，粘贴到「配对信息」里" else "这不是 Ifboard 的二维码")
         }
@@ -217,8 +217,8 @@ class JoinActivity : AppCompatActivity() {
     private fun confirmReplace(onYes: () -> Unit) {
         scan?.stop()
         AlertDialog.Builder(this)
-            .setTitle("换成那台设备的配对？")
-            .setMessage("这台已经配对过了。继续的话，会改用那台设备的配对信息，和原来那些设备的同步会断开。")
+            .setTitle("更换配对信息？")
+            .setMessage("更换后将断开与原设备组的同步连接。")
             .setPositiveButton("继续") { _, _ -> onYes() }
             .setNegativeButton("取消") { _, _ -> finish() }
             .setOnCancelListener { finish() }
@@ -241,8 +241,8 @@ class JoinActivity : AppCompatActivity() {
     private fun showPage(gives: Boolean) {
         page(
             if (gives) "让新设备扫这个码" else "用设置好的手机扫这个码",
-            if (gives) "在新手机上打开 Ifboard 的「同步设置向导」，选「我已经在别的设备上设置过」，再点「扫一扫」。"
-            else "在已经设置好的手机上打开 Ifboard 的「同步设置向导」，选「再加一台设备」，再点「扫一扫」。"
+            if (gives) "在新设备的「同步向导」中选择「已有同步设备 → 扫一扫」。"
+            else "在已经设置好的手机上打开 Ifboard 的「同步向导」，选「添加设备」，再点「扫一扫」。"
         )
         val me = JoinFlow.hello(ClipSync.deviceLabel())
         // 只有免费中转的地址能放进二维码；自建中继的地址里有访问密钥
@@ -253,13 +253,13 @@ class JoinActivity : AppCompatActivity() {
             val ticket = host.ticket()
             if (ticket.lan.isEmpty() && relay == null) {
                 host.close()
-                return@go failed("这台设备没有连上 Wi-Fi。连到和另一台设备同一个 Wi-Fi 再试")
+                return@go failed("请将两台设备连接至同一 Wi-Fi 后重试")
             }
             val text = ticket.text()
             val qr = QrView(this@JoinActivity, QrCode.encode(text))
             column.addView(qr, LinearLayout.LayoutParams(-1, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
             val left = ui.label(column, "").apply { gravity = Gravity.CENTER }
-            ui.label(column, "这个码能让别的设备加入你的同步，别截图发给别人。用过一次、过了 5 分钟或离开这一页，它就作废。")
+            ui.label(column, "二维码仅限本人设备使用，请勿分享。使用一次、超过 5 分钟或离开本页后失效。")
             ui.button(column, "复制，粘贴到另一台设备", primary = false) { SyncSetupActivity.copySecret(this@JoinActivity, text) }
             val clock = launch {
                 for (sec in JoinTicket.VALID_MIN * 60 downTo 0) {
@@ -283,8 +283,8 @@ class JoinActivity : AppCompatActivity() {
 
     private suspend fun givePeer(s: JoinSession) {
         val answer = CompletableDeferred<Boolean>()
-        page("让「${s.peerName}」加入？", "允许以后，它能看到你同步的剪贴板、词库和文件。")
-        ui.card(column, "核对数字  ${s.code}", "那台设备上显示的数字应该一样。不一样，或者不是你自己的设备，就不要允许。")
+        page("让「${s.peerName}」加入？", "授权后，该设备可访问同步的剪贴板、词库和文件。")
+        ui.card(column, "核对数字  ${s.code}", "请核对两台设备上的数字。数字不一致或设备非本人所有时，请拒绝。")
         ui.button(column, "允许", primary = true) { answer.complete(true) }
         ui.button(column, "不允许", primary = false) { answer.complete(false) }
         val ok = kotlinx.coroutines.withTimeoutOrNull(JoinFlow.DECIDE_MS) { answer.await() } == true
@@ -301,7 +301,7 @@ class JoinActivity : AppCompatActivity() {
             Timber.w(e, "lost while joining")
             s.close()
             // 配对信息可能已经送到，只是回话没收到
-            page("连接断开了", "「${s.peerName}」可能已经加入，看那台设备上的提示。没有加入的话，再来一次。")
+            page("连接断开了", "请在「${s.peerName}」上确认是否已加入，未加入时可重试。")
             ui.button(column, "关闭", primary = true) { finish() }
             return
         }
@@ -309,14 +309,14 @@ class JoinActivity : AppCompatActivity() {
             s.close()
             return failed("「${s.peerName}」没有加入成功，原因看那台设备上的提示")
         }
-        page("「${s.peerName}」已经加入", "它会问要不要把这台的设置搬过去。选好之前，先别关掉这一页。")
+        page("「${s.peerName}」已经加入", "等待对方选择是否迁移设置，请勿关闭此页。")
         val st = ui.status(column)
         val moved = JoinFlow.serve(
             s,
             build = { kind, limit -> MoveSettings.pack(this, full = kind == JoinFlow.FULL, limit = limit) },
             onProgress = { p -> runOnUiThread { ui.show(st, if (p == 0) "正在整理设置和词库…" else "正在搬过去 $p%") } }
         )
-        page("好了", if (moved) "设置已经搬到「${s.peerName}」。" else "「${s.peerName}」已经加入同步。")
+        page("完成", if (moved) "设置已经搬到「${s.peerName}」。" else "「${s.peerName}」已经加入同步。")
         ui.button(column, "完成", primary = true) { finish() }
     }
 
@@ -333,7 +333,7 @@ class JoinActivity : AppCompatActivity() {
             if (e is CancellationException) throw e
             runCatching { JoinFlow.joined(s, false) }
             s.close()
-            return failed(e.message ?: "没有加入成功，什么都没有改")
+            return failed(e.message ?: "加入失败，原配置已保留")
         }
         setResult(RESULT_OK)
         try {
@@ -341,7 +341,7 @@ class JoinActivity : AppCompatActivity() {
         } catch (e: IOException) {
             Timber.w(e, "lost after joining")
             s.close()
-            return done(login, "这台已经加入同步，但和「${s.peerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。")
+            return done(login, "已加入同步，与「${s.peerName}」的连接中断，设置未迁移。", "可通过备份与恢复迁移设置。")
         }
         askMove(s, login)
     }
@@ -350,9 +350,9 @@ class JoinActivity : AppCompatActivity() {
     private suspend fun accept(i: JoinFlow.Invite): SyncPlan.Method? {
         val method = SyncPlan.Method.of(i.method) ?: SyncPlan.Method.Lan
         if (method.isRelay) {
-            val relay = checkNotNull(i.relay) { "那台设备没有给中转地址，什么都没有改" }
+            val relay = checkNotNull(i.relay) { "未收到中转地址，原配置已保留" }
             val up = withContext(Dispatchers.IO) { RelayDeployer("", ByteArray(0), IfboardHttp.shared).isUp(relay) }
-            check(up) { "这台设备连不上中转地址，什么都没有改。检查网络后再试一次" }
+            check(up) { "无法连接中转服务，原配置已保留。请检查网络后重试" }
             sp.edit { putString(if (method == SyncPlan.Method.SelfHosted) ClipSync.PREF_SELF_HOSTED_URL else ClipSync.PREF_RELAY_URL, relay) }
         }
         if (ClipSync.pairingCode() != i.code) ClipSync.setPairingCode(i.code)
@@ -372,15 +372,15 @@ class JoinActivity : AppCompatActivity() {
         )
         ui.card(
             column, "会搬过来",
-            if (full) "全部设置、主题、词库、短语和剪贴板历史。会换掉这台现在的，换之前自动存一份，不满意可以换回来。换好后 Ifboard 会重新打开。"
-            else "模糊音、全拼还是双拼、主色、自动同步的时间，还有学过的词、短语和个人补全词条。词是加进来的，这台原来的词还在。搬之前自动存一份，不满意可以换回来。"
+            if (full) "将覆盖本机设置、主题、词库、短语和剪贴板历史。操作前自动备份，支持撤销。完成后 Ifboard 将重启。"
+            else "迁移模糊音、拼音方案、主色、同步时间、已学习词条、短语和个人补全词条。合并时保留本机词条。"
         )
         val st = ui.status(column)
         val yes = ui.button(column, "搬过来", primary = true) { answer.complete(true) }
-        val no = ui.button(column, "不用", primary = false) { answer.complete(false) }
+        val no = ui.button(column, "跳过", primary = false) { answer.complete(false) }
         if (!answer.await()) {
             JoinFlow.bye(s)
-            return done(login, "这台已经加入同步。")
+            return done(login, "已加入同步。")
         }
         yes.visibility = View.GONE
         no.visibility = View.GONE
@@ -391,7 +391,7 @@ class JoinActivity : AppCompatActivity() {
                 JoinFlow.fetch(s, if (full) JoinFlow.FULL else JoinFlow.SHARED, file) { p -> runOnUiThread { ui.show(st, "正在搬过来 $p%") } }
             }
             JoinFlow.bye(s)
-            ui.show(st, "正在换上，请不要关掉…")
+            ui.show(st, "正在应用设置，请勿关闭…")
             locked = true
             if (full) {
                 // 换完要重新打开应用，这一页就没了：先记下，打开以后再提醒
@@ -402,7 +402,7 @@ class JoinActivity : AppCompatActivity() {
             val left = withContext(NonCancellable) { MoveSettings.apply(this@JoinActivity, file) }
             done(
                 login, if (left.isEmpty()) "设置已经搬过来了。" else "设置已经搬过来，除了：${left.joinToString("、")}。",
-                "不满意的话，在「备份与恢复」里点「换回恢复之前的样子」。"
+                "若需撤销，请在「备份与恢复」中选择「撤销上次恢复」。"
             )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -410,10 +410,10 @@ class JoinActivity : AppCompatActivity() {
             loginFile(this).delete() // 下面当场就提醒了
             s.close()
             if (e is MoveSettings.Halfway) done(
-                login, "这台已经加入同步，但设置只搬了一部分：${e.message}。",
-                "想回到搬之前的样子，在「备份与恢复」里点「换回恢复之前的样子」。"
+                login, "已加入同步，部分设置迁移失败：${e.message}。",
+                "可在「备份与恢复」中选择「撤销上次恢复」。"
             )
-            else done(login, "这台已经加入同步，但设置没有搬过来：${e.message ?: "出错了"}。", "可以在那台设备上备份，再到这台恢复。")
+            else done(login, "这台已经加入同步，但设置没有搬过来：${e.message ?: "出错了"}。", "可通过备份与恢复迁移设置。")
         } finally {
             locked = false
             file.delete()
@@ -449,7 +449,7 @@ class JoinActivity : AppCompatActivity() {
 
     private fun done(login: SyncPlan.Method?, text: String, more: String = "") {
         loginFile(this).delete() // 下面就有登录按钮，不用再提醒
-        page("好了", listOf(text, more).filter { it.isNotEmpty() }.joinToString("\n"))
+        page("完成", listOf(text, more).filter { it.isNotEmpty() }.joinToString("\n"))
         if (login != null) {
             ui.label(column, loginHint(login))
             ui.button(column, "登录 ${login.label}", primary = true) {
@@ -518,7 +518,7 @@ class JoinActivity : AppCompatActivity() {
         private const val EXTRA_GIVES = "gives"
         private const val EXTRA_TICKET = "ticket"
         private const val EXPIRED = "这个二维码已经过期。请在那台设备上点「换一个码」"
-        private const val UNREACHABLE = "连不上那台设备。可能是二维码已经用过或过期，也可能两台设备不在同一个 Wi-Fi。" +
+        private const val UNREACHABLE = "无法连接。请检查二维码是否失效，以及两台设备是否连接同一 Wi-Fi。" +
             "有的 Wi-Fi（酒店、公司、访客网络）不让设备互相连接，这时请改用粘贴配对信息"
 
         private fun loggedIn(m: SyncPlan.Method) = when (m) {
@@ -527,7 +527,7 @@ class JoinActivity : AppCompatActivity() {
             else -> true
         }
 
-        fun loginHint(m: SyncPlan.Method) = "那台设备用的是 ${m.label}。在这台上也登录同一个账号，不在同一个 Wi-Fi 时才能同步。"
+        fun loginHint(m: SyncPlan.Method) = "对方使用 ${m.label}。跨网络同步需登录同一账号。"
 
         fun loginIntent(ctx: Context, m: SyncPlan.Method): Intent =
             SyncSetupActivity.intent(ctx, if (m == SyncPlan.Method.OneDrive) SyncSetupActivity.OPEN_ONEDRIVE else SyncSetupActivity.OPEN_WEBDAV)

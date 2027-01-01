@@ -146,7 +146,7 @@ class UpdateCenterActivity : AppCompatActivity() {
                     activeJob?.cancel()
                     finish()
                 }
-                .setNegativeButton("留在这里", null)
+                .setNegativeButton("取消", null)
                 .create()
                 .showWarm(destructive = true)
         } else {
@@ -179,7 +179,7 @@ class UpdateCenterActivity : AppCompatActivity() {
             setTextColor(p.text)
         }
         headerSubtitleTv = TextView(this).apply {
-            text = "软件、词库和模型一起查，查完顺便同步一次"
+            text = "检查软件、词库和模型后执行同步"
             textSize = 13f
             setTextColor(p.textSecondary)
             setLineSpacing(dpf(2f), 1.05f)
@@ -435,45 +435,45 @@ class UpdateCenterActivity : AppCompatActivity() {
         when {
             isUpdating -> {
                 headerTitleTv.text = "正在更新…"
-                headerSubtitleTv.text = "下载完会自动换上，先别离开这一页"
+                headerSubtitleTv.text = "更新完成前请勿离开此页"
             }
             isChecking -> {
                 val done = orderedSnapshots.count {
                     it.status != UpdateCenter.CheckStatus.PENDING && it.status != UpdateCenter.CheckStatus.CHECKING
                 }
                 headerTitleTv.text = "正在检查（$done / ${orderedSnapshots.size}）"
-                headerSubtitleTv.text = "软件、词库和模型一起查，查完顺便同步一次"
+                headerSubtitleTv.text = "检查软件、词库和模型后执行同步"
             }
             autoCount > 0 -> {
                 val sizePart = totalBytes?.let { "（预计 ${UpdateUi.formatSize(it)}）" }.orEmpty()
-                headerTitleTv.text = "有 ${autoCount + extCount} 项可以更新"
-                headerSubtitleTv.text = "$autoCount 项可以直接更新$sizePart" +
-                    (if (extCount > 0) "，软件新版要下载安装包" else "") +
-                    (if (failedCount > 0) "；$failedCount 项没查成" else "")
+                headerTitleTv.text = "${autoCount + extCount} 项可更新"
+                headerSubtitleTv.text = "$autoCount 项可直接更新$sizePart" +
+                    (if (extCount > 0) "，软件更新需下载安装包" else "") +
+                    (if (failedCount > 0) "；$failedCount 项检查失败" else "")
             }
             extCount > 0 -> {
                 headerTitleTv.text = "Ifboard 有新版本"
                 headerSubtitleTv.text = when {
-                    cancelledCount > 0 -> "还有 $cancelledCount 项没查，点「重新检查」继续"
-                    failedCount > 0 -> "$failedCount 项没查成，可以单独重试"
-                    else -> "词库和模型都是最新的"
+                    cancelledCount > 0 -> "$cancelledCount 项未检查"
+                    failedCount > 0 -> "$failedCount 项失败，可单独重试"
+                    else -> "详见下方各项状态"
                 }
             }
             cancelledCount > 0 -> {
-                headerTitleTv.text = "已取消，还有 $cancelledCount 项没查"
-                headerSubtitleTv.text = "点「重新检查」可以再查一遍"
+                headerTitleTv.text = "检查已取消"
+                headerSubtitleTv.text = "$cancelledCount 项未检查"
             }
             failedCount > 0 -> {
-                headerTitleTv.text = "查完了，$failedCount 项没查成"
-                headerSubtitleTv.text = "其他都是最新的，没查成的可以单独重试"
+                headerTitleTv.text = "$failedCount 项检查失败"
+                headerSubtitleTv.text = "可单独重试失败项目"
             }
             skippedCount > 0 -> {
                 headerTitleTv.text = "没有发现更新"
-                headerSubtitleTv.text = "$skippedCount 项跳过了，原因写在下面"
+                headerSubtitleTv.text = "已跳过 $skippedCount 项"
             }
             else -> {
-                headerTitleTv.text = "全部都是最新的"
-                headerSubtitleTv.text = "软件、词库和模型都查过了"
+                headerTitleTv.text = "已是最新"
+                headerSubtitleTv.text = "检查完成"
             }
         }
 
@@ -598,6 +598,9 @@ class UpdateCenterActivity : AppCompatActivity() {
                 }
             }
             holder.detailTv.text = snap.detail
+            val duplicateStatus = snap.status == UpdateCenter.CheckStatus.UP_TO_DATE &&
+                snap.detail.startsWith("已是最新")
+            holder.detailTv.visibility = if (duplicateStatus) View.GONE else View.VISIBLE
 
             when (snap.status) {
                 UpdateCenter.CheckStatus.CHECKING -> {
@@ -633,7 +636,7 @@ class UpdateCenterActivity : AppCompatActivity() {
                 }
                 snap.status == UpdateCenter.CheckStatus.UPDATE_AVAILABLE && !snap.externalUrl.isNullOrBlank() -> {
                     holder.actionRow.visibility = View.VISIBLE
-                    holder.actionBtn.text = "看看新版"
+                    holder.actionBtn.text = "查看新版"
                     holder.actionBtn.setTextColor(p.onBrand)
                     holder.actionBtn.background = WarmPaperUi.pillRipple(this@UpdateCenterActivity, p.brand)
                     holder.actionBtn.isEnabled = true

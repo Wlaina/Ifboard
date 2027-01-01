@@ -3,7 +3,9 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import android.view.View
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,26 +28,57 @@ class NumberKeyboardTest {
         }
     }
 
-    /** 关掉开关：回到原来的排法，每一排的宽度正好占满 */
+    /** 经典布局：退格移到右第一行，% 移到右第三行，其余按键与宽度保持占满 */
     @Test
-    fun classicLayoutIsUntouched() {
-        val old = NumberKeyboard.layoutFor(false)
-        assertEquals(listOf("返回", ",", "!?#", "0", "=", ".", null), old[3].map(::label))
-        assertEquals("%", label(old[0].last()))
-        assertTrue(old[1].last() is MiniSpaceKey)
-        assertTrue(old[2].last() is BackspaceKey)
-        assertEquals(0.15f, old[1].last().appearance.percentWidth, 0f)
-        assertEquals(0.15f, old[2].last().appearance.percentWidth, 0f)
-        val bottom = old[3].dropLast(1).sumOf { it.appearance.percentWidth.toDouble() }
+    fun classicLayoutHasBackspaceAtTopRight() {
+        val classic = NumberKeyboard.layoutFor(false)
+        assertEquals(listOf("1", "4", "7"), classic.take(3).map { label(it[1]) })
+        assertEquals(listOf("2", "5", "8"), classic.take(3).map { label(it[2]) })
+        assertEquals(listOf("3", "6", "9"), classic.take(3).map { label(it[3]) })
+        assertEquals(listOf("返回", ",", "!?#", "0", "=", ".", null), classic[3].map(::label))
+        assertTrue(classic[0].last() is BackspaceKey)
+        assertTrue(classic[1].last() is MiniSpaceKey)
+        assertEquals("%", label(classic[2].last()))
+        assertTrue(classic[3].last() is ReturnKey)
+        assertEquals(0.15f, classic[0].last().appearance.percentWidth, 0f)
+        assertEquals(0.15f, classic[1].last().appearance.percentWidth, 0f)
+        assertEquals(0.15f, classic[2].last().appearance.percentWidth, 0f)
+        assertEquals(0.15f, classic[3].last().appearance.percentWidth, 0f)
+        val bottom = classic[3].dropLast(1).sumOf { it.appearance.percentWidth.toDouble() }
         assertEquals(0.85, bottom, 0.001)
     }
 
-    /** 退格不挨着句号和回车 */
+    /** 两种布局的退格均在右第一行，远离底排回车 */
     @Test
-    fun backspaceIsAwayFromReturn() {
-        assertTrue(rows[0].last() is BackspaceKey)
-        assertTrue(rows[1].last() is MiniSpaceKey)
+    fun backspaceIsAwayFromReturnInBothLayouts() {
+        for (widePunct in listOf(true, false)) {
+            val layout = NumberKeyboard.layoutFor(widePunct)
+            assertTrue(layout[0].last() is BackspaceKey)
+            assertTrue(layout[1].last() is MiniSpaceKey)
+            assertFalse(layout[2].last() is BackspaceKey)
+            assertTrue(layout[3].last() is ReturnKey)
+        }
         assertTrue(rows[2].last() is LayoutSwitchKey)
-        assertTrue(rows[3].last() is ReturnKey)
+        assertEquals("%", label(NumberKeyboard.layoutFor(false)[2].last()))
+    }
+
+    /** 左侧符号栏：浮层细滚动条不挤偏文字，符号字号适当加大 */
+    @Test
+    fun stripAppearanceConfigIsCenteredThinAndLarger() {
+        assertEquals(View.SCROLLBARS_INSIDE_OVERLAY, NumberKeyboard.STRIP_SCROLLBAR_STYLE)
+        assertTrue(NumberKeyboard.STRIP_SCROLLBAR_WIDTH_DP in 1f..2.5f)
+        assertTrue(NumberKeyboard.STRIP_SYMBOL_TEXT_SIZE_DP > 25.5f)
+        assertTrue(NumberKeyboard.STRIP_SYMBOL_TEXT_SIZE_DP <= 30f)
+        assertEquals(0x55123456, NumberKeyboard.stripScrollbarThumbColor(0xFF123456.toInt()))
+    }
+
+    /** 左侧符号墨迹水平居中补偿 */
+    @Test
+    fun stripInkPaddingCentersGlyphs() {
+        assertEquals(0 to 0, NumberKeyboard.stripInkHorizontalPadding(40f, 6, 34))
+        assertEquals(30 to 0, NumberKeyboard.stripInkHorizontalPadding(60f, 6, 24))
+        assertEquals(0 to 16, NumberKeyboard.stripInkHorizontalPadding(40f, 20, 36))
+        assertEquals(0 to 0, NumberKeyboard.stripInkHorizontalPadding(0f, 0, 10))
+        assertEquals(0 to 0, NumberKeyboard.stripInkHorizontalPadding(40f, 10, 10))
     }
 }

@@ -176,6 +176,12 @@ sealed class SettingsRoute : Parcelable {
     data object KeyboardStore : SettingsRoute()
 
     @Serializable
+    data class KeyboardLanguageDetail(
+        val languageCode: String,
+        val highlightKey: String? = null
+    ) : SettingsRoute()
+
+    @Serializable
     data object StorageUsage : SettingsRoute()
 
     /* ========== Fcitx ========== */
@@ -427,6 +433,9 @@ sealed class SettingsRoute : Parcelable {
                 label = ctx.getString(R.string.ifb_route_fuzzy)
             }
             fragment<KeyboardStoreFragment, KeyboardStore> {
+                label = ctx.getString(R.string.ifb_route_add_language)
+            }
+            fragment<KeyboardStoreFragment, KeyboardLanguageDetail> {
                 label = ctx.getString(R.string.ifb_route_add_language)
             }
             fragment<StorageUsageFragment, StorageUsage> {

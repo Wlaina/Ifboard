@@ -106,9 +106,9 @@ internal object DoubaoProtocol {
     }
 
     fun explain(code: Int): String = when (code) {
-        401, 403 -> "密钥不对，或者还没开通这个服务"
+        401, 403 -> "密钥无效或服务未开通"
         429 -> "用得太频繁，或者额度用完了"
-        45000001 -> "服务器不认这个请求，看看资源类型选对没有"
+        45000001 -> "请求被拒绝，请检查资源类型"
         45000151 -> "服务器听不懂录音的格式"
         in 55000000..55999999, in 500..599 -> "豆包的服务器正忙"
         else -> "出错了（$code）"
@@ -303,7 +303,7 @@ object DoubaoVoice {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (current()) Timber.w("doubao failed: %s %s", response?.code, t.javaClass.simpleName)
-                fail(response?.code?.takeIf { it != 101 }?.let(DoubaoProtocol::explain) ?: "连不上网络")
+                fail(response?.code?.takeIf { it != 101 }?.let(DoubaoProtocol::explain) ?: "无法连接网络")
             }
         })
         socket = ws
@@ -354,7 +354,7 @@ object DoubaoVoice {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                tell(response?.code?.takeIf { it != 101 }?.let(DoubaoProtocol::explain) ?: "连不上网络")
+                tell(response?.code?.takeIf { it != 101 }?.let(DoubaoProtocol::explain) ?: "无法连接网络")
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -362,6 +362,6 @@ object DoubaoVoice {
                 tell("连接被服务器断开了")
             }
         })
-        main.postDelayed({ tell("等太久了，看看网络"); ws.cancel() }, 12_000)
+        main.postDelayed({ tell("连接超时，请检查网络"); ws.cancel() }, 12_000)
     }
 }

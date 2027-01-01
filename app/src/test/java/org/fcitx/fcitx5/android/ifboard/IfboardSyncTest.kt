@@ -72,4 +72,16 @@ class IfboardSyncTest {
 
         assertNull(IfboardSync.parseLatestAndroidRelease(json, "1.2.7"))
     }
+
+    @Test
+    fun imported_dict_state_and_backup_paths_are_isolated_per_channel() {
+        val baseDir = java.io.File("build_tmp_test")
+        val cf = IfboardSync.importedDictStateFile(java.io.File(baseDir, "ifboard_settings_sync_cf.json"))
+        val dav = IfboardSync.importedDictStateFile(java.io.File(baseDir, "ifboard_settings_sync.json"))
+        val od = IfboardSync.importedDictStateFile(java.io.File(baseDir, "ifboard_settings_sync_od.json"))
+        assertEquals("ifboard_settings_sync_cf_imported_dicts.json", cf.name)
+        assertEquals("ifboard_settings_sync_imported_dicts.json", dav.name)
+        assertEquals("ifboard_settings_sync_od_imported_dicts.json", od.name)
+        assertEquals("imported_dicts_backup", IfboardSync.importedDictBackupDir(cf).name)
+    }
 }

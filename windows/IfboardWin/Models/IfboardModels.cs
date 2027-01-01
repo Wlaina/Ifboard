@@ -28,6 +28,13 @@ public enum LayoutDensity
     Standard
 }
 
+public enum PreeditPosition
+{
+    FollowSkin,
+    Inline,
+    CandidateWindow
+}
+
 public sealed class WebDavConfig
 {
     public const string KoofrUrl = "https://app.koofr.net/dav/Koofr";
@@ -48,7 +55,9 @@ public sealed record SyncResult(
     int SettingsUploaded = 0,
     int SettingsDownloaded = 0,
     bool CompletionsSynced = false,
-    string Via = "WebDAV"
+    string Via = "WebDAV",
+    IfboardWin.Services.ImportedDictSyncService.SyncResult? ImportedDicts = null,
+    string? ImportedDictError = null
 );
 
 public sealed record ProfileTransferResult(
@@ -89,6 +98,8 @@ public sealed class AppSettings
     public int FontPoint { get; set; } = 12;
     /// <summary>用户自己选的候选字体（家族名）；空 = 跟随皮肤</summary>
     public string? CandidateFont { get; set; }
+    /// <summary>拼音位置：跟随皮肤（默认）、输入框内、候选窗内</summary>
+    public PreeditPosition PreeditPosition { get; set; } = PreeditPosition.FollowSkin;
     public int CornerRadius { get; set; } = 7;
     /// <summary>导入的候选窗皮肤（Services/SkinImport.cs）；SkinId 是正在用的那个，空 = 用内置皮肤 WeaselTheme</summary>
     public List<ImportedSkin>? Skins { get; set; }
@@ -131,6 +142,8 @@ public sealed class AppSettings
     public string? SyncBackup { get; set; }
     /// <summary>导入备份后置为 true：第一次同步前询问「以备份为准 / 以云端为准（推荐）」，同步后清零</summary>
     public bool PendingRestoreSyncChoice { get; set; } = false;
+    /// <summary>本地导出与云端备份是否包含手动导入词库，默认关闭（仅本机生效，不随备份覆盖）</summary>
+    public bool BackupImportedDicts { get; set; } = false;
 
     /// <summary>剪贴板同步（局域网直连 + 中转兜底，端到端加密），默认关闭</summary>
     public bool ClipboardSyncEnabled { get; set; } = false;
@@ -207,6 +220,8 @@ public sealed class RimePreferences
     public bool FuzzyInIng { get; set; }
     public bool FuzzyIanIang { get; set; }
     public bool FuzzyUanUang { get; set; }
+    /// <summary>模糊音原音优先：开启后写入 ifb_fuzzy/prefer_original: true，默认关闭（不强制将模糊候选降权）</summary>
+    public bool FuzzyPreferOriginal { get; set; }
 
     /// <summary>兼容旧版三合一平翘舌属性：读取时仅当三组全开为 true，写入时同步三组</summary>
     public bool FuzzyZhChSh

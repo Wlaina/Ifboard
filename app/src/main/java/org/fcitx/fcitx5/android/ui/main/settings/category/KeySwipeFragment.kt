@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「按键上滑 / 下滑」设置页 —— 往哪边滑、滑多远，以及给每个键指定滑动时做什么。
+ * Ifboard: 「按键上下滑动」设置页 —— 往哪边滑、滑多远，以及给每个键指定滑动时做什么。
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
@@ -59,7 +59,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         val kb = AppPrefs.getInstance().keyboard
         directionPref.registerOnChangeListener(directionListener)
         // 方向和距离对符号、自定义动作都生效，放最前面
-        screen.addSection("怎么滑") {
+        screen.addSection("滑动方向") {
             addManaged(kb, "swipe_symbol_behavior", "key_swipe_distance")
             // 找「怎么让它显示在按键上」的人会先来这页
             addManaged(ThemeManager.prefs, "punctuation_position", "ifb_hint_only_custom")
@@ -69,7 +69,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                 key = "key_swipe_enabled"
                 isPersistent = false
                 title = "给按键指定动作"
-                summary = "每个键可以改成复制、粘贴，或你自己的文字"
+                summary = "自定义各键的操作或输入文本"
                 isIconSpaceReserved = false
                 isChecked = KeySwipeActions.enabled
                 setOnPreferenceChangeListener { _, on ->
@@ -82,7 +82,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                 key = "key_swipe_rest_silent"
                 isPersistent = false
                 title = "没指定动作的字母键不起作用"
-                summary = "关着时，没指定的字母键照旧滑出符号"
+                summary = "关闭后，未指定动作的字母键仍可滑动输入符号"
                 isIconSpaceReserved = false
                 isChecked = KeySwipeActions.restSilent
                 setOnPreferenceChangeListener { _, on ->
@@ -190,8 +190,8 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         val all = KeySwipeActions.all()
         val allUp = KeySwipeActions.allUp()
         val dir = when (directionPref.getValue()) {
-            SwipeSymbolDirection.Up -> "按住向上滑"
-            SwipeSymbolDirection.Down -> "按住向下滑"
+            SwipeSymbolDirection.Up -> "上滑"
+            SwipeSymbolDirection.Down -> "下滑"
             SwipeSymbolDirection.Both -> "上滑和下滑"
             SwipeSymbolDirection.Disabled -> "滑动已关（在上面选方向）"
         }
@@ -271,7 +271,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         }
         val english = EditText(ctx).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            hint = "打英文时出（可以不填）"
+            hint = "英文模式输出（可选）"
             maxLines = 4
             setText(en)
         }
@@ -305,8 +305,8 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         AlertDialog.Builder(requireContext())
             .setTitle("套用「$title」？")
             .setMessage(
-                if (touched > 0) "有 $touched 个字母键已经设过动作，会换成新的。其他按键不变。"
-                else "「没指定动作的字母键不起作用」会关掉，没设动作的键才能滑出符号。"
+                if (touched > 0) "将覆盖 $touched 个字母键的自定义动作，其他按键不变。"
+                else "将关闭「没指定动作的字母键不起作用」，以便滑动输入符号。"
             )
             .setPositiveButton("套用") { _, _ -> apply() }
             .setNegativeButton("取消", null)

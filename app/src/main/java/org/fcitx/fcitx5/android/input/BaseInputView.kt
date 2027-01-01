@@ -66,13 +66,52 @@ abstract class BaseInputView(
             }
         }
 
+    protected open fun onCandidateDeleted(item: org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedCandidate) = Unit
+
     private fun triggerCandidateAction(idx: Int, actionIdx: Int) {
-        fcitx.runIfReady { triggerCandidateAction(idx, actionIdx) }
+        service.lifecycleScope.launch {
+            val seqBefore = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                org.fcitx.fcitx5.android.ifboard.DictLearnManager.currentRimeDeleteSeq(service)
+            }
+            fcitx.runOnReady { triggerCandidateAction(idx, actionIdx) }
+            val deleted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                org.fcitx.fcitx5.android.ifboard.DictLearnManager.captureNewRimeDelete(service, seqBefore)
+            } ?: return@launch
+            if (deleted.kind == org.fcitx.fcitx5.android.ifboard.DictLearnManager.DeletedKind.RIME_BLOCK) {
+                org.fcitx.fcitx5.android.ifboard.IfboardSync.requestLightPush(service)
+            }
+            onCandidateDeleted(deleted)
+        }
     }
 
     private var candidateActionMenu: PopupMenu? = null
 
     val themedContext = context.withTheme(R.style.Theme_InputViewTheme)
+
+    fun showCustomCandidateActionMenu(text: String, view: View, actionLabel: String, onAction: () -> Unit) {
+        candidateActionMenu?.dismiss()
+        candidateActionMenu = null
+        InputFeedbacks.hapticFeedback(view, longPress = true)
+        val menuContext = service.keyboardMenuContext()
+        candidateActionMenu = KeyboardPopupMenu(service, view).apply {
+            menu.add(buildSpannedString {
+                bold {
+                    color(menuContext.styledColorCompat(android.R.attr.colorAccent)) {
+                        append(text)
+                    }
+                }
+            }).apply {
+                isEnabled = false
+            }
+            menu.item(actionLabel) {
+                onAction()
+            }
+            setOnDismissListener {
+                candidateActionMenu = null
+            }
+            show()
+        }
+    }
 
     fun showCandidateActionMenu(idx: Int, text: String, view: View) {
         candidateActionMenu?.dismiss()

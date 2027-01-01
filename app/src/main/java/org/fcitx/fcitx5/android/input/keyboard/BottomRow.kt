@@ -18,7 +18,9 @@ object BottomRow {
     enum class Shape(override val stringRes: Int, val pill: Boolean?) : ManagedPreferenceEnum {
         LikeReturn(R.string.ifb_split_key_shape_return, null),
         Round(R.string.ifb_split_key_shape_round, true),
-        Square(R.string.ifb_split_key_shape_square, false)
+        Square(R.string.ifb_split_key_shape_square, false),
+        LeftRound(R.string.ifb_split_key_shape_left, false),
+        OuterBottom(R.string.ifb_split_key_shape_outer, false)
     }
 
     fun shapeNow() = AppPrefs.getInstance().keyboard.splitKeyShape.getValue()
@@ -191,10 +193,37 @@ object BottomRow {
         }
     }
 
+    /** 先排好用户自定义底排，再交换键的功能，保留各位置原有宽度。 */
+    fun t9Layout(rows: List<List<KeyDef>>, options: Options, swap: Boolean): List<List<KeyDef>> {
+        val placed = apply(rows, options)
+        if (!swap) return placed
+        return placed.map { row ->
+            row.map { key ->
+                when {
+                    key is ReturnKey -> SymbolKey(".", key.appearance.percentWidth, KeyDef.Appearance.Variant.Alternative)
+                    key is SymbolKey && key.symbol == "." -> ReturnKey(key.appearance.percentWidth)
+                    else -> key
+                }
+            }
+        }
+    }
+
     /** 只动有「?123」的那一排，别的排原样 */
     fun apply(rows: List<List<KeyDef>>, o: Options): List<List<KeyDef>> {
         if (o == Options()) return rows
-        return rows.map { row -> if (row.any(::isSymbolSwitch)) arrange(row, o) else row }
+        return rows.map { row ->
+            if (!row.any(::isSymbolSwitch)) return@map row
+            val result = arrange(row, o)
+            val split = result.filter { it.appearance.splitKey }
+            if (split.size == 2) {
+                split.first().appearance.leftSplit = true
+                if (o.shape == Shape.OuterBottom) {
+                    split.first().appearance.splitCorner = KeyFrame.BOTTOM_LEFT
+                    split.last().appearance.splitCorner = KeyFrame.BOTTOM_RIGHT
+                }
+            }
+            result
+        }
     }
 
     private fun isSymbolSwitch(d: KeyDef) = d is LayoutSwitchKey && d.to == GboardSymbolKeyboard.Page1Name

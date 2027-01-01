@@ -36,6 +36,8 @@ internal object GlideGate {
         keyW: Float, keyH: Float, custom: Boolean, level: GlideSensitivity,
         lastRow: Boolean = false, busy: Float = 0f
     ): Boolean {
+        // 首键没有前一次抬手时间。短促的横向回撤和相同幅度的轻触共用容差。
+        if (path <= quickTapSlack(elapsed, keyW)) return false
         val k = level.scale
         // 一直走直线就还是下滑，多慢多长都算；拐了弯才可能是滑行
         val straight = path <= 1.12f * hypot(dx, along)
@@ -52,6 +54,9 @@ internal object GlideGate {
         return dx > (0.42f * k + 0.5f * busy) * keyW || path > (1.55f * k + 0.5f * busy) * keyW
     }
 
+    fun quickTapSlack(elapsed: Long, keyW: Float): Float =
+        if (elapsed in 0L..75L) 0.68f * keyW else 0f
+
     /** 滑到隔壁键后至少要走过多少个键宽 */
     private fun minPath(level: GlideSensitivity) = when (level) {
         GlideSensitivity.Low -> 1.15f
@@ -61,4 +66,19 @@ internal object GlideGate {
 
     /** 没成滑行、手指只滑开这么一点（键宽的倍数）时，仍算点了原来的键，不丢字母 */
     fun tapSlack(level: GlideSensitivity, busy: Float): Float = 0.42f * level.scale + 0.5f * busy
+
+    /** 快打忙碌度（0..1）：刚抬过字母或两指正在交叠时都视为快打，避免首字母容差过窄 */
+    fun typingBusy(eventTime: Long, lastTapUp: Long, overlapping: Boolean): Float = when {
+        overlapping -> 1f
+        lastTapUp <= 0L -> 0f
+        else -> (1f - (eventTime - lastTapUp) / 350f).coerceIn(0f, 1f)
+    }
+
+    /** 刚进入滑行不久且轨迹仍很短时，另一根手指落在别的字母键上：判定为快速双指重叠打字而非滑行 */
+    fun shouldRecoverAsOverlapTap(
+        pathLen: Float,
+        elapsed: Long,
+        keyW: Float,
+        secondOnOtherLetter: Boolean
+    ): Boolean = secondOnOtherLetter && keyW > 0f && elapsed in 0L..180L && pathLen <= 1.45f * keyW
 }

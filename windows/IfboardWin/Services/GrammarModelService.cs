@@ -36,7 +36,7 @@ public static class GrammarModelService
 
     private const string QwenFileName = "qwen-zh-hans.gram";
     private const string QwenApi = "https://api.github.com/repos/LufsX/rime";
-    private const string QwenUnavailable = "暂时查不到更新，已经装好的照常能用。";
+    private const string QwenUnavailable = "暂时无法检查更新，已安装内容仍可使用。";
 
     /// <summary>万象有三百多兆，小模型二十来兆：看大小就分得清，手动放进来的也认得</summary>
     internal static GrammarKind KindOfSize(long bytes) =>

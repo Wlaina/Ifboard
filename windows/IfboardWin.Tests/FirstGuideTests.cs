@@ -42,9 +42,9 @@ public class FirstGuideTests
     [InlineData("", null)]
     [InlineData("niha", null)]
     [InlineData("nihao", null)]            // 正在打拼音，框里先出现字母，不能急着说错
-    [InlineData("nihao ", "出来的是字母")]
-    [InlineData("你好", "已经能用了")]
-    [InlineData("nihao 你好", "已经能用了")]
+    [InlineData("nihao ", "若显示字母")]
+    [InlineData("你好", "输入测试通过")]
+    [InlineData("nihao 你好", "输入测试通过")]
     public void 试打的提示(string text, string? expected)
     {
         var said = FirstGuideWindow.Judge(text, "nihao");

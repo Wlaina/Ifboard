@@ -98,7 +98,7 @@ object CloudDrive {
     /** 第一步：申请验证码（在 IO 线程调用） */
     fun beginLogin(): DeviceCode {
         val cid = clientId()
-        if (cid.isEmpty()) throw IOException("还没有填 OneDrive 应用 ID")
+        if (cid.isEmpty()) throw IOException("未填写 OneDrive 应用 ID")
         send(
             Request.Builder().url("$AUTHORITY/devicecode")
                 .post(FormBody.Builder().add("client_id", cid).add("scope", SCOPES).build()).build()

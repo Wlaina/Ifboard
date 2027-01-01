@@ -108,7 +108,7 @@ class ScanView(
             val ids = manager.cameraIdList
             fun facing(id: String) = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)
             val id = ids.firstOrNull { facing(it) == CameraCharacteristics.LENS_FACING_BACK } ?: ids.firstOrNull()
-                ?: return onError("这台设备没有相机，请改用粘贴")
+                ?: return onError("未检测到相机，请粘贴配对信息")
             val info = manager.getCameraCharacteristics(id)
             sensor = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             val sizes = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
@@ -130,7 +130,7 @@ class ScanView(
 
                 override fun onDisconnected(device: CameraDevice) {
                     device.close()
-                    main.post { if (mine == round) { stop(); onError("相机被别的应用占用了。关掉它再试一次") } }
+                    main.post { if (mine == round) { stop(); onError("相机正被其他应用占用，请稍后重试") } }
                 }
 
                 override fun onError(device: CameraDevice, error: Int) {
@@ -147,7 +147,7 @@ class ScanView(
         if (mine != round) return
         Timber.w(e, "scan: camera failed")
         stop()
-        onError("相机打不开。可以先关掉别的正在用相机的应用，或者改用粘贴")
+        onError("无法打开相机，请检查占用情况或粘贴配对信息")
     }
 
     @Suppress("DEPRECATION") // 新的写法要安卓 9

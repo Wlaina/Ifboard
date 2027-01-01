@@ -1,7 +1,9 @@
--- Ifboard: 开着模糊音时，本来就读这个音的字词排前面，模糊来的跟在后面（安卓与 Windows 共用）
+-- Ifboard: 模糊音「原音优先」排序过滤器（安卓与 Windows 共用）
 --
--- Rime 把模糊来的拼音和本来的拼音同等看待，谁常用谁在前：打 fen 先出「很」，打 li 先出「你」。
--- 这里对照候选自己的读音和打的编码，让读音对得上的先出几个，模糊来的紧跟着，分不清的人照样找得到。
+-- 默认关闭：不强制降权，由 Rime 按词频与语言模型自然排序，原有模糊音组仍正常生效。
+-- 开启「原音优先」后（用户目录存在 ifb_fuzzy_prefer_original 标记文件，或方案显式配置
+-- ifb_fuzzy/prefer_original: true）：对照候选自己的读音和打的编码，让读音对得上的先出几个，
+-- 模糊来的紧跟着，保留旧强制排序行为。
 -- 没开模糊音时原样放过。
 --
 -- 用法：engine/filters 最前面加 lua_filter@*ifb_fuzzy（要赶在 corrector 清掉拼音注释、ifb_spell 换掉编码之前）
@@ -9,6 +11,8 @@
 local KEEP = 3    -- 单字：读音对得上的先出几个
 local KEEP_WORD = 1 -- 词语：打全了还对得上的多半是生僻词，只让一个，「湖南」「你好」不会被压太远
 local LIMIT = 100 -- 往后最多看几个候选
+local PREFER_ORIGINAL_FLAG = "ifb_fuzzy_prefer_original"
+local PREFER_ORIGINAL_KEY = "ifb_fuzzy/prefer_original"
 
 -- 规则由 RimeFuzzy.kt 和 RimeConfigService.cs 写进方案，每组的两条总是一起出现，认其中一条就够；旧写法也认
 local RULES = {
@@ -160,12 +164,40 @@ local function own_sound(env, cand)
   return true, pinyin:find("[ ']") ~= nil
 end
 
-local M = { is_fuzzy = is_fuzzy }
+local function user_dir()
+  local ok, dir = pcall(function() return rime_api.get_user_data_dir() end)
+  if ok and dir and dir ~= "" then return dir end
+  return nil
+end
+
+local function has_flag(name)
+  local dir = user_dir()
+  if not dir then return false end
+  local f = io.open(dir .. "/" .. name, "r")
+  if f then f:close() end
+  return f ~= nil
+end
+
+--- 是否开启「原音优先」：默认关闭（自然排序）；方案显式配置优先，其次看用户目录标记文件
+local function prefer_original(env)
+  if env and env.prefer_original_cfg ~= nil then
+    return env.prefer_original_cfg
+  end
+  return has_flag(PREFER_ORIGINAL_FLAG)
+end
+
+local M = { is_fuzzy = is_fuzzy, prefer_original = prefer_original }
 
 function M.init(env)
   local config = env.engine.schema.config
   local list = config:get_list("speller/algebra")
-  env.on, env.memo, env.map, env.steps, env.codes = nil, {}, nil, nil, {}
+  env.on, env.memo, env.map, env.steps, env.codes, env.prefer_original_cfg = nil, {}, nil, nil, {}, nil
+  if config and config.get_bool then
+    local ok, v = pcall(function() return config:get_bool(PREFER_ORIGINAL_KEY) end)
+    if ok and type(v) == "boolean" then env.prefer_original_cfg = v end
+  end
+  -- 只在方案初始化时读取一次。逐键访问外部存储会阻塞候选计算。
+  env.prefer_original_cfg = prefer_original(env)
   local steps, double = {}, false
   for i = 0, (list and list.size or 0) - 1 do
     local v = list:get_value_at(i)
@@ -202,7 +234,7 @@ function M.init(env)
 end
 
 function M.func(input, env)
-  if not env.on then
+  if not env.on or not prefer_original(env) then
     for cand in input:iter() do yield(cand) end
     return
   end

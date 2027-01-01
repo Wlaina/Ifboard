@@ -29,8 +29,8 @@ public class CandidateFontTests
     {
         Assert.DoesNotContain("font_face", WeaselSkinService.BuildCustomYaml(With(font, false))); // 内置皮肤还是一个字都不写
         var l = Style(With(font, true));
-        Assert.Equal("\"Foo Sans:bold, Microsoft YaHei\"", l["style/font_face"]);
-        Assert.Equal("\"Bar, Microsoft YaHei\"", l["style/label_font_face"]);
+        Assert.Equal("\"Foo Sans:bold,Microsoft YaHei\"", l["style/font_face"]);
+        Assert.Equal("\"Bar,Microsoft YaHei\"", l["style/label_font_face"]);
         Assert.False(l.ContainsKey("style/comment_font_face"));
     }
 
@@ -41,7 +41,7 @@ public class CandidateFontTests
     {
         var before = Style(With(null, skin));
         var after = Style(With("KaiTi", skin));
-        foreach (var k in SkinImport.FontKeys) { Assert.Equal("\"KaiTi, Microsoft YaHei\"", after["style/" + k]); before.Remove("style/" + k); after.Remove("style/" + k); }
+        foreach (var k in SkinImport.FontKeys) { Assert.Equal("\"KaiTi,Microsoft YaHei\"", after["style/" + k]); before.Remove("style/" + k); after.Remove("style/" + k); }
         Assert.Equal(before.OrderBy(p => p.Key), after.OrderBy(p => p.Key));
     }
 
@@ -66,7 +66,7 @@ public class CandidateFontTests
         SkinStyle.Store(s, SkinStyle.Active(s), 14, 8, LayoutDensity.Standard);
         s.SkinId = null;
         Assert.Equal("KaiTi", s.CandidateFont);
-        Assert.Equal("\"KaiTi, Microsoft YaHei\"", Style(s)["style/font_face"]);
+        Assert.Equal("\"KaiTi,Microsoft YaHei\"", Style(s)["style/font_face"]);
     }
 
     [Fact]

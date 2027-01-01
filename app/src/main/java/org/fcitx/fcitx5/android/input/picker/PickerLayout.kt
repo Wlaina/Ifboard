@@ -155,7 +155,7 @@ class PickerLayout(
 
     val symbolEmptyView by lazy {
         TextView(context).apply {
-            text = "用过的符号会出现在这里"
+            text = "暂无最近使用的符号"
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(theme.altTextOnPanel)

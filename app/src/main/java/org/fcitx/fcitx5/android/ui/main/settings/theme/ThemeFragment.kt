@@ -142,7 +142,7 @@ class ThemeFragment : Fragment() {
         }
 
         followNote = TextView(this).apply {
-            text = "键盘现在跟着主色。在这里选一套，就改成单独的皮肤"
+            text = "选择皮肤后将停止跟随应用主色"
             setTextColor(p.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setPadding(dp(20), dp(12), dp(20), 0)

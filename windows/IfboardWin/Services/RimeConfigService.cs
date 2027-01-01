@@ -12,9 +12,8 @@ public static class RimeConfigService
 
         if (File.Exists(Paths.DefaultCustomYaml))
         {
-            var lines = File.ReadAllLines(Paths.DefaultCustomYaml, Encoding.UTF8);
-            var schemas = new List<string>();
-            bool inSchemaList = false;
+            var rawText = File.ReadAllText(Paths.DefaultCustomYaml, Encoding.UTF8).TrimStart('\uFEFF');
+            var lines = rawText.Replace("\r\n", "\n").Split('\n');
             // 这几项是「有这一行才算打开」，文件在就不能沿用默认的 true
             var text = string.Join('\n', lines.Where(l => !l.TrimStart().StartsWith('#')));
             prefs.TabPageFlip = text.Contains("accept: Tab, send: Page_Down", StringComparison.Ordinal);
@@ -28,23 +27,6 @@ public static class RimeConfigService
             foreach (var raw in lines)
             {
                 var line = raw.Trim();
-                if (line.StartsWith("schema_list:", StringComparison.OrdinalIgnoreCase))
-                {
-                    inSchemaList = true;
-                    continue;
-                }
-                if (inSchemaList)
-                {
-                    if (line.StartsWith("- schema:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var id = line["- schema:".Length..].Split('#')[0].Trim();
-                        if (!string.IsNullOrEmpty(id)) schemas.Add(id);
-                        continue;
-                    }
-                    if (!string.IsNullOrEmpty(line) && !line.StartsWith("#"))
-                        inSchemaList = false;
-                }
-
                 if (line.StartsWith("menu/page_size:", StringComparison.OrdinalIgnoreCase) &&
                     int.TryParse(line["menu/page_size:".Length..].Split('#')[0].Trim(), out var ps))
                 {
@@ -52,13 +34,8 @@ public static class RimeConfigService
                 }
             }
 
-            if (schemas.Count > 0)
-            {
-                prefs.PrimarySchema = schemas[0];
-                prefs.KeepBothSchemas = schemas.Contains(SecondarySchema(schemas[0]));
-                prefs.ExtraSchemas = schemas.Skip(1).Distinct()
-                    .Where(s => s != schemas[0] && RimeSchemaCatalog.Find(s) == null).ToList();
-            }
+            if (ParseSchemaList(rawText) is { Count: > 0 } schemas)
+                ApplySchemaListToPrefs(schemas, prefs);
         }
 
         // 墨奇音形和用户自己的方案没有模糊音、语法模型这些项，设置从雾凇 / 小鹤的补丁里读
@@ -111,7 +88,11 @@ public static class RimeConfigService
         WriteRimeIceCustomYaml(prefs);
         WriteFlypyCustomYaml(prefs);
         foreach (var id in RimeSchemaCatalog.OtherDoublePinyin.Where(RimeSchemaCatalog.Installed))
-            File.WriteAllText(RimeSchemaCatalog.CustomFile(id), BuildDoublePinyinCustomYaml(prefs), new UTF8Encoding(false));
+        {
+            var path = RimeSchemaCatalog.CustomFile(id);
+            var existing = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null;
+            File.WriteAllText(path, BuildDoublePinyinCustomYaml(prefs, existing), new UTF8Encoding(false));
+        }
         SyncShiftIntoSchemas(prefs, Paths.RimeUserDir);
     }
 
@@ -285,18 +266,30 @@ public static class RimeConfigService
         File.WriteAllText(Path.Combine(dir, SelectAllLua.FilterFileName), SelectAllLua.FilterSource, new UTF8Encoding(false));
     }
 
-    private static void AppendSelectAllPatch(StringBuilder sb, RimePreferences prefs, string schemaId)
+    private static void AppendSelectAllPatch(
+        StringBuilder sb,
+        RimePreferences prefs,
+        string schemaId,
+        IReadOnlyList<string>? extraFilters = null,
+        IReadOnlyList<string>? extraPacks = null)
     {
         sb.AppendLine("  # 打拼音时 Ctrl+A 全选拼音，退格一次删光");
         sb.AppendLine(SelectAllLua.PatchLine);
         sb.AppendLine("  # 自学习新词（英文模式下打的词也学、含数字词条补全不被选字打断）+ 个人补全词条");
         sb.AppendLine(LearnLua.ProcessorPatchLine);
         sb.AppendLine(LearnLua.SegmentorPatchLine);
-        sb.AppendLine(CombinedFilterPatchLine);
+        if (extraFilters is { Count: > 0 })
+            sb.AppendLine("  engine/filters/+: [ " + string.Join(", ", new[] { LearnLua.Filter, SelectAllLua.Filter }.Concat(extraFilters)) + " ]");
+        else
+            sb.AppendLine(CombinedFilterPatchLine);
         sb.AppendLine("  # 自己导入的词库，和其中自带编码的字词");
-        sb.AppendLine(UserDictService.PackPatchLine);
+        if (extraPacks is { Count: > 0 })
+            sb.AppendLine("  translator/packs/+: [ " + string.Join(", ", new[] { UserDictService.Pack }.Concat(extraPacks)) + " ]");
+        else
+            sb.AppendLine(UserDictService.PackPatchLine);
         sb.AppendLine(UserDictService.CodesPatchLine(schemaId));
         sb.AppendLine(FuzzyLua.PatchLine);
+        sb.AppendLine($"  {FuzzyLua.PreferOriginalKey}: {(prefs.FuzzyPreferOriginal ? "true" : "false")}");
         sb.AppendLine("  # 候选栏：方向键左右选词；退格改选时高亮是否停在原来的词上");
         sb.AppendLine($"  {LinearArrowsKey}: {(prefs.ArrowsSelectHorizontally ? "true" : "false")}");
         sb.AppendLine($"  {KeepHighlightKey}: {(prefs.KeepHighlightOnBack ? "true" : "false")}");
@@ -485,6 +478,166 @@ public static class RimeConfigService
     internal static string SecondarySchema(string primary) =>
         primary == RimeSchemaCatalog.RimeIce ? RimeSchemaCatalog.Flypy : RimeSchemaCatalog.RimeIce;
 
+    /// <summary>将 schema_list 同步到 RimePreferences：完整保留用户手选的所有附加方案，不再丢弃已知目录内的方案</summary>
+    internal static void ApplySchemaListToPrefs(IReadOnlyList<string> schemas, RimePreferences prefs)
+    {
+        if (schemas.Count == 0) return;
+        prefs.PrimarySchema = schemas[0];
+        var secondary = SecondarySchema(schemas[0]);
+        prefs.KeepBothSchemas = schemas.Contains(secondary, StringComparer.Ordinal);
+        prefs.ExtraSchemas = schemas.Skip(1)
+            .Distinct(StringComparer.Ordinal)
+            .Where(s => !string.Equals(s, schemas[0], StringComparison.Ordinal) &&
+                        !string.Equals(s, secondary, StringComparison.Ordinal))
+            .ToList();
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex SchemaListHeadRegex =
+        new(@"^(\s*)[""']?schema_list[""']?:\s*(#.*)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex SchemaListItemRegex =
+        new(@"^\s*-\s*\{?\s*schema:\s*([^\s#},]+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex PatchHeadRegex =
+        new(@"^patch:\s*(#.*)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static (int Start, int End)? FindSchemaListRange(List<string> lines)
+    {
+        var head = lines.FindIndex(l => SchemaListHeadRegex.IsMatch(l));
+        if (head < 0) return null;
+        var indent = SchemaListHeadRegex.Match(lines[head]).Groups[1].Value.Length;
+        var last = head;
+        for (var i = head + 1; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var t = line.Trim();
+            if (t.Length == 0 || t[0] == '#') continue;
+            var ind = line.Length - line.TrimStart().Length;
+            if (ind > indent || (ind == indent && t[0] == '-'))
+                last = i;
+            else
+                break;
+        }
+        return (head, last);
+    }
+
+    /// <summary>读出 YAML 中的 schema_list；没有这一段时返回 null</summary>
+    internal static List<string>? ParseSchemaList(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var lines = text.TrimStart('\uFEFF').Replace("\r\n", "\n").Split('\n').ToList();
+        var range = FindSchemaListRange(lines);
+        if (range == null) return null;
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = range.Value.Start + 1; i <= range.Value.End; i++)
+        {
+            var m = SchemaListItemRegex.Match(lines[i]);
+            if (!m.Success) continue;
+            var id = m.Groups[1].Value.Trim('"', '\'');
+            if (!string.IsNullOrEmpty(id) && seen.Add(id))
+                list.Add(id);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 只替换 default.custom.yaml 中的 schema_list，其他设置与注释原样保留。
+    /// 遇到 schema_list/+、schema_list/@0、单行列表或无法识别的写法返回 null，避免弄坏用户自定义配置。
+    /// </summary>
+    internal static string? WithSchemaList(string text, IReadOnlyList<string> ids)
+    {
+        var clean = ids.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToList();
+        if (clean.Count == 0) return null;
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            var sb = new StringBuilder();
+            sb.Append("patch:\n  schema_list:\n");
+            foreach (var id in clean)
+                sb.Append("    - schema: ").Append(id).Append('\n');
+            return sb.ToString();
+        }
+
+        var nl = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = text.TrimStart('\uFEFF').Replace("\r\n", "\n").Split('\n').ToList();
+        if (lines.Any(l =>
+            {
+                var t = l.TrimStart();
+                return !t.StartsWith('#') && l.Contains("schema_list", StringComparison.Ordinal) && !SchemaListHeadRegex.IsMatch(l);
+            }))
+        {
+            return null;
+        }
+
+        var range = FindSchemaListRange(lines);
+        if (range != null)
+        {
+            var indent = SchemaListHeadRegex.Match(lines[range.Value.Start]).Groups[1].Value;
+            if (indent.Length == 0) return null;
+            lines.RemoveRange(range.Value.Start, range.Value.End - range.Value.Start + 1);
+            var replacement = new List<string>(clean.Count + 1) { $"{indent}schema_list:" };
+            foreach (var id in clean)
+                replacement.Add($"{indent}  - schema: {id}");
+            lines.InsertRange(range.Value.Start, replacement);
+            return string.Join(nl, lines);
+        }
+
+        var patch = lines.FindIndex(l => PatchHeadRegex.IsMatch(l));
+        if (patch < 0) return null;
+        var itemIndent = "  ";
+        for (var i = patch + 1; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            if (string.IsNullOrWhiteSpace(l) || l.TrimStart().StartsWith('#')) continue;
+            var spaces = new string(l.TakeWhile(c => c == ' ').ToArray());
+            if (spaces.Length > 0) itemIndent = spaces;
+            break;
+        }
+        var block = new List<string>(clean.Count + 1) { $"{itemIndent}schema_list:" };
+        foreach (var id in clean)
+            block.Add($"{itemIndent}  - schema: {id}");
+        lines.InsertRange(patch + 1, block);
+        return string.Join(nl, lines);
+    }
+
+    /// <summary>依次从 default.custom.yaml、default.yaml、引擎共享目录 default.yaml 读取已启用方案列表</summary>
+    public static List<string> LoadEnabledSchemas(string? rimeDir = null, string? sharedDir = null)
+    {
+        var userDir = rimeDir ?? Paths.RimeUserDir;
+        static List<string>? TryRead(string path) =>
+            File.Exists(path) ? ParseSchemaList(File.ReadAllText(path, Encoding.UTF8)) : null;
+
+        var fromCustom = TryRead(Path.Combine(userDir, "default.custom.yaml"));
+        if (fromCustom != null) return fromCustom;
+
+        var fromUserDefault = TryRead(Path.Combine(userDir, "default.yaml"));
+        if (fromUserDefault != null) return fromUserDefault;
+
+        var engineData = sharedDir ?? (Paths.FindEngineDir() is { } eng ? Path.Combine(eng, "data") : null);
+        if (!string.IsNullOrWhiteSpace(engineData))
+        {
+            var fromShared = TryRead(Path.Combine(engineData, "default.yaml"));
+            if (fromShared != null) return fromShared;
+        }
+        return [];
+    }
+
+    /// <summary>仅更新 default.custom.yaml 的 schema_list（不改无关设置）；遇到无法识别的自定义写法返回 false</summary>
+    public static bool SaveEnabledSchemas(IReadOnlyList<string> ids, string? rimeDir = null)
+    {
+        if (ids == null || ids.Count == 0)
+            throw new ArgumentException("启用方案列表不能为空。", nameof(ids));
+
+        var userDir = rimeDir ?? Paths.RimeUserDir;
+        var path = Path.Combine(userDir, "default.custom.yaml");
+        var existing = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
+        var updated = WithSchemaList(existing, ids);
+        if (updated == null) return false;
+        SafeFileReplacer.WriteTextAtomically(path, updated);
+        return true;
+    }
+
     /// <summary>写进 schema_list 的方案，第一个是默认方案</summary>
     internal static List<string> SchemaList(RimePreferences prefs)
     {
@@ -607,6 +760,41 @@ public static class RimeConfigService
     private const string RuleUanToUang = "derive/^([gkhzcs]h?)uan$/$1uang/";
     private const string RuleZcsToRetro = "derive/^([zcs])([^h])/$1h$2/";
 
+    private static readonly HashSet<string> ManagedFuzzyRules = new(StringComparer.Ordinal)
+    {
+        RuleZcsToFlat,
+        RuleZcsToRetro,
+        "derive/^zh/z/",
+        "derive/^z([^h])/zh$1/",
+        "derive/^ch/c/",
+        "derive/^c([^h])/ch$1/",
+        "derive/^sh/s/",
+        "derive/^s([^h])/sh$1/",
+        "derive/^l/n/",
+        "derive/^n/l/",
+        "derive/^f/h/",
+        "derive/^h/f/",
+        "derive/^l/r/",
+        "derive/^r/l/",
+        "derive/(^|[^iu])ang$/$1an/",
+        "derive/(^|[^iu])an$/$1ang/",
+        "derive/ang$/an/",
+        "derive/an$/ang/",
+        "derive/eng$/en/",
+        "derive/en$/eng/",
+        "derive/ing$/in/",
+        "derive/in$/ing/",
+        "derive/iang$/ian/",
+        "derive/ian$/iang/",
+        RuleUangToUan,
+        RuleUanToUang,
+        "derive/uang$/uan/",
+        "derive/uan$/uang/"
+    };
+
+    internal static bool IsManagedFuzzyRule(string ruleExpr) =>
+        ManagedFuzzyRules.Contains(NormalizeFuzzyRule(ruleExpr));
+
     /// <summary>
     /// 按选中的模糊音组生成 Rime derive 规则（与安卓 RimeFuzzy.kt 完全一致）：
     /// z/zh、c/ch、s/sh 全开时输出合并形式以兼容旧版；an/ang 使用 (^|[^iu]) 避免串扰 ian/iang、uan/uang。
@@ -637,7 +825,7 @@ public static class RimeConfigService
     }
 
     /// <summary>
-    /// 从 *.custom.yaml 解析 11 组模糊音（忽略注释行，兼容旧版三合一平翘舌规则与经典 an/ang 规则）。
+    /// 从 *.custom.yaml 解析 11 组模糊音与原音优先开关（忽略注释行，兼容旧版三合一平翘舌规则与经典 an/ang 规则）。
     /// </summary>
     internal static void ParseFuzzyPinyinIntoPrefs(string yamlText, RimePreferences prefs)
     {
@@ -652,6 +840,7 @@ public static class RimeConfigService
         prefs.FuzzyInIng = false;
         prefs.FuzzyIanIang = false;
         prefs.FuzzyUanUang = false;
+        prefs.FuzzyPreferOriginal = false;
 
         if (string.IsNullOrWhiteSpace(yamlText)) return;
 
@@ -718,9 +907,66 @@ public static class RimeConfigService
         if (found.Contains("derive/iang$/ian/") || found.Contains("derive/ian$/iang/")) prefs.FuzzyIanIang = true;
         if (found.Contains(RuleUangToUan) || found.Contains(RuleUanToUang) ||
             found.Contains("derive/uang$/uan/") || found.Contains("derive/uan$/uang/")) prefs.FuzzyUanUang = true;
+
+        prefs.FuzzyPreferOriginal = ParseFuzzyPreferOriginal(yamlText);
     }
 
-    private static string NormalizeFuzzyRule(string raw)
+    /// <summary>
+    /// 解析 ifb_fuzzy/prefer_original 开关（支持平铺键与嵌套块写法，忽略注释行；未显式写为 true 时默认关闭）。
+    /// </summary>
+    internal static bool ParseFuzzyPreferOriginal(string yamlText)
+    {
+        if (string.IsNullOrWhiteSpace(yamlText)) return false;
+
+        var flatRe = new System.Text.RegularExpressions.Regex(
+            @"^\s*[""']?ifb_fuzzy/prefer_original[""']?:\s*(.+?)\s*$");
+        var blockHeadRe = new System.Text.RegularExpressions.Regex(
+            @"^(\s*)[""']?ifb_fuzzy[""']?:\s*(#.*)?$");
+        var nestedKeyRe = new System.Text.RegularExpressions.Regex(
+            @"^(\s*)[""']?prefer_original[""']?:\s*(.+?)\s*$");
+
+        var lines = yamlText.TrimStart('\uFEFF').Replace("\r\n", "\n").Split('\n');
+        var preferOriginal = false;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var trimmed = line.TrimStart();
+            if (trimmed.Length == 0 || trimmed[0] == '#') continue;
+
+            var fm = flatRe.Match(line);
+            if (fm.Success)
+            {
+                preferOriginal = string.Equals(NormalizeFuzzyRule(fm.Groups[1].Value), "true", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            var bm = blockHeadRe.Match(line);
+            if (bm.Success)
+            {
+                var baseIndent = bm.Groups[1].Value.Length;
+                int? childIndent = null;
+                for (var j = i + 1; j < lines.Length; j++)
+                {
+                    var cur = lines[j];
+                    var t = cur.Trim();
+                    if (t.Length == 0 || t[0] == '#') continue;
+                    var ind = cur.Length - cur.TrimStart().Length;
+                    if (ind <= baseIndent) break;
+                    childIndent ??= ind;
+                    if (ind == childIndent)
+                    {
+                        var nm = nestedKeyRe.Match(cur);
+                        if (nm.Success)
+                            preferOriginal = string.Equals(NormalizeFuzzyRule(nm.Groups[2].Value), "true", StringComparison.OrdinalIgnoreCase);
+                    }
+                    i = j;
+                }
+            }
+        }
+        return preferOriginal;
+    }
+
+    private static string StripInlineComment(string raw)
     {
         var s = raw.Trim();
         var inSingle = false;
@@ -731,63 +977,450 @@ public static class RimeConfigService
             if (ch == '\'' && !inDouble) inSingle = !inSingle;
             else if (ch == '"' && !inSingle) inDouble = !inDouble;
             else if (ch == '#' && !inSingle && !inDouble && (i == 0 || char.IsWhiteSpace(s[i - 1])))
-            {
-                s = s[..i].Trim();
-                break;
-            }
+                return s[..i].Trim();
         }
+        return s;
+    }
+
+    private static string NormalizeFuzzyRule(string raw)
+    {
+        var s = StripInlineComment(raw);
         if (s.Length >= 2 && ((s[0] == '"' && s[^1] == '"') || (s[0] == '\'' && s[^1] == '\'')))
             s = s[1..^1].Trim();
         return s;
     }
 
-    private static void WriteRimeIceCustomYaml(RimePreferences prefs)
+    private enum SchemaPatchKind { RimeIce, Flypy, OtherDoublePinyin }
+
+    private sealed class PreservedPatchData
     {
-        File.WriteAllText(Paths.RimeIceCustomYaml, BuildRimeIceCustomYaml(prefs), new UTF8Encoding(false));
+        public List<string> ExtraFilters { get; } = [];
+        public List<string> ExtraPacks { get; } = [];
+        public List<string> ExtraAlgebraRules { get; } = [];
+        public List<List<string>> ExtraEntries { get; } = [];
     }
 
-    internal static string BuildRimeIceCustomYaml(RimePreferences prefs)
+    private static readonly string[] FlypyBuiltinAlgebraRules =
+    [
+        "derive/^([jqxy])u$/$1v/",
+        "derive/^([aoe])([ioun])$/$1$1$2/",
+        "xform/^([aoe])(ng)?$/$1$1$2/",
+        "xform/iu$/Ⓠ/",
+        "xform/(.)ei$/$1Ⓦ/",
+        "xform/uan$/Ⓡ/",
+        "xform/[uv]e$/Ⓣ/",
+        "xform/un$/Ⓨ/",
+        "xform/^sh/Ⓤ/",
+        "xform/^ch/Ⓘ/",
+        "xform/^zh/Ⓥ/",
+        "xform/uo$/Ⓞ/",
+        "xform/ie$/Ⓟ/",
+        "xform/(.)i?ong$/$1Ⓢ/",
+        "xform/ing$|uai$/Ⓚ/",
+        "xform/(.)ai$/$1Ⓓ/",
+        "xform/(.)en$/$1Ⓕ/",
+        "xform/(.)eng$/$1Ⓖ/",
+        "xform/[iu]ang$/Ⓛ/",
+        "xform/(.)ang$/$1Ⓗ/",
+        "xform/ian$/Ⓜ/",
+        "xform/(.)an$/$1Ⓙ/",
+        "xform/(.)ou$/$1Ⓩ/",
+        "xform/[iu]a$/Ⓧ/",
+        "xform/iao$/Ⓝ/",
+        "xform/(.)ao$/$1Ⓒ/",
+        "xform/ui$/Ⓥ/",
+        "xform/in$/Ⓑ/",
+        "xlit/ⓆⓌⓇⓉⓎⓊⒾⓄⓅⓈⒹⒻⒼⒽⒿⓀⓁⓏⓍⒸⓋⒷⓃⓂ/qwrtyuiopsdfghjklzxcvbnm/"
+    ];
+
+    private static readonly HashSet<string> FlypyBuiltinAlgebraRuleSet =
+        new(FlypyBuiltinAlgebraRules.Prepend("erase/^xx$/"), StringComparer.Ordinal);
+
+    private static int LeadingIndentLength(string line)
     {
+        var n = 0;
+        while (n < line.Length && (line[n] == ' ' || line[n] == '\t')) n++;
+        return n;
+    }
+
+    private static List<string> ReindentEntry(List<string> lines, int sourceBaseIndent)
+    {
+        var result = new List<string>(lines.Count);
+        foreach (var line in lines)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                result.Add("");
+                continue;
+            }
+            var strip = Math.Min(LeadingIndentLength(line), sourceBaseIndent);
+            result.Add("  " + line[strip..]);
+        }
+        return result;
+    }
+
+    private static List<string> ParseYamlListItems(string inlineVal, List<string> rawEntry)
+    {
+        var items = new List<string>();
+        var cleanedInline = StripInlineComment(inlineVal);
+        if (cleanedInline.Length >= 2 && cleanedInline[0] == '[' && cleanedInline[^1] == ']')
+        {
+            var inner = cleanedInline[1..^1];
+            var cur = new StringBuilder();
+            var inSingle = false;
+            var inDouble = false;
+            foreach (var ch in inner)
+            {
+                if (ch == '\'' && !inDouble) { inSingle = !inSingle; cur.Append(ch); }
+                else if (ch == '"' && !inSingle) { inDouble = !inDouble; cur.Append(ch); }
+                else if (ch == ',' && !inSingle && !inDouble)
+                {
+                    var item = cur.ToString().Trim();
+                    if (item.Length > 0) items.Add(item);
+                    cur.Clear();
+                }
+                else cur.Append(ch);
+            }
+            var last = cur.ToString().Trim();
+            if (last.Length > 0) items.Add(last);
+            return items;
+        }
+
+        var itemRe = new System.Text.RegularExpressions.Regex(@"^\s*-\s+(.+?)\s*$");
+        for (var k = 1; k < rawEntry.Count; k++)
+        {
+            var m = itemRe.Match(rawEntry[k]);
+            if (!m.Success) continue;
+            var item = StripInlineComment(m.Groups[1].Value);
+            if (item.Length > 0) items.Add(item);
+        }
+        return items;
+    }
+
+    /// <summary>剥离嵌套 ifb_fuzzy: 块中的 prefer_original，保留块内其余自定义键；若无其余键则返回 null</summary>
+    private static List<string>? StripNestedPreferOriginal(List<string> entryLines)
+    {
+        if (entryLines.Count <= 1) return null;
+        var baseIndent = LeadingIndentLength(entryLines[0]);
+        var childIndent = -1;
+        for (var k = 1; k < entryLines.Count; k++)
+        {
+            var t = entryLines[k].Trim();
+            if (t.Length == 0 || t[0] == '#') continue;
+            var ind = LeadingIndentLength(entryLines[k]);
+            if (ind > baseIndent) { childIndent = ind; break; }
+        }
+        if (childIndent < 0) return null;
+
+        var keyRe = new System.Text.RegularExpressions.Regex(
+            @"^\s*(?:""([^""]+)""|'([^']+)'|([^:\s#][^:]*?))\s*:(?:\s+(.*?)|\s*)$");
+        var kept = new List<string> { entryLines[0] };
+        var hasContent = false;
+        var i = 1;
+        while (i < entryLines.Count)
+        {
+            var line = entryLines[i];
+            var t = line.Trim();
+            if (t.Length == 0 || t[0] == '#') { i++; continue; }
+            var ind = LeadingIndentLength(line);
+            if (ind != childIndent)
+            {
+                kept.Add(line);
+                hasContent = true;
+                i++;
+                continue;
+            }
+            var last = i;
+            var next = i + 1;
+            while (next < entryLines.Count)
+            {
+                var nt = entryLines[next].Trim();
+                if (nt.Length == 0 || nt[0] == '#') { next++; continue; }
+                var nind = LeadingIndentLength(entryLines[next]);
+                if (nind > childIndent || (nind == childIndent && nt[0] == '-'))
+                {
+                    last = next;
+                    next++;
+                }
+                else break;
+            }
+            var km = keyRe.Match(line);
+            var key = km.Success
+                ? (km.Groups[1].Success ? km.Groups[1].Value
+                    : km.Groups[2].Success ? km.Groups[2].Value
+                    : km.Groups[3].Value).Trim()
+                : "";
+            if (key != "prefer_original")
+            {
+                for (var k = i; k <= last; k++) kept.Add(entryLines[k]);
+                hasContent = true;
+            }
+            i = last + 1;
+        }
+        return hasContent ? kept : null;
+    }
+
+    /// <summary>
+    /// 从已有的 *.custom.yaml 提取非 Ifboard 受管的第三方 / 用户自定义配置项，重写方案补丁时原样保留。
+    /// </summary>
+    private static PreservedPatchData ExtractPreservedPatchData(
+        string? existingYaml,
+        SchemaPatchKind kind,
+        bool emitWanxiangGrammar)
+    {
+        var data = new PreservedPatchData();
+        if (string.IsNullOrWhiteSpace(existingYaml)) return data;
+
+        var lines = existingYaml.TrimStart('\uFEFF').Replace("\r\n", "\n").Split('\n');
+        var patchRe = new System.Text.RegularExpressions.Regex(@"^patch:[ \t]*(?:#.*)?$");
+        var patchIdx = -1;
+        for (var k = 0; k < lines.Length; k++)
+        {
+            if (patchRe.IsMatch(lines[k])) { patchIdx = k; break; }
+        }
+        if (patchIdx < 0) return data;
+
+        var patchEnd = lines.Length;
+        var childIndent = -1;
+        for (var k = patchIdx + 1; k < lines.Length; k++)
+        {
+            var t = lines[k].Trim();
+            if (t.Length == 0 || t[0] == '#') continue;
+            var ind = LeadingIndentLength(lines[k]);
+            if (ind == 0) { patchEnd = k; break; }
+            if (childIndent < 0) childIndent = ind;
+        }
+        if (childIndent < 0) return data;
+
+        var existingHasWanxiangGrammar = existingYaml.Contains("language: wanxiang-lts-zh-hans", StringComparison.Ordinal);
+        var entryKeyRe = new System.Text.RegularExpressions.Regex(
+            @"^\s*(?:""([^""]+)""|'([^']+)'|([^:\s#][^:]*?))\s*:(?:\s+(.*?)|\s*)$");
+        var beforeAlgebraRe = new System.Text.RegularExpressions.Regex(@"^speller/algebra/@before\s+\d+$");
+        var beforeFilterRe = new System.Text.RegularExpressions.Regex(@"^engine/filters/@before\s+\d+$");
+        var beforeProcessorRe = new System.Text.RegularExpressions.Regex(@"^engine/processors/@before\s+\d+$");
+        var beforeSegmentorRe = new System.Text.RegularExpressions.Regex(@"^engine/segmentors/@before\s+\d+$");
+
+        var i = patchIdx + 1;
+        while (i < patchEnd)
+        {
+            var line = lines[i];
+            var t = line.Trim();
+            if (t.Length == 0 || t[0] == '#') { i++; continue; }
+            if (LeadingIndentLength(line) != childIndent) { i++; continue; }
+
+            var last = i;
+            var next = i + 1;
+            while (next < patchEnd)
+            {
+                var nt = lines[next].Trim();
+                if (nt.Length == 0 || nt[0] == '#') { next++; continue; }
+                var nind = LeadingIndentLength(lines[next]);
+                if (nind > childIndent || (nind == childIndent && nt[0] == '-'))
+                {
+                    last = next;
+                    next++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            var rawEntry = new List<string>(last - i + 1);
+            for (var k = i; k <= last; k++) rawEntry.Add(lines[k]);
+            i = last + 1;
+
+            var km = entryKeyRe.Match(rawEntry[0]);
+            if (!km.Success)
+            {
+                data.ExtraEntries.Add(ReindentEntry(rawEntry, childIndent));
+                continue;
+            }
+
+            var key = (km.Groups[1].Success ? km.Groups[1].Value
+                : km.Groups[2].Success ? km.Groups[2].Value
+                : km.Groups[3].Value).Trim();
+            var inlineVal = km.Groups[4].Success ? km.Groups[4].Value : "";
+            var normVal = NormalizeFuzzyRule(inlineVal);
+
+            if (key is "schema/icon" or "schema/zhung_icon" or "schema/ascii_icon"
+                or "schema/half_icon" or "schema/full_icon"
+                or "translator/enable_correction"
+                or LinearArrowsKey or KeepHighlightKey
+                or FuzzyLua.PreferOriginalKey
+                or "switches")
+                continue;
+
+            if (key == "grammar")
+            {
+                var isWanxiangBlock = rawEntry.Any(l => l.Contains("wanxiang-lts-zh-hans", StringComparison.Ordinal));
+                if (!isWanxiangBlock && !emitWanxiangGrammar)
+                    data.ExtraEntries.Add(ReindentEntry(rawEntry, childIndent));
+                continue;
+            }
+            if (key is "translator/contextual_suggestions" or "translator/max_homophones")
+            {
+                var isManagedVal = (key == "translator/contextual_suggestions" && normVal == "false")
+                    || (key == "translator/max_homophones" && normVal == "8");
+                if (!emitWanxiangGrammar && !existingHasWanxiangGrammar && !isManagedVal)
+                    data.ExtraEntries.Add(ReindentEntry(rawEntry, childIndent));
+                continue;
+            }
+
+            if (key == "translator/preedit_format" && kind != SchemaPatchKind.RimeIce)
+                continue;
+
+            if (beforeProcessorRe.IsMatch(key) &&
+                normVal is AsciiAutoSpaceProcessor or SelectAllLua.Processor or LearnLua.Processor)
+                continue;
+            if (beforeSegmentorRe.IsMatch(key) && normVal == LearnLua.Segmentor)
+                continue;
+            if (beforeFilterRe.IsMatch(key) &&
+                normVal is FuzzyLua.Filter or UserDictService.CodesFilter)
+                continue;
+
+            if (key == "engine/filters/+")
+            {
+                foreach (var item in ParseYamlListItems(inlineVal, rawEntry))
+                {
+                    var norm = NormalizeFuzzyRule(item);
+                    if (norm is LearnLua.Filter or SelectAllLua.Filter) continue;
+                    if (!data.ExtraFilters.Contains(item, StringComparer.Ordinal))
+                        data.ExtraFilters.Add(item);
+                }
+                continue;
+            }
+            if (key == "translator/packs/+")
+            {
+                foreach (var item in ParseYamlListItems(inlineVal, rawEntry))
+                {
+                    var norm = NormalizeFuzzyRule(item);
+                    if (norm == UserDictService.Pack) continue;
+                    if (!data.ExtraPacks.Contains(item, StringComparer.Ordinal))
+                        data.ExtraPacks.Add(item);
+                }
+                continue;
+            }
+
+            if (key == "ifb_fuzzy")
+            {
+                var stripped = StripNestedPreferOriginal(ReindentEntry(rawEntry, childIndent));
+                if (stripped != null) data.ExtraEntries.Add(stripped);
+                continue;
+            }
+
+            if (kind == SchemaPatchKind.RimeIce && key == "speller/algebra/+")
+            {
+                foreach (var item in ParseYamlListItems(inlineVal, rawEntry))
+                {
+                    if (IsManagedFuzzyRule(item)) continue;
+                    if (!data.ExtraAlgebraRules.Contains(item, StringComparer.Ordinal))
+                        data.ExtraAlgebraRules.Add(item);
+                }
+                continue;
+            }
+            if (kind == SchemaPatchKind.Flypy && key == "speller/algebra")
+            {
+                foreach (var item in ParseYamlListItems(inlineVal, rawEntry))
+                {
+                    var norm = NormalizeFuzzyRule(item);
+                    if (IsManagedFuzzyRule(norm) || FlypyBuiltinAlgebraRuleSet.Contains(norm)) continue;
+                    if (!data.ExtraAlgebraRules.Contains(item, StringComparer.Ordinal))
+                        data.ExtraAlgebraRules.Add(item);
+                }
+                continue;
+            }
+            if (kind == SchemaPatchKind.Flypy && beforeAlgebraRe.IsMatch(key) && IsManagedFuzzyRule(inlineVal))
+                continue;
+            if (kind == SchemaPatchKind.OtherDoublePinyin && beforeAlgebraRe.IsMatch(key))
+            {
+                if (!IsManagedFuzzyRule(inlineVal))
+                {
+                    var cleaned = StripInlineComment(inlineVal).Trim();
+                    if (cleaned.Length > 0 && !data.ExtraAlgebraRules.Contains(cleaned, StringComparer.Ordinal))
+                        data.ExtraAlgebraRules.Add(cleaned);
+                }
+                continue;
+            }
+
+            data.ExtraEntries.Add(ReindentEntry(rawEntry, childIndent));
+        }
+
+        return data;
+    }
+
+    private static void AppendExtraPatchEntries(StringBuilder sb, List<List<string>> extraEntries)
+    {
+        if (extraEntries.Count == 0) return;
+        sb.AppendLine();
+        sb.AppendLine("  # 保留的自定义 / 第三方设置");
+        foreach (var entry in extraEntries)
+            foreach (var line in entry)
+                sb.AppendLine(line);
+    }
+
+    private static void WriteRimeIceCustomYaml(RimePreferences prefs)
+    {
+        var existing = File.Exists(Paths.RimeIceCustomYaml) ? File.ReadAllText(Paths.RimeIceCustomYaml, Encoding.UTF8) : null;
+        File.WriteAllText(Paths.RimeIceCustomYaml, BuildRimeIceCustomYaml(prefs, existing), new UTF8Encoding(false));
+    }
+
+    internal static string BuildRimeIceCustomYaml(RimePreferences prefs) =>
+        BuildRimeIceCustomYaml(prefs, null);
+
+    internal static string BuildRimeIceCustomYaml(RimePreferences prefs, string? existingYaml)
+    {
+        var emitGrammar = prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid();
+        var preserved = ExtractPreservedPatchData(existingYaml, SchemaPatchKind.RimeIce, emitGrammar);
         var sb = new StringBuilder();
         sb.AppendLine("# Generated by Ifboard Desktop");
         sb.AppendLine("patch:");
         AppendIconPatchIfPresent(sb);
 
-        if (prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid())
+        if (emitGrammar)
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.RimeIce);
+        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.RimeIce, preserved.ExtraFilters, preserved.ExtraPacks);
         AppendSwitches(sb, prefs);
 
         var fuzzyRules = BuildFuzzyRules(prefs);
-        if (fuzzyRules.Count > 0)
+        if (fuzzyRules.Count > 0 || preserved.ExtraAlgebraRules.Count > 0)
         {
             sb.AppendLine("  speller/algebra/+:");
             foreach (var r in fuzzyRules)
                 sb.AppendLine($"    - {r}");
+            foreach (var r in preserved.ExtraAlgebraRules)
+                sb.AppendLine($"    - {r}");
         }
 
+        AppendExtraPatchEntries(sb, preserved.ExtraEntries);
         return sb.ToString();
     }
 
     private static void WriteFlypyCustomYaml(RimePreferences prefs)
     {
-        File.WriteAllText(Paths.FlypyCustomYaml, BuildFlypyCustomYaml(prefs), new UTF8Encoding(false));
+        var existing = File.Exists(Paths.FlypyCustomYaml) ? File.ReadAllText(Paths.FlypyCustomYaml, Encoding.UTF8) : null;
+        File.WriteAllText(Paths.FlypyCustomYaml, BuildFlypyCustomYaml(prefs, existing), new UTF8Encoding(false));
     }
 
-    internal static string BuildFlypyCustomYaml(RimePreferences prefs)
+    internal static string BuildFlypyCustomYaml(RimePreferences prefs) =>
+        BuildFlypyCustomYaml(prefs, null);
+
+    internal static string BuildFlypyCustomYaml(RimePreferences prefs, string? existingYaml)
     {
+        var emitGrammar = prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid();
+        var preserved = ExtractPreservedPatchData(existingYaml, SchemaPatchKind.Flypy, emitGrammar);
         var sb = new StringBuilder();
         sb.AppendLine("# Generated by Ifboard Desktop");
         sb.AppendLine("patch:");
         AppendIconPatchIfPresent(sb);
 
-        if (prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid())
+        if (emitGrammar)
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.Flypy);
+        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.Flypy, preserved.ExtraFilters, preserved.ExtraPacks);
 
         AppendSwitches(sb, prefs);
 
@@ -803,36 +1436,12 @@ public static class RimeConfigService
         sb.AppendLine("    - erase/^xx$/");
         foreach (var r in BuildFuzzyRules(prefs))
             sb.AppendLine($"    - {r}");
-        sb.AppendLine("    - derive/^([jqxy])u$/$1v/");
-        sb.AppendLine("    - derive/^([aoe])([ioun])$/$1$1$2/");
-        sb.AppendLine("    - xform/^([aoe])(ng)?$/$1$1$2/");
-        sb.AppendLine("    - xform/iu$/Ⓠ/");
-        sb.AppendLine("    - xform/(.)ei$/$1Ⓦ/");
-        sb.AppendLine("    - xform/uan$/Ⓡ/");
-        sb.AppendLine("    - xform/[uv]e$/Ⓣ/");
-        sb.AppendLine("    - xform/un$/Ⓨ/");
-        sb.AppendLine("    - xform/^sh/Ⓤ/");
-        sb.AppendLine("    - xform/^ch/Ⓘ/");
-        sb.AppendLine("    - xform/^zh/Ⓥ/");
-        sb.AppendLine("    - xform/uo$/Ⓞ/");
-        sb.AppendLine("    - xform/ie$/Ⓟ/");
-        sb.AppendLine("    - xform/(.)i?ong$/$1Ⓢ/");
-        sb.AppendLine("    - xform/ing$|uai$/Ⓚ/");
-        sb.AppendLine("    - xform/(.)ai$/$1Ⓓ/");
-        sb.AppendLine("    - xform/(.)en$/$1Ⓕ/");
-        sb.AppendLine("    - xform/(.)eng$/$1Ⓖ/");
-        sb.AppendLine("    - xform/[iu]ang$/Ⓛ/");
-        sb.AppendLine("    - xform/(.)ang$/$1Ⓗ/");
-        sb.AppendLine("    - xform/ian$/Ⓜ/");
-        sb.AppendLine("    - xform/(.)an$/$1Ⓙ/");
-        sb.AppendLine("    - xform/(.)ou$/$1Ⓩ/");
-        sb.AppendLine("    - xform/[iu]a$/Ⓧ/");
-        sb.AppendLine("    - xform/iao$/Ⓝ/");
-        sb.AppendLine("    - xform/(.)ao$/$1Ⓒ/");
-        sb.AppendLine("    - xform/ui$/Ⓥ/");
-        sb.AppendLine("    - xform/in$/Ⓑ/");
-        sb.AppendLine("    - xlit/ⓆⓌⓇⓉⓎⓊⒾⓄⓅⓈⒹⒻⒼⒽⒿⓀⓁⓏⓍⒸⓋⒷⓃⓂ/qwrtyuiopsdfghjklzxcvbnm/");
+        foreach (var r in FlypyBuiltinAlgebraRules)
+            sb.AppendLine($"    - {r}");
+        foreach (var r in preserved.ExtraAlgebraRules)
+            sb.AppendLine($"    - {r}");
 
+        AppendExtraPatchEntries(sb, preserved.ExtraEntries);
         return sb.ToString();
     }
 
@@ -840,17 +1449,22 @@ public static class RimeConfigService
     /// 小鹤之外的双拼补丁。模糊音要排在拼写规则最前面（先派生拼音、再换算成双拼键位），
     /// 所以逐条插到列表开头，不用像小鹤那样把整张键位表抄一遍。
     /// </summary>
-    internal static string BuildDoublePinyinCustomYaml(RimePreferences prefs)
+    internal static string BuildDoublePinyinCustomYaml(RimePreferences prefs) =>
+        BuildDoublePinyinCustomYaml(prefs, null);
+
+    internal static string BuildDoublePinyinCustomYaml(RimePreferences prefs, string? existingYaml)
     {
+        var emitGrammar = prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid();
+        var preserved = ExtractPreservedPatchData(existingYaml, SchemaPatchKind.OtherDoublePinyin, emitGrammar);
         var sb = new StringBuilder();
         sb.AppendLine("# Generated by Ifboard Desktop");
         sb.AppendLine("patch:");
         AppendIconPatchIfPresent(sb);
-        if (prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid())
+        if (emitGrammar)
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.Flypy);
+        AppendSelectAllPatch(sb, prefs, RimeSchemaCatalog.Flypy, preserved.ExtraFilters, preserved.ExtraPacks);
         AppendSwitches(sb, prefs);
         if (prefs.KeepRawFlypyPreedit)
         {
@@ -859,9 +1473,10 @@ public static class RimeConfigService
             sb.AppendLine("    - xform/(?<=[A-Z])\\s(?=[A-Z])//");
             sb.AppendLine();
         }
-        var rules = BuildFuzzyRules(prefs);
+        var rules = BuildFuzzyRules(prefs).Concat(preserved.ExtraAlgebraRules).ToList();
         for (var i = 0; i < rules.Count; i++)
             sb.AppendLine($"  speller/algebra/@before {i.ToString(rules.Count > 10 ? "00" : "0")}: {rules[i]}");
+        AppendExtraPatchEntries(sb, preserved.ExtraEntries);
         return sb.ToString();
     }
 

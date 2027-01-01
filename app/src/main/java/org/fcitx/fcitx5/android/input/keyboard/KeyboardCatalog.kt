@@ -1096,6 +1096,10 @@ object KeyboardCatalog {
         uniqueName == "keyboard-us" || uniqueName.startsWith("keyboard-us-") ||
             uniqueName == "keyboard-gb" || uniqueName.startsWith("keyboard-gb-")
 
+    /** 是否属于西班牙语键盘（西班牙语标准及 QWERTY / QWERTZ / AZERTY 变体） */
+    fun isSpanish(uniqueName: String): Boolean =
+        uniqueName == "keyboard-es" || uniqueName.startsWith("keyboard-es-")
+
     /** 是否属于目录里的键盘布局类输入法 */
     fun isCatalogKeyboard(uniqueName: String): Boolean = uniqueName in layoutByUniqueName
 

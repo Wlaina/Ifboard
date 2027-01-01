@@ -58,24 +58,24 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
     override fun highlightTargetKey(): String? = args.highlightKey
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
-        screen.addSection("用什么翻译") {
+        screen.addSection("翻译方式") {
             sourcePref = addKeyedPreference(TranslateSource.PREF, "翻译方式") { chooseSource() }
-            langsPref = addKeyedPreference(TranslateLangs.PREF, "翻译栏里的语言") { chooseLangs() }
+            langsPref = addKeyedPreference(TranslateLangs.PREF, "翻译栏语言") { chooseLangs() }
             addPreference(SwitchPreferenceCompat(context).apply {
                 key = SchemeChip.PREF_TRANSLATE
                 title = "翻译时显示当前方案"
-                summary = "输入框右边的小标签，写着是哪家在翻译"
+                summary = "在输入框右侧显示翻译服务"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 setDefaultValue(true)
             })
         }
         packs = screen.addSection("离线语言包") {}
-        custom = screen.addSection("自己的接口") {
-            servicePref = addKeyedPreference(TranslateService.PREF, "用哪个接口") { chooseService() }
+        custom = screen.addSection("自定义接口") {
+            servicePref = addKeyedPreference(TranslateService.PREF, "接口选择") { chooseService() }
             setupPref = addKeyedPreference("ifb_translate_setup", "账号和密钥") { setup() }
             stylePref = addKeyedPreference(Translate.PREF_AI_STYLE, "翻译风格") { editStyle() }
-            testPref = addKeyedPreference("ifb_translate_test", "测试一下", "翻一句话，看能不能用") { test() }
+            testPref = addKeyedPreference("ifb_translate_test", "测试连接", "发送测试文本以验证翻译服务") { test() }
         }
         buildPacks()
         render()
@@ -118,7 +118,7 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
         cat.removeAll()
         packPrefs.clear()
         if (!OfflineTranslator.supported) {
-            cat.addKeyedPreference("ifb_translate_pack_none", "这台手机用不了离线翻译", "需要 64 位的 Android 9 或更新的系统")
+            cat.addKeyedPreference("ifb_translate_pack_none", "此设备不支持离线翻译", "需要 64 位的 Android 9 或更新的系统")
             return
         }
         TranslateLangs.shown(requireContext()).filter { it.code != "en" }.forEach { l ->
@@ -126,8 +126,8 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
             packPrefs[code] = cat.addKeyedPreference("ifb_translate_pack_$code", l.name) { onPack(code) }
         }
         cat.addKeyedPreference(
-            "ifb_translate_pack_about", "怎么用",
-            "英语不用单独下载。中文和日语互译，就下载中文、日语两个包。文字不会离开手机。模型来自 Mozilla，和 Firefox 的网页翻译相同"
+            "ifb_translate_pack_about", "使用说明",
+            "离线翻译使用 Mozilla 模型，文本仅在本机处理。除英语外，源语言和目标语言均需下载语言包。"
         )
     }
 
@@ -140,10 +140,10 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
         packPrefs.forEach { (code, pref) ->
             val size = ModelDownload.mb(OfflineTranslate.packSize(code))
             pref.summary = when (val s = states[code]) {
-                is OfflineTranslate.State.Waiting -> "排队中，点按可取消"
+                is OfflineTranslate.State.Waiting -> "等待下载，点击取消"
                 is OfflineTranslate.State.Downloading ->
                     "正在下载 ${ModelDownload.mb(s.done)} / ${ModelDownload.mb(s.total)}（${s.done * 100 / s.total.coerceAtLeast(1)}%），点按可取消"
-                is OfflineTranslate.State.Failed -> "下载失败：${s.message}。点按重试（会接着上次的进度）"
+                is OfflineTranslate.State.Failed -> "下载失败：${s.message}。点击继续下载"
                 null -> when {
                     installed == null -> "正在读取…"
                     code in installed!! -> "已下载（$size），点按可删除"
@@ -156,11 +156,11 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
         custom?.isVisible = on
         servicePref?.summary = "${service.label}：${service.note}"
         stylePref?.isVisible = service == TranslateService.Ai
-        stylePref?.summary = sp.getString(Translate.PREF_AI_STYLE, "").orEmpty().ifEmpty { "没有特别要求。可以写「口语一点」「像商务邮件」" }
+        stylePref?.summary = sp.getString(Translate.PREF_AI_STYLE, "").orEmpty().ifEmpty { "可指定语体，例如「商务邮件」" }
         val ready = when (service) {
             TranslateService.Ai -> {
                 setupPref?.title = "AI 接口"
-                setupPref?.summary = if (AiEndpoint.ready(ctx)) "${AiEndpoint.displayName(AiEndpoint.url(ctx))} · ${AiEndpoint.model(ctx)}" else "还没设置，点这里去设置"
+                setupPref?.summary = if (AiEndpoint.ready(ctx)) "${AiEndpoint.displayName(AiEndpoint.url(ctx))} · ${AiEndpoint.model(ctx)}" else "未设置"
                 AiEndpoint.ready(ctx)
             }
             TranslateService.DeepL -> {
@@ -178,7 +178,7 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
 
     private fun keySummary(ok: Boolean, text: String): Boolean {
         setupPref?.title = "账号和密钥"
-        setupPref?.summary = if (ok) text else "还没填，点这里填"
+        setupPref?.summary = if (ok) text else "未填写"
         return ok
     }
 
@@ -198,7 +198,7 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
         val all = TranslateLangs.ALL
         val picked = TranslateLangs.shown(requireContext()).map { it.code }.toMutableSet()
         val dialog = AlertDialog.Builder(requireContext())
-            .setTitle("翻译栏里的语言")
+            .setTitle("翻译栏语言")
             .setMultiChoiceItems(all.map { it.name }.toTypedArray(), BooleanArray(all.size) { all[it].code in picked }) { d, i, on ->
                 if (on) picked += all[i].code else picked -= all[i].code
                 (d as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = picked.size >= 2
@@ -222,13 +222,13 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
             state is OfflineTranslate.State.Waiting -> OfflineTranslate.cancel(code)
             state is OfflineTranslate.State.Downloading -> AlertDialog.Builder(ctx)
                 .setTitle("取消下载？")
-                .setMessage("已下载的部分会保留，下次接着下载。")
+                .setMessage("已保留下载进度。")
                 .setPositiveButton("取消下载") { _, _ -> OfflineTranslate.cancel(code) }
                 .setNegativeButton("继续下载", null).create().showWarm(destructive = true)
             state is OfflineTranslate.State.Failed -> OfflineTranslate.download(ctx, code)
             installed?.contains(code) == true -> AlertDialog.Builder(ctx)
                 .setTitle("删除${name}语言包？")
-                .setMessage("删除后，没有网络时就不能翻译$name。需要时可以重新下载。")
+                .setMessage("删除后无法离线翻译$name，可重新下载。")
                 .setPositiveButton("删除") { _, _ ->
                     OfflineTranslate.delete(ctx, code)
                     refreshDisk()
@@ -243,11 +243,11 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
     private fun chooseService() {
         val all = TranslateService.entries
         AlertDialog.Builder(requireContext())
-            .setTitle("用哪个接口")
+            .setTitle("接口选择")
             .setSingleChoiceItems(all.map { WarmPaperUi.choice(requireContext(), it.label, it.note) }.toTypedArray(), all.indexOf(Translate.service(requireContext()))) { d, i ->
                 d.dismiss()
                 sp.edit().putString(TranslateService.PREF, all[i].key).apply()
-                testPref?.summary = "翻一句话，看能不能用"
+                testPref?.summary = "发送测试文本以验证翻译服务"
                 render()
             }
             .setNegativeButton("取消", null).create().showWarm()
@@ -255,21 +255,21 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
 
     private fun setup() {
         val ctx = requireContext()
-        fun keyHint(secret: String, text: String) = if (SecretStore.has(ctx, secret)) "已保存，留空则不改" else text
+        fun keyHint(secret: String, text: String) = if (SecretStore.has(ctx, secret)) "留空保留原值" else text
         when (Translate.service(ctx)) {
             TranslateService.Ai -> navigateWithAnim(SettingsRoute.CategoryAi())
             TranslateService.DeepL -> formDialog(
-                ctx, "DeepL / DeepLX", "用官方接口只填密钥。自己搭的 DeepLX 填地址，有访问密码再填密钥"
+                ctx, "DeepL / DeepLX", "官方服务仅需密钥。自建 DeepLX 需填写地址，启用访问验证时还需填写密钥。"
             ) { ui, box ->
                 val key = ui.edit(box, keyHint(Translate.SECRET_DEEPL, "密钥"), secret = true)
                 val url = ui.edit(box, "地址（用官方的就留空）", sp.getString(Translate.PREF_DEEPL_URL, "").orEmpty())
                 val save = save@{
                     val u = url.text.toString().trim()
-                    val fixed = if (u.isEmpty()) "" else AiEndpoint.normalizeUrl(u) ?: return@save "地址不对。公网地址要用 https 开头"
+                    val fixed = if (u.isEmpty()) "" else AiEndpoint.normalizeUrl(u) ?: return@save "地址无效。公网地址须使用 HTTPS。"
                     val k = key.text.toString().trim()
                     // 换了服务器就不能再把原来的密钥发过去
                     if (fixed != sp.getString(Translate.PREF_DEEPL_URL, "").orEmpty() || k.isNotEmpty()) SecretStore.set(ctx, Translate.SECRET_DEEPL, k)
-                    if (fixed.isEmpty() && !SecretStore.has(ctx, Translate.SECRET_DEEPL)) return@save "还没填密钥"
+                    if (fixed.isEmpty() && !SecretStore.has(ctx, Translate.SECRET_DEEPL)) return@save "未填写密钥"
                     sp.edit().putString(Translate.PREF_DEEPL_URL, fixed).apply()
                     saved()
                 }
@@ -280,7 +280,7 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
                 val region = ui.edit(box, "区域，例如 eastasia", sp.getString(Translate.PREF_AZURE_REGION, "").orEmpty())
                 val save = save@{
                     val k = key.text.toString().trim()
-                    if (k.isEmpty() && !SecretStore.has(ctx, Translate.SECRET_AZURE)) return@save "还没填密钥"
+                    if (k.isEmpty() && !SecretStore.has(ctx, Translate.SECRET_AZURE)) return@save "未填写密钥"
                     if (k.isNotEmpty()) SecretStore.set(ctx, Translate.SECRET_AZURE, k)
                     sp.edit().putString(Translate.PREF_AZURE_REGION, region.text.toString().trim().lowercase().replace(" ", "")).apply()
                     saved()
@@ -293,8 +293,8 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
                 val save = save@{
                     val i = id.text.toString().trim()
                     val k = key.text.toString().trim()
-                    if (i.isEmpty()) return@save "还没填 APP ID"
-                    if (k.isEmpty() && !SecretStore.has(ctx, Translate.SECRET_BAIDU)) return@save "还没填密钥"
+                    if (i.isEmpty()) return@save "未填写 APP ID"
+                    if (k.isEmpty() && !SecretStore.has(ctx, Translate.SECRET_BAIDU)) return@save "未填写密钥"
                     if (k.isNotEmpty()) SecretStore.set(ctx, Translate.SECRET_BAIDU, k)
                     sp.edit().putString(Translate.PREF_BAIDU_ID, i).apply()
                     saved()
@@ -305,12 +305,12 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
     }
 
     private fun saved(): String? {
-        testPref?.summary = "翻一句话，看能不能用"
+        testPref?.summary = "发送测试文本以验证翻译服务"
         render()
         return null
     }
 
-    private fun editStyle() = formDialog(requireContext(), "翻译风格", "告诉 AI 你想要什么样的译文，留空就按原文的语气") { ui, box ->
+    private fun editStyle() = formDialog(requireContext(), "翻译风格", "指定译文风格，留空保留原文语气") { ui, box ->
         val e = ui.edit(box, "例如：口语一点", sp.getString(Translate.PREF_AI_STYLE, "").orEmpty())
         val save: () -> String? = {
             sp.edit().putString(Translate.PREF_AI_STYLE, e.text.toString().trim().take(200)).apply()
@@ -329,7 +329,7 @@ class CategoryTranslateFragment : CategoryPreferenceFragment() {
             val r = withContext(Dispatchers.IO) { runCatching { Translate.custom(app, "今天天气真好", "zh-CN", "en") } }
             testing = false
             testPref?.summary = r.fold(
-                { "能用。「今天天气真好」→「${it.take(60)}」" },
+                { "测试成功。「今天天气真好」→「${it.take(60)}」" },
                 { "没成功：${it.message?.takeIf { m -> m.any { c -> c in '\u4e00'..'\u9fff' } } ?: "没有连上"}" }
             )
         }

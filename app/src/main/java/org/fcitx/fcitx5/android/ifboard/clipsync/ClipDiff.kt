@@ -36,6 +36,6 @@ internal object ClipDiff {
         received > 0 && sent > 0 -> "收到 $received 条，传出 $sent 条"
         received > 0 -> "收到 $received 条"
         sent > 0 -> "传出 $sent 条"
-        else -> "都已经同步好了"
+        else -> "同步完成"
     }
 }

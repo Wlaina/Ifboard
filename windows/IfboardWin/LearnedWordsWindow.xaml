@@ -1,7 +1,7 @@
 <Window x:Class="IfboardWin.LearnedWordsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="学到的词"
+        Title="已学习的词"
         Width="540" Height="600"
         MinWidth="440" MinHeight="420"
         WindowStartupLocation="CenterOwner"
@@ -29,7 +29,7 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                <TextBlock Text="学到的词" FontSize="22" FontFamily="{StaticResource WpSerifFont}" FontWeight="Medium" />
+                <TextBlock Text="已学习的词" FontSize="22" FontFamily="{StaticResource WpSerifFont}" FontWeight="Medium" />
                 <TextBlock x:Name="TabHintText" Style="{StaticResource HintTextStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
 

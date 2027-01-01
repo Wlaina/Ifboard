@@ -114,7 +114,7 @@ class SetupGuideFragment : Fragment() {
     private var typingLeft = false
 
     private fun buildTyping(column: LinearLayout) = with(column) {
-        heading("你平时怎么打字？", "可以同时选多种，以后随时在「输入方案与语言」里更换。不确定就保持默认。")
+        heading("选择输入方案", "可多选，稍后可在「输入方案与语言」中更改。")
         val app = requireContext().applicationContext
         val allSchemas = RimeSchemas.list(app)
         val doublePinyinList = allSchemas.filter { it.id.startsWith("double_pinyin") }
@@ -158,7 +158,7 @@ class SetupGuideFragment : Fragment() {
                 return false
             }
             if (!RimeSchemas.setEnabled(app, selectedSchemas.toList())) {
-                Toast.makeText(app, "你已有自定义的方案配置，请在「输入方案与语言」里更换", Toast.LENGTH_LONG).show()
+                Toast.makeText(app, "已检测到自定义配置，请在「输入方案与语言」中更改", Toast.LENGTH_LONG).show()
                 return false
             }
             pendingDeploy = true
@@ -172,7 +172,7 @@ class SetupGuideFragment : Fragment() {
             val hasDouble = chosenDoubles.isNotEmpty()
             doubleCard.select(hasDouble)
             doubleCard.note.text = if (hasDouble) {
-                "已选：${chosenDoubles.joinToString("、") { it.name }} · 点下面可切换方案"
+                "已选：${chosenDoubles.joinToString("、") { it.name }}"
             } else {
                 "声母韵母各一键，默认小鹤双拼（支持滑行）"
             }
@@ -180,13 +180,13 @@ class SetupGuideFragment : Fragment() {
             doubleSubCards.forEach { (id, c) -> c.select(id in selectedSchemas) }
             val others = selectedSchemas.filter { it != "rime_ice" && it != "t9" && it !in doublePinyinIds }
             otherCard.select(others.isNotEmpty())
-            otherCard.note.text = if (others.isEmpty()) "注音、仓颉、五笔、笔画、粤拼等，点按挑选" else {
+            otherCard.note.text = if (others.isEmpty()) "注音、仓颉、五笔、笔画、粤拼等" else {
                 val names = RimeSchemas.list(app).associate { it.id to it.name }
-                "已选：${others.joinToString("、") { names[it] ?: it }} · 点按更换"
+                "已选：${others.joinToString("、") { names[it] ?: it }}"
             }
         }
 
-        fullCard = card("全拼（26 键）", "逐个打出完整拼音，例如 nihao → 你好") {
+        fullCard = card("全拼（26 键）", "输入完整拼音，例如 nihao → 你好") {
             val wasOn = "rime_ice" in selectedSchemas
             if (wasOn) selectedSchemas.remove("rime_ice") else pick("rime_ice")
             if (!saveChineseSelection()) {
@@ -250,7 +250,7 @@ class SetupGuideFragment : Fragment() {
                 renderChinese()
             }
         }
-        otherCard = card("不用拼音，或用别的方案", "") {
+        otherCard = card("其他输入方案", "") {
             openSettings(SettingsRoute.Schemas)
         }
         renderChinese()
@@ -302,7 +302,7 @@ class SetupGuideFragment : Fragment() {
                 val names = enabledEn.joinToString("、") {
                     KeyboardCatalog.findLayout(it)?.layoutZhName ?: it
                 }
-                "已选：$names · 点按更换或添加更多英文布局"
+                "已选：$names"
             }
             val others = enabledImeNames.filter { it != "rime" && !KeyboardCatalog.isEnglish(it) }
             moreCard.select(others.isNotEmpty())
@@ -310,7 +310,7 @@ class SetupGuideFragment : Fragment() {
                 "按需添加匈牙利语、德语、法语、俄语、日语、韩语等键盘与词典，或管理码表输入法"
             } else {
                 val names = others.joinToString("、") { KeyboardCatalog.displayNameOf(it, it) }
-                "已添加：$names · 点按继续添加或下载词典"
+                "已添加：$names"
             }
         }
 
@@ -324,7 +324,7 @@ class SetupGuideFragment : Fragment() {
         }
         typingRefreshImes = ::syncFromFcitx
 
-        enCard = column.card("英文", "默认 QWERTY，点按可更换或添加多个布局") {
+        enCard = column.card("英文", "默认 QWERTY，支持多个布局") {
             val labels = englishChoices.map { it.second }.toTypedArray()
             val checked = BooleanArray(englishChoices.size) { i -> englishChoices[i].first in enabledImeNames }
             AlertDialog.Builder(ctx)
@@ -400,7 +400,7 @@ class SetupGuideFragment : Fragment() {
     // ---------------------------------------------------------------- 可选增强
 
     private fun buildExtras(column: LinearLayout) = with(column) {
-        heading("选词库和模型", "不确定就保持默认，直接下一步。这些都可以以后再装。")
+        heading("选词库和模型", "可保留默认设置，稍后安装。")
         val app = requireContext().applicationContext
         // 这一页已经问过语法模型，主界面不再弹窗问一遍
         PreferenceManager.getDefaultSharedPreferences(app).edit { putBoolean(GrammarModel.PREF_ASKED, true) }
@@ -433,13 +433,13 @@ class SetupGuideFragment : Fragment() {
                 requireContext(), "一键配置", GrammarModel.Kind.WANXIANG.size + WanxiangDict.SIZE, alreadyConfirmedSize = true
             ) { useWanxiang(); GrammarModel.start(app, GrammarModel.Kind.WANXIANG) }
         }
-        val quickBestNote = ui.label(this, "一键配好：万象词库 + 万象模型。手机空间够、常打长句就选它。")
+        val quickBestNote = ui.label(this, "万象词库与万象模型，适合整句输入。")
         val quick = listOf(quickSmall, quickSmallNote)
         val quickLarge = listOf(quickBest, quickBestNote)
 
-        ui.label(this, "想自己搭配，就在下面分开选。")
+        ui.label(this, "自定义组合")
         ui.label(this, "第 1 步 · 词库（二选一）")
-        val ice = card("雾凇词库", "自带，不用下载。日常聊天和网络用语都有。不确定就选它") { useIce() }
+        val ice = card("雾凇词库", "内置词库，覆盖日常及网络用语") { useIce() }
         val wanxiang = card("万象词库", "") {
             if (WanxiangDict.busy || WanxiangDict.active(app)) return@card
             if (WanxiangDict.downloaded(app)) WanxiangDict.enable(app)
@@ -447,16 +447,16 @@ class SetupGuideFragment : Fragment() {
                 requireContext(), "下载万象词库", WanxiangDict.SIZE, alreadyConfirmedSize = true
             ) { WanxiangDict.enable(app) }
         }
-        val pairNote = ui.label(this, "万象词库配万象模型效果更好；不装模型，或者配小模型，长句会差一点。")
+        val pairNote = ui.label(this, "推荐搭配万象模型以优化长句候选。")
         val pair = ui.button(this, "一起下载万象模型", primary = false) { getGrammar(GrammarModel.Kind.WANXIANG) }
 
-        ui.label(this, "第 2 步 · 语法模型（二选一，可以不装）。打整句时更会选词：我们测过，日常句子一次打对的比例从约六成升到约七成。只打单个词的话不用装。")
+        ui.label(this, "第 2 步 · 语法模型（可选，二选一）")
         val grammars = GrammarModel.Kind.entries.associateWith { kind -> card(kind.label, "") { getGrammar(kind) } }
-        val contextNote = "一个词一个词地打时，会看你刚打出的字来排候选，更准。同样的拼音，候选顺序可能随前文变化。"
-        val contextRow = ui.toggle(this, "参考刚打的字", contextNote, ContextSuggest.wanted(app)) { ContextSuggest.set(app, it) }
+        val contextNote = "根据已输入的内容调整候选顺序。"
+        val contextRow = ui.toggle(this, "根据上文调整候选顺序", contextNote, ContextSuggest.wanted(app)) { ContextSuggest.set(app, it) }
         ui.button(this, "看个例子", primary = false) {
             AlertDialog.Builder(requireContext())
-                .setTitle("同一串拼音，装了有什么不同")
+                .setTitle("语法模型效果对比")
                 .setMessage(GRAMMAR_EXAMPLES.joinToString("\n\n") { (py, off, on) -> "$py\n不装：$off\n装了：$on" } +
                     "\n\n这些都是实际打出来的第一个候选。")
                 .setPositiveButton("知道了", null)
@@ -464,7 +464,7 @@ class SetupGuideFragment : Fragment() {
                 .showWarm()
         }
 
-        ui.label(this, "第 3 步 · 离线语音（可以不装）")
+        ui.label(this, "第 3 步 · 离线语音（可选）")
         val voice = card("离线语音输入", "") {
             if (OfflineVoiceModel.installed(app) || OfflineVoiceModel.busy) return@card
             UpdateUi.confirmDownload(
@@ -472,9 +472,9 @@ class SetupGuideFragment : Fragment() {
             ) { OfflineVoiceModel.start(app) }
         }
         ui.label(
-            this, "以后再装：设置 →「词库与联想」和「语音输入」。下载时可以继续下一步。\n\n" +
-                "手写和离线翻译也要另外下载，用到时再说：第一次打开手写会问你，语言包在设置 →「翻译」里。\n\n" +
-                "从别的输入法换过来？以前的词库（搜狗 .scel、文本）也能在「词库与联想」里导入。"
+            this, "可在「词库与联想」或「语音输入」中下载。下载期间可继续设置。\n\n" +
+                "手写模型可在首次使用时下载，翻译语言包可在「翻译」中下载。\n\n" +
+                "「词库与联想」支持导入搜狗 .scel 和文本词库。"
         )
 
         /** 已经配好、正在下载或空间不够时，收起用不上的按钮 */
@@ -494,8 +494,8 @@ class SetupGuideFragment : Fragment() {
             wanxiang.select(on)
             wanxiang.note.text = when {
                 s is WanxiangDict.State.Downloading ->
-                    "正在下载 ${s.done * 100 / WanxiangDict.SIZE}%，可以先继续下一步"
-                s is WanxiangDict.State.Converting || s is WanxiangDict.State.Restoring -> "正在切换，约一两分钟，可以先继续下一步"
+                    "正在下载 ${s.done * 100 / WanxiangDict.SIZE}%，可继续设置"
+                s is WanxiangDict.State.Converting || s is WanxiangDict.State.Restoring -> "正在切换，约需 1～2 分钟，可继续设置"
                 s is WanxiangDict.State.Failed -> "下载失败：${s.message}。点按重试"
                 else -> "人名、地名更全，建议配万象模型一起用" +
                     if (WanxiangDict.downloaded(app)) "" else "。点按下载（约 26 MB）"
@@ -506,12 +506,12 @@ class SetupGuideFragment : Fragment() {
             voice.select(OfflineVoiceModel.installed(app))
             voice.note.text = when {
                 s is VoiceModel.State.Downloading ->
-                    "正在下载 ${OfflineVoiceModel.mb(s.done)} / ${OfflineVoiceModel.mb(s.total)}，可以先继续下一步"
+                    "正在下载 ${OfflineVoiceModel.mb(s.done)} / ${OfflineVoiceModel.mb(s.total)}，可继续设置"
                 s is VoiceModel.State.Unpacking -> "正在解压…"
-                OfflineVoiceModel.installed(app) -> "已就绪。想认得更准，再到设置 →「语音输入」里装「精准识别」"
+                OfflineVoiceModel.installed(app) -> "已就绪。可在「语音输入」中下载精准识别模型"
                 s is VoiceModel.State.Failed -> "下载失败：${s.message}。点按重试"
                 else -> "没有网络也能说话打字，录音不离开手机，自动加标点。" +
-                    "不装也能用语音按钮，只是要靠手机系统的识别，多数需要联网。" +
+                    "未安装时使用系统识别，可能需要联网。" +
                     "点按下载（${OfflineVoiceModel.mb(OfflineVoiceModel.SIZE)}）"
             }
         }
@@ -523,12 +523,12 @@ class SetupGuideFragment : Fragment() {
                 card.note.text = when {
                     mine && s is GrammarModel.State.Checking -> "正在连接…"
                     mine && s is GrammarModel.State.Downloading ->
-                        "正在下载 ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}，可以先继续下一步"
+                        "正在下载 ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}，可继续设置"
                     mine && s is GrammarModel.State.Verifying -> "正在校验…"
                     kind == now -> "已就绪"
                     mine && s is GrammarModel.State.Failed -> "下载失败：${s.message}。点按重试"
                     kind == GrammarModel.Kind.QWEN -> "省空间，准确率接近万象，建议配雾凇词库。点按下载（${kind.sizeText}）"
-                    !roomy -> "${kind.sizeText}。手机空间不多，可以以后再装"
+                    !roomy -> "${kind.sizeText}，可稍后安装"
                     else -> "打整句最准，配万象词库最好。点按下载（${kind.sizeText}）"
                 }
             }
@@ -552,7 +552,7 @@ class SetupGuideFragment : Fragment() {
     // ---------------------------------------------------------------- 小偏好
 
     private fun buildHabits(column: LinearLayout) = with(column) {
-        heading("一些小习惯", "默认就很好用，不改也行。改了立刻生效，以后在设置里都能再调。")
+        heading("一些小习惯", "更改立即生效，可随时调整。")
         val kb = AppPrefs.getInstance().keyboard
         habitRefresh.clear()
         fun switch(
@@ -570,25 +570,25 @@ class SetupGuideFragment : Fragment() {
             habitRefresh += { t.show(pref.getValue() != InputFeedbackMode.Disabled) }
         }
         ui.label(this, "外观")
-        switch("键盘颜色跟随应用", "应用是深色键盘就深，是浅色就浅。想连色调也贴合，再到「主题与颜色」里开「精确取色」", ThemeManager.prefs.followHostAppearance)
+        switch("键盘颜色跟随应用", "跟随应用深浅色模式。可在「主题与颜色」中启用精确取色。", ThemeManager.prefs.followHostAppearance)
         // 系统不支持的手机上开了也没变化，就不问了
         val blur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             requireContext().getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
-        if (blur) switch("液态玻璃效果", "键盘像磨砂玻璃，透出一点后面的颜色；关掉更省电", ThemeManager.prefs.glassEffect)
-        switch("键盘顶部圆角", "上面两个角是圆的，像一块独立的面板；关掉就是直边", ThemeManager.prefs.panelCorners)
+        if (blur) switch("液态玻璃效果", "显示磨砂玻璃背景", ThemeManager.prefs.glassEffect)
+        switch("键盘顶部圆角", "关闭后使用直角", ThemeManager.prefs.panelCorners)
         ui.label(this, "按钮和开关的颜色、键盘主题，都在「主题与颜色」里换。")
         ui.label(this, "手感")
-        feedback("按键振动", "按下按键时轻轻振一下", kb.hapticOnKeyPress)
+        feedback("按键振动", "按下时振动", kb.hapticOnKeyPress)
         feedback("按键音", "按下按键时有声音", kb.soundOnKeyPress)
         ui.label(this, "打字")
-        switch("滑行输入", "手指划过字母就能打字，适合英文和小鹤双拼", kb.glideTyping)
+        switch("滑行输入", "支持全拼、小鹤双拼和英文", kb.glideTyping)
         switch("英文自动纠正", "按空格时改正拼错的单词", kb.englishAutoCorrect)
         val next = ui.toggle(this, "自动联想", "打完一个词，接着猜下一个词。全在手机上算，不联网", NextWords.enabled(requireContext())) {
             NextWords.setEnabled(requireContext(), it)
             if (it) NextWords.start(requireContext()) else NextWords.release()
         }
         habitRefresh += { context?.let { c -> next.show(NextWords.enabled(c)) } }
-        ui.label(this, "键盘上显示什么")
+        ui.label(this, "键盘显示")
         toolbarCard = card("菜单栏和磁贴", "") {
             openSettings(SettingsRoute.QuickActions)
         }
@@ -603,41 +603,41 @@ class SetupGuideFragment : Fragment() {
             val ctx = context ?: return
             shotsCard?.show(shots.wanted(ctx) && !shots.needsPermission(ctx))
         }
-        switch("剪贴板历史", "记住复制过的文字，只存在这台手机上", history) { renderShots() }
-        shotsCard = ui.toggle(this, "截图也放进剪贴板", "截完图，在键盘上点一下就能发。需要允许读取照片${shots.pickAll}",
+        switch("剪贴板历史", "在本机保存复制记录", history) { renderShots() }
+        shotsCard = ui.toggle(this, "将截图加入剪贴板", "在键盘中快速发送截图，需授予照片读取权限${shots.pickAll}",
             shots.wanted(requireContext()) && !shots.needsPermission(requireContext())) {
             shots.setWanted(requireContext(), it)
             if (it) org.fcitx.fcitx5.android.ui.main.PhotoPermissionActivity.ask(requireActivity())
         }
         habitRefresh += ::renderShots
         renderShots()
-        val more = ui.fold(this, "更多小习惯", "按键气泡、地球键、按住空格说话、边框流光等")
+        val more = ui.fold(this, "更多小习惯", "按键气泡、语言切换、语音与边框流光")
         switch("按键气泡", "按下时在手指上方放大显示字母", kb.popupOnKeyPress, more)
         switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols, more)
         switch("英文句首大写", "句子开头自动切到大写", kb.englishAutoCapitalize, more)
         switch("双击空格输入句号", "只在英文键盘里有效", kb.englishDoubleSpacePeriod, more)
-        switch("符号和数字分成两个键", "「?123」变成「符」和「123」，各去各的键盘", kb.splitSymbolKey, more)
-        switch("地球键", "点一下切换中英文。常用的不止两种时，可以在「输入方案与语言」里改成只在最近两种之间切", kb.showLangSwitchKey, more)
+        switch("分设符号键和数字键", "「?123」变成「符」和「123」，各去各的键盘", kb.splitSymbolKey, more)
+        switch("地球键", "可在「输入方案与语言」中限定为最近使用的两种语言", kb.showLangSwitchKey, more)
         val endVoice = ui.toggle(
-            more, "语音按钮", "菜单栏最右边放麦克风，点一下开始听，也可以按住说、松手停；关掉就换成「收起键盘」",
+            more, "语音按钮", "点击或长按启动语音输入，关闭后显示收起键盘按钮",
             kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice
         ) { kb.toolbarEndButton.setValue(if (it) ToolbarEndButton.Voice else ToolbarEndButton.HideKeyboard) }
         habitRefresh += { endVoice.show(kb.toolbarEndButton.getValue() == ToolbarEndButton.Voice) }
         val holdSpace = ui.toggle(
-            more, "按住空格说话", "按住开始听，松开就上屏，往上滑再松开是取消；关掉时按住空格是移动光标",
+            more, "长按空格键语音输入", "松开确认，上滑取消。关闭后长按移动光标。",
             kb.spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.Voice
         ) { kb.spaceKeyLongPressBehavior.setValue(if (it) SpaceLongPressBehavior.Voice else SpaceLongPressBehavior.MoveCursor) }
         habitRefresh += { holdSpace.show(kb.spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.Voice) }
         if (!DeviceType.isTablet) switch("横屏自动悬浮", "玩游戏、发弹幕时，键盘变成小窗口，少挡画面", kb.landscapeFloating, more)
-        switch("边框流光", "键盘弹出时，边缘走一圈淡淡的光。想一直亮着、换个颜色，到「主题与颜色」里选", ThemeManager.prefs.borderBeam, more)
+        switch("边框流光", "可在「主题与颜色」中调整流光颜色和显示时机", ThemeManager.prefs.borderBeam, more)
     }
 
     // ---------------------------------------------------------------- 同步
 
     private fun buildSync(column: LinearLayout) = with(column) {
-        heading("要和其他设备互通吗？", "手机、电脑和平板之间可以共用剪贴板、截图、词库和文件。只用一台设备就直接下一步。")
+        heading("要和其他设备互通吗？", "跨设备同步剪贴板、截图、词库及文件。单设备可跳过。")
         val open = { startActivity(Intent(requireContext(), SyncSetupActivity::class.java)) }
-        syncCard = card("开始设置同步", "一步步带你完成，大约 5 分钟", open)
+        syncCard = card("开始设置同步", "预计用时 5 分钟", open)
         syncStatus = ui.label(this, "")
         Unit
     }
@@ -650,7 +650,7 @@ class SetupGuideFragment : Fragment() {
     private fun renderToolbarCard() {
         val names = QuickActionLayout.toolbarNames(requireContext())
         toolbarCard?.note?.text = "键盘顶上那排按钮，和左上角四格图标里的磁贴。现在顶上放着：" +
-            names.joinToString("、").ifEmpty { "什么都没放" } + "。点按调整"
+            names.joinToString("、").ifEmpty { "无" } + "。点按调整"
     }
 
     private var syncStatus: TextView? = null
@@ -673,20 +673,20 @@ class SetupGuideFragment : Fragment() {
                 if (main == org.fcitx.fcitx5.android.ifboard.SyncPlan.Method.Lan && backup == null) "已经设置好，在同一个 Wi-Fi 里互通。"
                 else "已经设置好，主同步是 ${main.label}" + (if (backup != null) "，备用是 ${backup.label}。" else "。")
             }
-            else -> "以后也可以在「同步与传输」里设置。"
+            else -> "可稍后在「同步与传输」中设置。"
         }
         if (IfboardSync.configured(ctx) || ClipSync.isPaired()) syncCard?.run {
             title.text = "修改同步设置"
-            note.text = "更换同步方式，或再加一台设备"
+            note.text = "修改同步方式或添加设备"
         }
     }
 
     // ---------------------------------------------------------------- 试打
 
     private fun buildTry(column: LinearLayout) = with(column) {
-        heading("试打一下", "点下面的框，键盘就会出来。刚选好的方案第一次使用要准备一小会儿。")
+        heading("键盘测试", "首次启用输入方案可能需要短暂加载。")
         addView(EditText(context).apply {
-            hint = "在这里随便打点什么"
+            hint = "请输入测试内容"
             minLines = 2
             gravity = Gravity.TOP or Gravity.START
             setTextColor(palette.text)
@@ -709,7 +709,7 @@ class SetupGuideFragment : Fragment() {
             kb.spaceSwipeMoveCursor.getValue() -> card("在空格上左右滑", "左右移动光标")
         }
         card("从删除键向左滑 / 向上滑", "选中删除 / 清空输入框")
-        card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 按键上滑 / 下滑」里打开")
+        card("按住字母键向下滑", "默认输入数字和符号，可在「滑行与手势 → 按键上下滑动」中更改")
         // 只说现在真的能用的
         val candidateGestures = listOfNotNull(
             ("左右拖" to "看后面的词").takeIf { kb.candidateBarScroll.getValue() },
@@ -725,11 +725,11 @@ class SetupGuideFragment : Fragment() {
         )
         card(
             "点左上角的四格图标",
-            (if (HandwritingEngine.supported) "手写、" else "") + "键盘大小、单手模式、悬浮键盘、传文件等都在里面"
+            (if (HandwritingEngine.supported) "手写、" else "") + "键盘尺寸、单手模式、悬浮键盘和文件传输"
         )
         if ((if (tablet) kb.tabletSplitGesture else kb.landscapeSplitGesture).getValue()) card(
             if (tablet) "两根手指在键盘上往两边拉" else "手机横过来，两根手指往两边拉",
-            "键盘分成左右两半，拇指更好够；往中间捏就合拢"
+            "双指捏合可退出分体布局"
         )
         Unit
     }

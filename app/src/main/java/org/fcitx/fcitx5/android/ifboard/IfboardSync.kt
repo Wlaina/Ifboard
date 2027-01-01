@@ -33,7 +33,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.core.reloadPinyinDict
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.data.pinyin.PinyinDictManager
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
 import org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore
@@ -67,7 +69,13 @@ object IfboardSync {
         val settingsUploaded: Int = 0,
         val settingsDownloaded: Int = 0,
         /** 个人补全词条 / 学词屏蔽表这次有上传或下载 */
-        val completionsSynced: Boolean = false
+        val completionsSynced: Boolean = false,
+        /** 手动导入拼音词库本次同步统计 */
+        val importedDictsUploaded: Int = 0,
+        val importedDictsDownloaded: Int = 0,
+        val importedDictsDeleted: Int = 0,
+        val importedDictsSkipped: Int = 0,
+        val importedDictsWarning: String? = null
     )
 
     data class ConnectionTestResult(
@@ -100,7 +108,8 @@ object IfboardSync {
         is java.net.SocketTimeoutException -> "连接超时，请稍后再试"
         is javax.net.ssl.SSLException -> "安全连接（TLS）失败，请检查网络环境或系统时间"
         is java.net.ConnectException -> "无法连接到服务器，请检查地址与网络"
-        else -> "网络请求失败：${e.localizedMessage ?: e.javaClass.simpleName}"
+        is java.net.SocketException -> "连接已中断，请重试"
+        else -> "网络请求失败，请重试"
     }
 
     fun executeFriendly(client: OkHttpClient, req: Request): okhttp3.Response {
@@ -183,8 +192,8 @@ object IfboardSync {
         rollback()
         val recovered = rimeDeploy()
         error(
-            if (recovered) "新词库编译没有成功，已经换回原来的词库"
-            else "词库编译没有成功，已经换回原来的词库。仍不能打中文的话，请检查自己添加的输入方案"
+            if (recovered) "词库编译失败，已恢复原词库"
+            else "词库编译失败，已恢复原词库。如仍无法输入中文，请检查自定义输入方案"
         )
     }
 
@@ -355,7 +364,7 @@ object IfboardSync {
             val cleanUrl = url.trim().ifEmpty { DEFAULT_WEBDAV_URL }
             require(cleanUrl.startsWith("http")) { "请先填写 WebDAV 地址" }
             require(user.isNotBlank() && pass.isNotBlank()) { "请先填写 WebDAV 账号和密码" }
-            val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
+            val id = installationId(ctx) ?: error("本机 Rime 设备号尚未生成，请先输入文字")
             rimeSync()
             syncWith(ctx, Dav(cleanUrl, user, pass), dir.trim('/').ifEmpty { "Ifboard" }, id,
                 File(ctx.filesDir, "ifboard_settings_sync.json"))
@@ -454,11 +463,85 @@ object IfboardSync {
     private suspend fun syncPlace(ctx: Context, p: Place): Result {
         if (p.store is CloudStore) return cloudSync(ctx)
         return withContext(OneDriveStore.io()) {
-            val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
+            val id = installationId(ctx) ?: error("本机 Rime 设备号尚未生成，请先输入文字")
             cloudMutex.withLock {
                 rimeSync()
                 syncWith(ctx, p.store, p.base, id, p.state)
             }
+        }
+    }
+
+    /** 由主同步状态文件派生导入词库同步的独立状态文件，按通道/中继房间隔离 */
+    internal fun importedDictStateFile(settingsState: File): File =
+        File(settingsState.parentFile, "${settingsState.nameWithoutExtension}_imported_dicts.json")
+
+    /** 冲突覆盖前的本地旧词库隔离备份目录（不放在词库目录内，避免重复扫描） */
+    internal fun importedDictBackupDir(settingsState: File): File =
+        File(settingsState.parentFile, "imported_dicts_backup")
+
+    /** 拉取导入词库变更后，通知 Fcitx 拼音引擎与 Rime 附加词库包重载 */
+    internal suspend fun reloadImportedDicts(ctx: Context) {
+        val app = ctx.applicationContext
+        runCatching {
+            val conn = FcitxDaemon.connect("IfboardImportedDictReload")
+            try {
+                conn.runOnReady { reloadPinyinDict() }
+            } finally {
+                FcitxDaemon.disconnect("IfboardImportedDictReload")
+            }
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            Timber.w(it, "reload pinyin dict after imported dict sync failed")
+        }
+        runCatching {
+            UserDicts.sync(app, quiet = true)
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            Timber.w(it, "sync UserDicts after imported dict sync failed")
+        }
+    }
+
+    /** 仅同步手动导入的拼音词库（独立立即同步入口），不触碰 Rime 词库、设置、触摸模型或剪贴板 */
+    suspend fun syncImportedDictsNow(ctx: Context): ImportedDictSync.SyncResult {
+        val app = ctx.applicationContext
+        if (!Features.syncEnabled) error("同步已关闭，请先在「同步与传输」里打开")
+        if (!ImportedDictSync.isEnabled(app)) error("导入词库同步未开启，请先打开「手动导入的拼音词库」开关")
+        val main = mainPlace(app)
+        val backup = backupPlace(app)
+        if (main == null && backup == null) error("请先在「同步与传输」中配置同步方式")
+        val id = installationId(app) ?: "android-imported-dicts"
+
+        suspend fun runOn(p: Place, viaLabel: String): ImportedDictSync.SyncResult =
+            withContext(OneDriveStore.io()) {
+                cloudMutex.withLock {
+                    val res = ImportedDictSync.sync(
+                        dictDir = PinyinDictManager.userDictDir,
+                        stateFile = importedDictStateFile(p.state),
+                        backupDir = importedDictBackupDir(p.state),
+                        store = p.store,
+                        baseDir = p.base,
+                        deviceId = id
+                    )
+                    if (res.needsEngineReload) {
+                        reloadImportedDicts(app)
+                    }
+                    ImportedDictSync.recordLastSync(app, viaLabel)
+                    res.copy(via = viaLabel)
+                }
+            }
+
+        if (main == null) {
+            val only = backup!!
+            return runOn(only, "备用 " + only.name)
+        }
+        return try {
+            runOn(main, main.name)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (backup == null) throw e
+            Timber.w(e, "imported dict sync: main failed, using the backup")
+            runOn(backup, "备用 " + backup.name)
         }
     }
 
@@ -467,12 +550,20 @@ object IfboardSync {
         val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
         fun via(name: String) = sp.edit().putString(PREF_LAST_VIA, name).apply()
         fun backedUp() = sp.edit().putLong(PREF_LAST_BACKUP, System.currentTimeMillis()).apply()
+        fun recordImported(name: String, r: Result) {
+            if (ImportedDictSync.isEnabled(ctx) && r.importedDictsWarning == null) {
+                ImportedDictSync.recordLastSync(ctx, name)
+            }
+        }
         if (!Features.syncEnabled) error("同步已关闭，请先在「同步与传输」里打开")
         val main = mainPlace(ctx)
         val backup = backupPlace(ctx)
         if (main == null) {
-            val only = backup ?: error("还没有设置同步，请先打开「同步与传输」里的向导")
-            return syncPlace(ctx, only).also { via("备用 " + only.name); backedUp() }
+            val only = backup ?: error("请先在「同步与传输」中配置同步方式")
+            return syncPlace(ctx, only).also {
+                val viaName = "备用 " + only.name
+                via(viaName); backedUp(); recordImported(viaName, it)
+            }
         }
         val r = try {
             syncPlace(ctx, main)
@@ -481,9 +572,13 @@ object IfboardSync {
         } catch (e: Exception) {
             if (backup == null) throw e
             Timber.w(e, "main sync failed, using the backup")
-            return syncPlace(ctx, backup).also { via("备用 " + backup.name); backedUp() }
+            return syncPlace(ctx, backup).also {
+                val viaName = "备用 " + backup.name
+                via(viaName); backedUp(); recordImported(viaName, it)
+            }
         }
         via(main.name)
+        recordImported(main.name, r)
         // 备用平时也要跟上：每周顺带同步一次，主同步哪天不能用了数据也不会太旧
         if (backup != null && System.currentTimeMillis() - sp.getLong(PREF_LAST_BACKUP, 0L) > BACKUP_INTERVAL_MS) {
             runCatching { syncPlace(ctx, backup); backedUp() }.onFailure { Timber.w(it, "weekly backup sync failed") }
@@ -494,7 +589,7 @@ object IfboardSync {
     /** [quiet]：上传不通知其他设备，收到通知后做的同步用 */
     suspend fun cloudSync(ctx: Context, quiet: Boolean = false): Result = withContext(Dispatchers.IO) {
         val access = ClipSync.cloudAccess() ?: error("请先填写云中转地址并完成剪贴板配对")
-        val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
+        val id = installationId(ctx) ?: error("本机 Rime 设备号尚未生成，请先输入文字")
         cloudMutex.withLock {
             val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
             // 第一次：先从 WebDAV 拉旧数据并合并到本机，再整体写进 Cloudflare
@@ -526,12 +621,12 @@ object IfboardSync {
 
     /** 和放在内存里的「云端」同步一次：手机和电脑配对后搬词库、短语用（见 [MoveSettings]），不影响平时同步的进度 */
     internal suspend fun exchange(ctx: Context, store: SettingsSync.RemoteStore, base: String) = withContext(Dispatchers.IO) {
-        val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
+        val id = installationId(ctx) ?: error("本机 Rime 设备号尚未生成，请先输入文字")
         val dir = File(ctx.cacheDir, "move_state").apply { deleteRecursively(); mkdirs() }
         try {
             cloudMutex.withLock {
                 rimeSync()
-                syncWith(ctx, store, base, id, File(dir, "state.json"), touch = false)
+                syncWith(ctx, store, base, id, File(dir, "state.json"), touch = false, importedDicts = false)
             }
         } finally {
             dir.deleteRecursively()
@@ -665,7 +760,8 @@ object IfboardSync {
         base: String,
         id: String,
         settingsState: File,
-        touch: Boolean = true
+        touch: Boolean = true,
+        importedDicts: Boolean = true
     ): Result {
         val cloud = store as? CloudStore
         store.mkcol(base)
@@ -748,7 +844,45 @@ object IfboardSync {
         val learnPatched = RimeSchemas.autoPatch(ctx) &&
             Bootstrap.ensureLearnFilter(rimeDir(ctx)) or PrivateMode.hookSchemas(rimeDir(ctx), RimeSchemas.enabled(ctx))
         if (settingsOutcome.downloaded > 0 || learnPatched) {
+            runCatching {
+                val prefer = PreferenceManager.getDefaultSharedPreferences(ctx)
+                    .getBoolean(RimeFuzzy.PREF_PREFER_ORIGINAL, RimeFuzzy.DEFAULT_PREFER_ORIGINAL)
+                RimeFuzzy.syncPreferOriginalFlag(rimeDir(ctx), RimeSchemas.enabled(ctx), prefer)
+            }.onFailure { Timber.w(it, "sync fuzzy prefer original flag after cloud sync failed") }
             rimeDeploy()
+        }
+
+        // 手动导入拼音词库云同步（默认关闭；独立命名空间 _imported_dicts，仅开启时参与主同步）
+        var importedUp = 0
+        var importedDown = 0
+        var importedDel = 0
+        var importedSkip = 0
+        var importedWarn: String? = null
+        if (importedDicts && ImportedDictSync.isEnabled(ctx)) {
+            val outcome = runCatching {
+                ImportedDictSync.sync(
+                    dictDir = PinyinDictManager.userDictDir,
+                    stateFile = importedDictStateFile(settingsState),
+                    backupDir = importedDictBackupDir(settingsState),
+                    store = store,
+                    baseDir = base,
+                    deviceId = id
+                )
+            }
+            outcome.onSuccess { res ->
+                importedUp = res.uploaded
+                importedDown = res.downloaded
+                importedDel = res.deleted
+                importedSkip = res.skipped
+                importedWarn = res.warningSummary()
+                if (res.needsEngineReload) {
+                    reloadImportedDicts(ctx)
+                }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Timber.w(e, "imported dict sync failed")
+                importedWarn = e.message ?: "导入词库同步失败"
+            }
         }
 
         return Result(
@@ -759,7 +893,12 @@ object IfboardSync {
             touchSamples = samplesNow,
             settingsUploaded = settingsOutcome.uploaded,
             settingsDownloaded = settingsOutcome.downloaded,
-            completionsSynced = settingsOutcome.changedFiles.any { it in LIGHT_FILES }
+            completionsSynced = settingsOutcome.changedFiles.any { it in LIGHT_FILES },
+            importedDictsUploaded = importedUp,
+            importedDictsDownloaded = importedDown,
+            importedDictsDeleted = importedDel,
+            importedDictsSkipped = importedSkip,
+            importedDictsWarning = importedWarn
         )
     }
 

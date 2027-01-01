@@ -22,6 +22,36 @@ public class RimeSchemaTests
     }
 
     [Fact]
+    public void ApplySchemaListToPrefsKeepsAllHandpickedSchemasIncludingBuiltins()
+    {
+        var prefs = new RimePreferences();
+        RimeConfigService.ApplySchemaListToPrefs(
+            ["rime_ice", "double_pinyin_flypy", "stroke", "luna_pinyin", "rime_frost"],
+            prefs);
+
+        Assert.Equal("rime_ice", prefs.PrimarySchema);
+        Assert.True(prefs.KeepBothSchemas);
+        Assert.Equal(["stroke", "luna_pinyin", "rime_frost"], prefs.ExtraSchemas);
+        Assert.Equal(
+            ["rime_ice", "double_pinyin_flypy", "stroke", "luna_pinyin", "rime_frost"],
+            RimeConfigService.SchemaList(prefs));
+    }
+
+    [Fact]
+    public void WithSchemaListPreservesCommentsAndOtherSettings()
+    {
+        const string yaml = "# custom\r\npatch:\r\n  schema_list:\r\n    - { schema: rime_ice }\r\n    - schema: \"stroke\"\r\n  menu/page_size: 9\r\n";
+        Assert.Equal(["rime_ice", "stroke"], RimeConfigService.ParseSchemaList(yaml));
+
+        var updated = RimeConfigService.WithSchemaList(yaml, ["rime_ice", "stroke", "rime_frost"]);
+        Assert.NotNull(updated);
+        Assert.Contains("\r\n", updated!);
+        Assert.Contains("# custom", updated);
+        Assert.Contains("menu/page_size: 9", updated);
+        Assert.Equal(["rime_ice", "stroke", "rime_frost"], RimeConfigService.ParseSchemaList(updated));
+    }
+
+    [Fact]
     public void FuzzyRulesGoBeforeTheKeyMapping()
     {
         var yaml = RimeConfigService.BuildDoublePinyinCustomYaml(new RimePreferences

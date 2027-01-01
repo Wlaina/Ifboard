@@ -14,8 +14,8 @@ internal static class SkinPreview
     public static WeaselColorSchemeSpec Spec(ImportedSkin skin, bool dark)
     {
         var c = SkinStyle.ResolveColors(dark ? skin.Dark : skin.Light);
-        // 皮肤不要边框时，缩略图也别画出一圈
-        var border = SkinStyle.OwnInt(skin, "layout/border_width") == 0 ? c["back_color"] : c["border_color"];
+        // 皮肤不要边框或边框全透明时，缩略图也别画出一圈
+        var border = SkinStyle.OwnInt(skin, "layout/border_width") == 0 || c["border_color"].A == 0 ? c["back_color"] : c["border_color"];
         return new WeaselColorSchemeSpec("", skin.Name, c["back_color"], border, c["candidate_text_color"], c["label_color"],
             c["comment_text_color"], c["hilited_candidate_back_color"], c["hilited_candidate_text_color"], c["hilited_label_color"], c["hilited_comment_text_color"]);
     }
@@ -40,16 +40,24 @@ internal static class SkinPreview
         double Px(string key, int pt) => Math.Max(1, Int(key, pt)) * 96.0 / 72;
 
         var face = Text("font_face", SkinStyle.FallbackFont);
-        TextBlock Block(string text, Color color, string size, string font, bool show = true) => new()
+        TextBlock Block(string text, Color color, string size, string font, bool show = true)
         {
-            Text = text,
-            FontFamily = Family(Text(font, face)),
-            FontWeight = Weight(Text(font, face)),
-            FontSize = Px(size, 14),
-            Foreground = new SolidColorBrush(color),
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = show ? Visibility.Visible : Visibility.Collapsed
-        };
+            var rawFace = Text(font, face);
+            return new()
+            {
+                Text = text,
+                FontFamily = Family(rawFace, text),
+                FontWeight = Weight(rawFace),
+                FontSize = Px(size, 14),
+                Foreground = new SolidColorBrush(color),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = show ? Visibility.Visible : Visibility.Collapsed
+            };
+        }
+
+        var corner = Int("layout/corner_radius", 4);
+        var round = Int("layout/round_corner", 4);
+        var flush = marginX <= padX || marginY <= padY;
 
         var list = new StackPanel { Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical };
         var format = Text("label_format", "%s.");
@@ -68,7 +76,7 @@ internal static class SkinPreview
                 Child = row,
                 Margin = horizontal ? new Thickness(i == 0 ? 0 : gap - padX * 2, 0, 0, 0) : new Thickness(0, i == 0 ? 0 : gap - padY * 2, 0, 0)
             };
-            Round(block, Int("layout/round_corner", 4));
+            Round(block, ResolveCandidateCornerRadius(i, candidates.Count, horizontal, inline, corner, round, flush));
             list.Children.Add(block);
         }
 
@@ -86,13 +94,12 @@ internal static class SkinPreview
         var window = new Border
         {
             Background = new SolidColorBrush(c["back_color"]),
-            BorderBrush = new SolidColorBrush(c["border_color"]),
+            BorderBrush = border > 0 ? new SolidColorBrush(c["border_color"]) : Brushes.Transparent,
             BorderThickness = new Thickness(border),
             Padding = new Thickness(marginX - padX, marginY - padY, marginX - padX, marginY - padY),
             Child = body
         };
-        var corner = Int("layout/corner_radius", 4);
-        Round(window, corner);
+        Round(window, new CornerRadius(corner));
 
         var host = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 22, 14) };
         var shadow = c["shadow_color"];
@@ -109,22 +116,68 @@ internal static class SkinPreview
                     ShadowDepth = Math.Sqrt(dx * dx + dy * dy), Direction = Math.Atan2(-dy, dx) * 180 / Math.PI
                 }
             };
-            Round(under, corner);
+            Round(under, new CornerRadius(corner));
             if (c["back_color"].A == 255) host.Children.Add(under);
         }
         host.Children.Add(window);
         return host;
     }
 
-    /// <summary>圆角最多到半高，和引擎一样</summary>
-    private static void Round(Border b, double radius)
+    /// <summary>计算候选块四角圆角：非贴边时四角均匀使用高亮圆角（胶囊），真正贴边时与引擎 Hemispherical 规则一致</summary>
+    internal static CornerRadius ResolveCandidateCornerRadius(int index, int count, bool horizontal, bool inlinePreedit, int outerCorner, int highlightCorner, bool flush)
     {
-        b.CornerRadius = new CornerRadius(radius);
-        b.SizeChanged += (_, e) => b.CornerRadius = new CornerRadius(Math.Min(radius, Math.Min(e.NewSize.Width, e.NewSize.Height) / 2));
+        if (!flush) return new CornerRadius(highlightCorner);
+        double r = Math.Max(0, outerCorner);
+        if (count <= 1)
+        {
+            return inlinePreedit ? new CornerRadius(r) : new CornerRadius(0, 0, r, r);
+        }
+        if (horizontal)
+        {
+            if (index == 0) return inlinePreedit ? new CornerRadius(r, 0, 0, r) : new CornerRadius(0, 0, 0, r);
+            if (index == count - 1) return inlinePreedit ? new CornerRadius(0, r, r, 0) : new CornerRadius(0, 0, r, 0);
+            return new CornerRadius(0);
+        }
+        if (index == 0) return inlinePreedit ? new CornerRadius(r, r, 0, 0) : new CornerRadius(0);
+        if (index == count - 1) return new CornerRadius(0, 0, r, r);
+        return new CornerRadius(0);
     }
 
-    private static FontFamily Family(string faces) => new(string.Join(", ", FontFiles.ParseFaces(faces).Select(f => f.Family)));
+    /// <summary>圆角最多到半高/半宽，和引擎一样；同时保留贴边直角的 0 值角</summary>
+    private static void Round(Border b, CornerRadius radius)
+    {
+        b.CornerRadius = radius;
+        b.SizeChanged += (_, e) =>
+        {
+            var max = Math.Min(e.NewSize.Width, e.NewSize.Height) / 2;
+            b.CornerRadius = new CornerRadius(
+                Math.Min(radius.TopLeft, max),
+                Math.Min(radius.TopRight, max),
+                Math.Min(radius.BottomRight, max),
+                Math.Min(radius.BottomLeft, max));
+        };
+    }
 
-    private static FontWeight Weight(string faces) =>
-        FontWeight.FromOpenTypeWeight(FontFiles.ParseFaces(faces).FirstOrDefault().Weight ?? 400);
+    /// <summary>按引擎码点范围规则筛选出真正作用于这段预览文本的字体链（避免 SimSun:20000:2ffff 等生僻字回退污染中文预览）</summary>
+    internal static string ResolvePreviewFontFamilies(string faces, string sampleText)
+    {
+        var list = new List<string>();
+        foreach (var spec in FontFiles.ParseFaceSpecs(faces))
+        {
+            if (!string.IsNullOrEmpty(sampleText) && !spec.CoversAny(sampleText)) continue;
+            // WPF FontFamily 中 # 是 URI 分隔符，去掉避免误解析
+            var family = spec.Family.Replace("#", "").Trim();
+            if (family.Length > 0 && !list.Contains(family, StringComparer.OrdinalIgnoreCase)) list.Add(family);
+        }
+        if (list.Count == 0) list.Add(SkinStyle.FallbackFont);
+        return string.Join(", ", list);
+    }
+
+    /// <summary>与引擎 d2d.cpp ParseFontFace 一致：从整条字体串取有效粗细</summary>
+    internal static int ResolvePreviewFontWeight(string faces) =>
+        FontFiles.ParseFaceSpecs(faces).LastOrDefault(f => f.Weight != null)?.Weight ?? 400;
+
+    private static FontFamily Family(string faces, string sampleText) => new(ResolvePreviewFontFamilies(faces, sampleText));
+
+    private static FontWeight Weight(string faces) => FontWeight.FromOpenTypeWeight(ResolvePreviewFontWeight(faces));
 }

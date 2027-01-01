@@ -38,7 +38,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnAttach
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.launch
 import com.google.android.flexbox.FlexWrap
 import com.google.android.flexbox.FlexboxLayout
 import com.google.android.flexbox.JustifyContent
@@ -52,11 +56,14 @@ import org.fcitx.fcitx5.android.input.ExactColorKeeper
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
+import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.ifboard.UpdateUi
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+import org.fcitx.fcitx5.android.input.keyboard.SpanishAssist
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.ifLogoBadge
+import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.ui.main.settings.category.SearchableSettingItem
 import org.fcitx.fcitx5.android.ui.main.settings.category.SettingsCategory
 import org.fcitx.fcitx5.android.ui.main.settings.category.SettingsSearchCatalog
@@ -94,6 +101,16 @@ class MainFragment : Fragment() {
     private fun open(cat: SettingsCategory, highlightKey: String? = null) {
         if (inSidebar) (activity as? MainActivity)?.showInDetail(cat, highlightKey)
         else navigateWithAnim(cat.route(highlightKey))
+    }
+
+    private fun open(item: SearchableSettingItem) {
+        val route = SettingsSearchCatalog.routeFor(item)
+        if (route is SettingsRoute.KeyboardLanguageDetail) {
+            if (inSidebar) (activity as? MainActivity)?.showRouteInDetail(item.category, route)
+            else navigateWithAnim(route)
+        } else {
+            open(item.category, item.targetKey)
+        }
     }
 
     /** 标出右边正在看的分类 */
@@ -239,6 +256,18 @@ class MainFragment : Fragment() {
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, clearSearchOnBack)
         refreshDynamicState()
         updateSearchView(currentQuery)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastEsReady: Boolean? = null
+                LanguagePacks.states.collect {
+                    val ready = context?.let { SpanishAssist.isDictReady(it) } ?: false
+                    if (lastEsReady != null && ready != lastEsReady && currentQuery.isNotEmpty()) {
+                        updateSearchView(currentQuery)
+                    }
+                    lastEsReady = ready
+                }
+            }
+        }
         if (inSidebar) {
             val selected = (activity as? MainActivity)?.openCategory
             showSelected(selected)
@@ -256,6 +285,7 @@ class MainFragment : Fragment() {
         super.onResume()
         ClipSync.onStatusChanged = clipStatusListener
         refreshDynamicState()
+        if (currentQuery.isNotEmpty()) updateSearchView(currentQuery)
     }
 
     override fun onPause() {
@@ -302,7 +332,7 @@ class MainFragment : Fragment() {
         }
 
         statusCard.visibility = if (ready) View.VISIBLE else View.GONE
-        statusText.text = if (ClipSync.isEnabled()) "剪贴板同步：${ClipSync.displayStatus}" else "点这里试打、检查系统权限"
+        statusText.text = if (ClipSync.isEnabled()) "剪贴板同步：${ClipSync.displayStatus}" else "键盘测试与系统权限"
 
         categorySubtitles.forEach { (cat, tv) ->
             tv.text = subtitle(ctx, cat)
@@ -322,12 +352,12 @@ class MainFragment : Fragment() {
             when {
                 !Features.syncEnabled -> "已关闭"
                 !Features.clipSyncAvailable && !Features.transferAvailable && !Features.dictSyncAvailable ->
-                    "还没设置 · ${cat.shortDesc}"
+                    "未设置"
                 last > 0L -> "上次同步 " + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(last))
                 else -> cat.shortDesc
             }
         }
-        SettingsCategory.Appearance -> if (ExactColorKeeper.isLost(ctx)) "精确取色被系统关掉了，点进去打开" else cat.shortDesc
+        SettingsCategory.Appearance -> if (ExactColorKeeper.isLost(ctx)) "精确取色权限已失效" else cat.shortDesc
         SettingsCategory.About -> "v${BuildConfig.VERSION_NAME} · 新手引导、常见问题"
         else -> cat.shortDesc
     }
@@ -661,7 +691,7 @@ class MainFragment : Fragment() {
             isFocusable = true
             setOnClickListener {
                 hideSoftKeyboard()
-                open(item.category, item.targetKey)
+                open(item)
             }
         }
 
@@ -681,7 +711,7 @@ class MainFragment : Fragment() {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
-        textCol.addView(TextView(ctx).apply {
+        if (item.subtitle.isNotBlank()) textCol.addView(TextView(ctx).apply {
             text = item.subtitle
             setTextColor(p.muted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)

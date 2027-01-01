@@ -80,7 +80,7 @@ object ExactColorKeeper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
                 NotificationChannel(CHANNEL, "精确取色", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "精确取色被系统关掉时提醒一次"
+                    description = "精确取色权限失效时提醒一次"
                 }
             )
         }
@@ -90,11 +90,11 @@ object ExactColorKeeper {
         )
         val notice = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_baseline_palette_24)
-            .setContentTitle("精确取色被系统关掉了")
-            .setContentText("点这里重新打开：往下翻，在「已下载的应用」或「已下载的服务」里")
+            .setContentTitle("精确取色权限已失效")
+            .setContentText("请在「已下载的应用」或「已下载的服务」中重新启用")
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("点这里重新打开：往下翻，在「已下载的应用」或「已下载的服务」里找到「Ifboard 精确取色」")
+                    .bigText("请在「已下载的应用」或「已下载的服务」中重新启用「Ifboard 精确取色」")
             )
             .setContentIntent(open)
             .setAutoCancel(true)

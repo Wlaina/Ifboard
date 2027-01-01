@@ -407,7 +407,7 @@ object UpdateCenter {
                 return CheckResult(
                     status = CheckStatus.SKIPPED,
                     currentVersion = cur,
-                    detail = "正在用万象词库，雾凇不检查（随软件内置版更新）",
+                    detail = "未启用，随软件更新",
                     canAutoUpdate = false
                 )
             }
@@ -475,7 +475,7 @@ object UpdateCenter {
                 return CheckResult(
                     status = CheckStatus.SKIPPED,
                     currentVersion = cur,
-                    detail = "正在用雾凇词库，万象不检查",
+                    detail = "未启用",
                     canAutoUpdate = false
                 )
             }

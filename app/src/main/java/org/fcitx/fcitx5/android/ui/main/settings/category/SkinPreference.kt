@@ -34,7 +34,7 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
 
     private val unified get() = ThemeManager.prefs.unifiedColor.getValue()
 
-    override fun getSummary(): CharSequence = if (unified) "跟着主色，下面是预览" else "点一张换皮肤，也能用自己的图片"
+    override fun getSummary(): CharSequence = if (unified) "跟着主色，下面是预览" else "选择皮肤或自定义背景图"
 
     override fun onBindViewHolder(holder: PreferenceViewHolder) {
         super.onBindViewHolder(holder)
@@ -105,7 +105,7 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
                 ThemeMonet.fromAccent(theme) -> "跟着主色"
                 else -> "跟随壁纸"
             }
-            is Theme.Custom -> "自己做的"
+            is Theme.Custom -> "自定义"
             else -> names[theme.name] ?: theme.name
         }
     }

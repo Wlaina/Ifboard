@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.ifboard.ChineseUserDict
+import org.fcitx.fcitx5.android.input.status.PunctSwitch
 import timber.log.Timber
 import java.io.File
 import java.util.concurrent.Executors
@@ -15,9 +16,9 @@ import kotlinx.coroutines.launch
 
 /** 出多少。只影响候选的个数和把握，不影响数据 */
 enum class PredictAmount(val key: String, val title: String, val summary: String, internal val lowest: Char, val most: Int) {
-    Few("few", "少一点", "很有把握时才出，最多 3 个", 'a', 3),
+    Few("few", "较少", "最多 3 个", 'a', 3),
     Normal("normal", "适中", "最多 5 个", 'b', 5),
-    Many("many", "多一点", "能猜就猜，最多 8 个", 'c', 8)
+    Many("many", "较多", "最多 8 个", 'c', 8)
 }
 
 /** 一份排好序的「前文 → 后面的词」表。整个文件一直是字节，用二分查找，不展开成对象 */
@@ -184,8 +185,17 @@ object NextWords {
     private const val MIN_WEIGHT = 0.5f
     private const val MAX_REST = 4
 
-    /** @param hideKey 点「以后不再显示」时记下的词：半截的词要连前文一起记，不然会把别处的也藏了 */
-    class Suggestion(val head: String, val word: String, val learned: Boolean, val hideKey: String = word)
+    /**
+     * @param hideKey 点「以后不再显示」时记下的词：半截的词要连前文一起记，不然会把别处的也藏了
+     * @param punctuation 是否为语境标点候选：直接上屏，不写入学习词库
+     */
+    class Suggestion(
+        val head: String,
+        val word: String,
+        val learned: Boolean,
+        val hideKey: String = word,
+        val punctuation: Boolean = false
+    )
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "ifb-predict").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
 
@@ -303,10 +313,16 @@ object NextWords {
             .map { han.takeLast(it) }
     }
 
-    /** 先出用户自己的：打过的词里 [heads] 开头的，和常接着打的；不够再用自带的数据补 */
+    /** 先出用户自己的：打过的词里 [heads] 开头的，和常接着打的；不够再用自带的数据补，并按中文语境混入标点候选 */
     internal fun rank(
-        table: NextWordTable, memory: NextWordMemory, heads: List<String>, amount: PredictAmount,
-        habits: TypedWords = TypedWords.None
+        table: NextWordTable,
+        memory: NextWordMemory,
+        heads: List<String>,
+        amount: PredictAmount,
+        habits: TypedWords = TypedWords.None,
+        before: String = heads.firstOrNull().orEmpty(),
+        committed: String = heads.lastOrNull().orEmpty(),
+        englishPunct: Boolean = false
     ): List<Suggestion> {
         val out = LinkedHashMap<String, Suggestion>()
         fun add(head: String, word: String, learned: Boolean, part: Boolean = word.length == 1) {
@@ -339,17 +355,78 @@ object NextWords {
             // 最长的前文最准，查到就不再往短的找
             break
         }
-        return out.values.toList()
+        val words = out.values.toList()
+        val maxPunct = if (amount == PredictAmount.Few) 1 else 2
+        val rawPuncts = PunctPredict.suggest(before, committed)
+            .filter { it.level <= amount.lowest && !memory.isHidden(it.chinese) && !memory.isHidden(it.english) }
+        val seenPunct = HashSet<String>()
+        val puncts = ArrayList<Suggestion>(maxPunct)
+        var strongPrimary = false
+        for (c in rawPuncts) {
+            val text = c.display(englishPunct)
+            if (text in out || !seenPunct.add(text)) continue
+            if (puncts.isEmpty()) strongPrimary = c.strong
+            puncts += Suggestion("", text, learned = false, hideKey = text, punctuation = true)
+            if (puncts.size >= maxPunct) break
+        }
+        return mergePunctuation(words, puncts, strongPrimary, amount.most)
     }
 
-    fun suggest(ctx: Context, before: String, committed: String): List<Suggestion> {
+    private fun mergePunctuation(
+        words: List<Suggestion>,
+        puncts: List<Suggestion>,
+        strongPrimary: Boolean,
+        most: Int
+    ): List<Suggestion> {
+        if (puncts.isEmpty() || most <= 0) return words.take(most)
+        if (words.isEmpty()) return puncts.take(most)
+        val anchor = minOf(words.size, if (strongPrimary) 2 else 3)
+        val out = ArrayList<Suggestion>(most)
+        for (i in 0 until anchor) out += words[i]
+        if (out.size < most) out += puncts.first()
+        for (i in anchor until words.size) {
+            if (out.size >= most) break
+            out += words[i]
+        }
+        for (i in 1 until puncts.size) {
+            if (out.size >= most) break
+            out += puncts[i]
+        }
+        return out
+    }
+
+    fun suggest(
+        ctx: Context,
+        before: String,
+        committed: String,
+        englishPunct: Boolean = PunctSwitch.english
+    ): List<Suggestion> {
         val t = table ?: return emptyList<Suggestion>().also { prepare(ctx) }
         val m = memory(ctx)
-        return synchronized(m) { rank(t, m, heads(before, committed), amount(ctx), if (learns(ctx)) habits else TypedWords.None) }
+        return synchronized(m) {
+            rank(
+                t, m, heads(before, committed), amount(ctx),
+                if (learns(ctx)) habits else TypedWords.None,
+                before, committed, englishPunct
+            )
+        }
     }
 
-    /** 点了联想出来的词 */
-    fun onPicked(ctx: Context, s: Suggestion) = learn(ctx, s.head, s.word, 2)
+    /** 点了联想出来的词；标点候选不写入学习词库 */
+    fun onPicked(ctx: Context, s: Suggestion) {
+        if (!learns(ctx)) return
+        val m = memory(ctx)
+        if (synchronized(m) { recordPicked(m, s) }) dirty = true
+    }
+
+    internal fun recordPicked(memory: NextWordMemory, s: Suggestion): Boolean {
+        if (s.punctuation || s.head.isEmpty() || s.word.isEmpty() || !s.head.all(::isHan) || !s.word.all(::isHan)) {
+            return false
+        }
+        if (memory.isHidden(s.word)) return false
+        memory.note(s.head, s.word, 2)
+        return true
+    }
 
     /** 打出来一个词。引擎自己也会记，但要等下次导出才读得到，这里先记着 */
     fun onWord(ctx: Context, word: String) {
@@ -369,7 +446,7 @@ object NextWords {
     }
 
     private fun learn(ctx: Context, head: String, word: String, by: Int) {
-        if (!learns(ctx)) return
+        if (!learns(ctx) || head.isEmpty() || word.isEmpty() || !head.all(::isHan) || !word.all(::isHan)) return
         val m = memory(ctx)
         synchronized(m) { if (!m.isHidden(word)) m.note(head, word, by) }
         dirty = true

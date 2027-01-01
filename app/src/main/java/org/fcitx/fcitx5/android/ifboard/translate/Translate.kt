@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 翻译用哪条路：谷歌、微软在线，手机上的离线模型，或用户自己的接口。
+ * Ifboard: 翻译用哪条路：谷歌、微软在线，手机上的离线模型，或用户自定义接口。
  */
 package org.fcitx.fcitx5.android.ifboard.translate
 
@@ -91,13 +91,13 @@ object TranslateLangs {
 }
 
 enum class TranslateSource(val key: String, val label: String, val note: String) {
-    Auto("auto", "自动", "先用谷歌，连不上就用微软，都不行再用离线语言包"),
-    Google("google", "只用谷歌在线", "国内网络一般连不上"),
-    Bing("bing", "只用微软在线", "不用申请，国内一般能连"),
-    Yandex("yandex", "只用 Yandex 在线", "不用申请，俄语和东欧语言较好"),
-    MyMemory("mymemory", "只用 MyMemory 在线", "不用申请，每天限量，适合短句"),
+    Auto("auto", "自动", "依次尝试谷歌、微软和离线翻译"),
+    Google("google", "只用谷歌在线", "部分网络可能无法访问"),
+    Bing("bing", "只用微软在线", "无需申请接口"),
+    Yandex("yandex", "只用 Yandex 在线", "无需申请接口，适用于俄语及东欧语言"),
+    MyMemory("mymemory", "只用 MyMemory 在线", "每日限额，适用于短句"),
     Offline("offline", "只用离线", "文字不离开手机，需要先下载语言包"),
-    Custom("custom", "自己的接口", "用自己申请的 AI、DeepL、微软或百度接口");
+    Custom("custom", "自定义接口", "支持 AI、DeepL、微软和百度");
 
     companion object {
         const val PREF = "ifb_translate_source"
@@ -107,7 +107,7 @@ enum class TranslateSource(val key: String, val label: String, val note: String)
 
 enum class TranslateService(val key: String, val label: String, val note: String) {
     Ai("ai", "AI 大模型", "译文最自然，会按语气翻译"),
-    DeepL("deepl", "DeepL / DeepLX", "DeepL 官方接口，或自己搭的 DeepLX"),
+    DeepL("deepl", "DeepL / DeepLX", "DeepL 官方接口或自建 DeepLX"),
     Azure("azure", "微软翻译", "Azure 官方接口，国内能连"),
     Baidu("baidu", "百度翻译", "百度翻译开放平台，国内能连");
 
@@ -187,10 +187,10 @@ object Translate {
         val a = TranslateLangs.offline(from)
         val b = TranslateLangs.offline(to)
         return when (source(ctx)) {
-            TranslateSource.Google -> attempt("连不上谷歌翻译", GOOGLE) { google(text, from, to) }
-            TranslateSource.Bing -> attempt("连不上微软翻译", BING) { bing(text, from, to) }
-            TranslateSource.Yandex -> attempt("连不上 Yandex 翻译", "Yandex") { yandex(text, from, to) }
-            TranslateSource.MyMemory -> attempt("连不上 MyMemory", "MyMemory") { myMemory(text, from, to) }
+            TranslateSource.Google -> attempt("无法连接谷歌翻译", GOOGLE) { google(text, from, to) }
+            TranslateSource.Bing -> attempt("无法连接微软翻译", BING) { bing(text, from, to) }
+            TranslateSource.Yandex -> attempt("无法连接 Yandex 翻译", "Yandex") { yandex(text, from, to) }
+            TranslateSource.MyMemory -> attempt("无法连接 MyMemory", "MyMemory") { myMemory(text, from, to) }
             TranslateSource.Offline -> offline(ctx, text, a, b) ?: needPack(ctx, a, b)
             TranslateSource.Custom -> attempt("接口没有连上", serviceName(ctx)) { custom(ctx, text, from, to) }
             TranslateSource.Auto -> auto(ctx, text, from, to)
@@ -211,7 +211,7 @@ object Translate {
             val r = attempt("", BING) { bing(text, from, to) }
             if (r is TranslateResult.Ok) return r
             googleRetryAt = 0 // 多半是整个断网了，网一好就该马上能用
-            return TranslateResult.Failed(if (OfflineTranslator.supported) "没连上网，点这里下载离线翻译" else "没连上翻译，检查一下网络", OfflineTranslator.supported)
+            return TranslateResult.Failed(if (OfflineTranslator.supported) "网络不可用，点击下载离线语言包" else "翻译服务不可用，请检查网络", OfflineTranslator.supported)
         }
         if (System.currentTimeMillis() >= bingRetryAt) {
             val r = attempt("", BING) { bing(text, from, to, quick) }
@@ -222,7 +222,7 @@ object Translate {
     }
 
     private suspend fun offline(ctx: Context, text: String, a: String, b: String): TranslateResult? {
-        if (!OfflineTranslator.supported) return TranslateResult.Failed("这台手机用不了离线翻译", true)
+        if (!OfflineTranslator.supported) return TranslateResult.Failed("此设备不支持离线翻译", true)
         val steps = OfflineTranslate.route(ctx, a, b) ?: return null
         return try {
             TranslateResult.Ok(OfflineTranslate.translate(ctx, text, steps), true, "离线")
@@ -230,13 +230,13 @@ object Translate {
             throw e
         } catch (e: Throwable) {
             Timber.w(e, "offline translate failed")
-            TranslateResult.Failed("语言包坏了，点这里重新下载", true)
+            TranslateResult.Failed("语言包损坏，点击重新下载", true)
         }
     }
 
     private fun needPack(ctx: Context, a: String, b: String): TranslateResult.Failed {
         val names = OfflineTranslate.missing(ctx, a, b).joinToString("和") { TranslateLangs.name(it) }
-        return TranslateResult.Failed("缺${names}语言包，点这里下载", true)
+        return TranslateResult.Failed("缺少${names}语言包，点击下载", true)
     }
 
     private suspend fun attempt(offlineMessage: String, via: String, block: () -> String): TranslateResult = try {
@@ -328,7 +328,7 @@ object Translate {
     internal fun microsoftText(json: String): String =
         JSONArray(json).getJSONObject(0).getJSONArray("translations").getJSONObject(0).getString("text")
 
-    /** 用用户自己的接口翻一句；没设置好时抛出说明。需要在后台线程调用 */
+    /** 用用户自定义接口翻一句；没设置好时抛出说明。需要在后台线程调用 */
     fun custom(ctx: Context, text: String, from: String, to: String): String = when (service(ctx)) {
         TranslateService.Ai -> ai(ctx, text, from, to)
         TranslateService.DeepL -> deepl(ctx, text, from, to)
@@ -337,7 +337,7 @@ object Translate {
     }
 
     private fun ai(ctx: Context, text: String, from: String, to: String): String {
-        val cfg = AiEndpoint.config(ctx) ?: throw SetupNeeded("还没设置 AI 接口，点这里设置")
+        val cfg = AiEndpoint.config(ctx) ?: throw SetupNeeded("点击配置 AI 接口")
         val style = sp(ctx).getString(PREF_AI_STYLE, "").orEmpty().trim()
         val system = "You are a translation engine inside a keyboard app. Translate the user's message from " +
             "${TranslateLangs.english(from)} to ${TranslateLangs.english(to)}. Keep the tone, line breaks, emoji, names and numbers. " +
@@ -350,7 +350,7 @@ object Translate {
     private fun deepl(ctx: Context, text: String, from: String, to: String): String {
         val key = SecretStore.get(ctx, SECRET_DEEPL)
         val custom = sp(ctx).getString(PREF_DEEPL_URL, "").orEmpty()
-        if (key.isEmpty() && custom.isEmpty()) throw SetupNeeded("还没设置 DeepL，点这里设置")
+        if (key.isEmpty() && custom.isEmpty()) throw SetupNeeded("点击配置 DeepL")
         val url = custom.ifEmpty { if (key.endsWith(":fx")) "https://api-free.deepl.com" else "https://api.deepl.com" }
         val src = deeplCode(from).substringBefore('-')
         val dst = deeplCode(to)
@@ -378,7 +378,7 @@ object Translate {
 
     private fun azure(ctx: Context, text: String, from: String, to: String): String {
         val key = SecretStore.get(ctx, SECRET_AZURE)
-        if (key.isEmpty()) throw SetupNeeded("还没设置微软翻译，点这里设置")
+        if (key.isEmpty()) throw SetupNeeded("点击配置微软翻译")
         val url = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0".toHttpUrl().newBuilder()
             .addQueryParameter("from", azureCode(from)).addQueryParameter("to", azureCode(to)).build()
         val req = Request.Builder().url(url).header("Ocp-Apim-Subscription-Key", key).apply {
@@ -415,7 +415,7 @@ object Translate {
     private fun baidu(ctx: Context, text: String, from: String, to: String): String {
         val id = sp(ctx).getString(PREF_BAIDU_ID, "").orEmpty()
         val key = SecretStore.get(ctx, SECRET_BAIDU)
-        if (id.isEmpty() || key.isEmpty()) throw SetupNeeded("还没设置百度翻译，点这里设置")
+        if (id.isEmpty() || key.isEmpty()) throw SetupNeeded("点击配置百度翻译")
         val salt = System.nanoTime().toString()
         val req = Request.Builder().url("https://fanyi-api.baidu.com/api/trans/vip/translate").post(
             FormBody.Builder().add("q", text).add("from", baiduCode(from)).add("to", baiduCode(to))

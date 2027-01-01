@@ -49,10 +49,10 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val kb = AppPrefs.getInstance().keyboard
         screen.addSection("小窗") { addManaged(kb, "ifb_long_press_popup") }
-        screen.addSection("小窗里放什么") {
+        screen.addSection("弹窗内容") {
             addManaged(kb, "ifb_long_press_case", "ifb_long_press_digits", "ifb_long_press_symbols", "ifb_long_press_tones")
             clearPref = addKeyedPreference(
-                key = "ifb_long_press_clear", title = "全部恢复默认", summary = "清掉下面每个键自己填的"
+                key = "ifb_long_press_clear", title = "全部恢复默认", summary = "清除各键的自定义内容"
             ) { confirmClear() }
         }
         letterPrefs.clear()
@@ -87,7 +87,7 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
 
     private fun choose(c: Char) {
         val own = LetterLongPress.customOf(c)
-        val items = arrayOf("默认，和滑出来的一样：${defaultOf(c)}", "自己填…", "不带符号")
+        val items = arrayOf("默认，和滑出来的一样：${defaultOf(c)}", "自定义…", "不带符号")
         AlertDialog.Builder(requireContext())
             .setTitle("长按 ${c.uppercase()} 时的符号")
             .setSingleChoiceItems(items, if (own == null) 0 else if (own.isEmpty()) 2 else 1) { dialog, which ->
@@ -116,7 +116,7 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
         val english = EditText(ctx).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             maxLines = 4
-            hint = "打英文时出（可以不填）"
+            hint = "英文模式输出（可选）"
             setText(LetterLongPress.englishOf(c).orEmpty().joinToString(" "))
         }
         val box = FrameLayout(ctx).apply {
@@ -131,7 +131,7 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
         }
         AlertDialog.Builder(ctx)
             .setTitle("长按 ${c.uppercase()} 时的符号")
-            .setMessage("符号或短句都行，用空格隔开，最多 ${LetterLongPress.MAX_COUNT} 个。写什么就打出什么。")
+            .setMessage("符号或短语以空格分隔，最多 ${LetterLongPress.MAX_COUNT} 个，按原文输入。")
             .setView(box)
             .setPositiveButton("保存") { _, _ -> 
                 set(c, LetterLongPress.split(editor.text.toString()), LetterLongPress.split(english.text.toString()))
@@ -145,7 +145,7 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
     private fun confirmClear() {
         AlertDialog.Builder(requireContext())
             .setTitle("全部恢复默认？")
-            .setMessage("每个键自己填的都会清除，改回和滑出来的一样。")
+            .setMessage("将清除各键的自定义内容，恢复为滑动输入的符号。")
             .setPositiveButton("恢复默认") { _, _ ->
                 LetterLongPress.clearCustom()
                 render()

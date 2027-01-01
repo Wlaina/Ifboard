@@ -38,14 +38,20 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
     public long Quota { get; private set; }
 
     internal string SettingsStateName { get; }
+    internal string ImportedDictStateName { get; }
 
     internal CloudStore(string httpsBase, string room, byte[] store, string token, string dev)
     {
         _root = $"{httpsBase.TrimEnd('/')}/v1/{room}/f";
         // 进度和合并用的词表快照按中继、房间隔离，文件名不含访问密钥。
-        SettingsStateName = SyncInvite.IsSelfHosted(httpsBase)
-            ? $"settings_sync_state_self_{Sha256Hex(Encoding.UTF8.GetBytes(_root))}.json"
+        var selfHosted = SyncInvite.IsSelfHosted(httpsBase);
+        var rootHash = selfHosted ? Sha256Hex(Encoding.UTF8.GetBytes(_root)) : null;
+        SettingsStateName = selfHosted
+            ? $"settings_sync_state_self_{rootHash}.json"
             : "settings_sync_state_cf.json";
+        ImportedDictStateName = selfHosted
+            ? $"imported_dict_sync_state_self_{rootHash}.json"
+            : "imported_dict_sync_state_cf.json";
 
         _store = store;
         _dev = dev;

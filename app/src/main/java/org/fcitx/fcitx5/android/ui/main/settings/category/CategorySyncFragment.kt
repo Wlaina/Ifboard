@@ -28,6 +28,7 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.ImportedDictSync
 import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import org.fcitx.fcitx5.android.ifboard.WebDavSecret
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
@@ -65,8 +66,11 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
     private var primarySection: PreferenceCategory? = null
     private var moreSection: PreferenceCategory? = null
     private var syncNowPref: Preference? = null
+    private var importedDictsTogglePref: SwitchPreferenceCompat? = null
+    private var importedDictsSyncNowPref: Preference? = null
 
     private var syncing = false
+    private var syncingImportedDicts = false
     private var testing = false
 
     override fun highlightTargetKey(): String? = args.highlightKey
@@ -107,7 +111,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         }.also { screen.addPreference(it) }
 
         statusSection = screen.addSection("状态") {
-            wizardPref = addKeyedPreference(key = "ifb_sync_wizard", title = "同步设置向导") { wizard() }
+            wizardPref = addKeyedPreference(key = "ifb_sync_wizard", title = "同步向导") { wizard() }
             syncNowPref = addKeyedPreference(
                 key = "ifb_webdav_sync_now",
                 title = "立即同步",
@@ -137,10 +141,21 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
             autoTogglePref = switchPref(
                 SyncPlan.PREF_AUTO, "自动同步词库和设置", "改了常用语会马上同步，其余的按下面的时间", true
             ).also { addPreference(it) }
-            addKeyedPreference(key = "ifb_sync_scope", title = "哪些会同步", summary = "看看哪些自动带过去，哪些要靠备份") { showScope() }
-            schedulePref = addKeyedPreference(key = SyncPlan.PREF_AUTO_INTERVAL, title = "自动同步的时间") { showSchedule(ctx) }
+            importedDictsTogglePref = switchPref(
+                ImportedDictSync.PREF_ENABLED,
+                "手动导入的拼音词库",
+                "同步分类和启用状态。单个词库上限 12 MB，删除也会同步",
+                ImportedDictSync.DEFAULT_ENABLED
+            ).also { addPreference(it) }
+            importedDictsSyncNowPref = addKeyedPreference(
+                key = "ifb_sync_imported_dicts_now",
+                title = "立即同步导入词库",
+                summary = lastImportedDictSyncText(ctx)
+            ) { pref -> syncImportedDictsNow(ctx, pref) }
+            addKeyedPreference(key = "ifb_sync_scope", title = "同步范围") { showScope() }
+            schedulePref = addKeyedPreference(key = SyncPlan.PREF_AUTO_INTERVAL, title = "自动同步时间") { showSchedule(ctx) }
             wifiPref = switchPref(
-                SyncPlan.PREF_AUTO_WIFI, "只在 Wi-Fi 下自动同步", "用流量时不自动同步词库和设置，手动同步不受影响", false
+                SyncPlan.PREF_AUTO_WIFI, "仅在 Wi-Fi 下自动同步", "用流量时不自动同步词库和设置，手动同步不受影响", false
             ).also { addPreference(it) }
             addPreference(
                 switchPref(Features.PREF_TRANSFER, "文件传输", "关闭后不收发文件，菜单和系统分享里也不再显示", true) {
@@ -149,8 +164,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
             )
             openTransferPref = addKeyedPreference(
                 key = "ifb_open_transfer",
-                title = "发送文件与收发记录",
-                summary = "发给电脑或另一台手机，端到端加密"
+                title = "文件传输与记录"
             ) { TransferActivity.open(ctx) }
         }
 
@@ -162,13 +176,13 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
                 }
             }
             relayPref = addKeyedPreference(key = ClipSync.PREF_RELAY_URL, title = "中转地址") { wizard(SyncSetupActivity.OPEN_ADDRESS) }
-            webdavPref = addKeyedPreference(key = "ifb_webdav_user", title = "WebDAV 服务器和账号") { wizard(SyncSetupActivity.OPEN_WEBDAV) }
+            webdavPref = addKeyedPreference(key = "ifb_webdav_user", title = "WebDAV 服务器与账号") { wizard(SyncSetupActivity.OPEN_WEBDAV) }
             webdavTestPref = addKeyedPreference(
-                key = "ifb_webdav_test", title = "测试连接", summary = "检查账号密码对不对"
+                key = "ifb_webdav_test", title = "测试连接"
             ) { pref -> testWebdav(pref) }
             oneDrivePref = addKeyedPreference(key = "ifb_sync_onedrive", title = "OneDrive 账号") { onOneDriveClick(ctx) }
             changePref = addKeyedPreference(
-                key = SyncPlan.PREF_METHOD, title = "更换同步方式", summary = "填好的内容会留着"
+                key = SyncPlan.PREF_METHOD, title = "同步方式", summary = "切换后保留原配置"
             ) { wizard(SyncSetupActivity.OPEN_METHOD) }
             backupPref = addKeyedPreference(key = SyncPlan.PREF_BACKUP, title = "备用同步") { wizard(SyncSetupActivity.OPEN_BACKUP) }
         }
@@ -193,13 +207,13 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_sync_to_backup",
                 title = "备份与恢复",
-                summary = "存一份完整的设置和词库，到文件或云端"
+                summary = "本地备份与云端备份"
             ) { navigateWithAnim(SettingsRoute.CategoryBackup(highlightKey = "ifb_adv_export_data")) }
 
             val deviceIdPref = addKeyedPreference(
                 key = "ifb_dict_device_id",
                 title = "本机设备号",
-                summary = "排查问题时才用得到，不是配对码。点这里复制"
+                summary = "仅供诊断，点击复制"
             ) {
                 lifecycleScope.launch {
                     val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { IfboardSync.installationId(ctx) }
@@ -212,7 +226,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
             }
             lifecycleScope.launch {
                 val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { IfboardSync.installationId(ctx) }
-                deviceIdPref.summary = (id ?: "还没有，打一会儿字就会生成") + "。排查问题时才用得到，不是配对码。点这里复制"
+                deviceIdPref.summary = (id ?: "首次输入后生成") + "。仅供诊断，点击复制"
             }
         }
 
@@ -255,13 +269,13 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         val backup = SyncPlan.backup()
 
         masterPref?.isChecked = on
-        masterPref?.summary = if (on) "关掉后停止一切同步，相关按钮也会收起"
-        else "已关闭。设置都还留着，打开就能接着用"
+        masterPref?.summary = if (on) "关闭后停止所有同步并隐藏相关入口"
+        else "已关闭，原配置已保留"
         statusSection?.isVisible = on
         wizardPref?.summary = when {
-            !show -> "还没设置。跟着做大约 5 分钟，手机、电脑和平板就能互通"
-            main == SyncPlan.Method.Lan && backup == null -> "只在同一个 Wi-Fi 里互通。点这里修改或再加一台设备"
-            else -> "主同步 ${main.label}，备用${backup?.let { " " + it.label } ?: "未设置"}。点这里修改或再加一台设备"
+            !show -> "未设置"
+            main == SyncPlan.Method.Lan && backup == null -> "仅局域网"
+            else -> "主同步 ${main.label}，备用${backup?.let { " " + it.label } ?: "未设置"}"
         }
         syncNowPref?.isVisible = dict
         if (!syncing) syncNowPref?.summary = lastSyncText(ctx)
@@ -271,6 +285,10 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         clipTogglePref?.isChecked = ClipSync.isEnabled()
         clipTogglePref?.summary = clipSyncSummary()
         autoTogglePref?.isVisible = dict
+        importedDictsTogglePref?.isVisible = dict
+        val importedOn = dict && importedDictsTogglePref?.isChecked == true
+        importedDictsSyncNowPref?.isVisible = importedOn
+        if (!syncingImportedDicts) importedDictsSyncNowPref?.summary = lastImportedDictSyncText(ctx)
         val auto = dict && autoTogglePref?.isChecked == true
         schedulePref?.isVisible = auto
         schedulePref?.summary = SyncPlan.autoSummary()
@@ -282,7 +300,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         pairingPref?.summary = pairingSummary()
         relayPref?.isVisible = main.isRelay
         relayPref?.summary = when {
-            ClipSync.relayUrl() == null -> "地址格式不对，点这里重新填"
+            ClipSync.relayUrl() == null -> "地址格式无效"
             ClipSync.isRelayConnected() -> "已连接"
             else -> "已填好"
         }
@@ -290,9 +308,9 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         webdavPref?.summary = webdavSummary(ctx)
         webdavTestPref?.isVisible = main == SyncPlan.Method.WebDav
         oneDrivePref?.isVisible = main == SyncPlan.Method.OneDrive
-        oneDrivePref?.summary = if (CloudDrive.isLoggedIn()) "已登录 · ${CloudDrive.account() ?: "微软账号"}" else "登录已失效，点这里重新登录"
-        backupPref?.summary = if (backup == null) "没有设置。主同步连不上时可以自动改走它"
-        else "${backup.label}。主同步连不上时自动改走它，平时每周存一份"
+        oneDrivePref?.summary = if (CloudDrive.isLoggedIn()) "已登录 · ${CloudDrive.account() ?: "微软账号"}" else "登录已失效，请重新登录"
+        backupPref?.summary = if (backup == null) "未设置。主同步不可用时自动切换。"
+        else "${backup.label} · 主同步不可用时自动切换，每周备份一次"
         moreSection?.isVisible = show
         oneDriveIdPref?.isVisible = SyncPlan.uses(SyncPlan.Method.OneDrive)
     }
@@ -322,13 +340,42 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
                         append("已同步（经 ${IfboardSync.lastVia(app)}）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个，${r.devices.size} 台其他设备")
                         if (r.settingsUploaded + r.settingsDownloaded > 0) append("，设置上传 ${r.settingsUploaded} 项、取回 ${r.settingsDownloaded} 项")
                         if (r.completionsSynced) append("，常用语已同步")
+                        if (r.importedDictsUploaded + r.importedDictsDownloaded + r.importedDictsDeleted > 0) {
+                            append("，导入词库上传 ${r.importedDictsUploaded}、拉取 ${r.importedDictsDownloaded}")
+                            if (r.importedDictsDeleted > 0) append("、删除 ${r.importedDictsDeleted}")
+                        }
+                        if (!r.importedDictsWarning.isNullOrBlank()) {
+                            append("（导入词库提示：${r.importedDictsWarning}）")
+                        }
                     }
                 }, { it.message ?: "同步失败" })
             } finally {
                 syncing = false
             }
             Toast.makeText(app, text, Toast.LENGTH_LONG).show()
-            context?.let { pref.summary = lastSyncText(it) }
+            context?.let {
+                pref.summary = lastSyncText(it)
+                if (!syncingImportedDicts) importedDictsSyncNowPref?.summary = lastImportedDictSyncText(it)
+            }
+        }
+    }
+
+    private fun syncImportedDictsNow(ctx: Context, pref: Preference) {
+        if (syncingImportedDicts) return
+        syncingImportedDicts = true
+        pref.summary = "正在同步…"
+        val app = ctx.applicationContext
+        lifecycleScope.launch {
+            val text = try {
+                runCatching { IfboardSync.syncImportedDictsNow(app) }.fold(
+                    { r -> r.formatSummary() },
+                    { "导入词库同步失败：${it.message ?: "请检查网络或配置"}" }
+                )
+            } finally {
+                syncingImportedDicts = false
+            }
+            Toast.makeText(app, text, Toast.LENGTH_LONG).show()
+            context?.let { pref.summary = lastImportedDictSyncText(it) }
         }
     }
 
@@ -365,7 +412,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         val labels = SyncPlan.INTERVALS.map { it.second } + "每天固定的几个时间…"
         val now = if (fixed) labels.lastIndex else SyncPlan.INTERVALS.indexOfFirst { it.first == min }
         AlertDialog.Builder(ctx)
-            .setTitle("多久自动同步一次？")
+            .setTitle("自动同步间隔")
             .setSingleChoiceItems(labels.toTypedArray(), now) { d, i ->
                 d.dismiss()
                 if (i == labels.lastIndex) showTimes(ctx)
@@ -394,7 +441,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
             box.removeAllViews()
             times.sort()
             times.toList().forEach { t ->
-                ui.card(box, SyncPlan.formatTimes(listOf(t)), if (times.size > 1) "点一下删除" else "至少留一个，点一下修改") {
+                ui.card(box, SyncPlan.formatTimes(listOf(t)), if (times.size > 1) "点击删除" else "至少保留一个时间，点击修改") {
                     if (times.size > 1) {
                         times.remove(t)
                         render()
@@ -407,8 +454,8 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         }
         render()
         AlertDialog.Builder(ctx)
-            .setTitle("每天什么时候同步？")
-            .setMessage("到时间后，手机亮屏或开始打字时就会同步。错过的会补一次。")
+            .setTitle("每日同步时间")
+            .setMessage("亮屏或开始输入时执行到期的同步任务，错过后补同步一次。")
             .setView(android.widget.ScrollView(ctx).apply { addView(box) })
             .setPositiveButton("保存") { _, _ ->
                 sp.edit().putString(SyncPlan.PREF_AUTO_MODE, "times")
@@ -485,27 +532,35 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
 
     private fun lastSyncText(ctx: Context): String {
         val t = PreferenceManager.getDefaultSharedPreferences(ctx).getLong("ifb_webdav_last", 0)
-        return if (t == 0L) "还没有同步过"
+        return if (t == 0L) "暂无同步记录"
         else "上次同步：" + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(t)) +
             " · " + IfboardSync.lastVia(ctx)
     }
 
+    private fun lastImportedDictSyncText(ctx: Context): String {
+        val t = ImportedDictSync.lastSyncTime(ctx)
+        if (t == 0L) return "仅同步导入的词库"
+        val via = ImportedDictSync.lastSyncVia(ctx)?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+        return "上次同步：" + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(t)) + via
+    }
+
     private fun showScope() {
         androidx.appcompat.app.AlertDialog.Builder(requireContext())
-            .setTitle("哪些会同步")
+            .setTitle("同步范围")
             .setMessage(
                 "会同步\n" +
                     "· 剪贴板（打开时）\n" +
                     "· 学到的词、不再显示的词\n" +
                     "· 常用语、自定义短语\n" +
                     "· 打字习惯\n" +
-                    "· 全拼和小鹤双拼的方案设置，比如模糊音，以及启用了哪些方案（只在安卓手机之间）\n\n" +
-                    "不会同步，换手机时要用「备份与恢复」带过去\n" +
+                    "· 全拼与小鹤双拼设置，包括模糊音和已启用的方案（仅安卓设备之间）\n" +
+                    "· 手动导入的拼音词库（默认关闭，开启后同步词库、分类、自定义编码和启停状态）\n\n" +
+                    "仅备份，不自动同步\n" +
                     "· 主题、颜色和背景图\n" +
                     "· 键盘布局、高度和按键间距\n" +
                     "· 上滑下滑、长按等手势\n" +
                     "· 菜单栏、磁贴和其他开关\n\n" +
-                    "词库和语法模型文件比较大，两样都不带。用备份恢复后会列出缺了哪些，点一下就能下载。"
+                    "词库和语法模型需在恢复后另行下载。"
             )
             .setPositiveButton("知道了", null)
             .create()

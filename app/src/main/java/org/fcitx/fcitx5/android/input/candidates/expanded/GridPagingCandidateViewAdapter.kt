@@ -35,10 +35,11 @@ abstract class GridPagingCandidateViewAdapter(theme: Theme) : PagingCandidateVie
     }
 
     private val showPinyin = AppPrefs.getInstance().keyboard.candidateShowPinyin.getValue()
+    private val learnedMark = AppPrefs.getInstance().keyboard.candidateLearnedMark.getValue()
 
     fun measureWidth(position: Int): Float {
         val candidate = getItem(position) ?: return 0f
-        return measuredWidths[CandidateItemUi.visibleText(candidate, showPinyin)]
+        return measuredWidths[CandidateItemUi.visibleText(candidate, showPinyin, learnedMark)]
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CandidateViewHolder {

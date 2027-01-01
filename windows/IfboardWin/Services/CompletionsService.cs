@@ -367,7 +367,7 @@ public static class CompletionsService
         {
             // 多行内容没法靠正文前 4 个字母匹配，必须填写触发字母
             if (isMultiline)
-                return new(false, "多行内容要填触发字母，打字时才找得到", null, null);
+                return new(false, "多行内容需设置触发字母", null, null);
             // 未填写触发字母：直接以内容本身前 4 位匹配，须为字母开头的英文/邮箱等
             if (val.Length <= MinDirectTriggerPrefix)
                 return new(false, "未填触发字母时，内容长度需要超过 4 个字符；较短内容请填写「触发字母」。", null, null);

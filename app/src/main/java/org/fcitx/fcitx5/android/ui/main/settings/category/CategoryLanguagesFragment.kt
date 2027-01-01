@@ -45,7 +45,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             addKeyedPreference(
                 key = "ifb_cand_rime_fuzzy",
                 title = "模糊音",
-                summary = "分不清 zh / z、in / ing、en / eng 时开启"
+                summary = "支持 zh / z、in / ing 等音组"
             ) {
                 navigateWithAnim(SettingsRoute.Fuzzy)
             }
@@ -55,7 +55,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             storePref = addKeyedPreference(
                 key = "ifb_keyboard_store",
                 title = "添加语言和键盘",
-                summary = "匈牙利语、日语等 30 种语言和多种英文布局，要用哪种下载哪种"
+                summary = "下载语言包与键盘布局"
             ) {
                 navigateWithAnim(SettingsRoute.KeyboardStore)
             }
@@ -64,8 +64,8 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         screen.addSection("标点") {
             punctPref = SwitchPreferenceCompat(context).apply {
                 key = "ifb_punct_english"
-                title = "打中文时用英文标点"
-                summary = "逗号、句号打成「,」「.」。和键盘面板里的「标点」是同一个开关"
+                title = "中文模式使用英文标点"
+                summary = "与键盘面板的「标点」开关同步"
                 isPersistent = false
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
@@ -92,7 +92,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             addKeyedPreference(
                 key = "ifb_common_im_list",
                 title = "已启用的输入法",
-                summary = "增加、删除和排序；按地球键会在它们之间切换"
+                summary = "管理语言切换顺序"
             ) {
                 navigateWithAnim(SettingsRoute.InputMethodList)
             }
@@ -110,7 +110,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         punctPref?.isChecked = PunctSwitch.english
         val ctx = context ?: return
         val names = RimeSchemas.list(ctx).associate { it.id to it.name }
-        schemaPref?.summary = "正在用：" + RimeSchemas.enabled(ctx).joinToString("、") { names[it] ?: it }
+        schemaPref?.summary = "当前：" + RimeSchemas.enabled(ctx).joinToString("、") { names[it] ?: it }
         viewLifecycleOwner.lifecycleScope.launch {
             val enabled = viewModel.fcitx.runOnReady {
                 KeyboardCatalog.migrateLegacyEnglishLayoutOnce(ctx, this)

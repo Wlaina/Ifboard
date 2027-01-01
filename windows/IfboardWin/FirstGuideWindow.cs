@@ -73,7 +73,7 @@ public sealed class FirstGuideWindow : Window
 
     private void ShowTyping()
     {
-        Begin(1, "你平时怎么打字？", "不确定就选全拼。以后随时能在「输入方案」页换。");
+        Begin(1, "选择输入方案", "默认全拼，可在「输入方案」中更改。");
         var kind = KindOf(_schema);
 
         var seg = new StackPanel { Orientation = Orientation.Horizontal };
@@ -103,9 +103,9 @@ public sealed class FirstGuideWindow : Window
             list.SelectedItem = options.FirstOrDefault(o => o.Id == _schema) ?? options.FirstOrDefault(o => o.Id == RimeSchemaCatalog.Flypy) ?? options.FirstOrDefault();
             hint.Text = k switch
             {
-                Kind.Full => "把拼音完整打出来，例如「你好」打 nihao。",
-                Kind.Double => "每个字只按两个键，选你会的那一种。",
-                _ => "更多方案（五笔、仓颉、注音等）可以之后在「输入方案」页下载。"
+                Kind.Full => "输入完整拼音，例如 nihao → 你好。",
+                Kind.Double => "每字两键，请选择双拼方案。",
+                _ => "可在「输入方案」中下载五笔、仓颉、注音等方案。"
             };
         }
         full.Checked += (_, _) => Refresh();
@@ -155,17 +155,17 @@ public sealed class FirstGuideWindow : Window
     /// <summary>输入框里现在的内容说明了什么：null = 还没看出来</summary>
     internal static string? Judge(string text, string? keys)
     {
-        if (text.Contains("你好", StringComparison.Ordinal)) return "很好，已经能用了。";
+        if (text.Contains("你好", StringComparison.Ordinal)) return "输入测试通过。";
         // 正在打拼音时，框里也会先出现字母；字母后面跟着空格才说明没有变成汉字
         return keys != null && text.Contains(keys + " ", StringComparison.OrdinalIgnoreCase)
-            ? "出来的是字母：先按 Win + 空格 切到 Ifboard；已经是 Ifboard 的话，按一下 Shift 换回中文，再试一次。"
+            ? "若显示字母，请按 Win + 空格切换至 Ifboard，再按 Shift 切换至中文。"
             : null;
     }
 
     private void ShowTry()
     {
         var keys = KeysForHello(_schema);
-        Begin(2, "试着打一下「你好」", keys != null ? $"点一下输入框，依次按 {string.Join(" ", keys.ToCharArray())}，再按空格。" : "点一下输入框，打出「你好」。");
+        Begin(2, "输入测试", keys != null ? $"在输入框中依次按 {string.Join(" ", keys.ToCharArray())}，再按空格。" : "请在输入框中输入「你好」。");
         var box = new TextBox { Style = (Style)FindResource("WarmTextBoxStyle"), FontSize = 18, MaxLength = 200 };
         _body.Children.Add(box);
         const string tips = "打不出中文时，按 Win + 空格 切到 Ifboard。\n平时按 Shift 切换中英文，按 F4 换输入方案。";
@@ -188,8 +188,8 @@ public sealed class FirstGuideWindow : Window
 
     private void ShowSync()
     {
-        Begin(3, "要和手机同步吗？", "配好以后，词库、个人设置、剪贴板和文件可以在电脑和手机之间加密同步。");
-        _body.Children.Add(Hint("只在这台电脑上用就不需要。以后也能在「同步与传输」页配置。"));
+        Begin(3, "要和手机同步吗？", "在电脑和手机之间加密同步词库、个人设置、剪贴板及文件。");
+        _body.Children.Add(Hint("单设备可跳过，稍后可在「同步与传输」中设置。"));
         AddButton("以后再说", false, Close);
         AddButton("现在配置", true, () => { _wantsSync = true; Close(); });
     }

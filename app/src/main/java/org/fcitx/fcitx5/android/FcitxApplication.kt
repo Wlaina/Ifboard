@@ -73,6 +73,12 @@ class FcitxApplication : Application() {
         }
     }
 
+    @androidx.annotation.Keep
+    private val learnedMarkSyncListener =
+        org.fcitx.fcitx5.android.data.prefs.ManagedPreference.OnChangeListener<org.fcitx.fcitx5.android.input.candidates.CandidateLearnedMark> { _, v ->
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.syncMarkFlag(this, v)
+        }
+
     var isDirectBootMode = false
         private set
 
@@ -161,6 +167,18 @@ class FcitxApplication : Application() {
         if (!isDirectBootMode) {
             org.fcitx.fcitx5.android.ifboard.Bootstrap.run(this)
             org.fcitx.fcitx5.android.ifboard.ContextSuggest.apply(this)
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.applyFlags(this)
+            runCatching {
+                org.fcitx.fcitx5.android.ifboard.RimeFuzzy.syncPreferOriginalFlag(
+                    org.fcitx.fcitx5.android.ifboard.RimeSchemas.userDir(this),
+                    org.fcitx.fcitx5.android.ifboard.RimeSchemas.enabled(this),
+                    sharedPrefs.getBoolean(
+                        org.fcitx.fcitx5.android.ifboard.RimeFuzzy.PREF_PREFER_ORIGINAL,
+                        org.fcitx.fcitx5.android.ifboard.RimeFuzzy.DEFAULT_PREFER_ORIGINAL
+                    )
+                )
+            }.onFailure { Timber.w(it, "sync fuzzy prefer original flag failed") }
+            AppPrefs.getInstance().keyboard.candidateLearnedMark.registerOnChangeListener(learnedMarkSyncListener)
         }
         org.fcitx.fcitx5.android.ifboard.BackgroundStart.register(this)
         ClipboardManager.init(ctx)

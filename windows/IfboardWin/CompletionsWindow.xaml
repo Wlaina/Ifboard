@@ -31,7 +31,7 @@
             <StackPanel Grid.Column="0" Margin="0,0,14,0">
                 <TextBlock Text="常用语" FontSize="22" FontFamily="{StaticResource WpSerifFont}" FontWeight="Medium" />
                 <TextBlock Style="{StaticResource HintTextStyle}" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Text="邮箱、地址或常用短语，打到前几个字母就出现在候选里。可拖动或按 Alt+↑ / Alt+↓ 调顺序，与手机端共用，修改后立即生效并自动同步。" />
+                           Text="输入触发字母显示候选。拖动或按 Alt+↑ / Alt+↓ 排序，更改立即生效并同步。" />
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,4,0,0">
@@ -144,7 +144,7 @@
                                 <TextBlock Grid.Column="0" Text="⋮⋮" FontSize="13" VerticalAlignment="Center"
                                            Margin="0,0,10,0" Opacity="0.45" Cursor="SizeAll"
                                            Foreground="{DynamicResource WpMutedBrush}"
-                                           ToolTip="按住拖动排序，也可用 Alt+↑ / Alt+↓" />
+                                           ToolTip="拖动排序或按 Alt+↑ / Alt+↓" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
                                     <TextBlock Text="{Binding DisplayValue}" FontSize="14.5" FontWeight="SemiBold"
                                                Foreground="{DynamicResource WpTextBrush}" TextTrimming="CharacterEllipsis" />

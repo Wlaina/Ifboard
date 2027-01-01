@@ -92,8 +92,15 @@ public class SkinImportTests
         Assert.Equal("8", l["style/label_font_point"]);
         Assert.Equal("20", l["style/layout/corner_radius"]);
         Assert.Equal("\"%s\"", l["style/label_format"]);
-        Assert.Equal("\"Bar, Foo Sans, Microsoft YaHei\"", l["style/label_font_face"]);
+        Assert.Equal("\"Bar,Foo Sans,Microsoft YaHei\"", l["style/label_font_face"]);
         Assert.Equal("true", l["style/horizontal"]);
+        Assert.Equal("\"horizontal\"", l["style/layout/type"]);
+        Assert.Equal("0", l["style/layout/border"]);
+        Assert.Equal("0", l["style/layout/border_width"]);
+        Assert.Equal("3", l["style/layout/hilite_padding_x"]);
+        Assert.Equal("3", l["style/layout/hilite_padding_y"]);
+        Assert.Equal("20", l["style/layout/round_corner_ex"]);
+        Assert.Equal("20", l["style/layout/hilited_corner_radius"]);
         // 皮肤没写的间距不替它做主，留给引擎默认
         Assert.False(l.ContainsKey("style/layout/spacing"));
     }
@@ -202,7 +209,7 @@ public class SkinImportTests
     [InlineData("font_point", "abc", null)]
     [InlineData("horizontal", "maybe", null)]
     [InlineData("app_options", "x", null)]
-    [InlineData("font_face", "A\"B\\C,, D", "ABC, D")]
+    [InlineData("font_face", "A\"B\\C,, D", "ABC,D")]
     public void CleanStyle_KeepsEngineSafe(string key, string value, string? want) => Assert.Equal(want, SkinImport.CleanStyle(key, value));
 
     [Fact]

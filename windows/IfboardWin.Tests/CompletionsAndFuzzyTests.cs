@@ -144,6 +144,7 @@ public class CompletionsAndFuzzyTests
         Assert.False(prefs.FuzzyInIng);
         Assert.False(prefs.FuzzyIanIang);  // legacy ang$/an 不能串扰 ian/iang
         Assert.False(prefs.FuzzyUanUang);  // legacy ang$/an 不能串扰 uan/uang
+        Assert.False(prefs.FuzzyPreferOriginal); // 旧配置未显式开启原音优先时默认关闭
     }
 
     [Fact]
@@ -230,7 +231,7 @@ public class CompletionsAndFuzzyTests
         // 多行必须填触发字母；有触发字母合法；Tab 仍不允许
         var noTrigger = CompletionsService.Validate("hello world\nsecond line", "");
         Assert.False(noTrigger.IsValid);
-        Assert.Equal("多行内容要填触发字母，打字时才找得到", noTrigger.Error);
+        Assert.Equal("多行内容需设置触发字母", noTrigger.Error);
 
         var withTrigger = CompletionsService.Validate("hello world\r\nsecond line", "hw");
         Assert.True(withTrigger.IsValid);

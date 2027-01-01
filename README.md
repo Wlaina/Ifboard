@@ -5,7 +5,7 @@
 
 <h1 align="center">Ifboard</h1>
 
-<p align="center">手机和电脑通用的中文输入法。开源，无广告，不上传输入内容。</p>
+<p align="center">一款开源、无广告的中文输入法。支持离线输入、自定义键盘和多设备同步。</p>
 
 <p align="center">Android · Windows · iPhone / iPad（测试版）</p>
 
@@ -24,80 +24,81 @@
 
 ## 功能
 
-- **输入方案**：全拼、双拼、九键、注音、仓颉、五笔、笔画等，另有英文和近 30 种语言。各平台支持的方案不同，安卓最全。
-- **纠错与滑行**：按偏时根据前后文纠正，手机上中英文都能滑行输入。
-- **词库**：雾凇拼音或万象词库，可选语法模型。学到的词可以查看和删除；安卓可以打开自动联想，接着猜下一个词。
-- **候选**：电脑上按 ↓ 可以展开更多候选词，用方向键或数字键选。
-- **外观**：主色可调，键盘可以和软件用同一个颜色，也可以跟随当前应用；横屏可左右分开，或加一块数字键（安卓）。皮肤可以导入和导出（安卓）；iPad 使用和系统键盘相近的排法。
-- **语音、手写和翻译**（安卓）：语音可离线识别，也可以按住空格说话；手写支持手指和手写笔；翻译可在线、离线，或使用自己的接口。
-- **多设备同步**：剪贴板、截图、文件、词库和设置，发出前加密。
-- **隐私**：安卓可以打开隐私模式，不记词、不记剪贴板，也不同步。打字、学词、离线语音、离线翻译和手写认字都在本机完成。只有同步、下载、翻译、检查更新等功能会联网。
+- **输入与纠错**　支持全拼、双拼、九键、注音、仓颉、五笔、笔画等方案。Android 还支持多语言键盘、中英文滑行输入和邻键纠错。
+- **方案与词库**　可选雾凇拼音或万象词库，按需下载语法模型。Android 和 Windows 支持按包管理导入的方案，也可自行设置模糊音是否优先显示原音。
+- **键盘与候选窗**　Android 可调整按键布局、滑动手势和候选字号。Windows 可导入小狼毫皮肤，选择在输入框或候选窗内显示拼音。
+- **语音、手写与翻译**　Android 支持离线语音识别、手写输入和离线翻译，也可配置在线服务。
+- **多设备同步**　支持同步剪贴板、词库和设置，以及传输文件和截图。可用功能因平台和同步方式而异。
+
+## 隐私与联网
+
+日常打字、词频学习和离线识别在本机完成。使用在线语音识别或在线翻译时，相应的音频或文本会发送至所选服务。下载词库、模型和检查更新也需要联网。
+
+开启同步后，所选内容会在设备间传输。Android 的隐私模式可暂停词库学习、剪贴板记录和同步。
 
 ## 安装
 
-| 系统 | 文件 | 下载 |
+| 平台 | 安装文件 | 使用说明 |
 |---|---|---|
-| Android | `Ifboard-<版本>-arm64-v8a.apk` | [最新版](https://github.com/Wlaina/Ifboard/releases/latest) |
-| Windows | `Ifboard-Windows-Setup-<版本>.exe` | [所有版本](https://github.com/Wlaina/Ifboard/releases) |
-| iPhone / iPad（测试版） | `Ifboard-iOS-<版本>-unsigned.ipa` | [所有版本](https://github.com/Wlaina/Ifboard/releases) |
+| Android | `Ifboard-<版本>-arm64-v8a.apk` | 首次打开时，按引导启用并切换至 Ifboard。 |
+| Windows | `Ifboard-Windows-Setup-<版本>.exe` | 安装包包含输入引擎和控制中心。详见 [Windows 使用说明](windows/README.md)。 |
+| iPhone / iPad（测试版） | `Ifboard-iOS-<版本>-unsigned.ipa` | 需自行签名。安装后，在「设置 → 通用 → 键盘 → 键盘」中添加 Ifboard。同步剪贴板需开启「允许完全访问」。 |
 
-各平台不一定同时更新。Windows 和 iPhone 请在「所有版本」里找最近一个带对应文件的版本。
-
-<!-- 国内网盘：填好链接后去掉这行注释的头尾就会显示
-从 GitHub 下载太慢的话，也可以用国内网盘：[网盘名](链接)（提取码：xxxx）。网盘里的文件和 GitHub 上的一样，更新可能晚一点。
--->
-
-- **Android**：首次打开有新手引导。小米、vivo 等手机上，如果键盘上的按钮没反应，请允许「后台弹出界面」。小米、红米可以在系统设置的「全面屏键盘优化」里选「多功能键盘」，显示系统自带的底部功能条。
-- **Windows**：双击安装，详见 [Windows 说明](windows/README.md)。
-- **iPhone**：需要用 Sideloadly 或 SideStore 自行签名。安装后在「设置 → 通用 → 键盘 → 键盘」里添加 Ifboard；同步剪贴板需要打开「允许完全访问」。
+前往 [下载页](https://github.com/Wlaina/Ifboard/releases) 选择对应平台的安装文件。各平台独立更新，最新版本可能不同。Android 和 Windows 可直接覆盖安装，无需先卸载。
 
 ## 多设备同步
 
-在「同步与传输 → 同步设置向导」里设置第一台设备，其他设备粘贴配对信息即可。
+在第一台设备上打开「同步与传输 → 同步设置向导」，选择同步方式。其他设备可扫码配对，也可粘贴配对信息。请勿公开配对码或二维码。
 
-| 方式 | 说明 |
+| 方式 | 使用条件 |
 |---|---|
-| **Cloudflare**（推荐） | 速度最快，使用自己的免费账号，由向导部署 |
-| **[自建中继服务器](server/README.md)** | 使用自己的服务器，同步剪贴板、词库、设置和文件。需要 1.7.4 或更新的版本 |
-| **OneDrive** | 登录微软账号即可 |
-| **WebDAV** | Koofr、坚果云或自建服务器 |
-| **同一个 Wi-Fi** | 不用账号，只同步剪贴板和文件 |
+| Cloudflare | 使用个人 Cloudflare 账号，通过向导部署。详见[云中转说明](cloudflare/relay/README.md)。 |
+| [自建中继服务器](server/README.md) | 需要自有服务器和 Ifboard 1.7.4 或更高版本。 |
+| OneDrive | 使用 Microsoft 账号登录。 |
+| WebDAV | 可使用坚果云、Koofr 或自建服务。 |
+| 局域网 | 无需账号。设备连接同一 Wi-Fi 后，可同步剪贴板和传输文件。 |
 
-手动部署和原理见 [云中转说明](cloudflare/relay/README.md)。
+从 1.7.6 起，**手动导入的词库**可单独开启云同步或备份，两项默认关闭。这类词库仅在 Android 设备之间或 Windows 电脑之间同步。开启同步后，删除操作也会同步到其他设备。
 
 ## 常见问题
 
 <details>
-<summary>雾凇词库和万象词库选哪个？</summary>
+<summary>如何选择词库和语法模型？</summary>
 
-默认的雾凇够日常使用。万象收录的人名、地名更多，需另外下载约 26 MB。两者可以随时切换，学过的词会保留。
+默认使用雾凇拼音。需要更多人名、地名时，可下载万象词库。切换词库会保留已学习的词语。
+
+语法模型用于改善整句候选排序，可选万象模型（约 366 MB）或 Qwen 小模型（约 20 MB）。不下载也可正常输入。
 </details>
 
 <details>
-<summary>要不要下载语法模型？</summary>
+<summary>如何恢复 1.7.5 的模糊音排序？</summary>
 
-它能提高整句的准确率。有两个可以选：万象模型最准，约 366 MB；Qwen 小模型省空间，约 20 MB，准确率接近。不下载也能正常使用。
+在「模糊音」中开启「原音优先」。从 1.7.6 起，该选项默认关闭，模糊音候选不再固定排在原音候选之后。已选择的模糊音组会保留。
 </details>
 
 <details>
-<summary>配对信息能发给别人吗？</summary>
+<summary>Android 上无法从键盘打开设置怎么办？</summary>
 
-不能。拿到它的人可以看到同步的内容。如果已经泄露，请在「同步与传输」里生成新的配对码。
+部分系统会限制应用从后台打开页面。请在系统的应用权限设置中检查 Ifboard 的「后台弹出界面」权限。部分系统还可在「全面屏键盘优化」中选择「多功能键盘」，显示系统底部功能栏。
 </details>
 
 <details>
-<summary>更新后要重新设置吗？</summary>
+<summary>配对信息泄露后如何处理？</summary>
 
-不用。直接覆盖安装，设置、词库和模型都会保留。
+请在「同步与传输」中重新生成配对码。提交反馈时，请遮挡配对码、二维码和账号信息。
 </details>
 
 <details>
-<summary>玩带反作弊的游戏时打字异常怎么办？</summary>
+<summary>Windows 游戏中无法正常输入怎么办？</summary>
 
-有些游戏（例如 Apex 英雄）的反作弊会拦截第三方输入法。进游戏前先按 Win + 空格，切到系统自带的英文键盘或微软拼音，退出游戏后再切回来。
+部分游戏会限制第三方输入法。可按 `Win + 空格` 切换到系统键盘，退出游戏后再切回 Ifboard。
 </details>
 
-问题反馈：[Issues](https://github.com/Wlaina/Ifboard/issues)，请写明设备型号和 Ifboard 版本。
+## 问题反馈
+
+请在 [GitHub Issues](https://github.com/Wlaina/Ifboard/issues) 中说明系统版本、Ifboard 版本、复现步骤和预期结果。涉及候选排序时，请附上输入方案和按键顺序，例如「小鹤双拼，输入 `nfbunf`，预期首选为『能不能』」。
+
+通常无需提供设备型号。提交截图或录屏前，请遮挡通知、账号、设备名称和私人输入内容。
 
 ## 编译
 
@@ -107,7 +108,7 @@
 
 安卓版基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 开发，Windows 版的输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（GPL-3.0，源码在 [`windows-engine` 分支](https://github.com/Wlaina/Ifboard/tree/windows-engine)），iPhone 版使用 Rime 引擎。感谢这些开源项目。
 
-- 自建中继服务器由 [@Lewsol](https://github.com/Lewsol) 贡献。
+- 感谢 [@Lewsol](https://github.com/Lewsol) 贡献自建中继服务器、候选字号调整、按键位置交换和语音标点替换功能。
 - Qwen 小语法模型和「参考刚打的字」开关由 [@LIPiston](https://github.com/LIPiston) 推荐，并分享了测试结果。
 - 源代码使用 [LGPL-2.1-or-later](LICENSE) 协议（与原项目相同）。
 - [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)、[librime-xcframework](https://github.com/ghostflyby/librime-xcframework)（iOS 版使用）、[fcitx5-rime](https://github.com/fcitx/fcitx5-rime)、[librime](https://github.com/rime/librime)、[librime-octagram](https://github.com/lotem/librime-octagram)

@@ -20,6 +20,9 @@ public static class Paths
     public static string WebDavFile => Path.Combine(IfboardDataDir, "webdav.dat");
     public static string GrammarMetaFile => Path.Combine(IfboardDataDir, "grammar_meta.json");
     public static string SettingsSyncStateFile => Path.Combine(IfboardDataDir, "settings_sync_state.json");
+    public static string ImportedDictSyncPrefsFile => Path.Combine(IfboardDataDir, "imported_dict_sync_prefs.json");
+    public static string ImportedDictSyncStateFile => Path.Combine(IfboardDataDir, "imported_dict_sync_state.json");
+    public static string ImportedDictBackupDir => Path.Combine(IfboardDataDir, "_imported_dicts_backup");
 
     public static string GrammarFile => Path.Combine(RimeUserDir, "wanxiang-lts-zh-hans.gram");
     public static string GrammarPartFile => Path.Combine(RimeUserDir, "wanxiang-lts-zh-hans.gram.part");

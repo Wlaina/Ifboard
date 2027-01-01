@@ -237,6 +237,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
         val capsSeparator = switch(R.string.ifb_caps_separator, "ifb_caps_separator", true)
         val capsTempEnglish = switch(R.string.ifb_caps_temp_english, "ifb_caps_temp_english", false)
+        /** 14 键与 18 键在左侧显示拼音筛选列（空闲时显示常用标点），默认关闭以保持现有布局不变 */
+        val multiLetterPinyinStrip = switch(R.string.ifb_multi_letter_pinyin_strip, "ifb_multi_letter_pinyin_strip", false)
 
         /** 键帽上的字母要不要写成大写。以前是一个开关，开着的就是「总是」 */
         val lettersCase = enumList(
@@ -423,6 +425,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             switch(R.string.gb_double_space_period, "gb_double_space_period", false)
         val autoSpaceAfterPeriod =
             switch(R.string.auto_space_after_period, "auto_space_after_period", false)
+        // 西班牙语输入辅助（仅对西班牙语键盘生效，默认全部关闭；仅在已下载西语词典的语言详情中展示）
+        val spanishCommitFirstCandidate =
+            ManagedPreference.PBool(sharedPreferences, "ifb_es_commit_first_candidate", false).apply { register() }
+        val spanishAutoCorrect =
+            ManagedPreference.PBool(sharedPreferences, "ifb_es_auto_correct", false).apply { register() }
+        val spanishBackspaceUndo =
+            ManagedPreference.PBool(sharedPreferences, "ifb_es_backspace_undo", false).apply { register() }
         val autoPairSymbols =
             switch(R.string.ifb_auto_pair, "ifb_auto_pair", false)
 
@@ -541,6 +550,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         /** 候选词后面显示拼音（九键等方案会把拼音写在词后面）；默认关，关着时只藏拼音，其他提示照常显示 */
         val candidateShowPinyin =
             switch(R.string.ifb_candidate_show_pinyin, "ifb_candidate_show_pinyin", false)
+
+        /** 已学习候选词旁的视觉标记：关闭（默认） / 点 / 笔 */
+        val candidateLearnedMark = enumList(
+            R.string.ifb_learned_mark,
+            "ifb_candidate_learned_mark",
+            org.fcitx.fcitx5.android.input.candidates.CandidateLearnedMark.Off
+        )
 
         /** 正在打的拼音写在应用的输入框里，不在键盘上边另开一条 */
         val preeditInline = switch(R.string.ifb_preedit_inline, "ifb_preedit_inline", false)

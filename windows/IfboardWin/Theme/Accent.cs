@@ -17,8 +17,8 @@ public sealed record Accent(string Id, string Name, string Group, string Seed = 
 
     public static readonly IReadOnlyList<Accent> All =
     [
-        new(FollowWindows, "跟随 Windows", "动态取色和自己调"),
-        new(Custom, "自己调", "动态取色和自己调"),
+        new(FollowWindows, "跟随 Windows", "动态取色与自定义"),
+        new(Custom, "自定义", "动态取色与自定义"),
 
         new("coral", "珊瑚", "暖色", "#CC785C", "#A9583E", "#E0957B"),
         new("brick", "砖红", "暖色", "#B4483C"),

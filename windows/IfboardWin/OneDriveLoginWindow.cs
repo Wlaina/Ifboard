@@ -38,7 +38,7 @@ public sealed class OneDriveLoginWindow : Window
 
         var intro = new TextBlock
         {
-            Text = "跨网络同步用你的 OneDrive「应用/Ifboard」文件夹中转加密后的内容，不会读写其他文件。\n" +
+            Text = "跨网络同步仅访问 OneDrive「应用/Ifboard」文件夹，传输内容已加密。\n" +
                    "点下面的按钮，在打开的网页里粘贴验证码，并登录微软账号（电脑和每台手机登录同一个账号）。",
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 420,
@@ -73,7 +73,7 @@ public sealed class OneDriveLoginWindow : Window
         if (_dc == null) return;
         try { Clipboard.SetText(_dc.UserCode); } catch { }
         try { Process.Start(new ProcessStartInfo(_dc.VerificationUri) { UseShellExecute = true }); } catch { }
-        _status.Text = "验证码已复制。在网页里粘贴、登录并同意授权，完成后这里会自动继续…";
+        _status.Text = "验证码已复制。请在网页中粘贴验证码并登录授权，完成后将自动继续…";
     }
 
     private async Task LoginAsync()

@@ -23,8 +23,8 @@ class CategoryToolbarFragment : CategoryPreferenceFragment(AppPrefs.getInstance(
         screen.addSection("菜单栏") {
             addKeyedPreference(
                 key = "ifb_quick_actions",
-                title = "调整菜单栏和磁贴",
-                summary = "放哪些按钮、什么顺序，不用的可以隐藏"
+                title = "菜单栏与磁贴",
+                summary = "调整按钮顺序和可见性"
             ) {
                 navigateWithAnim(SettingsRoute.QuickActions)
             }

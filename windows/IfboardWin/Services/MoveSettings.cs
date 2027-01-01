@@ -164,7 +164,7 @@ internal static partial class MoveSettings
                 if (RimeSchemaCatalog.Find(rime.PrimarySchema) == null && !rime.ExtraSchemas.Contains(rime.PrimarySchema)) rime.ExtraSchemas.Insert(0, rime.PrimarySchema);
                 rime.PrimarySchema = p.Layout!;
             }
-            else left.Add("输入方案（这台电脑上没有同样的方案）");
+            else left.Add("输入方案（本机未安装）");
         }
         var color = Accent.TryParse(p.AccentColor);
         if (p.AccentId != null && p.AccentId != Accent.FollowWindows && Accent.All.Any(a => a.Id == p.AccentId) && (p.AccentId != Accent.Custom || color != null))
@@ -195,12 +195,14 @@ internal static partial class MoveSettings
         Directory.CreateDirectory(root);
         var code = await RimeProcessService.SyncAsync();
         if (code != 0) throw new InvalidOperationException($"词库没有导出成功（返回码 {code}）");
-        return BackupService.CreateBackupZipBytes(Paths.RimeUserDir, root, WebDavService.ResolveDeviceId(root), AppSettingsService.Load(), dictsDir: UserDictService.Dir).ZipBytes;
+        return BackupService.CreateBackupZipBytes(
+            Paths.RimeUserDir, root, WebDavService.ResolveDeviceId(root), AppSettingsService.Load(),
+            dictsDir: UserDictService.Dir, includeImportedDicts: true).ZipBytes;
     }
 
     private static async Task<T> AloneAsync<T>(Func<Task<T>> work)
     {
-        if (!await App.OperationGate.WaitAsync(TimeSpan.FromMinutes(2))) throw new InvalidOperationException("这台电脑正在做别的事（比如同步），过一会儿再试");
+        if (!await App.OperationGate.WaitAsync(TimeSpan.FromMinutes(2))) throw new InvalidOperationException("其他任务正在进行，请稍后重试");
         try { return await work(); }
         finally { App.OperationGate.Release(); }
     }
@@ -242,7 +244,7 @@ internal static partial class MoveSettings
     public static Task<List<string>> ApplyAsync(bool full, byte[] data, CancellationToken ct) => AloneAsync(async () =>
     {
         // 收到的不能用就什么都不动，上一次存的那份也还在
-        if (full && !IsBackup(data)) throw new InvalidDataException("收到的内容不完整或不是电脑版的设置，什么都没有改");
+        if (full && !IsBackup(data)) throw new InvalidDataException("数据不完整或格式不兼容，原配置已保留");
         var got = full ? default : Unzip(data);
         SettingsSyncEngine.WriteAtomically(UndoFile, await BackupAsync(), 0L);
         var before = PersonalFiles(Paths.RimeUserDir, Paths.IfboardDataDir);
@@ -277,7 +279,7 @@ internal static partial class MoveSettings
         var left = Fill(prefs, s, rime, RimeSchemaCatalog.Installed);
         AppSettingsService.Save(s);
         RimeConfigService.ApplyPreferences(rime);
-        if (await RimeProcessService.DeployAsync() != 0) left.Add("输入方案和模糊音（重新部署没有成功，可以点左下角「重新部署」再试）");
+        if (await RimeProcessService.DeployAsync() != 0) left.Add("输入方案和模糊音（部署失败，请选择「重新部署」）");
         return left;
     }
 
@@ -329,7 +331,7 @@ internal static partial class MoveSettings
     /// <summary>没换成就把挪走的放回来，之后还能再试一次</summary>
     internal static async Task UndoAsync(byte[] zip, IEnumerable<string> created, string rimeDir, string dataDir, Func<Task> import)
     {
-        if (!IsBackup(zip)) throw new InvalidDataException("之前自动存的那份坏了，读不出来，什么都没有改");
+        if (!IsBackup(zip)) throw new InvalidDataException("自动备份损坏，原配置已保留");
         var moved = new List<(string From, string To)>();
         try
         {

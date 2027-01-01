@@ -129,6 +129,8 @@
     <string name="ifb_split_key_shape">Shape of the symbol and number keys</string>
     <string name="ifb_split_key_shape_return">Same as Return</string>
     <string name="ifb_split_key_shape_round">Round</string>
+    <string name="ifb_split_key_shape_left">仅左键圆形</string>
+    <string name="ifb_split_key_shape_outer">仅外侧底角圆角</string>
     <string name="ifb_split_key_shape_square">Square (same as letter keys)</string>
     <string name="ifb_return_long_press">Long-press Return</string>
     <string name="ifb_return_newline">New line</string>
@@ -148,6 +150,7 @@
     <string name="ifb_letters_case_chinese">Only when typing Chinese</string>
     <string name="ifb_letters_case_always">Always</string>
     <string name="ifb_caps_temp_english">Tap Caps to type English temporarily</string>
+    <string name="ifb_multi_letter_pinyin_strip">Left pinyin strip on 14-key and 18-key layouts</string>
     <string name="ifb_long_press_popup">Popup when holding a letter</string>
     <string name="ifb_long_press_case">Upper and lower case</string>
     <string name="ifb_long_press_digits">Digits</string>
@@ -175,5 +178,9 @@
     <string name="ifb_route_email_suffix">Email domains</string>
     <string name="ifb_symbol_page_chinese">Chinese punctuation on the ?123 page</string>
     <string name="ifb_symbol_page_picker">Symbol panel key on the ?123 page</string>
+    <string name="ifb_learned_mark">Learned candidate mark</string>
+    <string name="ifb_learned_mark_off">Off</string>
+    <string name="ifb_learned_mark_dot">Dot</string>
+    <string name="ifb_learned_mark_pen">Pen</string>
     <string name="ifb_restoring">Restoring…</string>
 </resources>

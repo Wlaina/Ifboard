@@ -46,7 +46,7 @@ internal class RelayDeployer(
         val (status, text) = try {
             http.newCall(req).execute().use { it.code to it.body?.string().orEmpty() }
         } catch (e: java.io.IOException) {
-            throw IllegalStateException("连不上 Cloudflare，请检查网络后再试", e)
+            throw IllegalStateException("无法连接 Cloudflare，请检查网络后重试", e)
         }
         val json = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
         if (status in 200..299 && json != null) return json["result"]

@@ -17,6 +17,7 @@ import org.fcitx.fcitx5.android.ifboard.JapaneseDict
 import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
+import org.fcitx.fcitx5.android.input.cursor.DeleteAllPolicy
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
@@ -72,6 +73,7 @@ class CommonKeyActionListener :
 
     // there should be a new fcitx API for this
     private suspend fun FcitxAPI.commitAndReset() {
+        service.clearDeferredCursorOnFcitxThread()
         if (inputMethodEntryCached.languageCode.startsWith("zh")) {
             // Chinese: select 1st candidate, except prediction candidates
             if (clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()) {
@@ -92,6 +94,7 @@ class CommonKeyActionListener :
         val raw = inputPanelCached.preedit.toString().ifEmpty { clientPreeditCached.toString() }.filter { it != ' ' }
         if (raw.isEmpty() || !raw.all { it in 'a'..'z' || it in 'A'..'Z' }) return false
         if (WordLearner.complete(raw + text).isEmpty()) return false
+        service.clearDeferredCursorOnFcitxThread()
         reset()
         service.lifecycleScope.launch { service.commitText(raw) }
         return true
@@ -141,21 +144,27 @@ class CommonKeyActionListener :
     val listener: KeyActionListener by lazy {
         KeyActionListener { action, _ ->
             when (action) {
-                is FcitxKeyAction -> service.postFcitxJob {
-                    // 字母键下滑出的数字也是按键事件，直接交给引擎会被当成选字
-                    if (commitRawForCompletion(action.act)) {
-                        service.lifecycleScope.launch { service.commitText(action.act) }
-                        return@postFcitxJob
+                is FcitxKeyAction -> {
+                    if (service.handleInlinePreeditKey(action.act, action.states, action.code)) {
+                        return@KeyActionListener
                     }
-                    sendKey(action.act, action.states.states, action.code)
-                    // 日语引擎在松开按键时才给出联想候选
-                    if (inputMethodEntryCached.uniqueName == JapaneseDict.IME) {
-                        sendKey(action.act, action.states.states, action.code, up = true)
+                    service.postFcitxJob {
+                        // 字母键下滑出的数字也是按键事件，直接交给引擎会被当成选字
+                        if (commitRawForCompletion(action.act)) {
+                            service.lifecycleScope.launch { service.commitText(action.act) }
+                            return@postFcitxJob
+                        }
+                        sendKey(action.act, action.states.states, action.code)
+                        // 日语引擎在松开按键时才给出联想候选
+                        if (inputMethodEntryCached.uniqueName == JapaneseDict.IME) {
+                            sendKey(action.act, action.states.states, action.code, up = true)
+                        }
                     }
                 }
                 is SymAction -> when {
                     action.sym.sym == FcitxKeyMapping.FcitxKey_space &&
                         horizontalCandidate.commitPrimaryCorrection() -> Unit
+                    service.handleInlinePreeditSym(action.sym, action.states) -> Unit
                     else -> {
                         when (action.sym.sym) {
                             FcitxKeyMapping.FcitxKey_BackSpace -> TypoCorrector.popLast()
@@ -184,16 +193,9 @@ class CommonKeyActionListener :
                 }
                 is LangSwitchAction -> {
                     when (langSwitchKeyBehavior) {
-                        LangSwitchBehavior.Enumerate -> {
-                            service.postFcitxJob {
-                                if (enabledIme().size < 2) {
-                                    service.lifecycleScope.launch {
-                                        service.showDialog(AddMoreInputMethodsPrompt.build(context))
-                                    }
-                                } else {
-                                    enumerateIme()
-                                }
-                            }
+                        LangSwitchBehavior.Enumerate -> onMain {
+                            (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow)
+                                .enumerateInputMethod(showAddPrompt = true)
                         }
                         LangSwitchBehavior.LastUsed -> onMain {
                             (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow).switchToLastUsedIme()
@@ -231,8 +233,22 @@ class CommonKeyActionListener :
                 is KeyAction.DeleteAllAction -> {
                     backspaceSwipeState = Stopped
                     TypoCorrector.clear()
-                    service.postFcitxJob { reset() }
-                    service.deleteAllText()
+                    when (DeleteAllPolicy.decide(preeditState.isEmpty, service.hasActiveComposing())) {
+                        DeleteAllPolicy.Action.ClearPreeditOnly -> {
+                            service.clearComposing()
+                            service.postFcitxJob {
+                                service.clearDeferredCursorOnFcitxThread()
+                                reset()
+                            }
+                        }
+                        DeleteAllPolicy.Action.ClearAllText -> {
+                            service.postFcitxJob {
+                                service.clearDeferredCursorOnFcitxThread()
+                                reset()
+                            }
+                            service.deleteAllText()
+                        }
+                    }
                 }
                 is DeleteSelectionAction -> {
                     when (backspaceSwipeState) {
@@ -240,7 +256,11 @@ class CommonKeyActionListener :
                         Selection -> service.deleteSelection()
                         Reset -> if (action.totalCnt < 0) { // swipe left
                             TypoCorrector.clear()
-                            service.postFcitxJob { reset() }
+                            service.clearPanelPreeditDeferred()
+                            service.postFcitxJob {
+                                service.clearDeferredCursorOnFcitxThread()
+                                reset()
+                            }
                         }
                     }
                     backspaceSwipeState = Stopped
@@ -264,8 +284,9 @@ class CommonKeyActionListener :
                         // 触控板由键盘自己处理（BaseKeyboard）
                         SpaceLongPressBehavior.None, SpaceLongPressBehavior.MoveCursor -> {}
                         SpaceLongPressBehavior.Voice -> onMain { inputView.startVoiceInput() }
-                        SpaceLongPressBehavior.Enumerate -> service.postFcitxJob {
-                            enumerateIme()
+                        SpaceLongPressBehavior.Enumerate -> onMain {
+                            (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow)
+                                .enumerateInputMethod(showAddPrompt = false)
                         }
                         SpaceLongPressBehavior.ToggleActivate -> service.postFcitxJob {
                             toggleIme()

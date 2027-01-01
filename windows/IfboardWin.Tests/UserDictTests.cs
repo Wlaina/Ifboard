@@ -112,4 +112,41 @@ public class UserDictTests : IDisposable
         Assert.Contains("engine/filters/@before 8: lua_filter@*ifb_codes", yaml);
         Assert.Contains("engine/filters/@before 6: lua_filter@*ifb_codes", RimeConfigService.BuildFlypyCustomYaml(new RimePreferences()));
     }
+
+    [Fact]
+    public void DrugEntriesWithSpecsReportBadInsteadOfSilentSkipOrStripping()
+    {
+        var words = new List<UserDictText.Entry>();
+        var codes = new List<UserDictText.Coded>();
+        var r = T.Convert(
+            [
+                "[药品词库]",
+                "# 注释",
+                "你好\tni hao\t1",
+                "abc 1",
+                "sj=1,#$datetime",
+                "阿莫西林胶囊(0.25g)\ta mo xi lin jiao nang\t100",
+                "阿莫西林胶囊（0.25g）",
+                "维生素B12片",
+                "0.9%氯化钠注射液\tlv hua na zhu she ye",
+                "你好 (0.25g)",
+                "你好 0.5g"
+            ],
+            codes.Add,
+            words.Add);
+
+        Assert.Equal(1, r.Words);
+        Assert.Equal(0, r.Codes);
+        Assert.Equal(6, r.Bad);
+        Assert.Equal(["你好"], words.Select(w => w.Word));
+    }
+
+    [Fact]
+    public void ImportingOnlyDrugSpecEntriesReportsBadError()
+    {
+        var file = Path.Combine(_dir, "药品.txt");
+        File.WriteAllText(file, "阿莫西林胶囊(0.25g)\ta mo xi lin jiao nang\n维生素B12片\n", new UTF8Encoding(false));
+        var ex = Assert.Throws<InvalidDataException>(() => UserDictService.Import(file, Path.Combine(_dir, "store"), T));
+        Assert.Equal("认不出这份词库的编码", ex.Message);
+    }
 }

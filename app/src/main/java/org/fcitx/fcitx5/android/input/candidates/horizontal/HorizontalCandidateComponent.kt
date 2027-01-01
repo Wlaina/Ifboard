@@ -109,7 +109,13 @@ class HorizontalCandidateComponent :
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
                     if (engineIndex >= 0) {
                         if (typoCorrection) TypoCorrector.onEngineCandidateSelected(holder.candidate.text)
-                        if (english && WordLearner.allowedFor(service.currentInputEditorInfo)) WordLearner.learn(holder.candidate.text)
+                        if (english && WordLearner.allowedFor(service.currentInputEditorInfo)) {
+                            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onEnglishWordCommitted(
+                                context,
+                                holder.candidate.text,
+                                withTrailingSpace = true
+                            )
+                        }
                         org.fcitx.fcitx5.android.data.RecentlyUsed.recordEmojiCandidate(holder.candidate.text)
                         fcitx.launchOnReady { it.select(engineIndex) }
                     } else if (engineIndex == -3) {
@@ -132,11 +138,18 @@ class HorizontalCandidateComponent :
                         TypoCorrector.onCorrectionSelected(correctionCodes[word].orEmpty())
                         service.commitText(word)
                         fcitx.launchOnReady { it.reset() }
-                    } else if (engineIndex == -4) {
-                        // 学到的词 / 个人补全词条：整个替换正在打的词
+                    } else if (engineIndex == -4 || engineIndex == -5) {
+                        // 学到的词 (-4) / 个人补全词条 (-5)：整个替换正在打的词
                         val word = holder.candidate.text
-                        WordLearner.learn(word)
-                        service.currentInputConnection?.commitText(if ('\n' in word) word else "$word ", 1)
+                        val addSpace = '\n' !in word
+                        if (engineIndex == -4) {
+                            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onEnglishWordCommitted(
+                                context,
+                                word,
+                                withTrailingSpace = addSpace
+                            )
+                        }
+                        service.currentInputConnection?.commitText(if (addSpace) "$word " else word, 1)
                         fcitx.launchOnReady { it.reset() }
                     } else {
                         // Gboard style correction from the system spell checker
@@ -147,8 +160,23 @@ class HorizontalCandidateComponent :
                 }
                 holder.itemView.setOnLongClickListener {
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
-                    if (engineIndex >= 0)
+                    if (engineIndex >= 0) {
                         inputView.showCandidateActionMenu(engineIndex, holder.candidate.text, holder.ui.root)
+                    } else if (engineIndex == -4) {
+                        val word = holder.candidate.text
+                        inputView.showCustomCandidateActionMenu(word, holder.ui.root, "忘记词汇") {
+                            service.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val prevCount = WordLearner.learnedCount(word)
+                                WordLearner.deleteLearned(context, word)
+                                val deleted = org.fcitx.fcitx5.android.ifboard.DictLearnManager.recordEnglishDelete(context, word, prevCount)
+                                org.fcitx.fcitx5.android.ifboard.IfboardSync.requestLightPush(context)
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    refreshAfterRestore()
+                                    inputView.notifyCandidateDeleted(deleted)
+                                }
+                            }
+                        }
+                    }
                     true
                 }
             }
@@ -498,25 +526,37 @@ class HorizontalCandidateComponent :
         // 英文键盘：学到的词与个人补全词条插在首选之后（像 Gboard 那样补全整个词）
         val allowLearn = WordLearner.allowedFor(service.currentInputEditorInfo)
         val typed = if (allowLearn) cachedClientPreedit.toString().trim() else ""
-        val comps = if (typed.isNotEmpty()) WordLearner.complete(typed) else emptyList()
+        val comps = if (typed.isNotEmpty()) WordLearner.completeDetailed(typed) else emptyList()
+        val markEnabled = org.fcitx.fcitx5.android.ifboard.DictLearnManager.learnedMark !=
+            org.fcitx.fcitx5.android.input.candidates.CandidateLearnedMark.Off
+        fun decoratedEngine(c: CandidateWord): CandidateWord =
+            if (markEnabled && WordLearner.isLearnedWord(c.text)) {
+                c.copy(comment = org.fcitx.fcitx5.android.input.candidates.CandidateLearnedMark.attach(c.comment))
+            } else c
         val baseCands = ArrayList<CandidateWord>(data.candidates.size + comps.size)
         val baseIdx = ArrayList<Int>(data.candidates.size + comps.size)
         if (comps.isNotEmpty()) {
-            val compSet = comps.mapTo(HashSet()) { it.lowercase() }
+            val compSet = comps.mapTo(HashSet()) { it.word.lowercase() }
             var start = 0
             if (data.candidates.isNotEmpty() && data.candidates[0].text.lowercase() !in compSet) {
-                baseCands.add(data.candidates[0]); baseIdx.add(0); start = 1
+                baseCands.add(decoratedEngine(data.candidates[0])); baseIdx.add(0); start = 1
             }
-            comps.forEach { baseCands.add(CandidateWord("", it, "")); baseIdx.add(-4) }
+            comps.forEach { item ->
+                val comment = if (markEnabled && !item.isManual) {
+                    org.fcitx.fcitx5.android.input.candidates.CandidateLearnedMark.SENTINEL_STR
+                } else ""
+                baseCands.add(CandidateWord("", item.word, comment))
+                baseIdx.add(if (item.isManual) -5 else -4)
+            }
             for (i in start until data.candidates.size) {
                 val c = data.candidates[i]
-                if (c.text.lowercase() !in compSet) { baseCands.add(c); baseIdx.add(i) }
+                if (c.text.lowercase() !in compSet) { baseCands.add(decoratedEngine(c)); baseIdx.add(i) }
             }
             engineIdx = baseIdx.toIntArray()
             show(baseCands.toTypedArray(), if (data.total < 0) -1 else data.total + comps.size)
         } else {
-            data.candidates.forEachIndexed { i, c -> baseCands.add(c); baseIdx.add(i) }
-            show(data.candidates, data.total)
+            data.candidates.forEachIndexed { i, c -> baseCands.add(decoratedEngine(c)); baseIdx.add(i) }
+            show(baseCands.toTypedArray(), data.total)
         }
         val word = data.candidates.firstOrNull()?.text ?: return
         if (word.length < 2 || !word.all { it.isLetter() || it == '\'' }) return
@@ -533,6 +573,12 @@ class HorizontalCandidateComponent :
             engineIdx = idx.toIntArray()
             show(merged.toTypedArray(), if (data.total < 0) -1 else data.total + comps.size + sugs.size)
         }
+    }
+
+    /** 删除或恢复英文自学习词后立即重算当前候选列表 */
+    fun refreshAfterRestore() {
+        val data = lastEngineData ?: return
+        onCandidateUpdate(data)
     }
 
     private fun show(candidates: Array<CandidateWord>, total: Int) {

@@ -174,8 +174,8 @@ class WanxiangDictTest {
         val down = { error("网络请求失败：Unable to resolve host") }
         val limited = runCatching { WanxiangDict.resolveRemote({ throw DictSources.RateLimited() }, down, down) }.exceptionOrNull()!!.message!!
         val offline = runCatching { WanxiangDict.resolveRemote(down, down, down) }.exceptionOrNull()!!.message!!
-        assertEquals("GitHub 的查询次数用完了，备用源也没连上，过一会儿再试", limited)
-        assertEquals("没连上 GitHub，备用源也没连上。检查一下网络，过一会儿再试", offline)
+        assertEquals("GitHub 请求已达上限，备用源不可用，请稍后重试", limited)
+        assertEquals("GitHub 和备用源均无法连接，请稍后重试", offline)
         for (code in listOf(403, 404, 429, 500)) {
             assertFalse(runCatching { DictSources.requireOk(code) }.exceptionOrNull()!!.message!!.contains(code.toString()))
         }

@@ -365,7 +365,7 @@ object WanxiangDict {
                     toast(app, "正在编译万象词库，约一两分钟后生效")
                     IfboardSync.deployOrRollback { restoreMain(app) }
                 } }
-                toast(app, "已换成万象词库")
+                toast(app, "已切换至万象词库")
                 _state.value = State.Idle
             } catch (e: CancellationException) {
                 if (mine == runs) _state.value = State.Idle
@@ -373,7 +373,7 @@ object WanxiangDict {
             } catch (e: Throwable) {
                 Timber.w(e, "wanxiang dictionary failed")
                 _state.value = State.Failed(e.message ?: e.javaClass.simpleName)
-                toast(app, "没能换成万象词库：${e.message}")
+                toast(app, "切换至万象词库失败：${e.message}")
             }
         }
     }
@@ -466,14 +466,14 @@ object WanxiangDict {
                     sp(app).edit().remove(PREF_VERSION).remove(PREF_DATE).apply()
                 }
                 if (wasActive) {
-                    toast(app, "已换回雾凇词库，正在编译，约一两分钟后生效")
+                    toast(app, "已切换至雾凇词库，编译约需 1～2 分钟")
                     IfboardSync.rimeDeploy()
                 }
             } } } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 Timber.w(e, "restore rime-ice failed")
-                toast(app, "没能换回雾凇词库：${e.message}")
+                toast(app, "切换至雾凇词库失败：${e.message}")
             } finally {
                 if (mine == runs) _state.value = State.Idle
             }

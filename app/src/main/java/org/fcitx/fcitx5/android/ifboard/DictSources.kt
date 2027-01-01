@@ -9,14 +9,14 @@ import timber.log.Timber
 
 internal object DictSources {
     /** GitHub 对没登录的查询按 IP 限次数，用代理时很多人共用一个 IP，很容易用完 */
-    class RateLimited : IllegalStateException("对方服务器说查询太频繁，过一会儿再试")
+    class RateLimited : IllegalStateException("请求过于频繁，请稍后重试")
 
     fun requireOk(code: Int) {
         when (code) {
             in 200..299 -> return
             403, 429 -> throw RateLimited()
-            404 -> error("对方服务器上找不到这个文件，过几天再试")
-            else -> error("对方服务器暂时有问题，过一会儿再试")
+            404 -> error("服务器上未找到文件")
+            else -> error("服务暂不可用，请稍后重试")
         }
     }
 
@@ -31,11 +31,11 @@ internal object DictSources {
     }
 
     fun githubProblem(e: Throwable): String =
-        if (e is RateLimited) "GitHub 的查询次数用完了" else "没连上 GitHub"
+        if (e is RateLimited) "GitHub 请求已达上限" else "无法连接 GitHub"
 
     fun allFailed(github: Throwable) = IllegalStateException(
-        if (github is RateLimited) "GitHub 的查询次数用完了，备用源也没连上，过一会儿再试"
-        else "没连上 GitHub，备用源也没连上。检查一下网络，过一会儿再试",
+        if (github is RateLimited) "GitHub 请求已达上限，备用源不可用，请稍后重试"
+        else "GitHub 和备用源均无法连接，请稍后重试",
         github
     )
 }

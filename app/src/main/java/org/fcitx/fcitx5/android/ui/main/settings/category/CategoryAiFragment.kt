@@ -69,11 +69,11 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
             servicePref = addKeyedPreference("ifb_ai_service", "服务") { chooseService() }
             keyPref = addKeyedPreference("ifb_ai_key", "密钥") { editKey() }
             modelPref = addKeyedPreference("ifb_ai_model_pick", "模型") { chooseModel() }
-            testPref = addKeyedPreference("ifb_ai_test", "测试一下", "发一句话，看能不能收到回复") { test() }
+            testPref = addKeyedPreference("ifb_ai_test", "测试连接", "发送测试文本以验证接口") { test() }
             clearPref = addKeyedPreference("ifb_ai_clear", "清除 AI 接口", "删掉地址、模型和密钥") {
                 AlertDialog.Builder(requireContext())
                     .setTitle("清除 AI 接口？")
-                    .setMessage("地址、模型和密钥都会从这台手机上删掉。")
+                    .setMessage("将删除本机保存的地址、模型和密钥。")
                     .setPositiveButton("清除") { _, _ ->
                         sp.edit().remove(AiEndpoint.PREF_URL).remove(AiEndpoint.PREF_MODEL).apply()
                         SecretStore.set(requireContext(), AiEndpoint.SECRET, "")
@@ -84,8 +84,8 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
         }
         screen.addSection("说明") {
             addKeyedPreference(
-                "ifb_ai_about", "这个不是必须的",
-                "不设置也能正常打字、翻译和语音输入。设置后，只有用到 AI 翻译或 AI 语音时，那一句话才会发给你选的服务。费用由那家服务收取"
+                "ifb_ai_about", "可选服务",
+                "仅在使用 AI 翻译或 AI 语音时向所选服务发送相关内容。费用由服务商收取。"
             )
         }
         render()
@@ -101,12 +101,12 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
         val url = AiEndpoint.url(ctx)
         val model = AiEndpoint.model(ctx)
         val hasKey = SecretStore.has(ctx, AiEndpoint.SECRET)
-        servicePref?.summary = if (url.isEmpty()) "还没选。点这里选一家，或填自己的地址" else {
+        servicePref?.summary = if (url.isEmpty()) "选择服务或输入自定义地址" else {
             val name = AiEndpoint.displayName(url)
             if (name in url) name else "$name · $url"
         }
-        keyPref?.summary = if (hasKey) "已保存，只存在这台手机上" else "在那家服务的网站上申请，粘贴到这里"
-        modelPref?.summary = model.ifEmpty { "还没选" }
+        keyPref?.summary = if (hasKey) "已保存至本机" else "请向服务商申请密钥"
+        modelPref?.summary = model.ifEmpty { "未选择" }
         keyPref?.isVisible = url.isNotEmpty()
         modelPref?.isVisible = url.isNotEmpty()
         testPref?.isVisible = url.isNotEmpty() && model.isNotEmpty()
@@ -115,7 +115,7 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
 
     private fun chooseService() {
         val presets = AiEndpoint.PRESETS
-        val labels = presets.map { if (it.note.isEmpty()) it.name else "${it.name}（${it.note}）" } + "自己填地址…"
+        val labels = presets.map { if (it.note.isEmpty()) it.name else "${it.name}（${it.note}）" } + "自定义地址…"
         val url = AiEndpoint.url(requireContext())
         val now = if (url.isEmpty()) -1 else presets.indexOfFirst { it.url == url }.let { if (it < 0) presets.size else it }
         AlertDialog.Builder(requireContext())
@@ -133,7 +133,7 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
             sp.edit().putString(AiEndpoint.PREF_URL, url).remove(AiEndpoint.PREF_MODEL).apply()
             SecretStore.set(requireContext(), AiEndpoint.SECRET, "")
         }
-        testPref?.summary = "发一句话，看能不能收到回复"
+        testPref?.summary = "发送测试文本以验证接口"
         render()
         editKey()
     }
@@ -142,12 +142,12 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
         val old = AiEndpoint.url(requireContext())
         formDialog(
             requireContext(), "接口地址",
-            "填 OpenAI 兼容的地址，一般以 /v1 结尾。家里电脑上的 Ollama 也可以，例如 192.168.1.5:11434/v1"
+            "请输入兼容 OpenAI 的接口地址，通常以 /v1 结尾。支持本地 Ollama 服务。"
         ) { ui, box ->
             val e: EditText = ui.edit(box, "https://…/v1", old)
             val save = save@{
                 val url = AiEndpoint.normalizeUrl(e.text.toString())
-                    ?: return@save "地址不对。公网地址要用 https 开头"
+                    ?: return@save "地址无效。公网地址须使用 HTTPS。"
                 setUrl(url)
                 null
             }
@@ -157,11 +157,11 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
 
     private fun editKey() {
         val ctx = requireContext()
-        formDialog(ctx, "${AiEndpoint.displayName(AiEndpoint.url(ctx))} 密钥", "加密后只存在这台手机上，不会同步到别的设备。自己电脑上的服务可以留空") { ui, box ->
-            val e = ui.edit(box, if (SecretStore.has(ctx, AiEndpoint.SECRET)) "已保存，留空则不改" else "粘贴密钥", secret = true)
+        formDialog(ctx, "${AiEndpoint.displayName(AiEndpoint.url(ctx))} 密钥", "密钥在本机加密保存，不自动同步。本地服务可留空。") { ui, box ->
+            val e = ui.edit(box, if (SecretStore.has(ctx, AiEndpoint.SECRET)) "留空保留原值" else "粘贴密钥", secret = true)
             val save = save@{
                 val key = e.text.toString().trim()
-                if (key.any { it.code !in 33..126 }) return@save "密钥里有空格或中文，再检查一下"
+                if (key.any { it.code !in 33..126 }) return@save "密钥包含空格或中文，请核对"
                 if (key.isNotEmpty()) SecretStore.set(ctx, AiEndpoint.SECRET, key)
                 render()
                 if (AiEndpoint.model(ctx).isEmpty()) chooseModel()
@@ -185,9 +185,9 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
             render()
             val models = r.getOrNull().orEmpty()
             if (models.isEmpty()) return@launch typeModel(r.exceptionOrNull()?.message)
-            val labels = models + "自己填…"
+            val labels = models + "手动输入…"
             AlertDialog.Builder(ctx)
-                .setTitle("用哪个模型？")
+                .setTitle("选择模型")
                 .setSingleChoiceItems(labels.toTypedArray(), models.indexOf(AiEndpoint.model(ctx))) { d, i ->
                     d.dismiss()
                     if (i < models.size) saveModel(models[i]) else typeModel(null)
@@ -197,12 +197,12 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
     }
 
     private fun typeModel(error: String?) {
-        val note = if (error == null) "照着那家服务网站上写的名字填" else "没读到模型列表（$error）。可以照着网站上写的名字自己填"
+        val note = if (error == null) "请输入服务商提供的模型名称" else "无法获取模型列表（$error），请手动输入模型名称"
         formDialog(requireContext(), "模型名", note) { ui, box ->
             val e = ui.edit(box, "例如 deepseek-chat", AiEndpoint.model(requireContext()))
             val save = save@{
                 val m = e.text.toString().trim()
-                if (m.isEmpty()) return@save "还没填"
+                if (m.isEmpty()) return@save "未填写"
                 saveModel(m)
                 null
             }
@@ -212,7 +212,7 @@ class CategoryAiFragment : CategoryPreferenceFragment() {
 
     private fun saveModel(m: String) {
         sp.edit().putString(AiEndpoint.PREF_MODEL, m).apply()
-        testPref?.summary = "发一句话，看能不能收到回复"
+        testPref?.summary = "发送测试文本以验证接口"
         render()
     }
 

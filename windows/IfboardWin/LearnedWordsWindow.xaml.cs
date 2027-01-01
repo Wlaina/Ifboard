@@ -49,7 +49,7 @@ public partial class LearnedWordsWindow : Window
         _isChinese = chinese;
         _isForgotten = forgotten;
         TabHintText.Text = forgotten
-            ? "选词时按 Ctrl+Delete 忘记的词，还有在「英文」页删掉的词。它们不再出现在候选里，点「恢复」就能重新用。"
+            ? "已屏蔽的词不再出现在候选中，选择「恢复」可取消屏蔽。"
             : chinese
             ? "打过的中文词会越用越靠前。删掉后不再优先出现，其他设备同步后也会删掉；以后再打会重新学。"
             : "英文和字母数字词打过 2 次就会出现在补全里。删掉后不再学习，其他设备同步后也一样。";
@@ -147,10 +147,10 @@ public partial class LearnedWordsWindow : Window
             EmptyHint.Text = _all.Count > 0
                 ? "没有找到匹配的词"
                 : _isForgotten
-                    ? "没有忘记过的词\n选词时把高亮移到不想要的词上，按 Ctrl+Delete"
+                    ? "暂无已屏蔽的词\n按 Ctrl+Delete 屏蔽选中的候选词"
                 : (_isChinese
-                    ? "还没有中文词\n打几句话再回来看看"
-                    : "还没有英文词\n常打的新词（如 Ifboard）会自动记在这里");
+                    ? "暂无已学习的中文词"
+                    : "暂无已学习的英文词");
             EmptyHint.Visibility = Visibility.Visible;
         }
         else

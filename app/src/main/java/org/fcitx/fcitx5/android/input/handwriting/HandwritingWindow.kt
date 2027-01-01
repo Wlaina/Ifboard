@@ -79,7 +79,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>(), 
 
     private val hint by lazy {
         TextView(context).apply {
-            text = if (HandwritingPrefs.showHints) "在这里写字，一次写几个都行" else ""
+            text = if (HandwritingPrefs.showHints) "请在此手写，支持连续输入" else ""
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(theme.candidateCommentColor)
@@ -255,7 +255,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>(), 
             }
             else -> {
                 val flow = if (UpdateUi.isMeteredNetwork(context)) "现在用的是流量。" else ""
-                setupText.text = "第一次用要下载认字文件（$size）。${flow}认字都在手机上，笔迹不会上传"
+                setupText.text = "首次使用需下载手写识别模型（$size）。${flow}笔迹仅在本机识别，不上传"
                 setupButton.text = "下载"
             }
         }

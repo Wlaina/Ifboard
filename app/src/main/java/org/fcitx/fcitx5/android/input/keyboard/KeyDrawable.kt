@@ -17,7 +17,7 @@ import androidx.annotation.ColorInt
 fun radiusDrawable(
     r: Float, @ColorInt
     color: Int = Color.WHITE
-): Drawable = GradientDrawable().apply {
+): GradientDrawable = GradientDrawable().apply {
     setColor(color)
     cornerRadius = r
 }
@@ -70,17 +70,23 @@ fun insetOvalDrawable(
     hInset, vInset, hInset, vInset
 )
 
+private fun GradientDrawable.keyCorners(radius: Float, corners: Int) = apply {
+    if (corners == KeyFrame.ALL) cornerRadius = radius
+    else cornerRadii = FloatArray(8) { if (corners and (1 shl (it / 2)) != 0) radius else 0f }
+}
+
 fun shadowedKeyBackgroundDrawable(
     @ColorInt bkgColor: Int,
     @ColorInt shadowColor: Int,
     radius: Float,
     shadowWidth: Int,
     hMargin: Int,
-    vMargin: Int
+    vMargin: Int,
+    corners: Int = KeyFrame.ALL
 ): Drawable = LayerDrawable(
     arrayOf(
-        radiusDrawable(radius, shadowColor),
-        radiusDrawable(radius, bkgColor),
+        radiusDrawable(radius, shadowColor).keyCorners(radius, corners),
+        radiusDrawable(radius, bkgColor).keyCorners(radius, corners),
     )
 ).apply {
     setLayerInset(0, hMargin, vMargin, hMargin, vMargin - shadowWidth)
@@ -93,12 +99,13 @@ fun borderedKeyBackgroundDrawable(
     radius: Float,
     strokeWidth: Int,
     hMargin: Int,
-    vMargin: Int
+    vMargin: Int,
+    corners: Int = KeyFrame.ALL
 ): Drawable = LayerDrawable(
     arrayOf(
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = radius
+            keyCorners(radius, corners)
             setColor(bkgColor)
             setStroke(strokeWidth, shadowColor)
         }

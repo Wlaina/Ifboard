@@ -15,9 +15,9 @@ public static class UserDictService
     public const string CodesLuaName = "ifb_codes.lua";
     public const string CodesFilter = "lua_filter@*ifb_codes";
     public const string PackPatchLine = "  translator/packs/+: [ " + Pack + " ]";
-    private const string CodesFile = "ifb_codes.txt";
-    private const string PlaceFile = "code_place";
-    private const string OffExt = ".off";
+    internal const string CodesFile = "ifb_codes.txt";
+    internal const string PlaceFile = "code_place";
+    internal const string OffExt = ".off";
     /// <summary>比一般生词靠前、比常用词靠后</summary>
     private const int Weight = 1000;
     private const long MaxFileBytes = 200L << 20;
@@ -51,9 +51,19 @@ public static class UserDictService
     /// <summary>存词库的文件夹里认得的文件：a.txt、a.codes、关掉的 a.txt.off，和编码词的位置</summary>
     internal static bool IsStored(string file)
     {
+        if (string.IsNullOrEmpty(file)) return false;
         if (file == PlaceFile) return true;
+        return IsDictContentFile(file);
+    }
+
+    /// <summary>是否是实际手动导入的词库内容文件（.txt / .txt.off / .codes / .codes.off，不含孤立的 code_place）</summary>
+    internal static bool IsDictContentFile(string file)
+    {
+        if (string.IsNullOrEmpty(file)) return false;
         var f = file.EndsWith(OffExt, StringComparison.Ordinal) ? file[..^OffExt.Length] : file;
-        return f.EndsWith(".txt", StringComparison.Ordinal) || f.EndsWith(".codes", StringComparison.Ordinal);
+        if (f.EndsWith(".txt", StringComparison.Ordinal)) return f.Length > ".txt".Length;
+        if (f.EndsWith(".codes", StringComparison.Ordinal)) return f.Length > ".codes".Length;
+        return false;
     }
 
     /// <summary>同一份词库开、关状态互换后的文件名</summary>

@@ -102,8 +102,30 @@ class TextKeyboard(
                 }
             }
             if (ime.uniqueName == ShapeKeyboards.HANGUL) return ShapeKeyboards.HANGUL
-            return KeyboardCatalog.findLayout(ime.uniqueName)?.uniqueName ?: "keyboard-us"
+            val name = KeyboardCatalog.findLayout(ime.uniqueName)?.uniqueName ?: return "keyboard-us"
+            // 中文全拼和英文共用美式字母键盘，缓存键必须分开。
+            return if ((name == "keyboard-us" || name == "keyboard-gb") &&
+                ThemeManager.prefs.englishCompactLayout.getValue()
+            ) name + COMPACT_SUFFIX else name
         }
+
+        private const val COMPACT_SUFFIX = ":compact"
+
+        internal fun compactRows(rows: List<List<KeyDef>>, options: BottomRow.Options): List<List<KeyDef>> =
+            rows.mapIndexed { index, row ->
+                when {
+                    index == 1 && row.size == 9 && row.all { it is AlphabetKey } -> row.map {
+                        val key = it as AlphabetKey
+                        AlphabetKey(key.character, key.punctuation, popup = key.popup, percentWidth = 0.105f)
+                    }
+                    index == rows.lastIndex && options.order == null && !options.langRight &&
+                        row.any { it is CommaKey } && row.any { it is SpaceKey } -> row.toMutableList().apply {
+                        val comma = removeAt(indexOfFirst { it is CommaKey })
+                        add(indexOfFirst { it is SpaceKey } + 1, comma)
+                    }
+                    else -> row
+                }
+            }
 
         const val T9_LAYOUT = "rime:t9"
 
@@ -116,103 +138,36 @@ class TextKeyboard(
         internal fun is18KeySchema(schema: String): Boolean =
             schema.contains("18键") || schema.contains("18鍵") || schema.contains("十八键")
 
-        private fun multiLetterKey(label: String, representative: String, percentWidth: Float): KeyDef =
-            KeyDef(
-                KeyDef.Appearance.Text(
-                    displayText = label,
-                    textSize = if (label.length > 1) 19f else 22f,
-                    percentWidth = percentWidth,
-                    variant = KeyDef.Appearance.Variant.Normal
-                ),
-                setOf(KeyDef.Behavior.Press(KeyAction.FcitxKeyAction(representative))),
-                arrayOf(KeyDef.Popup.Preview(label))
-            )
-
         /** 14 键拼音键盘：QW ER TY UI OP / AS DF GH JK L / ZX CV BN M */
-        fun buildPinyin14Keys(): List<List<KeyDef>> = listOf(
-            listOf(
-                multiLetterKey("QW", "q", 0.2f),
-                multiLetterKey("ER", "e", 0.2f),
-                multiLetterKey("TY", "t", 0.2f),
-                multiLetterKey("UI", "u", 0.2f),
-                multiLetterKey("OP", "o", 0.2f)
-            ),
-            listOf(
-                multiLetterKey("AS", "a", 0.2f),
-                multiLetterKey("DF", "d", 0.2f),
-                multiLetterKey("GH", "g", 0.2f),
-                multiLetterKey("JK", "j", 0.2f),
-                multiLetterKey("L", "l", 0.2f)
-            ),
-            listOf(
-                CapsKey(0.14f),
-                multiLetterKey("ZX", "z", 0.18f),
-                multiLetterKey("CV", "c", 0.18f),
-                multiLetterKey("BN", "b", 0.18f),
-                multiLetterKey("M", "m", 0.18f),
-                BackspaceKey(0.14f)
-            ),
-            listOf(
-                LayoutSwitchKey("?123", GboardSymbolKeyboard.Page1Name),
-                CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
-                LanguageKey(),
-                SpaceKey(),
-                SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
-                ReturnKey()
-            )
-        )
+        fun buildPinyin14Keys(): List<List<KeyDef>> =
+            MultiLetterPinyin.buildLayout(MultiLetterPinyin.Schema.Keys14, withStrip = false)
 
         /** 18 键拼音键盘：Q WE RT Y U IO P / A SD FG H JK L / Z XC V BN M */
-        fun buildPinyin18Keys(): List<List<KeyDef>> {
-            val w0 = 1f / 7f
-            val w1 = 1f / 6f
-            val w2 = (1f - 0.13f * 2f) / 5f
-            return listOf(
-                listOf(
-                    multiLetterKey("Q", "q", w0),
-                    multiLetterKey("WE", "w", w0),
-                    multiLetterKey("RT", "r", w0),
-                    multiLetterKey("Y", "y", w0),
-                    multiLetterKey("U", "u", w0),
-                    multiLetterKey("IO", "i", w0),
-                    multiLetterKey("P", "p", w0)
-                ),
-                listOf(
-                    multiLetterKey("A", "a", w1),
-                    multiLetterKey("SD", "s", w1),
-                    multiLetterKey("FG", "f", w1),
-                    multiLetterKey("H", "h", w1),
-                    multiLetterKey("JK", "j", w1),
-                    multiLetterKey("L", "l", w1)
-                ),
-                listOf(
-                    CapsKey(0.13f),
-                    multiLetterKey("Z", "z", w2),
-                    multiLetterKey("XC", "x", w2),
-                    multiLetterKey("V", "v", w2),
-                    multiLetterKey("BN", "b", w2),
-                    multiLetterKey("M", "m", w2),
-                    BackspaceKey(0.13f)
-                ),
-                listOf(
-                    LayoutSwitchKey("?123", GboardSymbolKeyboard.Page1Name),
-                    CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
-                    LanguageKey(),
-                    SpaceKey(),
-                    SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
-                    ReturnKey()
-                )
-            )
-        }
+        fun buildPinyin18Keys(): List<List<KeyDef>> =
+            MultiLetterPinyin.buildLayout(MultiLetterPinyin.Schema.Keys18, withStrip = false)
 
         fun createForLayoutKey(context: Context, theme: Theme, key: String): BaseKeyboard = when (key) {
             T9_LAYOUT -> T9Keyboard(context, theme)
-            "rime:14" -> TextKeyboard(context, theme, customKeys = buildPinyin14Keys(), fixedLayoutId = key)
-            "rime:18" -> TextKeyboard(context, theme, customKeys = buildPinyin18Keys(), fixedLayoutId = key)
+            "rime:14" -> if (AppPrefs.getInstance().keyboard.multiLetterPinyinStrip.getValue()) {
+                MultiLetterKeyboard(context, theme, MultiLetterPinyin.Schema.Keys14)
+            } else {
+                TextKeyboard(context, theme, customKeys = buildPinyin14Keys(), fixedLayoutId = key)
+            }
+            "rime:18" -> if (AppPrefs.getInstance().keyboard.multiLetterPinyinStrip.getValue()) {
+                MultiLetterKeyboard(context, theme, MultiLetterPinyin.Schema.Keys18)
+            } else {
+                TextKeyboard(context, theme, customKeys = buildPinyin18Keys(), fixedLayoutId = key)
+            }
             ShapeKeyboards.ZHUYIN, ShapeKeyboards.CANGJIE, ShapeKeyboards.WUBI, ShapeKeyboards.STROKE,
             ShapeKeyboards.HANGUL ->
                 TextKeyboard(context, theme, customKeys = ShapeKeyboards.rows(key), fixedLayoutId = key)
-            else -> TextKeyboard(context, theme, KeyboardCatalog.findLayout(key) ?: KeyboardCatalog.defaultEnglish)
+            else -> {
+                val spec = KeyboardCatalog.findLayout(key.removeSuffix(COMPACT_SUFFIX)) ?: KeyboardCatalog.defaultEnglish
+                val keys = if (key.endsWith(COMPACT_SUFFIX)) {
+                    compactRows(KeyboardCatalog.buildKeyLayout(spec), BottomRow.current())
+                } else null
+                TextKeyboard(context, theme, spec, customKeys = keys)
+            }
         }
 
         /** 空格键上显示的输入法名字（字母键盘与符号键盘共用） */

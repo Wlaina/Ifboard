@@ -18,6 +18,8 @@ local MIN_PREFIX = 3         -- 学到的词：至少打几个字母才提示
 local MIN_PREFIX_MANUAL = 4  -- 个人词条：至少打几个字母才提示
 local MAX_WORD = 32
 local CASE_WEIGHT = 4        -- 特意打的大写（Ifboard）只要有小写次数的四分之一，就按大写显示
+local LEARNED_SENTINEL = "\238\128\129" -- U+E001：候选已学习标记哨兵（由 Android 端渲染为点/笔并剥离）
+local SYNC_KEYCODE = 0xffe0  -- F35：Android 端触发恢复/刷新用的无害内部虚拟键
 
 M.refs = 0
 M.db = nil
@@ -28,6 +30,9 @@ M.block_stamp = -1000
 M.block_text = nil
 M.import_stamp = -1000
 M.import_text = nil
+M.delete_seq = 0
+M.last_cancel_seq = nil
+M.pending_en = nil      -- 上屏后立即删掉不学习：暂存待确认的英文词 { word, schema, text }
 
 local function user_dir()
   local ok, dir = pcall(function() return rime_api.get_user_data_dir() end)
@@ -162,6 +167,7 @@ function M.add(word, inc, at_least)
 end
 
 function M.learn(word, schema_id)
+  if M.no_learn() then return end
   reload_block(false)
   if is_blocked(word) then return end
   if learnable(word, schema_id) then M.add(word, 1) end
@@ -261,6 +267,7 @@ end
 
 -- 安卓英文键盘学到的词（App 写的 ifb_learn_en.txt：词<Tab>次数）并进用户库
 local function import_android(force)
+  if M.locked() then return end
   local now = os.time()
   if not force and now - M.import_stamp < 60 then return end
   M.import_stamp = now
@@ -330,6 +337,25 @@ local function is_forgotten(text, lowcode)
   return utf8.len(text) ~= 1
 end
 
+local function is_learned_zh(cand, text)
+  if is_emoji(cand) or is_ascii(text) then return false end
+  local ok_len, len = pcall(utf8.len, text)
+  if not ok_len or not len or len < 2 then return false end
+  if commit_count(cand) > 0 then return true end
+  local ok, t = pcall(function() return cand:get_genuine().type end)
+  return ok and (t == "user_phrase" or t == "user_table")
+end
+
+local function attach_learned_mark(cand)
+  pcall(function()
+    local g = cand:get_genuine()
+    local cur = g.comment or ""
+    if not string.find(cur, LEARNED_SENTINEL, 1, true) then
+      g.comment = cur .. LEARNED_SENTINEL
+    end
+  end)
+end
+
 -- ---------------------------------------------------------------- 过滤器
 
 -- 忘了切中文、在英文键盘上连打几次 nihc，也会被学成词；整串能打出中文时不让它挤掉中文首选
@@ -338,6 +364,7 @@ local function is_full_chinese(cand, e)
 end
 
 local function filter(input, env)
+  pcall(M.process_restore, env)
   local ctx = env.engine.context
   local code = ctx.input or ""
   local lowcode = string.lower(code)
@@ -348,6 +375,7 @@ local function filter(input, env)
   local ambiguous = false
   local seen = {}
   local plain = false     -- 整串是一个分段，没有选过字
+  local mark_on = M.mark_learned()
 
   if code ~= "" then reload_block(false) end
   if seg then s, e = seg.start, seg._end end
@@ -379,13 +407,15 @@ local function filter(input, env)
     end
   end
 
-  local function emit(list)
-    for _, t in ipairs(list) do yield(Candidate("ifb_learn", s, e, t, "")) end
+  local function emit(list, is_manual)
+    local ctype = is_manual and "ifb_manual" or "ifb_learn"
+    local comment = (not is_manual and mark_on) and LEARNED_SENTINEL or ""
+    for _, t in ipairs(list) do yield(Candidate(ctype, s, e, t, comment)) end
   end
   local function emit_comps()
-    if exact then emit({ exact }); exact = nil end
-    if manual then emit(manual); manual = nil end
-    if learned then emit(learned); learned = nil end
+    if exact then emit({ exact }, false); exact = nil end
+    if manual then emit(manual, true); manual = nil end
+    if learned then emit(learned, false); learned = nil end
   end
 
   -- 表情：先放着，等后面有了几个字词再给
@@ -397,6 +427,7 @@ local function filter(input, env)
 
   local first = true
   local function put(cand)
+    if mark_on and is_learned_zh(cand, cand.text) then attach_learned_mark(cand) end
     if #held > 0 and (since >= EMOJI_AFTER or cand._end < held[1]._end) then release() end
     if is_emoji(cand) and not first then
       if #held == 0 then since = 1 end  -- 它自己的那个字词算第一个
@@ -410,11 +441,11 @@ local function filter(input, env)
       --   首选就是完整打出的英文词 → 排在它后面；
       --   首选只是词典里的英文补全（ipho → iPhone 18 Pro）→ 自己常打的排最前
       if exact and not (ambiguous and is_full_chinese(cand, e)) then
-        emit({ exact })
+        emit({ exact }, false)
         exact = nil
       end
       if learned and not is_full_chinese(cand, e) and string.lower(cand.text) ~= lowcode then
-        emit(learned)
+        emit(learned, false)
         learned = nil
       end
       yield(cand)
@@ -508,6 +539,40 @@ local function block_word(text)
   return true
 end
 
+local function unblock_word(text)
+  local low = string.lower(text)
+  reload_block(true)
+  if not M.blocked[low] then return false end
+  local path = user_dir() .. "/ifb_learn_block.txt"
+  local kept = {}
+  for w in pairs(M.blocked) do
+    if w ~= low then kept[#kept + 1] = w end
+  end
+  table.sort(kept)
+  local f = io.open(path, "wb")
+  if not f then return false end
+  f:write(BLOCK_HEADER)
+  for _, w in ipairs(kept) do f:write(w, "\n") end
+  if #kept == 0 then f:write("# （已清空）\n") end
+  f:close()
+  reload_block(true)
+  return true
+end
+
+local function learned_count_of(word)
+  local db = open_db()
+  if not db then return 0 end
+  local low = string.lower(word)
+  local best = 0
+  pcall(function()
+    for _, v in db:query(low .. " \t"):iter() do
+      local c = parse_count(v)
+      if c > best then best = c end
+    end
+  end)
+  return best
+end
+
 local function erase_learned(word)
   local db = open_db()
   if not db then return end
@@ -519,15 +584,65 @@ local function erase_learned(word)
   for _, k in ipairs(keys) do pcall(function() db:update(k, "c=-1 d=0 t=1") end) end
 end
 
+local function sanitize_field(s)
+  return (string.gsub(s or "", "[\t\r\n]+", " "))
+end
+
+local function ensure_trailing_space(code)
+  local trimmed = string.match(code or "", "^%s*(.-)%s*$") or ""
+  if trimmed == "" then return "" end
+  return trimmed .. " "
+end
+
+local function resolve_entry_code(entry, mem)
+  if not entry then return "" end
+  local ok_cc, cc = pcall(function() return entry.custom_code end)
+  if ok_cc and type(cc) == "string" and string.match(cc, "%S") then
+    return ensure_trailing_space(cc)
+  end
+  if mem then
+    local ok_dec, parts = pcall(function() return mem:decode(entry.code) end)
+    if ok_dec and type(parts) == "table" and #parts > 0 then
+      return ensure_trailing_space(table.concat(parts, " "))
+    end
+  end
+  return ""
+end
+
+local function record_last_deleted(kind, text, custom_code, count)
+  if not text or text == "" then return end
+  M.delete_seq = M.delete_seq + 1
+  local seq = os.time() * 1000 + (M.delete_seq % 1000)
+  local path = user_dir() .. "/ifb_last_deleted.txt"
+  local f = io.open(path, "wb")
+  if not f then return end
+  f:write(string.format(
+    "%d\t%s\t%s\t%s\t%d\n",
+    seq,
+    sanitize_field(kind),
+    sanitize_field(text),
+    sanitize_field(custom_code or ""),
+    tonumber(count) or 0
+  ))
+  f:close()
+end
+
+local function is_manual_cand(cand, text)
+  if cand.type == "ifb_manual" then return true end
+  if cand.type == "ifb_learn" then
+    for _, m in ipairs(M.manual) do
+      if m.value == text then return true end
+    end
+  end
+  return false
+end
+
 -- 返回 true 表示已经处理完，不用再交给 Rime 的词典
 function M.forget(cand)
   local text = cand and cand.text or ""
   if text == "" then return false end
-  if cand.type == "ifb_learn" then
-    for _, m in ipairs(M.manual) do
-      if m.value == text then return true end  -- 个人词条是自己写的，到设置里删
-    end
-  elseif not is_emoji(cand) and not is_ascii(text) then
+  if is_manual_cand(cand, text) then return true end  -- 个人词条是自己写的，到设置里删
+  if cand.type ~= "ifb_learn" and not is_emoji(cand) and not is_ascii(text) then
     if commit_count(cand) > 0 or cand.type == "sentence" or utf8.len(text) == 1 then return false end
   end
   erase_learned(text)
@@ -535,16 +650,54 @@ function M.forget(cand)
 end
 
 -- 处理器（先于词典创建）挂这个：词典收到通知时看不到菜单，表情、英文词背后那个字的学习记录就不会被连累
-function M.on_delete_first(ctx)
+function M.on_delete_first(ctx, env)
   M.delete_handled = false
   if not ctx:has_menu() then return end
   local seg = ctx.composition:back()
   local cand = seg and seg:get_selected_candidate()
   if not cand then return end
+  local text = cand.text or ""
+  if text == "" or is_manual_cand(cand, text) then
+    if is_manual_cand(cand, text) then
+      M.delete_handled = true
+      seg.selected_index = HIDDEN_INDEX
+    end
+    return
+  end
+
+  local mem = env and env.ifb_mem or nil
+  local prev_zh_count = 0
+  local prev_zh_code = ""
+  local prev_en_count = 0
+  local will_block = cand.type == "ifb_learn" or is_emoji(cand) or is_ascii(text)
+  if not will_block then
+    prev_zh_count = commit_count(cand)
+    local ok_len, len = pcall(utf8.len, text)
+    if prev_zh_count > 0 or cand.type == "sentence" or (ok_len and len == 1) then
+      if prev_zh_count > 0 then
+        local ok_ph, ph = pcall(function() return cand:get_genuine():to_phrase() end)
+        if ok_ph and ph and ph.entry then
+          prev_zh_code = resolve_entry_code(ph.entry, mem)
+        end
+      end
+    else
+      will_block = true
+    end
+  end
+  if will_block then
+    prev_en_count = learned_count_of(text)
+  end
+
   local ok, handled = pcall(M.forget, cand)
-  if not ok or not handled then return end
-  M.delete_handled = true
-  seg.selected_index = HIDDEN_INDEX
+  if not ok then return end
+  if handled then
+    record_last_deleted("block", text, "", prev_en_count)
+    M.delete_handled = true
+    seg.selected_index = HIDDEN_INDEX
+  elseif prev_zh_count > 0 and prev_zh_code ~= "" then
+    -- 交给 Rime 词典忘记用户词库记录；仅当拿到了真实编码时才记录可恢复项
+    record_last_deleted("userdb", text, prev_zh_code, prev_zh_count)
+  end
 end
 
 -- 过滤器（后于词典创建）挂这个：重新出一遍候选
@@ -554,21 +707,227 @@ local function on_delete_last(ctx)
   ctx:refresh_non_confirmed_composition()
 end
 
--- 隐私模式：安卓端打开时会在用户目录里放一个 ifb_private 文件（见 ifb_private.lua）
-function M.private()
-  local f = io.open(user_dir() .. "/ifb_private", "r")
+-- ---------------------------------------------------------------- 词库学习控制标记
+
+local function has_flag(name)
+  local f = io.open(user_dir() .. "/" .. name, "r")
   if f then f:close() end
   return f ~= nil
 end
 
+-- 隐私模式：安卓端打开时会在用户目录里放一个 ifb_private 文件（见 ifb_private.lua）
+function M.private() return has_flag("ifb_private") end
+
+-- 锁定词序不记新词：保留已有词序与学过的词，不再写入新词或更新词频
+function M.locked() return has_flag("ifb_learn_lock") end
+
+-- 任一开关要求禁止写入词库
+function M.no_learn() return M.private() or M.locked() end
+
+-- 上屏后立即删掉不学习：暂存上屏条目，确认没被立即删掉再写入
+function M.defer_learn() return has_flag("ifb_learn_defer") end
+
+-- 候选已学习标记（点 / 笔）是否启用
+function M.mark_learned() return has_flag("ifb_learn_mark") end
+
+-- ---------------------------------------------------------------- 延迟学习 & 删除恢复执行
+
+local function flush_pending_en()
+  local p = M.pending_en
+  M.pending_en = nil
+  if not p or M.no_learn() then return end
+  M.learn(p.word, p.schema)
+end
+
+function M.flush_pending(env)
+  flush_pending_en()
+  if not env then return end
+  local p = env.ifb_pending_zh
+  env.ifb_pending_zh = nil
+  if not p or M.no_learn() then return end
+  local mem = env.ifb_mem
+  if not mem or not p.entries then return end
+  for _, item in ipairs(p.entries) do
+    if item.text and item.text ~= "" and item.custom_code and item.custom_code ~= "" then
+      pcall(function()
+        local d = DictEntry()
+        d.text = item.text
+        d.custom_code = item.custom_code
+        mem:update_userdict(d, 1, "")
+      end)
+    end
+  end
+end
+
+function M.consume_cancel(env)
+  local path = user_dir() .. "/ifb_learn_cancel"
+  local raw = read_file(path)
+  if not raw or raw == "" then return false end
+  local seq, text = string.match(raw, "^(%d+)\t([^\r\n]*)")
+  seq = tonumber(seq)
+  if not seq then
+    pcall(os.remove, path)
+    return false
+  end
+  if M.last_cancel_seq and seq <= M.last_cancel_seq then
+    pcall(os.remove, path)
+    return false
+  end
+  M.last_cancel_seq = seq
+  pcall(os.remove, path)
+  local cancelled = false
+  if M.pending_en and (text == "" or text == M.pending_en.text or text == M.pending_en.word) then
+    M.pending_en = nil
+    cancelled = true
+  end
+  local mem_env = (env and env.ifb_pending_zh) and env or M.active_mem_env
+  if mem_env and mem_env.ifb_pending_zh then
+    local zt = mem_env.ifb_pending_zh.text or ""
+    if text == "" or zt == "" or text == zt then
+      mem_env.ifb_pending_zh = nil
+      cancelled = true
+    end
+  end
+  return cancelled
+end
+
+function M.process_restore(env)
+  local path = user_dir() .. "/ifb_restore_queue.txt"
+  local raw = read_file(path)
+  if not raw or raw == "" then return false end
+  local mem = (env and env.ifb_mem) or M.active_mem
+  local restored = false
+  local deferred = {}
+  for line in string.gmatch(raw, "[^\r\n]+") do
+    local kind, text, custom_code, count_s = string.match(line, "^([^\t]+)\t([^\t]+)\t([^\t]*)\t(%d*)$")
+    if kind and text and text ~= "" then
+      local count = tonumber(count_s) or 0
+      if kind == "block" then
+        unblock_word(text)
+        reload_block(true)
+        if count > 0 and learnable(text, nil) then
+          M.add(text, 0, count)
+        end
+        restored = true
+      elseif kind == "userdb" and custom_code and custom_code ~= "" then
+        if mem then
+          local ok = pcall(function()
+            local d = DictEntry()
+            d.text = text
+            d.custom_code = ensure_trailing_space(custom_code)
+            mem:update_userdict(d, 1, "")
+          end)
+          if ok then restored = true end
+        else
+          deferred[#deferred + 1] = line
+        end
+      end
+    end
+  end
+  if #deferred > 0 then
+    local f = io.open(path, "wb")
+    if f then
+      for _, l in ipairs(deferred) do f:write(l, "\n") end
+      f:close()
+    end
+  else
+    pcall(os.remove, path)
+  end
+  if restored and env and env.engine and env.engine.context then
+    pcall(function()
+      local ctx = env.engine.context
+      if ctx:is_composing() then ctx:refresh_non_confirmed_composition() end
+    end)
+  end
+  return restored
+end
+
+function M.attach_memory(env)
+  env.ifb_mem = nil
+  env.ifb_pending_zh = nil
+  env.ifb_defer_captured = false
+  local ok, mem = pcall(function() return Memory(env.engine, env.engine.schema) end)
+  if not ok or not mem then return end
+  env.ifb_mem = mem
+  M.active_mem = mem
+  M.active_mem_env = env
+  pcall(function()
+    mem:memorize(function(commit)
+      env.ifb_defer_captured = false
+      if M.no_learn() or not M.defer_learn() then return end
+      M.consume_cancel(env)
+      M.flush_pending(env)
+      local entries = {}
+      local ok_get, list = pcall(function() return commit:get() end)
+      if not ok_get or type(list) ~= "table" then return end
+      for _, e in ipairs(list) do
+        local t = e and e.text or ""
+        local cc = resolve_entry_code(e, mem)
+        if t ~= "" and cc ~= "" then
+          entries[#entries + 1] = { text = t, custom_code = cc }
+        end
+      end
+      if #entries > 0 then
+        local commit_text = ""
+        pcall(function() commit_text = env.engine.context:get_commit_text() or "" end)
+        env.ifb_pending_zh = { text = commit_text, entries = entries }
+        env.ifb_defer_captured = true
+      end
+    end)
+  end)
+end
+
+function M.detach_memory(env)
+  if not env then return end
+  pcall(M.consume_cancel, env)
+  pcall(M.flush_pending, env)
+  env.ifb_pending_zh = nil
+  env.ifb_defer_captured = false
+  if M.active_mem == env.ifb_mem then M.active_mem = nil end
+  if M.active_mem_env == env then M.active_mem_env = nil end
+  if env.ifb_mem then
+    env.ifb_mem = nil
+    collectgarbage()
+  end
+end
+
+--- 处理器收到按键时调用；返回 true 表示消费了内部同步键
+function M.on_key(key, env)
+  if key and key:release() then return false end
+  pcall(M.process_restore, env)
+  pcall(M.consume_cancel, env)
+  local code = key and key.keycode or 0
+  if code == SYNC_KEYCODE then
+    return true
+  end
+  -- 非退格且非修饰键：刚才上屏的词未被立即删掉，立即确认落盘
+  if code ~= 0xff08 and not (code >= 0xffe1 and code <= 0xffee) then
+    pcall(M.flush_pending, env)
+  end
+  return false
+end
+
 local function on_commit(env, ctx)
-  if M.private() then return end
+  if M.no_learn() then
+    M.pending_en = nil
+    return
+  end
+  M.consume_cancel(env)
   local text = ctx:get_commit_text()
   if not text or text == "" then return end
   local schema = env.engine.schema and env.engine.schema.schema_id or nil
   -- 整段上屏的英文 / 字母数字词
   local word = string.match(text, "^%s*(%a[%w'%-_]*)%s*$")
-  if word then M.learn(word, schema) end
+  if word then
+    if M.defer_learn() then
+      flush_pending_en()
+      M.pending_en = { word = word, schema = schema, text = text }
+    else
+      M.learn(word, schema)
+    end
+  else
+    flush_pending_en()
+  end
 end
 
 local function init(env)
@@ -586,6 +945,8 @@ local function init(env)
 end
 
 local function fini(env)
+  pcall(M.consume_cancel, env)
+  pcall(flush_pending_en)
   if env.ifb_conn then env.ifb_conn:disconnect() end
   env.ifb_conn = nil
   if env.ifb_del then env.ifb_del:disconnect() end

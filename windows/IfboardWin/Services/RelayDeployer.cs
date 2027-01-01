@@ -84,7 +84,7 @@ public sealed class RelayDeployer
         }
         catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException)
         {
-            throw new InvalidOperationException("连不上 Cloudflare，请检查网络后再试", e);
+            throw new InvalidOperationException("无法连接 Cloudflare，请检查网络后重试", e);
         }
 
         JsonObject? json = null;

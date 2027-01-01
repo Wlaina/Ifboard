@@ -214,16 +214,16 @@ public static class Hotkeys
     /// <summary>这个组合键能不能给这项用；能用返回 null，不能用返回给人看的原因</summary>
     public static string? Reject(HotkeyAction action, Chord chord, AppSettings settings, RimePreferences rime)
     {
-        if (!chord.IsKnown) return "这个键不能用，换一个试试";
+        if (!chord.IsKnown) return "按键不可用，请更换";
         if (action.Global)
         {
             if (!chord.Ctrl && !chord.Alt && chord.Vk < 0x7C) // F13 以上普通键盘没有，单独按也不会误触
-                return "请带上 Ctrl 或 Alt，不然平时打字会误触";
+                return "请添加 Ctrl 或 Alt 以避免误触";
         }
         else
         {
-            if (chord.Alt) return "打字时的快捷键不能带 Alt，请用 Ctrl 或 F 键";
-            if (!chord.Ctrl && !chord.IsFunctionKey) return "请带上 Ctrl，或者用 F 键";
+            if (chord.Alt) return "输入快捷键不支持 Alt，请使用 Ctrl 或功能键";
+            if (!chord.Ctrl && !chord.IsFunctionKey) return "请使用 Ctrl 组合键或功能键";
         }
         if (action.Id != Menu && rime.MenuKey == "F4" && chord is { Ctrl: true, Alt: false, Vk: 0xC0 }) return $"{chord} 已经用来「打开方案选单」，换一个吧";
         if (Taken.TryGetValue(chord.ToString(), out var use)) return $"{chord} 已经用来「{use}」，换一个吧";

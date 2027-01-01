@@ -88,7 +88,10 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         rippled = prefs.keyRippleEffect.getValue()
         // Gboard style: return / layout switch keys are pill shaped (GradientDrawable clamps radius to half height)
         // 九键的「ABC」是字母键（AltText），不是切回字母键盘的键，不能当胶囊画
-        val pillStyle = if (def.splitKey) BottomRow.shapeNow().pill ?: prefs.letterKeyPill() else prefs.letterKeyPill()
+        val pillStyle = if (!def.splitKey) prefs.letterKeyPill() else when (val shape = BottomRow.shapeNow()) {
+            BottomRow.Shape.LeftRound -> def.leftSplit
+            else -> shape.pill ?: prefs.letterKeyPill()
+        }
         isPill = !KeyMarginOverride.noPill && pillStyle && (def.splitKey || def.frame?.pill == true || def.viewId == R.id.button_return ||
                 (def is KeyDef.Appearance.Text && def !is KeyDef.Appearance.AltText &&
                         def.displayText in setOf("?123", "ABC", "返回")))
@@ -167,10 +170,10 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
             // background: key border
             appearanceView.background = if (borderStroke) borderedKeyBackgroundDrawable(
                 bkgColor, theme.keyShadowColor,
-                radius, borderOrShadowWidth, hMargin, vMargin
+                radius, borderOrShadowWidth, hMargin, vMargin, def.splitCorner
             ) else shadowedKeyBackgroundDrawable(
                 bkgColor, theme.keyShadowColor,
-                radius, borderOrShadowWidth, hMargin, vMargin
+                radius, borderOrShadowWidth, hMargin, vMargin, def.splitCorner
             )
             // foreground: press highlight or ripple
             setupPressHighlight()
@@ -223,7 +226,7 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
                     intArrayOf(android.R.attr.state_pressed),
                     borderedKeyBackgroundDrawable(
                         Color.TRANSPARENT, theme.keyShadowColor,
-                        radius, dp(2), hMargin, vMargin
+                        radius, dp(2), hMargin, vMargin, def.splitCorner
                     )
                 )
             }
@@ -245,6 +248,11 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
 
     private fun highlightShape(): (Path, Rect) -> Unit {
         val r = radius
+        if (bordered && def.splitCorner != KeyFrame.ALL) {
+            val h = hMargin
+            val v = vMargin
+            return { path, b -> path.addRound(b.left + h, b.top + v, b.right - h, b.bottom - v, r, def.splitCorner) }
+        }
         val f = def.frame ?: return insetRoundShape(hMargin, vMargin, if (bordered) r else 0f)
         val l = dp(f.left).roundToInt()
         val t = dp(f.top).roundToInt()
@@ -255,7 +263,7 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
 
     private fun highlightMaskDrawable(@ColorInt color: Int): Drawable {
         def.frame?.let { return frameDrawable(it, color) }
-        return if (bordered) insetRadiusDrawable(hMargin, vMargin, radius, color)
+        return if (bordered) frameDrawable(hMargin, vMargin, hMargin, vMargin, radius, def.splitCorner, color)
         else InsetDrawable(ColorDrawable(color), hMargin, vMargin, hMargin, vMargin)
     }
 

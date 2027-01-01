@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.viewModels
@@ -36,6 +37,7 @@ import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.ui.main.settings.category.SettingsCategory
+import org.fcitx.fcitx5.android.ui.main.settings.category.TryKeyboardBar
 import org.fcitx.fcitx5.android.ui.setup.SetupActivity
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
@@ -155,6 +157,7 @@ open class MainActivity : AppCompatActivity() {
                 // 左边就有分类列表，右边第一层不用再返回
                 supportActionBar?.setDisplayHomeAsUpEnabled(!(twoPane && underHome))
                 val category = SettingsCategory.entries.firstOrNull { dest.hasRoute(it.route()::class) }
+                    ?: if (dest.hasRoute<SettingsRoute.KeyboardLanguageDetail>()) SettingsCategory.Languages else null
                 if (category != null || underHome) openCategory = category
                 sidebar?.showSelected(openCategory)
             }
@@ -212,6 +215,21 @@ open class MainActivity : AppCompatActivity() {
         navController.navigate(category.route(highlightKey)) {
             popUpTo<SettingsRoute.Index> { inclusive = false }
         }
+    }
+
+    /** 双栏下从搜索结果直接打开指定二级路由，同时保持左侧分类高亮 */
+    fun showRouteInDetail(category: SettingsCategory, route: SettingsRoute) {
+        autoOpened = false
+        openCategory = category
+        sidebar?.showSelected(category)
+        navController.navigate(route) {
+            popUpTo<SettingsRoute.Index> { inclusive = false }
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (TryKeyboardBar.dispatchOutsideTouch(this, ev)) return true
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -289,7 +307,7 @@ open class MainActivity : AppCompatActivity() {
         halfwayAsked = true
         halfwayDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("上次恢复没有做完")
-            .setMessage("词库和剪贴板可能只换了一部分。可以换回恢复之前的样子，或者再恢复一次。")
+            .setMessage("词库和剪贴板可能未完全恢复。请撤销上次恢复或重新恢复备份。")
             .setPositiveButton("去处理") { _, _ ->
                 val host = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
                 host?.navController?.navigate(org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute.CategoryBackup("ifb_adv_undo_restore"))
@@ -334,9 +352,9 @@ open class MainActivity : AppCompatActivity() {
         gramDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("下载语法模型？")
             .setMessage(
-                "装上以后打整句更会选词。有两个可以选：万象模型最准，约 366 MB；Qwen 小模型省空间，约 20 MB，准确率接近。\n\n" +
-                        "下载后自动配置好，保存在应用内，以后升级 Ifboard 不用重新下载。" +
-                        "不下载也能正常打字，之后可以在「词库与联想」里随时下载。"
+                "语法模型用于优化整句候选。万象模型约 366 MB，Qwen 小模型约 20 MB。\n\n" +
+                        "下载后自动配置，应用升级时保留。" +
+                        "语法模型为可选项，可稍后在「词库与联想」中下载。"
             )
             .setPositiveButton("小模型") { _, _ -> download(org.fcitx.fcitx5.android.ifboard.GrammarModel.Kind.QWEN) }
             .setNeutralButton("万象") { _, _ -> download(org.fcitx.fcitx5.android.ifboard.GrammarModel.Kind.WANXIANG) }

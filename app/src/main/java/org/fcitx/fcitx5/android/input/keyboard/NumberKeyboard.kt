@@ -6,14 +6,26 @@ package org.fcitx.fcitx5.android.input.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePrefs
-import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.popup.PopupAction
+import org.fcitx.fcitx5.android.utils.setVerticalScrollbarThumbColor
 import splitties.dimensions.dp
 import splitties.views.imageResource
+import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
 class NumberKeyboard(
@@ -46,6 +58,21 @@ class NumberKeyboard(
         /** 左边符号条、右边一列的宽度；中间三列平分剩下的 */
         private const val LEFT = 0.15f
         private const val SIDE = 0.18f
+
+        /** 左侧符号栏：浮层滚动条不挤占宽度（居中）、细滚动条、适当加大符号字号 */
+        internal const val STRIP_SCROLLBAR_STYLE = View.SCROLLBARS_INSIDE_OVERLAY
+        internal const val STRIP_SCROLLBAR_WIDTH_DP = 2f
+        internal const val STRIP_SYMBOL_TEXT_SIZE_DP = 28f
+        private const val STRIP_SCROLLBAR_ALPHA = 0x55
+
+        internal fun stripInkHorizontalPadding(advanceWidth: Float, inkLeft: Int, inkRight: Int): Pair<Int, Int> {
+            if (inkRight <= inkLeft || advanceWidth <= 0f) return 0 to 0
+            val shift = (advanceWidth / 2f - (inkLeft + inkRight) / 2f).toInt()
+            return maxOf(0, shift * 2) to maxOf(0, -shift * 2)
+        }
+
+        internal fun stripScrollbarThumbColor(textColor: Int): Int =
+            (textColor and 0x00FFFFFF) or (STRIP_SCROLLBAR_ALPHA shl 24)
 
         fun layoutFor(widePunct: Boolean) = if (widePunct) WideLayout else ClassicLayout
 
@@ -81,14 +108,14 @@ class NumberKeyboard(
             )
         )
 
-        /** Gboard 的排法：底排多放「!?#」和「=」，逗号句号窄一些 */
+        /** Gboard 的排法：底排多放「!?#」和「=」，逗号句号窄一些；退格放在右上角，和宽标点布局一致 */
         val ClassicLayout: List<List<KeyDef>> = listOf(
             listOf(
                 SpacerKey(),
                 NumPadKey("1", 0xffb1, 30f, 0f),
                 NumPadKey("2", 0xffb2, 30f, 0f),
                 NumPadKey("3", 0xffb3, 30f, 0f),
-                NumPadKey("%", 0x25, 26f, 0.15f, KeyDef.Appearance.Variant.Alternative),
+                BackspaceKey(),
             ),
             listOf(
                 SpacerKey(),
@@ -102,7 +129,7 @@ class NumberKeyboard(
                 NumPadKey("7", 0xffb7, 30f, 0f),
                 NumPadKey("8", 0xffb8, 30f, 0f),
                 NumPadKey("9", 0xffb9, 30f, 0f),
-                BackspaceKey()
+                NumPadKey("%", 0x25, 26f, 0.15f, KeyDef.Appearance.Variant.Alternative)
             ),
             listOf(
                 LayoutSwitchKey("返回", TextKeyboard.Name, LEFT, KeyDef.Appearance.Variant.Alternative),
@@ -141,10 +168,11 @@ class NumberKeyboard(
 
     private val strip by lazy {
         val radius = dp(keyRadiusPrefDp())
-        val column = android.widget.LinearLayout(context).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
-        val scroll = object : android.widget.ScrollView(context) {
+        val scroll = object : ScrollView(context) {
             var cellHeight = 0
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
@@ -159,34 +187,40 @@ class NumberKeyboard(
         }.apply {
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = false
-            scrollBarStyle = android.view.View.SCROLLBARS_INSIDE_INSET
-            overScrollMode = android.view.View.OVER_SCROLL_NEVER
-            background = android.graphics.drawable.GradientDrawable().apply {
+            // 浮在内容上面不占宽度，避免右侧留白把整列符号挤偏左
+            scrollBarStyle = STRIP_SCROLLBAR_STYLE
+            scrollBarSize = dp(STRIP_SCROLLBAR_WIDTH_DP).roundToInt().coerceAtLeast(1)
+            setVerticalScrollbarThumbColor(stripScrollbarThumbColor(theme.altKeyTextColor))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            background = GradientDrawable().apply {
                 cornerRadius = radius
                 setColor(theme.altKeyBackgroundColor)
             }
             clipToOutline = true
-            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            addView(column, android.widget.FrameLayout.LayoutParams(-1, -2))
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            addView(column, FrameLayout.LayoutParams(-1, -2))
         }
         stripSymbols.forEach { sym ->
             column.addView(StripCell(context, theme) {
                 onAction(KeyAction.CommitAction(StripSymbols.typed(sym)))
             }.apply {
                 text = sym
-                textSize = 25.5f
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, STRIP_SYMBOL_TEXT_SIZE_DP)
+                val ink = Rect().also { paint.getTextBounds(sym, 0, sym.length, it) }
+                val (padLeft, padRight) = stripInkHorizontalPadding(paint.measureText(sym), ink.left, ink.right)
+                setPadding(padLeft, 0, padRight, 0)
                 shrinkLong()
-            }, android.widget.LinearLayout.LayoutParams(-1, dp(40)))
+            }, LinearLayout.LayoutParams(-1, dp(40)))
         }
         scroll
     }
 
-    private val stripRect = android.graphics.Rect()
+    private val stripRect = Rect()
     private var stripTouch = false
 
     private fun layoutStrip() {
-        val firstRowKey = (getChildAt(0) as? android.view.ViewGroup)?.getChildAt(0) as? KeyView ?: return
-        val thirdRowKey = (getChildAt(2) as? android.view.ViewGroup)?.getChildAt(0) as? KeyView ?: return
+        val firstRowKey = (getChildAt(0) as? ViewGroup)?.getChildAt(0) as? KeyView ?: return
+        val thirdRowKey = (getChildAt(2) as? ViewGroup)?.getChildAt(0) as? KeyView ?: return
         val me = IntArray(2).also { getLocationInWindow(it) }
         val a = IntArray(2).also { firstRowKey.getLocationInWindow(it) }
         val b = IntArray(2).also { thirdRowKey.getLocationInWindow(it) }
@@ -210,17 +244,17 @@ class NumberKeyboard(
         if (changed || strip.parent == null) post { layoutStrip() }
     }
 
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             stripTouch = strip.parent != null && stripRect.contains(ev.x.toInt(), ev.y.toInt())
         }
         if (stripTouch) {
             // hand the whole gesture to the strip: drag scrolls, tap types
-            val e = android.view.MotionEvent.obtain(ev)
+            val e = MotionEvent.obtain(ev)
             e.offsetLocation(-stripRect.left.toFloat(), -stripRect.top.toFloat())
             strip.dispatchTouchEvent(e)
             e.recycle()
-            if (ev.actionMasked == android.view.MotionEvent.ACTION_UP || ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL)
                 stripTouch = false
             return true
         }

@@ -38,19 +38,19 @@ public partial class MainWindow
         {
             SetRowAvailable(row, Hotkeys.Available(box.ActionId, s));
             var chord = Hotkeys.Get(box.Action, s, _rimePrefs);
-            box.Show(chord, chord != null && Host?.IsHotkeyBlocked(box.ActionId) == true ? "被另一个程序占用，换一个才能用" : null);
+            box.Show(chord, chord != null && Host?.IsHotkeyBlocked(box.ActionId) == true ? "快捷键已被其他程序占用" : null);
         }
         HotkeyClipSection.Visibility = Descend(HotkeyClipSection).Any(r => r.Visibility == Visibility.Visible)
             ? Visibility.Visible : Visibility.Collapsed;
 
         var clip = Hotkeys.Get(Hotkeys.Find(Hotkeys.Clip)!, s);
         ClipPanelRow.Hint = (clip is { } c ? $"按 {c} 打开，再按一次收起。" : "")
-                            + "列出最近复制的内容和固定的条目。按 Enter 粘贴，直接打字就能搜索。";
+                            + "输入文字搜索，按 Enter 粘贴。";
         var punct = _rimePrefs.AsciiPunctKey;
-        AsciiPunctRow.Hint = "关闭时打出 ，。？；打开后默认打出 , . ?。"
+        AsciiPunctRow.Hint = "关闭时使用中文标点，开启时使用英文标点。"
                              + (punct.Length > 0 ? $"随时可按 {punct} 临时切换。" : "");
         var menu = _rimePrefs.MenuKey;
-        KeepBothSchemasRow.Hint = (menu.Length > 0 ? $"打开后，按 {menu} 可以临时切换" : "打开后，可以在方案选单里临时切换（要先在「快捷键」里给方案选单设一个键）")
+        KeepBothSchemasRow.Hint = (menu.Length > 0 ? $"按 {menu} 临时切换" : "可通过方案选单临时切换，需先配置快捷键")
                                   + "：默认是全拼就留小鹤双拼，默认是其他方案就留全拼。";
         UpdateRowSeparators();
     }
@@ -90,8 +90,8 @@ public partial class MainWindow
             Host?.ApplyHotkeys(s, notify: false);
         }
         RefreshHotkeyUi();
-        if (action.Global) ShowToast(chord == null ? "已关掉这个快捷键" : $"已改成 {chord}");
-        if (chord is { } saved) box.SetMessage(freed != null ? $"原来给「{freed}」用的，它现在关着，已经让出来" : Caution(action, saved), error: false);
+        if (action.Global) ShowToast(chord == null ? "已禁用快捷键" : $"已设置为 {chord}");
+        if (chord is { } saved) box.SetMessage(freed != null ? $"原快捷键所属功能「{freed}」已关闭，现已释放" : Caution(action, saved), error: false);
         return null;
     }
 
@@ -99,9 +99,9 @@ public partial class MainWindow
     private static string? Caution(HotkeyAction action, Chord c)
     {
         if (action.Id == Hotkeys.Forget) return null; // 只在有候选词时生效
-        if (HotkeyBox.AltGrChar(c) is { } ch) return $"你的键盘用这组键打「{ch}」，以后会打不出来";
+        if (HotkeyBox.AltGrChar(c) is { } ch) return $"此组合键用于输入「{ch}」，设置后将无法输入该字符";
         if (c.Ctrl && !c.Alt && !c.Shift && c.Vk is >= 'A' and <= 'Z' && c != Chord.Parse(action.Default))
-            return $"别的软件里原来的 {c} 会用不了";
+            return $"其他应用将无法使用 {c}";
         return null;
     }
 

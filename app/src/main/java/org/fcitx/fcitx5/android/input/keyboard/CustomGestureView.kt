@@ -109,6 +109,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     /** 手指滑出按键、但离按下的位置没超过这么远时，仍算点按（像素） */
     var tapSlack = 0f
+    var letterWidth = 0f
+    private var keyDownTime = 0L
+    private fun slackAt(time: Long) = maxOf(tapSlack, GlideGate.quickTapSlack(time - keyDownTime, letterWidth))
     private var downX = 0f
     private var downY = 0f
 
@@ -147,10 +150,10 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
      * 后按下的键先松手了：把还按着的这个键先上屏，字母顺序才和按下的先后一致。
      * 正在长按、滑动的不算，返回 false。
      */
-    fun releaseEarly(): Boolean {
+    fun releaseEarly(time: Long): Boolean {
         if (!isPressed || releasedEarly || longPressTriggered || repeatStarted || swipeRepeatTriggered || gestureConsumed) return false
         if (swipeTotalX != 0 || swipeTotalY != 0) return false
-        if (touchMovedOutside && kotlin.math.hypot(swipeLastX - downX, swipeLastY - downY) > tapSlack) return false
+        if (touchMovedOutside && kotlin.math.hypot(swipeLastX - downX, swipeLastY - downY) > slackAt(time)) return false
         lastGestureCancelled = false
         isPressed = false
         dispatchGestureEvent(GestureType.Up, downX, downY)
@@ -198,6 +201,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isEnabled) return false
                 drawableHotspotChanged(x, y)
+                keyDownTime = event.eventTime
                 isPressed = true
                 InputFeedbacks.hapticFeedback(this)
                 InputFeedbacks.soundEffect(soundEffect)
@@ -240,7 +244,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 isPressed = false
                 InputFeedbacks.hapticFeedback(this, longPress = true, keyUp = true)
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)
-                val slipped = touchMovedOutside && kotlin.math.hypot(x - downX, y - downY) > tapSlack
+                val slipped = touchMovedOutside && kotlin.math.hypot(x - downX, y - downY) > slackAt(event.eventTime)
                 val shouldPerformClick = !(slipped ||
                         longPressTriggered ||
                         repeatStarted ||

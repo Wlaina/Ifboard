@@ -65,7 +65,7 @@ abstract class CategoryPreferenceFragment(
         val frame = listView?.parent as? FrameLayout ?: return
         val side = WarmPaperUi.dp(frame.context, 16f)
         frame.addView(
-            TryKeyboardBar(requireActivity()),
+            TryKeyboardBar(requireActivity(), listView),
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(side, 0, side, side) }
         )
     }

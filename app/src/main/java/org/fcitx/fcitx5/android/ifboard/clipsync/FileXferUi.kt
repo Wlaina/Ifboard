@@ -93,7 +93,7 @@ object XferNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         post(
-            ctx, id, builder(ctx, "收到 $peer 的文件", "$name（下载/Ifboard，点此打开）")
+            ctx, id, builder(ctx, "收到 $peer 的文件", "$name（下载/Ifboard，点击打开）")
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentIntent(pi)
                 .setAutoCancel(true)

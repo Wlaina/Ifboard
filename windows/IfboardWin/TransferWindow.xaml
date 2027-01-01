@@ -26,7 +26,7 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="设备" Style="{StaticResource CardTitleStyle}" Margin="6,2,0,2" />
                 <TextBlock DockPanel.Dock="Top" Style="{StaticResource HintTextStyle}" Margin="6,0,0,10" TextWrapping="Wrap"
-                           Text="手机弹出键盘或打开「传输文件」页时在线。离线设备也能发，连上后自动送达。" />
+                           Text="离线文件将在接收设备上线后发送。" />
                 <TextBlock DockPanel.Dock="Bottom" x:Name="SyncStatusText" Style="{StaticResource HintTextStyle}" Margin="6,10,0,0" TextWrapping="Wrap" />
                 <ListBox x:Name="DeviceList" Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -98,7 +98,7 @@
             <Border Grid.Row="1" x:Name="DropZone" CornerRadius="18" Padding="18,22" Margin="0,0,0,14"
                     Background="{DynamicResource WpCardBgBrush}" BorderBrush="{DynamicResource WpBorderStrongBrush}" BorderThickness="1.5">
                 <StackPanel HorizontalAlignment="Center">
-                    <TextBlock x:Name="DropHint" Text="把文件拖到这里发送" FontSize="15" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="DropHint" Text="拖入待发送文件" FontSize="15" HorizontalAlignment="Center" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
                         <Button x:Name="PickButton" Content="选择文件…" Style="{StaticResource BrandButtonStyle}" Click="PickButton_Click" />
                         <Button x:Name="SendStagedButton" Content="发送" Style="{StaticResource GhostButtonStyle}" Margin="10,0,0,0"
@@ -111,7 +111,7 @@
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="传输记录" Style="{StaticResource CardTitleStyle}" Margin="2,2,0,6" />
                     <TextBlock DockPanel.Dock="Top" x:Name="EmptyHint" Style="{StaticResource HintTextStyle}" Margin="2,0,0,0"
-                               Text="还没有传输。收到的文件存在「下载\Ifboard」。" />
+                               Text="暂无传输记录。保存位置：下载\Ifboard" />
                     <ListBox x:Name="XferList" Background="Transparent" BorderThickness="0"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="XferList_MouseDoubleClick">
                         <ListBox.ItemContainerStyle>

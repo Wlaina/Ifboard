@@ -19,8 +19,8 @@ public sealed class PairingWindow : Window
         var hasRelay = invite.Contains('@');
         var w = new PairingWindow(hasRelay ? "本机配对信息" : "本机配对码", owner);
         w.AddText(hasRelay
-            ? "在其他设备的「Ifboard → 同步 → 输入配对信息」里粘贴下面这串内容，配对码和中转地址会一次填好。\n它就是同步的钥匙：不要截图分享、不要发给别人。"
-            : "在其他设备的「Ifboard → 同步 → 输入配对信息」里输入下面这串字符。\n它就是同步的钥匙：不要截图分享、不要发给别人。");
+            ? "在另一台设备上选择「输入配对信息」，粘贴配对码和中转地址。\n配对信息仅限本人设备使用，请勿分享。"
+            : "在另一台设备上选择「输入配对信息」并输入配对码。\n配对信息仅限本人设备使用，请勿分享。");
         var box = w.CodeBox(invite, readOnly: true, wide: hasRelay);
         w.AddText($"钥匙指纹：{fingerprint}（各设备显示的指纹相同，才说明配对成功）", muted: true);
         var copyHint = w.AddText("", muted: true);
@@ -30,7 +30,7 @@ public sealed class PairingWindow : Window
         {
             if (ClipboardSyncService.CopySensitiveText(invite))
             {
-                copyHint.Text = "已复制（不会记入剪贴板历史，也不会同步到其他设备）";
+                copyHint.Text = "已复制，不记录、不参与同步";
                 copyHint.Foreground = (Brush)w.FindResource("WpSageBrush");
             }
             else
@@ -62,12 +62,12 @@ public sealed class PairingWindow : Window
     {
         Func<bool>? join = null;
         var w = new PairingWindow("输入配对信息", owner);
-        w.AddText("把其他设备上看到的配对信息粘贴到这里，或者点「用手机扫这台」，让已经设置好的手机来扫码。\n支持「配对码@中转地址」（一次填好两样），也支持只填 24 位配对码（不区分大小写，横线可省略）。");
+        w.AddText("粘贴配对信息或使用已配对的手机扫码。\n支持完整配对信息或 24 位配对码，不区分大小写，可省略连字符。");
         var box = w.CodeBox("", readOnly: false, wide: true);
         var err = w.AddText("", muted: true);
         SyncInvite.Parsed? result = null;
         w.AddButtons(
-            ("用手机扫这台", false, () => { join = () => JoinWindow.ShowCode(owner, gives: false); w.DialogResult = false; }),
+            ("显示二维码", false, () => { join = () => JoinWindow.ShowCode(owner, gives: false); w.DialogResult = false; }),
             ("取消", false, () => w.DialogResult = false),
             ("确定", true, () =>
             {
@@ -82,7 +82,7 @@ public sealed class PairingWindow : Window
                 if (parsed == null)
                 {
                     err.Text = SyncInvite.IsDeviceId(box.Text)
-                        ? "这是设备号，不是配对信息。请在那台设备上点「复制配对信息」，再粘贴到这里。"
+                        ? "设备号无法用于配对。请在另一台设备上选择「复制配对信息」。"
                         : "格式不对：应为 24 位配对码，或「配对码@中转地址」。";
                     err.Foreground = (Brush)w.FindResource("WpErrorBrush");
                     return;

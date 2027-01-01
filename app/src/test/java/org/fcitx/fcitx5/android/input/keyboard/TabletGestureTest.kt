@@ -35,6 +35,21 @@ class TabletGestureTest {
     }
 
     @Test
+    fun noop_split_or_merge_does_not_cancel_overlapping_typing() {
+        // 未分体时双拇指相向靠拢去够中间 t/y/h/g，不应触发无效 Merge 取消按键
+        val unsplit = pad().apply { splitActive = false }
+        assertEquals(Result.Ignore, unsplit.move(330f, 102f, 470f, 98f))
+        // 未分体时双指向外拉开仍正常分体
+        val unsplitSpread = pad().apply { splitActive = false }
+        assertEquals(Result.Split, unsplitSpread.move(270f, 102f, 530f, 98f))
+        // 已分体时双指向外拉开不应触发无效 Split 取消按键，向内捏拢仍正常合并
+        val split = pad().apply { splitActive = true }
+        assertEquals(Result.Ignore, split.move(270f, 102f, 530f, 98f))
+        val splitPinch = pad().apply { splitActive = true }
+        assertEquals(Result.Merge, splitPinch.move(330f, 102f, 470f, 98f))
+    }
+
+    @Test
     fun after_split_the_same_touch_does_nothing_else() {
         val p = pad()
         assertEquals(Result.Split, p.move(270f, 100f, 530f, 100f))

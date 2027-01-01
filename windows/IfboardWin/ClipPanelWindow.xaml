@@ -119,7 +119,7 @@
                         <TextBlock Text="剪贴板" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource WpTextBrush}" />
                         <TextBlock x:Name="StatusText" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                     </StackPanel>
-                    <TextBox Grid.Column="1" x:Name="SearchBox" Tag="直接打字就能搜索" VerticalAlignment="Center"
+                    <TextBox Grid.Column="1" x:Name="SearchBox" Tag="输入文字搜索" VerticalAlignment="Center"
                              Style="{StaticResource WarmTextBoxStyle}" TextChanged="SearchBox_TextChanged" PreviewMouseDown="SearchBox_PreviewMouseDown" />
                     <Button Grid.Column="2" x:Name="SyncButton" Content="立即同步" Style="{StaticResource GhostButtonStyle}" Margin="10,0,0,0"
                             VerticalAlignment="Center" Click="SyncButton_Click" Focusable="False" />
@@ -135,7 +135,7 @@
                             <Button x:Name="ClearButton" Content="清空" HorizontalAlignment="Right" Style="{StaticResource ClipRowButton}" Click="ClearButton_Click" />
                         </Grid>
                         <Grid>
-                            <TextBlock x:Name="EmptyHint" Text="还没有记录。电脑和手机上复制的内容会出现在这里。" FontSize="13"
+                            <TextBlock x:Name="EmptyHint" Text="暂无剪贴板记录" FontSize="13"
                                        Foreground="{DynamicResource WpMutedBrush}" TextWrapping="Wrap" Margin="4,8" />
                             <ListBox x:Name="List" Style="{StaticResource ClipList}" MouseLeftButtonUp="List_MouseLeftButtonUp" MouseRightButtonUp="List_MouseRightButtonUp" />
                         </Grid>

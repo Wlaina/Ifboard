@@ -205,23 +205,23 @@ class SyncSetupActivity : AppCompatActivity() {
             "让手机、电脑和平板互通剪贴板、词库和文件。大约要 5 分钟。"
         )
         if (ClipSync.isPaired()) {
-            ui.card(column, "再加一台设备", "新设备扫一下二维码就能加入，也可以复制配对信息") { go(Step.Done) }
-            ui.card(column, "修改同步方式", "现在用的是 ${SyncPlan.method().label}。换方式不会删掉已经填好的内容，配对信息也不变") { go(Step.Method) }
-            ui.card(column, "加入别的设备", "改用另一台设备的配对信息，本机原来的配对会失效") { go(Step.Join) }
+            ui.card(column, "添加设备", "扫码或复制配对信息") { go(Step.Done) }
+            ui.card(column, "修改同步方式", "当前方式：${SyncPlan.method().label}。切换后保留已有配置和配对信息。") { go(Step.Method) }
+            ui.card(column, "加入已有同步组", "改用另一台设备的配对信息，本机原来的配对会失效") { go(Step.Join) }
         } else {
-            ui.card(column, "这是第一台设备", "从头设置。之后别的设备扫一下二维码就能加入") { go(Step.Method) }
-            ui.card(column, "我已经在别的设备上设置过", "扫那台设备上的二维码，或者粘贴配对信息") { go(Step.Join) }
+            ui.card(column, "这是第一台设备", "完成配置后可扫码添加其他设备") { go(Step.Method) }
+            ui.card(column, "已有同步设备", "扫那台设备上的二维码，或者粘贴配对信息") { go(Step.Join) }
         }
     }
 
     private fun join() {
         ui.heading(
-            column, "加入别的设备",
-            "在已经设置好的设备上打开「同步与传输 → 同步设置向导 → 再加一台设备」，然后选一种办法。"
+            column, "加入已有同步组",
+            "在已经设置好的设备上打开「同步与传输 → 同步向导 → 添加设备」，然后选一种办法。"
         )
-        ui.card(column, "扫一扫", "扫那台设备上的二维码，不用打字。画面只在这台手机上认码，不保存") { join.launch(JoinActivity.scan(this)) }
-        ui.card(column, "让那台手机来扫这台", "在这里显示二维码，用那台手机扫") { join.launch(JoinActivity.show(this, gives = false)) }
-        ui.label(column, "也可以把那里的配对信息复制过来，粘贴到这里。只有 24 位配对码也行。")
+        ui.card(column, "扫一扫", "扫描已配对设备的二维码。图像仅在本机识别，不保存。") { join.launch(JoinActivity.scan(this)) }
+        ui.card(column, "显示本机二维码", "供另一台设备扫描") { join.launch(JoinActivity.show(this, gives = false)) }
+        ui.label(column, "粘贴配对信息或 24 位配对码。")
         val edit = ui.edit(column, "配对信息", secret = true)
         pasteButton(edit)
         val status = ui.status(column)
@@ -232,7 +232,7 @@ class SyncSetupActivity : AppCompatActivity() {
             }
             val info = SyncInvite.parse(edit.text.toString())
             if (info == null && SyncInvite.isDeviceId(edit.text.toString())) {
-                ui.show(status, "这是设备号，不是配对信息。请在那台设备上点「复制配对信息」，再粘贴到这里", error = true)
+                ui.show(status, "设备号无法用于配对。请在另一台设备上选择「复制配对信息」。", error = true)
             } else if (info == null) {
                 ui.show(status, "内容不对。应该是 24 位字母和数字，后面可能还带着 @ 和一个网址", error = true)
             } else {
@@ -240,7 +240,7 @@ class SyncSetupActivity : AppCompatActivity() {
                 if (relay != null) run(status) {
                     ui.show(status, "正在连接…")
                     val up = withContext(Dispatchers.IO) { RelayDeployer("", ByteArray(0), http).isUp(relay) }
-                    check(up) { "连不上配对信息里的中转地址，什么都没有改。检查网络后再试一次" }
+                    check(up) { "无法连接中转服务器，原配置已保留。请检查网络后重试。" }
                     pendingCode = info.code
                     use(if (SyncInvite.isSelfHosted(relay)) SyncPlan.Method.SelfHosted else SyncPlan.Method.Cloudflare, relay)
                     go(Step.Backup)
@@ -259,34 +259,34 @@ class SyncSetupActivity : AppCompatActivity() {
 
     private fun method() {
         val now = SyncPlan.method().takeIf { ClipSync.isPaired() }
-        ui.heading(column, "用什么来同步？", "这是主同步方式，以后可以换。连通之后才会换过去。")
+        ui.heading(column, "主同步方式", "连接成功后生效，可随时更改。")
         fun option(m: SyncPlan.Method, title: String, note: String, onClick: () -> Unit) {
             val card = ui.card(column, if (m == now) "$title · 正在用" else title, note, onClick)
             if (m == now) ui.select(card, true)
         }
         option(
             SyncPlan.Method.Cloudflare, "Cloudflare（推荐）",
-            "复制后一两秒就到其他设备，词库和设置也走这里。用你自己的免费账号，下一步教你开通"
+            "支持剪贴板、词库和设置同步，需使用个人免费账号部署"
         ) {
             // 以前填过地址的，直接检查那个地址就行
             go(if (SyncPlan.relayFilled()) Step.Address else Step.Cloudflare)
         }
         option(
             SyncPlan.Method.SelfHosted, "自建中继服务器",
-            "使用自己部署的 Ifboard 中继，跨网络同步剪贴板、词库、设置和文件"
+            "通过自建中转服务器跨网络同步剪贴板、词库、设置和文件"
         ) { go(Step.SelfHosted) }
         option(
             SyncPlan.Method.OneDrive, "OneDrive",
-            "有微软账号就能用，登录一下就好。只能看到 Ifboard 自己的文件夹，剪贴板大约 20 秒到"
+            "使用微软账号登录，仅访问 Ifboard 文件夹。剪贴板同步约需 20 秒。"
         ) { go(Step.OneDrive) }
         option(
             SyncPlan.Method.WebDav, "WebDAV",
-            "Koofr、坚果云，或者你自己搭的 Nextcloud、群晖。" +
-                "中国大陆的网络常常打不开 Cloudflare 的免费地址，可以选这个配坚果云"
+            "支持 Koofr、坚果云、Nextcloud 和群晖等服务。" +
+                "无法访问 Cloudflare 时可选用坚果云"
         ) { go(Step.WebDav) }
         option(
             SyncPlan.Method.Lan, "只在同一个 Wi-Fi 里用",
-            "不用注册任何账号。剪贴板和文件能互通，词库不同步"
+            "无需账号，仅传输剪贴板和文件"
         ) {
             use(SyncPlan.Method.Lan)
             go(Step.Done)
@@ -295,18 +295,18 @@ class SyncSetupActivity : AppCompatActivity() {
 
     private fun cloudflare() {
         ui.heading(column, "开通 Cloudflare 中转", "按顺序做三步。免费套餐就够用。")
-        ui.card(column, "1. 注册或登录 Cloudflare", "点这里打开网页。已经有账号就直接登录") {
+        ui.card(column, "1. 注册或登录 Cloudflare", "注册或登录") {
             open(RelayDeployer.SIGN_UP_URL)
         }
         ui.card(
             column, "2. 创建令牌",
-            "点这里打开，权限已经替你选好。在页面底部继续，创建令牌，然后复制它"
+            "在授权页确认预设权限，创建并复制令牌"
         ) { open(RelayDeployer.TOKEN_URL) }
-        ui.label(column, "3. 回到这里，粘贴令牌")
+        ui.label(column, "3. 粘贴令牌")
         val edit = ui.edit(column, "令牌", secret = true)
         pasteButton(edit)
         val status = ui.status(column)
-        ui.show(status, "令牌只在这次部署时使用，不会保存。")
+        ui.show(status, "令牌仅用于本次部署，不保存。")
         ui.button(column, "开始部署", primary = true) { deploy(edit, status) }
         ui.button(column, "我已经有中转地址", primary = false) { if (!busy) go(Step.Address) }
     }
@@ -328,7 +328,7 @@ class SyncSetupActivity : AppCompatActivity() {
             use(SyncPlan.Method.Cloudflare, url)
             edit.setText("")
             forgetClip(token)
-            ui.show(status, "部署好了，正在等新地址生效…（按返回可以不等）")
+            ui.show(status, "部署完成，正在等待地址生效…可返回")
             val probe = lifecycleScope.async { waitUntilUp(url) }
             waiting = probe
             probe.join()
@@ -340,7 +340,7 @@ class SyncSetupActivity : AppCompatActivity() {
     private suspend fun pick(accounts: List<RelayDeployer.Account>): RelayDeployer.Account =
         suspendCancellableCoroutine { c ->
             val dialog = AlertDialog.Builder(this)
-                .setTitle("部署到哪个账号？")
+                .setTitle("选择部署账号")
                 .setItems(accounts.map { it.name }.toTypedArray()) { _, i -> c.resume(accounts[i]) }
                 .setOnCancelListener { c.cancel() }
                 .create()
@@ -365,7 +365,7 @@ class SyncSetupActivity : AppCompatActivity() {
             if (selfHosted) "只填服务器域名，例如 relay.example.com。默认使用 HTTPS，验证通过后再填写访问密钥。"
             else "填已经部署好的地址，例如 https://ifboard-relay.xxx.workers.dev"
         )
-        if (!selfHosted && saved.isNotBlank()) ui.label(column, "上次填的地址还留着，点下面的按钮就能接着用。")
+        if (!selfHosted && saved.isNotBlank()) ui.label(column, "已保留上次使用的地址。")
         val value = if (selfHosted) verifiedServer ?: saved.substringBefore("/ifboard/") else saved
         val edit = ui.edit(column, if (selfHosted) "服务器域名" else "https://", value)
         if (selfHosted) pasteButton(edit)
@@ -374,7 +374,7 @@ class SyncSetupActivity : AppCompatActivity() {
             val raw = edit.text.toString().trim().trimEnd('/')
             val url = if (selfHosted) SyncInvite.serverOrigin(raw) else ClipRelay.normalize(raw)?.let { ClipRelay.web(it) }
             if (url == null || SyncInvite.isSelfHosted(url)) {
-                ui.show(status, if (selfHosted) "请只填写服务器域名，可带端口，不要附加路径或密钥。公网服务器必须用 HTTPS" else "请检查中继地址和所选同步方式", error = true)
+                ui.show(status, if (selfHosted) "请输入域名及可选端口，不含路径和密钥。公网服务器须使用 HTTPS。" else "请检查中继地址和所选同步方式", error = true)
             } else run(status) {
                 ui.show(status, "正在检查…")
                 val up = withContext(Dispatchers.IO) { RelayDeployer("", ByteArray(0), http).isUp(url, serverOnly = selfHosted) }
@@ -382,7 +382,7 @@ class SyncSetupActivity : AppCompatActivity() {
                     ui.show(status, "地址已变更，请重新验证")
                     return@run
                 }
-                check(up) { if (selfHosted) "未能验证 Ifboard 中继，请检查域名、网络和服务器版本" else "连不上这个地址，或者它不是 Ifboard 的中转" }
+                check(up) { if (selfHosted) "未能验证 Ifboard 中继，请检查域名、网络和服务器版本" else "地址不可用或中转服务不兼容" }
 
                 if (selfHosted) {
                     verifiedServer = url
@@ -428,8 +428,8 @@ class SyncSetupActivity : AppCompatActivity() {
         val main = SyncPlan.method()
         ui.heading(
             column, "再加一个备用？",
-            "主同步（${main.label}）" + (if (main == SyncPlan.Method.Lan) "不存词库和设置，加一个备用就能把它们也存下来。" else
-                "已经可以用了。加一个备用，哪天主同步连不上时会自动改走它，平时每周也会存一份。") + "可以不加。"
+            "主同步（${main.label}）" + (if (main == SyncPlan.Method.Lan) "当前方式不支持词库和设置，可添加备用同步。" else
+                "主同步不可用时自动切换至备用方式，平时每周备份一次。") + "可跳过。"
         )
         val now = SyncPlan.backup()
         fun option(m: SyncPlan.Method, note: String, step: Step) {
@@ -437,9 +437,9 @@ class SyncSetupActivity : AppCompatActivity() {
             val card = ui.card(column, if (m == now) "${m.label} · 正在用" else m.label, note) { go(step) }
             if (m == now) ui.select(card, true)
         }
-        option(SyncPlan.Method.OneDrive, "有微软账号就能用，登录一下就好", Step.BackupOneDrive)
-        option(SyncPlan.Method.WebDav, "Koofr、坚果云，或者自己搭的服务器", Step.BackupWebDav)
-        ui.button(column, if (now == null) "不用备用" else "保持现在这样", primary = true) { go(Step.Done) }
+        option(SyncPlan.Method.OneDrive, "使用微软账号登录", Step.BackupOneDrive)
+        option(SyncPlan.Method.WebDav, "支持 Koofr、坚果云及自建服务器", Step.BackupWebDav)
+        ui.button(column, if (now == null) "不使用备用同步" else "保持现在这样", primary = true) { go(Step.Done) }
         if (now != null) ui.button(column, "不再用备用", primary = false) {
             SyncPlan.setBackup(null)
             go(Step.Done)
@@ -477,7 +477,7 @@ class SyncSetupActivity : AppCompatActivity() {
         }
         cards[Dav.Koofr] = ui.card(column, "Koofr", "欧洲的网盘，免费 10 GB") { choose(Dav.Koofr) }
         cards[Dav.Nut] = ui.card(column, "坚果云", "中国大陆用起来快，免费版每月有流量限制") { choose(Dav.Nut) }
-        cards[Dav.Custom] = ui.card(column, "自定义", "Nextcloud、群晖、自己搭的服务器，或者别家支持 WebDAV 的网盘") { choose(Dav.Custom) }
+        cards[Dav.Custom] = ui.card(column, "自定义", "支持 Nextcloud、群晖及其他 WebDAV 服务") { choose(Dav.Custom) }
         guide = ui.label(column, "")
         site = ui.button(column, "打开网页", primary = false) {
             open(if (kind == Dav.Nut) "https://www.jianguoyun.com/" else "https://app.koofr.net/")
@@ -530,7 +530,7 @@ class SyncSetupActivity : AppCompatActivity() {
     private suspend fun confirmPlain(): Boolean = suspendCancellableCoroutine { c ->
         val dialog = AlertDialog.Builder(this)
             .setTitle("这个地址没有加密")
-            .setMessage("http 会把账号和密码原样发出去，同一个网络里的人可能看到。只在你自己家里的网络用。")
+            .setMessage("HTTP 明文传输账号和密码，局域网内其他用户可能获取。建议使用 HTTPS。")
             .setPositiveButton("仍然使用") { _, _ -> c.resume(true) }
             .setNegativeButton("取消") { _, _ -> c.resume(false) }
             .setOnCancelListener { c.resume(false) }
@@ -542,7 +542,7 @@ class SyncSetupActivity : AppCompatActivity() {
     private fun oneDrive(backup: Boolean) {
         ui.heading(
             column, if (backup) "备用：OneDrive" else "连接 OneDrive",
-            "内容放在 OneDrive 的「应用」文件夹里，Ifboard 看不到你的其他文件。"
+            "仅访问 OneDrive「应用」目录下的 Ifboard 文件夹。"
         )
         val logged = CloudDrive.isLoggedIn()
         val status: TextView
@@ -557,7 +557,7 @@ class SyncSetupActivity : AppCompatActivity() {
                 }
             }
         } else {
-            ui.label(column, "点下面的按钮会打开微软的网页，验证码已经替你复制好，粘贴进去再登录。完成后回到这里。")
+            ui.label(column, "验证码已复制。请在微软授权页粘贴验证码并登录，然后返回。")
             status = ui.status(column)
         }
         ui.button(column, if (logged) "换一个账号" else "登录微软账号", primary = !logged) {
@@ -565,7 +565,7 @@ class SyncSetupActivity : AppCompatActivity() {
                 ui.show(status, "正在申请验证码…")
                 val code = withContext(Dispatchers.IO) { CloudDrive.beginLogin() }
                 clipboard.setPrimaryClip(ClipData.newPlainText("OneDrive", code.userCode))
-                ui.show(status, "验证码 ${code.userCode}（已复制），等你在网页上登录…（按返回可以取消）")
+                ui.show(status, "验证码 ${code.userCode}（已复制），等待网页登录…返回可取消")
                 open(code.uri)
                 CloudDrive.completeLogin(code)
                 finishMethod(SyncPlan.Method.OneDrive, backup)
@@ -588,24 +588,24 @@ class SyncSetupActivity : AppCompatActivity() {
         val main = SyncPlan.method()
         val backup = SyncPlan.backup()
         ui.heading(
-            column, "设置好了",
+            column, "配置完成",
             "主同步：${main.label}\n备用：${backup?.label ?: "没有设置"}"
         )
         ClipSync.pairingCode()?.let { code ->
             val invite = SyncInvite.format(code, ClipSync.relayUrl()?.let { ClipRelay.web(it) })
-            ui.label(column, "再加一台设备")
-            ui.card(column, "显示二维码", "新手机扫一下就能加入，扫完还能把设置搬过去") { startActivity(JoinActivity.show(this, gives = true)) }
-            ui.card(column, "扫一扫", "新电脑、新手机上也能显示二维码，用这台来扫") { startActivity(JoinActivity.scan(this)) }
-            ui.label(column, "扫不了的，在新设备上打开 Ifboard 的同步设置向导，选「我已经在别的设备上设置过」，粘贴下面的配对信息。" +
+            ui.label(column, "添加设备")
+            ui.card(column, "显示二维码", "新设备扫码后可迁移设置") { startActivity(JoinActivity.show(this, gives = true)) }
+            ui.card(column, "扫一扫", "扫描新设备显示的二维码") { startActivity(JoinActivity.scan(this)) }
+            ui.label(column, "也可在新设备的「同步向导」中选择「已有同步设备」，粘贴配对信息。" +
                 if (main == SyncPlan.Method.WebDav || main == SyncPlan.Method.OneDrive) "然后在那台设备上也选 ${main.label}，登录同一个账号。" else "")
             ui.card(column, "配对信息", invite)
             ui.button(column, "复制配对信息", primary = true) { copySecret(this, invite) }
-            ui.label(column, "拿到它的人能看到你同步的内容，只发给自己的设备。")
+            ui.label(column, "配对信息可用于访问同步内容，请勿外泄。")
         }
-        ui.label(column, "要同步什么")
+        ui.label(column, "同步内容")
         ui.toggle(column, "剪贴板", "复制的文字和图片互通", ClipSync.isEnabled()) { ClipSync.setEnabled(it) }
         if (IfboardSync.configured(this)) {
-            ui.toggle(column, "自动同步词库和设置", "默认每天一次，时间和次数可以在「同步与传输」里改", sp.getBoolean("ifb_auto_sync_daily", true)) {
+            ui.toggle(column, "自动同步词库和设置", "默认每天一次，可在「同步与传输」中调整", sp.getBoolean("ifb_auto_sync_daily", true)) {
                 sp.edit { putBoolean("ifb_auto_sync_daily", it) }
             }
         }

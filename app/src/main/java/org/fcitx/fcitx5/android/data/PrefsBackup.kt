@@ -22,7 +22,7 @@ object PrefsBackup {
         "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used",
         "ifb_webdav_last", "ifb_sync_last_via", "ifb_sync_last_backup", "ifb_cf_store_migrated",
         "ifb_device_type", "ifb_tablet_split", "ifb_landscape_split", "ifb_glide_default", "ifb_glide_auto"
-    )
+    ) + ImportedDictBackup.LOCAL_ONLY_PREF_KEYS
 
     /** 用哪种方式同步、地址和账号：要和本机的配对、密码对得上，所以是一整组 */
     private val syncKeys = setOf(
@@ -37,16 +37,40 @@ object PrefsBackup {
     /** 能随备份带走的私有项里，本来就是明文的那几个；配对码和 WebDAV 密码要先解密，另外处理 */
     val secretKeys = setOf("ifb_self_hosted_url", "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used")
 
-    /** 连同步也换成备份里的时，本机还要留着自己的：设备号不能和原来那台一样，其余和这台的屏幕有关 */
+    /** 连同步也换成备份里的时，本机还要留着自己的：设备号不能和原来那台一样，其余和这台的屏幕及导入词库开关有关 */
     private val deviceKeys = setOf(
         "ifb_clip_sync_id", "ifb_clip_last_ts",
         "ifb_device_type", "ifb_tablet_split", "ifb_landscape_split", "ifb_glide_default", "ifb_glide_auto"
-    )
+    ) + ImportedDictBackup.LOCAL_ONLY_PREF_KEYS
+
+    private val unsafeXmlDecl = Regex("<!\\s*(DOCTYPE|ENTITY)\\b", RegexOption.IGNORE_CASE)
 
     fun isPrivate(key: String) = key in keys
 
-    private fun parse(bytes: ByteArray): Document =
-        DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(bytes.inputStream())
+    private fun parse(bytes: ByteArray): Document {
+        if (bytes.size > ImportedDictBackup.MAX_PREFS_XML_BYTES) {
+            throw SecurityException("设置文件超出大小限制")
+        }
+        val text = bytes.toString(Charsets.UTF_8)
+        if (unsafeXmlDecl.containsMatchIn(text)) {
+            throw SecurityException("设置文件包含不安全的 XML 声明")
+        }
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            // JAXP 默认关闭 XInclude。部分 Android 实现连显式设置 false 都会抛异常。
+            runCatching { isXIncludeAware = false }
+            isExpandEntityReferences = false
+            runCatching { setFeature("http://javax.xml.XMLConstants/feature/secure-processing", true) }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "") }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "") }
+        }
+        val doc = factory.newDocumentBuilder().parse(bytes.inputStream())
+        require(doc.documentElement?.tagName == "map") { "设置文件格式无效" }
+        return doc
+    }
 
     private fun Document.items(): List<Element> {
         val nodes = documentElement.childNodes
@@ -54,7 +78,12 @@ object PrefsBackup {
     }
 
     private fun Document.bytes(): ByteArray = ByteArrayOutputStream().also {
-        TransformerFactory.newInstance().newTransformer().transform(DOMSource(this), StreamResult(it))
+        val tf = TransformerFactory.newInstance().apply {
+            runCatching { setFeature("http://javax.xml.XMLConstants/feature/secure-processing", true) }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "") }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalStylesheet", "") }
+        }
+        tf.newTransformer().transform(DOMSource(this), StreamResult(it))
     }.toByteArray()
 
     private fun Document.dropPrivate() =

@@ -153,6 +153,7 @@ public partial class MainWindow : Window
             // 同步与剪贴板总开关
             SyncFeatureCheck.IsChecked = _settings.SyncFeatureEnabled;
             ClipboardFeatureCheck.IsChecked = _settings.ClipboardFeatureEnabled;
+            BackupImportedDictsCheck.IsChecked = _settings.BackupImportedDicts;
 
             // 自动同步间隔下拉选项（仅首次填充）
             if (AutoSyncIntervalCombo.Items.Count == 0)
@@ -206,6 +207,7 @@ public partial class MainWindow : Window
             // 输入方案（五类折叠分组）
             _selectedPrimarySchema = _rimePrefs.PrimarySchema;
             BuildSchemaChoices(_rimePrefs.PrimarySchema);
+            RefreshImportedPacksRow();
             RefreshPinyinDictUi();
             KeepBothSchemasCheck.IsChecked = _rimePrefs.KeepBothSchemas;
             PageSize5Radio.IsChecked = _rimePrefs.PageSize <= 5;
@@ -225,6 +227,7 @@ public partial class MainWindow : Window
             FuzzyInIngCheck.IsChecked = _rimePrefs.FuzzyInIng;
             FuzzyIanIangCheck.IsChecked = _rimePrefs.FuzzyIanIang;
             FuzzyUanUangCheck.IsChecked = _rimePrefs.FuzzyUanUang;
+            FuzzyPreferOriginalCheck.IsChecked = _rimePrefs.FuzzyPreferOriginal;
 
             KeepRawFlypyCheck.IsChecked = _rimePrefs.KeepRawFlypyPreedit;
             ShiftOffRadio.IsChecked = !_rimePrefs.ShiftLeftSwitch && !_rimePrefs.ShiftRightSwitch;
@@ -256,6 +259,7 @@ public partial class MainWindow : Window
             AnimatedGlowCheck.IsChecked = _settings.AnimatedBackground;
 
             BindSkinSizes();
+            BindPreeditPosition();
             FillFontCombo();
             _ = LoadFontChoicesAsync();
             _ = RefreshSkinListRowAsync();
@@ -283,13 +287,13 @@ public partial class MainWindow : Window
         var hasMs = await RimeProcessService.IsMicrosoftPinyinPresentAsync();
         if (hasMs)
         {
-            MsPinyinRow.Hint = "系统里还留着微软拼音，它会和 Ctrl+Space、Win+Space 抢中文状态，建议移除。";
+            MsPinyinRow.Hint = "检测到微软拼音，切换快捷键可能冲突。";
             RemoveMsPinyinBtn.IsEnabled = true;
             RemoveMsPinyinBtn.Content = "移除微软拼音";
         }
         else
         {
-            MsPinyinRow.Hint = "简体中文下只剩 Ifboard 一个输入法，切换不会冲突。";
+            MsPinyinRow.Hint = "简体中文仅保留 Ifboard。";
             RemoveMsPinyinBtn.IsEnabled = false;
             RemoveMsPinyinBtn.Content = "已移除";
         }
@@ -372,10 +376,10 @@ public partial class MainWindow : Window
     /// <summary>左边最上面那一行：引擎在不在跑，剪贴板同步到哪一步</summary>
     private void RefreshHomeRow()
     {
-        var problem = Paths.FindEngine() == null ? "输入引擎没有装好"
+        var problem = Paths.FindEngine() == null ? "输入引擎安装不完整"
             : RimeProcessService.IsEngineRunning() ? null : "输入法没有运行";
         HomeTitleText.Text = problem ?? "输入法已就绪";
-        HomeNoteText.Text = problem != null ? "去「兼容与排查」重启一下"
+        HomeNoteText.Text = problem != null ? "请在「兼容与排查」中重启输入引擎"
             : Features.ClipSyncActive(_settings) ? $"剪贴板同步：{ShortClipStatus(ClipboardSyncService.Status)}" : "启动、任务栏和试打";
         HomeNoteText.ToolTip = HomeNoteText.Text;
     }
@@ -501,7 +505,7 @@ public partial class MainWindow : Window
             SearchResults.Children.Add(item);
         }
         if (hits.Count > 0) return;
-        var empty = new TextBlock { Text = "没有找到，换个说法试试", FontSize = 13, Margin = new Thickness(10, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var empty = new TextBlock { Text = "未找到相关设置", FontSize = 13, Margin = new Thickness(10, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
         empty.SetResourceReference(TextBlock.ForegroundProperty, "WpMutedBrush");
         SearchResults.Children.Add(empty);
     }
@@ -652,10 +656,14 @@ public partial class MainWindow : Window
         QuickDeployBtn.IsEnabled = enabled;
         ImportSchemaBtn.IsEnabled = enabled;
         SyncNowBtn.IsEnabled = enabled;
+        SyncImportedDictsNowBtn.IsEnabled = enabled;
+        SyncUserDictsShortcutBtn.IsEnabled = enabled;
+        ImportedDictSyncCheck.IsEnabled = enabled;
         TestDavBtn.IsEnabled = enabled;
         TestOneDriveBtn.IsEnabled = enabled;
         BakDavSaveBtn.IsEnabled = enabled;
         BakOneDriveTestBtn.IsEnabled = enabled;
+        BackupImportedDictsCheck.IsEnabled = enabled;
         ExportLocalBackupBtn.IsEnabled = enabled;
         ImportLocalBackupBtn.IsEnabled = enabled;
         BackupCloudBtn.IsEnabled = enabled;
@@ -869,6 +877,143 @@ public partial class MainWindow : Window
         });
     }
 
+    internal List<string> CurrentEnabledSchemas()
+    {
+        var enabled = RimeConfigService.LoadEnabledSchemas();
+        return enabled.Count > 0 ? enabled : RimeConfigService.SchemaList(_rimePrefs);
+    }
+
+    private void RefreshImportedPacksRow()
+    {
+        var packs = SchemaPackService.ListImportedPacks();
+        SetRowAvailable(ImportedPacksRow, packs.Count > 0);
+        if (packs.Count > 0)
+        {
+            var enabledSet = new HashSet<string>(CurrentEnabledSchemas(), StringComparer.OrdinalIgnoreCase);
+            var enabledCount = packs.Sum(p => p.Schemas.Count(s => enabledSet.Contains(s)));
+            var names = string.Join("、", packs.Take(3).Select(p => p.Name));
+            if (packs.Count > 3) names += " 等";
+            ImportedPacksRow.Hint = enabledCount > 0
+                ? $"共 {packs.Count} 个方案包（{names}），当前已启用 {enabledCount} 套方案。"
+                : $"共 {packs.Count} 个方案包（{names}），当前未启用，可随时多选启用或安全整包移除。";
+        }
+        UpdateRowSeparators();
+    }
+
+    private void SyncSchemaStateFromDisk()
+    {
+        var enabled = RimeConfigService.LoadEnabledSchemas();
+        if (enabled.Count > 0)
+            RimeConfigService.ApplySchemaListToPrefs(enabled, _rimePrefs);
+
+        _isBindingUi = true;
+        try
+        {
+            _selectedPrimarySchema = _rimePrefs.PrimarySchema;
+            KeepBothSchemasCheck.IsChecked = _rimePrefs.KeepBothSchemas;
+            BuildSchemaChoices(_rimePrefs.PrimarySchema);
+            RefreshImportedPacksRow();
+        }
+        finally
+        {
+            _isBindingUi = false;
+        }
+    }
+
+    private async Task FlushPendingRimeChangesAsync()
+    {
+        if (!_rimePending) return;
+        _rimeApplyTimer.Stop();
+        await ApplyRimeNowAsync();
+    }
+
+    private async void ManageSchemaPacks_Click(object sender, RoutedEventArgs e)
+    {
+        await FlushPendingRimeChangesAsync();
+        new SchemaPackManagerWindow(this) { Owner = this }.ShowDialog();
+        SyncSchemaStateFromDisk();
+    }
+
+    internal async Task<string?> ApplyPackSchemaSelectionAsync(
+        SchemaPackService.ImportedPack pack,
+        HashSet<string> chosen)
+    {
+        await FlushPendingRimeChangesAsync();
+        string? error = null;
+        var ran = await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus($"正在更新「{pack.Name}」的启用方案…", isBusy: true, progressPercent: -1);
+                var outcome = SchemaPackService.UpdatePackEnabledSchemas(
+                    pack,
+                    chosen,
+                    fallbackCurrentEnabled: RimeConfigService.SchemaList(_rimePrefs));
+                if (!outcome.Ok)
+                {
+                    error = outcome.Error;
+                    SetStatus(error ?? "更新方案失败", isError: true);
+                    return;
+                }
+
+                await RimeProcessService.DeployOrThrowAsync();
+                SyncSchemaStateFromDisk();
+                var summary = chosen.Count > 0
+                    ? $"已启用「{pack.Name}」中的 {chosen.Count} 套方案"
+                    : $"已停用「{pack.Name}」中的全部方案";
+                SetStatus(summary, detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast(summary);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                SetStatus($"更新方案失败：{ex.Message}", isError: true);
+                ShowToast("更新方案失败", isError: true);
+            }
+        });
+        return ran ? error : "其他任务正在进行，请稍后重试";
+    }
+
+    internal Task<string?> DisablePackSchemasAsync(SchemaPackService.ImportedPack pack) =>
+        ApplyPackSchemaSelectionAsync(pack, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+    internal async Task<SchemaPackService.PackRemovalOutcome?> RemoveImportedPackAsync(string packId)
+    {
+        await FlushPendingRimeChangesAsync();
+        SchemaPackService.PackRemovalOutcome? outcome = null;
+        var ran = await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在安全移除方案包…", isBusy: true, progressPercent: -1);
+                var currentEnabled = CurrentEnabledSchemas();
+                outcome = await Task.Run(() => SchemaPackService.RemoveImportedPack(
+                    packId,
+                    currentEnabledOverride: currentEnabled));
+
+                if (!outcome.Ok)
+                {
+                    SetStatus(outcome.Error ?? "移除方案包失败", isError: true);
+                    ShowToast("移除失败，已回滚", isError: true);
+                    return;
+                }
+
+                await RimeProcessService.DeployOrThrowAsync();
+                SyncSchemaStateFromDisk();
+                var msg = $"已移除「{outcome.RemovedPackName}」（删 {outcome.DeletedFiles} / 还原 {outcome.RestoredFiles} / 留 {outcome.KeptFiles}）";
+                SetStatus(msg, detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast($"已移除「{outcome.RemovedPackName}」");
+            }
+            catch (Exception ex)
+            {
+                outcome = new SchemaPackService.PackRemovalOutcome("", [], Error: ex.Message);
+                SetStatus($"移除方案包失败：{ex.Message}", isError: true);
+                ShowToast("移除方案包失败", isError: true);
+            }
+        });
+        return ran ? outcome : null;
+    }
+
     private async void ImportSchema_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
@@ -878,21 +1023,63 @@ public partial class MainWindow : Window
         };
         if (dlg.ShowDialog(this) != true) return;
 
+        await FlushPendingRimeChangesAsync();
+
+        SchemaPackService.ImportPackResult? imported = null;
         await RunExclusiveAsync(async () =>
         {
             try
             {
                 SetStatus("正在导入方案文件…", isBusy: true, progressPercent: -1);
-                var res = await Task.Run(() => SchemaCatalogService.ImportFromFile(dlg.FileName));
-                await RimeProcessService.DeployOrThrowAsync();
-                BuildSchemaChoices(_selectedPrimarySchema);
-                SetStatus($"已导入 {res.SchemaIds.Count} 套方案（{res.FileCount} 个文件）", detail: string.Join("、", res.SchemaIds));
-                ShowToast($"已导入 {res.SchemaIds.Count} 套方案");
+                imported = await Task.Run(() => SchemaPackService.ImportFromFile(dlg.FileName));
             }
             catch (Exception ex)
             {
                 SetStatus($"导入方案失败：{ex.Message}", isError: true);
                 ShowToast("导入失败", isError: true);
+            }
+        });
+        if (imported == null) return;
+
+        var currentEnabled = CurrentEnabledSchemas();
+        var selectable = SchemaPackService.SelectableSchemasForDesktop(imported.Schemas, currentEnabled);
+        HashSet<string>? chosen = null;
+        if (selectable.Count > 0)
+        {
+            var initial = SchemaPackService.InitialSelectionAfterImport(selectable, currentEnabled, imported.DefaultSchema, imported.Reimport);
+            chosen = SchemaPackPickWindow.Pick(
+                this,
+                imported.Pack,
+                selectable,
+                initial,
+                imported.DefaultSchema,
+                isAfterImport: true);
+        }
+
+        if (chosen != null)
+        {
+            var err = await ApplyPackSchemaSelectionAsync(imported.Pack, chosen);
+            if (err != null)
+                MessageBox.Show(this, $"方案文件已导入，但未能更新启用列表：{err}", "导入提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在部署已导入方案…", isBusy: true, progressPercent: -1);
+                await RimeProcessService.DeployOrThrowAsync();
+                SyncSchemaStateFromDisk();
+                SetStatus($"已导入「{imported.Pack.Name}」（{imported.FileCount} 个文件，未改动当前启用方案）",
+                    detail: string.Join("、", imported.Schemas));
+                ShowToast($"已导入「{imported.Pack.Name}」");
+            }
+            catch (Exception ex)
+            {
+                SyncSchemaStateFromDisk();
+                SetStatus($"部署失败：{ex.Message}", isError: true);
+                ShowToast("部署失败", isError: true);
             }
         });
     }
@@ -914,6 +1101,7 @@ public partial class MainWindow : Window
         FuzzyInIng = FuzzyInIngCheck.IsChecked == true,
         FuzzyIanIang = FuzzyIanIangCheck.IsChecked == true,
         FuzzyUanUang = FuzzyUanUangCheck.IsChecked == true,
+        FuzzyPreferOriginal = FuzzyPreferOriginalCheck.IsChecked == true,
         KeepRawFlypyPreedit = KeepRawFlypyCheck.IsChecked == true,
         ShiftLeftSwitch = ShiftLeftRadio.IsChecked == true || ShiftBothRadio.IsChecked == true,
         ShiftRightSwitch = ShiftRightRadio.IsChecked == true || ShiftBothRadio.IsChecked == true,
@@ -1067,6 +1255,37 @@ public partial class MainWindow : Window
         return _settings.WeaselTheme; // 正用着导入的皮肤：记住原来选的内置皮肤
     }
 
+    private PreeditPosition SelectedPreeditPositionFromRadios()
+    {
+        if (PreeditInlineRadio.IsChecked == true) return PreeditPosition.Inline;
+        if (PreeditCandidateRadio.IsChecked == true) return PreeditPosition.CandidateWindow;
+        return PreeditPosition.FollowSkin;
+    }
+
+    private void BindPreeditPosition()
+    {
+        var prev = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            var mode = SkinStyle.NormalizePreeditPosition(_settings.PreeditPosition);
+            PreeditFollowSkinRadio.IsChecked = mode == PreeditPosition.FollowSkin;
+            PreeditInlineRadio.IsChecked = mode == PreeditPosition.Inline;
+            PreeditCandidateRadio.IsChecked = mode == PreeditPosition.CandidateWindow;
+        }
+        finally { _isBindingUi = prev; }
+    }
+
+    private void PreeditPosition_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var next = SelectedPreeditPositionFromRadios();
+        if (next == _settings.PreeditPosition) return;
+        _settings.PreeditPosition = next;
+        UpdateSkinPreview();
+        ScheduleSkinApply();
+    }
+
     /// <summary>字号、圆角、间距三个选项显示当前皮肤实际用的值</summary>
     private void BindSkinSizes()
     {
@@ -1188,14 +1407,14 @@ public partial class MainWindow : Window
         if (SkinStyle.PickedFont(_settings) != null)
         {
             // 皮肤的字体没用上，说清楚去哪里改回来
-            SkinFontNoteText.Text = "你在「候选窗」里自己选了字体，所以没有用这个皮肤的字体。想用皮肤的，就把「候选字体」改回「跟随皮肤」。";
+            SkinFontNoteText.Text = "已指定候选字体。如需使用皮肤字体，请将「候选字体」设为「跟随皮肤」。";
             SkinFontNote.Visibility = SkinImport.FontKeys.Any(skin.Style.ContainsKey) ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
         _installedFonts ??= await Task.Run(FontFiles.InstalledFamilies);
         if (SkinStyle.Active(_settings) != skin || SkinStyle.PickedFont(_settings) != null) return;
         var missing = _installedFonts.Count == 0 ? [] : SkinStyle.MissingFonts(skin, _installedFonts);
-        SkinFontNoteText.Text = $"这个皮肤用的字体，这台电脑上没有：{string.Join("、", missing)}。现在用微软雅黑代替，装上字体后重新打开控制中心就会用上。";
+        SkinFontNoteText.Text = $"缺少字体：{string.Join("、", missing)}。现在用微软雅黑代替，装上字体后重新打开控制中心就会用上。";
         SkinFontNote.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1220,7 +1439,7 @@ public partial class MainWindow : Window
             {
                 SetStatus("正在读皮肤…", isBusy: true, progressPercent: -1);
                 if ((_settings.Skins?.Count ?? 0) >= SkinImport.MaxSkins)
-                    throw new SkinFormatException($"最多存 {SkinImport.MaxSkins} 个导入的皮肤，先删掉几个再试。");
+                    throw new SkinFormatException($"最多保留 {SkinImport.MaxSkins} 个导入皮肤，请先删除部分皮肤。");
                 var (result, installed) = await Task.Run(() =>
                 {
                     var baseFile = Paths.FindEngineDir() is { } dir ? System.IO.Path.Combine(dir, "data", "weasel.yaml") : null;
@@ -1257,17 +1476,17 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SetStatus("皮肤没有导入", isError: true);
+                SetStatus("皮肤导入失败", isError: true);
                 MessageBox.Show(this, ex is SkinFormatException ? ex.Message : "读这个文件时出了问题：" + ex.Message, "导入皮肤", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         });
-        if (!ran) { ShowToast("另一项任务还在进行，等一下再导入"); return; }
+        if (!ran) { ShowToast("其他任务正在进行，请稍后导入"); return; }
         if (!imported) return;
         BuildSkinCards();
         SkinSwitched();
         await RefreshSkinListRowAsync();
         if (fontError.Length > 0)
-            MessageBox.Show(this, "皮肤已经导入，但字体没装上，先用微软雅黑代替。\n" + fontError, "导入皮肤", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "皮肤已导入，字体安装失败，暂用微软雅黑。\n" + fontError, "导入皮肤", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     // ---- 已导入的皮肤 ----
@@ -1283,7 +1502,7 @@ public partial class MainWindow : Window
         var count = _settings.Skins?.Count ?? 0;
         SetRowAvailable(SkinListRow, count > 0 || own.Count > 0);
         var size = SkinListWindow.Megabytes(own);
-        SkinListRow.Hint = count == 0 ? $"皮肤都删了，还留着以前装的字体（{size}）。"
+        SkinListRow.Hint = count == 0 ? $"已无导入皮肤，仍有残留字体（{size}）。"
             : own.Count == 0 ? $"{count} 个。" : $"{count} 个，装的字体占 {size}。";
     }
 
@@ -1322,7 +1541,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                note = "没有删干净：" + ex.Message;
+                note = "未完全删除：" + ex.Message;
                 SetStatus(note, isError: true);
             }
         });
@@ -1402,6 +1621,7 @@ public partial class MainWindow : Window
                 ShowToast("已保存，正在部署…", sticky: true);
                 SetStatus("正在部署…", isBusy: true, progressPercent: -1);
                 _settings.WeaselTheme = SelectedSkinFromRadios();
+                _settings.PreeditPosition = SelectedPreeditPositionFromRadios();
                 StoreSkinSizes();
                 _settings.AutoFollowSystemAccentTray = AutoAccentTrayCheck.IsChecked == true;
                 _settings.DisableAppForcedAscii = DisableForcedAsciiCheck.IsChecked == true;
@@ -1444,7 +1664,7 @@ public partial class MainWindow : Window
             return;
         }
         AutoStartCheck.IsChecked = AppSettingsService.IsAutoStartEnabled();
-        ShowToast("没能改动开机启动，可能被系统或安全软件拦住了", isError: true);
+        ShowToast("开机启动设置失败，请检查系统权限", isError: true);
     }
 
     private void RefreshSystemColor_Click(object sender, RoutedEventArgs e)
@@ -1550,18 +1770,21 @@ public partial class MainWindow : Window
     private static void AutomationProperties_SetName(DependencyObject d, string name) =>
         System.Windows.Automation.AutomationProperties.SetName(d, name);
 
-    /// <summary>候选窗预览：拼音串 + 当前候选个数，跟着字号、圆角、间距、皮肤实时变化（浅色 / 深色并排）</summary>
+    /// <summary>候选窗预览：拼音位置与候选个数，随字号、圆角、间距、皮肤实时变化（浅色 / 深色并排）</summary>
     private void UpdateSkinPreview()
     {
         var accent = SystemThemeService.GetWindowsAccentColor();
         AccentSwatchDot.Fill = Frozen(accent);
         AccentHexText.Text = $"#{accent.R:X2}{accent.G:X2}{accent.B:X2}";
 
-        if (SkinStyle.Active(_settings) is { } skin)
+        var activeSkin = SkinStyle.Active(_settings);
+        var inlinePreedit = SkinStyle.ResolveInlinePreedit(_settings, activeSkin);
+
+        if (activeSkin is { } skin)
         {
             var shown = PageSize9Radio.IsChecked == true ? 9 : (PageSize7Radio.IsChecked == true ? 7 : 5);
-            CandPreviewHost.Child = BuildSkinPreviewPair(skin, shown);
-            LookPreviewHost.Child = BuildSkinPreviewPair(skin, shown);
+            CandPreviewHost.Child = BuildSkinPreviewPair(skin, shown, inlinePreedit);
+            LookPreviewHost.Child = BuildSkinPreviewPair(skin, shown, inlinePreedit);
             return;
         }
 
@@ -1572,24 +1795,32 @@ public partial class MainWindow : Window
         var radius = Math.Clamp((int)CornerSlider.Value, 0, 14);
         var compact = DensityCompactRadio.IsChecked == true;
 
-        CandPreviewHost.Child = BuildPreviewPair(light, dark, count, fontPx, radius, compact);
-        LookPreviewHost.Child = BuildPreviewPair(light, dark, count, fontPx, radius, compact);
+        CandPreviewHost.Child = BuildPreviewPair(light, dark, count, fontPx, radius, compact, inlinePreedit);
+        LookPreviewHost.Child = BuildPreviewPair(light, dark, count, fontPx, radius, compact, inlinePreedit);
         if (SkinStyle.PickedFont(_settings) is not { } font) return;
         foreach (var host in new[] { CandPreviewHost, LookPreviewHost })
             foreach (var window in ((StackPanel)host.Child).Children.OfType<WrapPanel>())
                 System.Windows.Documents.TextElement.SetFontFamily(window, new FontFamily($"{font}, {SkinStyle.FallbackFont}"));
     }
 
-    private FrameworkElement BuildPreviewPair(WeaselColorSchemeSpec light, WeaselColorSchemeSpec dark, int count, double fontPx, int radius, bool compact) =>
-        PreviewPair(BuildCandidateWindow(light, count, fontPx, radius, compact), BuildCandidateWindow(dark, count, fontPx, radius, compact));
+    internal static string PreviewHeaderText(bool inlinePreedit) =>
+        inlinePreedit ? "候选窗预览 · 浅色 / 深色 · 拼音在输入框内" : "候选窗预览 · 浅色 / 深色 · 拼音在候选窗内";
 
-    private FrameworkElement BuildSkinPreviewPair(ImportedSkin skin, int count) => PreviewPair(
-        SkinPreview.Build(_settings, skin, false, SampleCandidates[..count]), SkinPreview.Build(_settings, skin, true, SampleCandidates[..count]));
+    private FrameworkElement BuildPreviewPair(WeaselColorSchemeSpec light, WeaselColorSchemeSpec dark, int count, double fontPx, int radius, bool compact, bool inlinePreedit) =>
+        PreviewPair(
+            BuildCandidateWindow(light, count, fontPx, radius, compact, inlinePreedit),
+            BuildCandidateWindow(dark, count, fontPx, radius, compact, inlinePreedit),
+            inlinePreedit);
 
-    private static FrameworkElement PreviewPair(FrameworkElement light, FrameworkElement dark)
+    private FrameworkElement BuildSkinPreviewPair(ImportedSkin skin, int count, bool inlinePreedit) => PreviewPair(
+        SkinPreview.Build(_settings, skin, false, SampleCandidates[..count]),
+        SkinPreview.Build(_settings, skin, true, SampleCandidates[..count]),
+        inlinePreedit);
+
+    private static FrameworkElement PreviewPair(FrameworkElement light, FrameworkElement dark, bool inlinePreedit)
     {
         var root = new StackPanel();
-        var head = new TextBlock { Text = "候选窗预览 · 浅色 / 深色", FontSize = 12.5, Margin = new Thickness(0, 0, 0, 10) };
+        var head = new TextBlock { Text = PreviewHeaderText(inlinePreedit), FontSize = 12.5, Margin = new Thickness(0, 0, 0, 10) };
         head.SetResourceReference(TextBlock.ForegroundProperty, "WpMutedBrush");
         root.Children.Add(head);
         var wrap = new WrapPanel();
@@ -1599,7 +1830,7 @@ public partial class MainWindow : Window
         return root;
     }
 
-    private static Border BuildCandidateWindow(WeaselColorSchemeSpec spec, int count, double fontPx, int radius, bool compact)
+    internal static Border BuildCandidateWindow(WeaselColorSchemeSpec spec, int count, double fontPx, int radius, bool compact, bool inlinePreedit = true)
     {
         var box = new Border
         {
@@ -1612,13 +1843,16 @@ public partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left
         };
         var col = new StackPanel();
-        col.Children.Add(new TextBlock
+        if (!inlinePreedit)
         {
-            Text = "shu'ru'fa",
-            FontSize = Math.Max(10.5, fontPx - 1.5),
-            Foreground = Frozen(spec.HilitedBackColor),
-            Margin = new Thickness(0, 0, 0, compact ? 4 : 6)
-        });
+            col.Children.Add(new TextBlock
+            {
+                Text = "shu'ru'fa",
+                FontSize = Math.Max(10.5, fontPx - 1.5),
+                Foreground = Frozen(spec.HilitedBackColor),
+                Margin = new Thickness(0, 0, 0, compact ? 4 : 6)
+            });
+        }
         var line = new StackPanel { Orientation = Orientation.Horizontal };
         for (var i = 0; i < count; i++)
         {
@@ -2140,7 +2374,7 @@ public partial class MainWindow : Window
                     AppSettingsService.Save(latest);
                 }
 
-                if (res.SettingsDownloaded > 0 || curSettings.PendingRestoreSyncChoice)
+                if (res.SettingsDownloaded > 0 || curSettings.PendingRestoreSyncChoice || res.ImportedDicts?.ChangedLocal == true)
                     LoadAllStateIntoUi();
                 else
                     _settings = AppSettingsService.Load();
@@ -2151,6 +2385,17 @@ public partial class MainWindow : Window
                     ? $" · 设置 +{res.SettingsUploaded}/↓{res.SettingsDownloaded}"
                     : "";
                 if (res.CompletionsSynced) settingsSummary += " · 常用语已同步";
+                if (res.ImportedDicts is { } imp)
+                {
+                    if (imp.Uploaded > 0 || imp.Downloaded > 0 || imp.Deleted > 0 || imp.MetadataUpdated > 0)
+                        settingsSummary += $" · 导入词库 +{imp.Uploaded}/↓{imp.Downloaded}";
+                    if (imp.BackedUp > 0)
+                        settingsSummary += $"（冲突备份 {imp.BackedUp} 份）";
+                }
+                else if (!string.IsNullOrWhiteSpace(res.ImportedDictError))
+                {
+                    settingsSummary += $" · 导入词库同步失败：{res.ImportedDictError}";
+                }
                 SetStatus($"同步完成（{res.Via}）：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
                 ShowToast($"同步完成（{res.Via}）· 词库 +{res.Uploaded}/↓{res.Downloaded}{settingsSummary}");
                 RefreshSyncFeatureUi();
@@ -2159,6 +2404,60 @@ public partial class MainWindow : Window
             {
                 SetStatus($"同步失败：{ex.Message}", isError: true);
                 ShowToast("同步失败", isError: true);
+            }
+        });
+    }
+
+    private void ImportedDictSyncCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var on = ImportedDictSyncCheck.IsChecked == true;
+        ImportedDictSyncService.SetEnabled(on);
+        RefreshSyncFeatureUi();
+        ShowToast(on ? "已开启手动导入词库云同步（仅本机生效）" : "已关闭手动导入词库云同步");
+    }
+
+    private async void SyncImportedDictsNow_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ImportedDictSyncService.IsEnabled())
+        {
+            ShowToast("请先开启「同步手动导入词库」开关", isError: true);
+            return;
+        }
+
+        var curSettings = AppSettingsService.Load();
+        var strategy = SettingsSyncEngine.ConflictStrategy.Default;
+        if (curSettings.PendingRestoreSyncChoice)
+        {
+            var picked = AskRestoreConflictChoice();
+            if (picked == null) return;
+            strategy = picked.Value;
+        }
+
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                var cfg = WebDavService.LoadConfig();
+                if (SyncPolicy.ResolvePrimaryMethod(curSettings, cfg, ClipboardSyncService.IsPaired, OneDriveService.Current != null) == SyncPolicy.MethodWebDav)
+                {
+                    cfg = CollectWebDavFromUi();
+                    WebDavService.SaveConfig(cfg);
+                }
+                var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
+                var res = await WebDavService.SyncImportedDictsOnlyAsync(cfg, prog, CancellationToken.None, strategy);
+                if (res.ChangedLocal)
+                    RefreshPinyinDictUi();
+                RefreshSyncFeatureUi();
+
+                var summary = res.FormatSummary();
+                SetStatus(summary, detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast(summary);
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"导入词库同步失败：{ex.Message}", isError: true);
+                ShowToast("导入词库同步失败", isError: true);
             }
         });
     }
@@ -2234,9 +2533,23 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- 本地与云端备份恢复（规格 D）
 
+    private void BackupImportedDicts_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var on = BackupImportedDictsCheck.IsChecked == true;
+        var s = AppSettingsService.Load();
+        s.BackupImportedDicts = on;
+        AppSettingsService.Save(s);
+        _settings = s;
+        SetStatus(on
+            ? "已开启「备份手动导入词库」（本地与云端备份均生效）"
+            : "已关闭「备份手动导入词库」（本地与云端备份均不包含导入词库）");
+    }
+
     private async void ExportLocalBackup_Click(object sender, RoutedEventArgs e)
     {
-        var opts = BackupPasswordWindow.AskBackupOptions(this, "导出本地备份");
+        var includeImportedDicts = AppSettingsService.Load().BackupImportedDicts;
+        var opts = BackupPasswordWindow.AskBackupOptions(this, "导出本地备份", includeImportedDicts, cloud: false);
         if (opts == null) return;
 
         var dlg = new Microsoft.Win32.SaveFileDialog
@@ -2252,8 +2565,10 @@ public partial class MainWindow : Window
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var summary = await BackupService.ExportLocalFileAsync(dlg.FileName, prog, secretsPassword: opts.Password);
-                var extra = summary.HasSecrets ? "，已加密带上配对与登录" : "";
+                var summary = await BackupService.ExportLocalFileAsync(
+                    dlg.FileName, prog, secretsPassword: opts.Password, includeImportedDicts: includeImportedDicts);
+                var extra = (summary.IncludesImportedDicts ? "，已包含手动导入词库" : "，不含手动导入词库")
+                    + (summary.HasSecrets ? "，已加密保存配对与登录信息" : "");
                 SetStatus($"本地备份完成：共 {summary.FileCount} 项（{summary.ZipBytes / 1024d:F0} KB{extra}）", detail: dlg.FileName);
                 ShowToast("已导出本地备份");
             }
@@ -2276,7 +2591,7 @@ public partial class MainWindow : Window
 
         var confirm = MessageBox.Show(
             this,
-            "将从备份恢复方案、模糊音、皮肤、自定义短语与词频。\n本机设备号始终保留；若备份包带了加密的配对、同步密码和登录，下一步可输入密码一起恢复或跳过。\n同步进度会清空并在下次同步前询问以哪边为准，覆盖前会在本机自动留一份备份，确定继续？",
+            "将从备份恢复方案、模糊音、皮肤、自定义短语与词频。\n若备份未包含手动导入词库，将保留本机现有词库。\n本机设备号始终保留；若备份包带了加密的配对、同步密码和登录，下一步可输入密码一起恢复或跳过。\n同步进度会清空并在下次同步前询问以哪边为准，覆盖前会在本机自动留一份备份，确定继续？",
             "从本地文件导入",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -2287,10 +2602,11 @@ public partial class MainWindow : Window
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await BackupService.ImportLocalFileAsync(dlg.FileName, prog, onSecrets: AskRestoreSecrets);
+                var res = await BackupService.ImportLocalFileAsync(dlg.FileName, prog, onSecretsWithDictInfo: AskRestoreSecretsWithDictInfo);
                 LoadAllStateIntoUi();
                 if (res.SecretsRestored) await ApplyRestoredSecretsRuntimeAsync();
-                SetStatus($"导入完成：恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库（下次同步前将询问以哪边为准）", detail: DateTime.Now.ToString("HH:mm:ss"));
+                var dictNote = res.ImportedDictsRestored ? "，已替换手动导入词库" : "，已保留本机手动导入词库";
+                SetStatus($"导入完成：恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库{dictNote}（下次同步前将询问以哪边为准）", detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast("已从本地备份恢复");
             }
             catch (OperationCanceledException)
@@ -2309,29 +2625,30 @@ public partial class MainWindow : Window
     private async void UndoMove_Click(object sender, RoutedEventArgs e)
     {
         if (MessageBox.Show(this,
-                "设置、主色和短语会换回从别的设备搬过来之前的样子。学过的词已经合在一起，分不开，会留着。\n确定换回去？",
-                "换回搬设置之前的样子", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                "将还原迁移前的设置、主色和短语，保留已合并的词条。\n确认还原？",
+                "撤销设置迁移", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         await RunExclusiveAsync(async () =>
         {
             try
             {
                 await MoveSettings.UndoAsync(new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1)));
                 LoadAllStateIntoUi();
-                SetStatus("已换回搬设置之前的样子", detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("已换回去");
+                SetStatus("已撤销设置迁移", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast("已还原");
             }
             catch (Exception ex)
             {
                 await ReloadAfterFailedRestoreAsync();
-                SetStatus($"没有换回去：{ex.Message}", isError: true);
-                ShowToast("没有换回去", isError: true);
+                SetStatus($"还原失败：{ex.Message}", isError: true);
+                ShowToast("还原失败", isError: true);
             }
         });
     }
 
     private async void BackupToCloud_Click(object sender, RoutedEventArgs e)
     {
-        var opts = BackupPasswordWindow.AskBackupOptions(this, "备份到云端");
+        var includeImportedDicts = AppSettingsService.Load().BackupImportedDicts;
+        var opts = BackupPasswordWindow.AskBackupOptions(this, "备份到云端", includeImportedDicts, cloud: true);
         if (opts == null) return;
 
         await RunExclusiveAsync(async () =>
@@ -2339,15 +2656,17 @@ public partial class MainWindow : Window
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var (summary, channel) = await BackupService.BackupToCloudAsync(prog, secretsPassword: opts.Password);
-                var secNote = summary.HasSecrets ? "，已加密带上配对与登录" : "";
-                SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份{secNote}）" + (summary.DictsLeftOut ? "。自己导入的词库太大，没放进去，可以用「导出到本地文件」" : ""), detail: DateTime.Now.ToString("HH:mm:ss"));
+                var (summary, channel) = await BackupService.BackupToCloudAsync(
+                    prog, secretsPassword: opts.Password, includeImportedDicts: includeImportedDicts);
+                var dictNote = summary.IncludesImportedDicts ? "，已包含手动导入词库" : "，不含手动导入词库";
+                var secNote = summary.HasSecrets ? "，已加密保存配对与登录信息" : "";
+                SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份{dictNote}{secNote}）", detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast($"已备份到 {channel}");
             }
             catch (BackupService.BackupTooLargeException ex)
             {
                 SetStatus(ex.Message, isError: true);
-                MessageBox.Show(this, ex.Message, "备份包超过 20 MB", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, ex.Message, "备份包超过云端限制", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {
@@ -2381,7 +2700,7 @@ public partial class MainWindow : Window
         if (items == null) return;
         if (items.Count == 0)
         {
-            MessageBox.Show(this, $"云端（{channel}）的 _backups/ 目录下还没有任何备份。", "从云端恢复", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, $"云端（{channel}）的 _backups/ 目录暂无备份。", "从云端恢复", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -2393,10 +2712,11 @@ public partial class MainWindow : Window
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await BackupService.RestoreFromCloudAsync(chosen.FileName, prog, onSecrets: AskRestoreSecrets);
+                var res = await BackupService.RestoreFromCloudAsync(chosen.FileName, prog, onSecretsWithDictInfo: AskRestoreSecretsWithDictInfo);
                 LoadAllStateIntoUi();
                 if (res.SecretsRestored) await ApplyRestoredSecretsRuntimeAsync();
-                SetStatus($"已从 {channel} 恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库", detail: DateTime.Now.ToString("HH:mm:ss"));
+                var dictNote = res.ImportedDictsRestored ? "，已替换手动导入词库" : "，已保留本机手动导入词库";
+                SetStatus($"已从 {channel} 恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库{dictNote}", detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast("已从云端备份恢复");
             }
             catch (OperationCanceledException)
@@ -2421,19 +2741,19 @@ public partial class MainWindow : Window
                 BackupSecrets.Undo();
                 LoadAllStateIntoUi();
                 await ApplyRestoredSecretsRuntimeAsync();
-                SetStatus("配对和登录已换回恢复之前的");
-                ShowToast("已换回");
+                SetStatus("已还原原有配对和登录信息");
+                ShowToast("已还原");
             }
             catch (Exception ex)
             {
                 await ReloadAfterFailedRestoreAsync();
-                SetStatus($"没能换回：{ex.Message}", isError: true);
+                SetStatus($"还原失败：{ex.Message}", isError: true);
             }
         });
     }
 
-    private RestoreSecretsDecision AskRestoreSecrets(byte[] secretsBlob) =>
-        Dispatcher.Invoke(() => BackupPasswordWindow.AskRestorePassword(this, secretsBlob));
+    private RestoreSecretsDecision AskRestoreSecretsWithDictInfo(byte[] secretsBlob, bool includesImportedDicts) =>
+        Dispatcher.Invoke(() => BackupPasswordWindow.AskRestorePassword(this, secretsBlob, includesImportedDicts));
 
     /// <summary>最后一步才失败时（多半是重新部署），设置和配对已经换了：这里不重读，下次存设置会把旧的盖回去</summary>
     private async Task ReloadAfterFailedRestoreAsync()
@@ -2483,7 +2803,7 @@ public partial class MainWindow : Window
         top.Children.Add(new TextBlock { Text = "选择一份云端备份", FontFamily = (FontFamily)FindResource("WpSerifFont"), FontSize = 19, FontWeight = FontWeights.Medium });
         top.Children.Add(new TextBlock
         {
-            Text = "恢复时会保留本机设备号；若备份里带了加密的配对与登录，会再询问备份密码。覆盖前自动留一份本机备份，下次同步前会先询问以哪边为准。",
+            Text = "恢复时会保留本机设备号；若备份未包含手动导入词库，将保留本机现有词库；若带了加密的配对与登录，会再询问备份密码。覆盖前自动留一份本机备份，下次同步前会先询问以哪边为准。",
             Style = (Style)FindResource("HintTextStyle"),
             Margin = new Thickness(0, 4, 0, 0)
         });
@@ -2624,7 +2944,29 @@ public partial class MainWindow : Window
         }
 
         var canCloudBackup = primary != SyncPolicy.MethodLan && primaryConfigured;
-        SetRowAvailable(SyncNowRow, Features.DictSyncAvailable(s, cfg));
+        var canDictSync = Features.DictSyncAvailable(s, cfg);
+        var importedPrefs = ImportedDictSyncService.LoadPrefs();
+        var prevImportBind = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            ImportedDictSyncCheck.IsChecked = importedPrefs.Enabled;
+        }
+        finally
+        {
+            _isBindingUi = prevImportBind;
+        }
+        var showImportedSyncNow = canDictSync && importedPrefs.Enabled;
+        var lastImportedPrefix = importedPrefs.LastSyncUnixMs > 0
+            ? $"上次同步 {DateTimeOffset.FromUnixTimeMilliseconds(importedPrefs.LastSyncUnixMs).LocalDateTime:MM-dd HH:mm}" +
+              (!string.IsNullOrWhiteSpace(importedPrefs.LastSyncVia) ? $" · {importedPrefs.LastSyncVia}" : "") + "；"
+            : "";
+        SyncImportedDictsNowRow.Hint = $"{lastImportedPrefix}只同步手动导入的词库，不触发词频和设置同步。";
+        SyncUserDictsShortcutRow.Hint = $"{lastImportedPrefix}仅在 Windows 电脑之间同步，不与安卓混用。";
+
+        SetRowAvailable(SyncNowRow, canDictSync);
+        SetRowAvailable(SyncImportedDictsNowRow, showImportedSyncNow);
+        SetRowAvailable(SyncUserDictsShortcutRow, showImportedSyncNow);
         SetRowAvailable(SyncPageClipRow, Features.ClipboardEnabled(s));
         SetRowAvailable(TransferEntryRow, Features.TransferAvailable(s));
         SetRowAvailable(ClipSyncStatusRow, Features.ClipSyncActive(s) || isPaired);
@@ -2678,7 +3020,7 @@ public partial class MainWindow : Window
         _isBindingUi = true;
         try { BuildSchemaChoices(before); }
         finally { _isBindingUi = false; }
-        return "没有换成功，可以再试一次，或者先跳过，之后在「输入方案」页换。";
+        return "切换失败。可重试或稍后在「输入方案」中切换。";
     }
 
     private void RunSyncWizard(bool startAtMethodSelect, string? directMethod = null)
@@ -2908,8 +3250,7 @@ public partial class MainWindow : Window
         }
         finally { _isBindingUi = was; }
         ContextRow.IsEnabled = valid;
-        ContextRow.Hint = (valid ? "" : "要先装语法模型。") +
-            "一个词一个词地打时，会看你刚打出的字来排候选，更准。同样的拼音，候选顺序可能随前文变化。";
+        ContextRow.Hint = valid ? "" : "需先安装语法模型。";
         GrammarKindRow.Hint = GrammarKindHint(pick);
 
         var showBanner = !valid && !_grammarBannerDismissed;
@@ -2921,8 +3262,8 @@ public partial class MainWindow : Window
             var shaTip = meta?.Sha256 is { Length: >= 12 } s ? $"SHA-256 {s[..12]}…" : "本地已安装";
             var dateTip = !string.IsNullOrWhiteSpace(meta?.UpdatedAt) ? $" · 构建于 {meta.UpdatedAt}" : "";
             GrammarDetailText.Text = switching
-                ? $"现在用的是{GrammarModelService.NameOf(installed!.Value)}。下载好{GrammarModelService.NameOf(pick)}以后才会换过去，原来的随后删掉。"
-                : $"现在用的是{GrammarModelService.NameOf(pick)}，校验通过（{shaTip}{dateTip}）。";
+                ? $"当前使用{GrammarModelService.NameOf(installed!.Value)}。下载完成后将切换至{GrammarModelService.NameOf(pick)}并删除原模型。"
+                : $"当前模型：{GrammarModelService.NameOf(pick)}，校验通过（{shaTip}{dateTip}）。";
             DeleteGrammarBtn.IsEnabled = true;
             DownloadGrammarBtn.Content = switching
                 ? $"换成{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）"
@@ -2931,7 +3272,7 @@ public partial class MainWindow : Window
         else if (partSize > 0)
         {
             SetGrammarBadge($"已下载 {partSize / 1024d / 1024d:F0} MB", "WpAmberSoftBrush", "WpAmberBrush");
-            GrammarDetailText.Text = "有一份没下完的缓存，点「继续下载语法模型」会接着传，不用从头再来。";
+            GrammarDetailText.Text = "存在未完成的下载，可选择「继续下载语法模型」恢复进度。";
             DeleteGrammarBtn.IsEnabled = true;
             DownloadGrammarBtn.Content = "继续下载语法模型";
             BannerDownloadGrammarBtn.Content = "继续下载语法模型（已缓存，断点续传）";
@@ -2939,7 +3280,7 @@ public partial class MainWindow : Window
         else
         {
             SetGrammarBadge("未安装（可选）", "WpGlassBgBrush", "WpTextSecondaryBrush");
-            GrammarDetailText.Text = "还没装语法模型。不装也可正常打字；下载完成后会自动启用并重新部署。";
+            GrammarDetailText.Text = "语法模型未安装。下载后自动启用并重新部署。";
             DeleteGrammarBtn.IsEnabled = false;
             DownloadGrammarBtn.Content = $"下载{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）";
             BannerDownloadGrammarBtn.Content = "去选一个下载";
@@ -2949,10 +3290,11 @@ public partial class MainWindow : Window
     private void SyncScope_Click(object sender, RoutedEventArgs e) => System.Windows.MessageBox.Show(
         this,
         "会同步\n· 剪贴板（打开时）\n· 学到的词、不再显示的词\n· 常用语、自定义短语\n" +
-        "· 输入方案的设置，比如模糊音、候选个数（只在电脑之间）\n\n" +
-        "不会同步\n· 候选窗皮肤和字体\n· 剪贴板面板等快捷键、开机启动这类开关\n\n" +
-        "词库和语法模型文件比较大，不会同步，在新电脑上重新下载就好。",
-        "哪些会同步", MessageBoxButton.OK, MessageBoxImage.Information);
+        "· 输入方案的设置，比如模糊音、候选个数（只在电脑之间）\n" +
+        "· 手动导入词库（开启独立开关后，仅在 Windows 电脑之间同步）\n\n" +
+        "不参与同步\n· 候选窗皮肤和字体\n· 快捷键、开机启动、手动导入词库同步开关等本机设置\n\n" +
+        "主词库和语法模型需在新设备上另行下载。",
+        "同步范围", MessageBoxButton.OK, MessageBoxImage.Information);
 
     /// <summary>选中、但不一定已经装上的模型；null 是还没动过，跟着装着的那个</summary>
     private GrammarKind? _grammarPick;
@@ -2961,9 +3303,9 @@ public partial class MainWindow : Window
     {
         var wanxiangDict = WanxiangDictService.IsActive();
         return kind == GrammarKind.Qwen
-            ? "只要约 20 MB，准确率接近万象，建议配雾凇词库。由 LufsX 制作（GPL-3.0），从 GitHub 下载，没有国内镜像。" +
-              (wanxiangDict ? "你现在用的是万象词库，配万象模型更合适。" : "")
-            : "打整句最准，配万象词库最好，约 366 MB。由 amzxyz 制作，GitHub 连不上会自动换国内镜像。";
+            ? "约 20 MB，建议搭配雾凇词库。由 LufsX 制作（GPL-3.0），从 GitHub 下载。" +
+              (wanxiangDict ? "建议为万象词库搭配万象模型。" : "")
+            : "推荐搭配万象词库，约 366 MB，支持国内镜像。作者 amzxyz。";
     }
 
     private void GrammarKind_Changed(object sender, RoutedEventArgs e)
@@ -2986,11 +3328,11 @@ public partial class MainWindow : Window
                 RimeConfigService.EnsureSelectAllInstalled();
                 ContextLua.Set(on);
                 await RimeProcessService.DeployOrThrowAsync();
-                SetStatus(on ? "已打开「参考刚打的字」" : "已关闭「参考刚打的字」");
+                SetStatus(on ? "已打开「根据上文调整候选顺序」" : "已关闭「根据上文调整候选顺序」");
             }
             catch (Exception ex)
             {
-                SetStatus($"没有改成：{ex.Message}", isError: true);
+                SetStatus($"更改失败：{ex.Message}", isError: true);
             }
             RefreshLocalGrammarCard();
         });
@@ -3027,14 +3369,14 @@ public partial class MainWindow : Window
         var names = await Task.Run(StaleEngine.Programs);
         StaleEngineBanner.Visibility = names.Count > 0 && !_staleEngineDismissed ? Visibility.Visible : Visibility.Collapsed;
         if (names.Count > 0)
-            StaleEngineText.Text = $"{StaleEngine.Describe(names)}。在这些程序里，新功能（比如按 ↓ 展开候选词）还用不了。" +
-                "把它们关掉重开，或者重启一次电脑就好。";
+            StaleEngineText.Text = $"{StaleEngine.Describe(names)}。以上程序仍在使用旧版输入引擎。" +
+                "请重新打开相关程序或重启电脑。";
     }
 
     private async void CheckStaleEngine_Click(object sender, RoutedEventArgs e)
     {
         await RefreshStaleEngineAsync(force: true);
-        if (StaleEngineBanner.Visibility != Visibility.Visible) ShowToast("都换成新版了");
+        if (StaleEngineBanner.Visibility != Visibility.Visible) ShowToast("已全部更新");
     }
 
     private void DismissStaleEngine_Click(object sender, RoutedEventArgs e)
@@ -3062,7 +3404,7 @@ public partial class MainWindow : Window
                 var sizeMb = _cachedRemoteGrammar.SizeBytes / 1024d / 1024d;
                 if (hasUpd)
                 {
-                    GrammarDetailText.Text = $"{(GrammarModelService.InstalledKind() is { } now && now != pick ? "可以换成" + GrammarModelService.NameOf(pick) : "有新版本")}：{sizeMb:F0} MB，更新于 {_cachedRemoteGrammar.UpdatedAt}（{_cachedRemoteGrammar.Source}）。";
+                    GrammarDetailText.Text = $"{(GrammarModelService.InstalledKind() is { } now && now != pick ? "可切换至" + GrammarModelService.NameOf(pick) : "有新版本")}：{sizeMb:F0} MB，更新于 {_cachedRemoteGrammar.UpdatedAt}（{_cachedRemoteGrammar.Source}）。";
                     DownloadGrammarBtn.Content = GrammarModelService.IsLocalModelValid()
                         ? GrammarModelService.InstalledKind() == pick ? "更新到最新版" : $"换成{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）"
                         : $"下载{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）";
@@ -3195,8 +3537,8 @@ public partial class MainWindow : Window
             DictRimeIceRadio.IsChecked = !wanxiang;
             SetRowAvailable(DeleteWanxiangRow, !wanxiang && WanxiangDictService.IsDownloaded());
             PinyinDictRow.Hint = wanxiang
-                ? "正在用万象词库：人名、地名更全，建议配语法模型一起用（由 amzxyz 制作，CC BY 4.0，已去掉声调）。学过的词换回雾凇也保留。"
-                : "正在用自带的雾凇词库，不确定就选它。万象的人名、地名更全，建议配语法模型一起用，要下载约 26 MB。学过的词换了也保留。";
+                ? "当前使用万象词库，建议搭配语法模型（amzxyz，CC BY 4.0，已移除声调）"
+                : "切换至万象需下载约 26 MB，已学词保留。";
             LicenseDictRun.Text = wanxiang
                 ? "词库与方案：万象拼音词库（amzxyz，CC BY 4.0）与全拼、多种双拼方案"
                 : "词库与方案：雾凇拼音 rime-ice（全拼、多种双拼、英文混输）";
@@ -3229,7 +3571,7 @@ public partial class MainWindow : Window
             };
             delete.Click += async (_, _) =>
             {
-                if (MessageBox.Show(this, $"删除「{d.Name}」？原来的文件不受影响，需要时可以再导入。", "删除词库",
+                if (MessageBox.Show(this, $"删除「{d.Name}」？保留原文件，可重新导入。", "删除词库",
                         MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                 await ChangeUserDictsAsync(() => UserDictService.Delete(d.Name), $"已删除「{d.Name}」");
             };
@@ -3291,8 +3633,8 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SetStatus($"词库没有弄好：{ex.Message}", isError: true);
-                ShowToast("词库没有弄好", isError: true);
+                SetStatus($"词库配置失败：{ex.Message}", isError: true);
+                ShowToast("词库配置失败", isError: true);
             }
         });
         RefreshPinyinDictUi();
@@ -3302,7 +3644,7 @@ public partial class MainWindow : Window
     {
         if (_isBindingUi || !IsLoaded || sender is not RadioButton { Tag: string place }) return;
         try { UserDictService.Place = place; }
-        catch (Exception ex) { SetStatus($"没有改成：{ex.Message}", isError: true); }
+        catch (Exception ex) { SetStatus($"更改失败：{ex.Message}", isError: true); }
     }
 
     private async void PinyinDict_Changed(object sender, RoutedEventArgs e)
@@ -3314,7 +3656,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                SetStatus(toWanxiang ? "正在换成万象词库…" : "正在换回雾凇词库…", isBusy: true, progressPercent: -1);
+                SetStatus(toWanxiang ? "正在切换至万象词库…" : "正在切换至雾凇词库…", isBusy: true, progressPercent: -1);
                 if (toWanxiang)
                 {
                     var progress = new Progress<(long Done, string Stage)>(p =>
@@ -3325,8 +3667,8 @@ public partial class MainWindow : Window
                 }
                 else await WanxiangDictService.DisableAsync(delete: false);
                 var name = toWanxiang ? "万象" : "雾凇";
-                SetStatus($"已换成{name}词库", detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast($"已换成{name}词库");
+                SetStatus($"已切换至{name}词库", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast($"已切换至{name}词库");
             }
             catch (Exception ex)
             {
@@ -3393,7 +3735,7 @@ public partial class MainWindow : Window
                         ShowToast("雾凇词库已是最新");
                         return;
                     }
-                    var ask = MessageBox.Show(this, $"雾凇词库有新版（{remote.TagName}），要下载 {remote.TotalBytes / 1048576.0:0.#} MB。现在更新吗？\n\n只换官方词典，你的设置和学过的词都不动。",
+                    var ask = MessageBox.Show(this, $"更新雾凇词库至 {remote.TagName}？下载大小 {remote.TotalBytes / 1048576.0:0.#} MB。\n\n仅更新官方词库，保留设置和已学习词条。",
                         "更新雾凇词库", MessageBoxButton.YesNo, MessageBoxImage.Question);
                     if (ask != MessageBoxResult.Yes) return;
                     var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
@@ -3528,7 +3870,7 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrEmpty(pendingUrl))
         {
-            var open = System.Windows.MessageBox.Show(this, $"{pendingMsg}\n\n要打开 GitHub 发布页看看吗？", "Ifboard 新版本",
+            var open = System.Windows.MessageBox.Show(this, $"{pendingMsg}\n\n打开 GitHub 发布页？", "Ifboard 新版本",
                 MessageBoxButton.YesNo, MessageBoxImage.Information);
             if (open == MessageBoxResult.Yes)
                 OpenExternal(pendingUrl);

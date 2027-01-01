@@ -89,7 +89,7 @@ object UpdateUi {
                     }
                     AlertDialog.Builder(activity)
                         .setTitle("发现新版本 ${rel.version}")
-                        .setMessage(formatReleaseNotes(rel.notes).ifBlank { "有新版本可以更新。" })
+                        .setMessage(formatReleaseNotes(rel.notes).ifBlank { "发现新版本。" })
                         .setPositiveButton("下载") { _, _ ->
                             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.apkUrl ?: rel.url)))
                         }

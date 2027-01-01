@@ -43,9 +43,9 @@ class PhotoPermissionActivity : Activity() {
         when (Screenshots.access(this)) {
             Screenshots.Access.Full -> {
                 Screenshots.setWanted(this, true)
-                say("好了，以后截的图会出现在键盘的剪贴板里")
+                say("已启用截图记录")
             }
-            Screenshots.Access.Partial -> return explain("只允许几张的话，看不到新截图。到「权限 › 照片和视频」里改成允许全部。")
+            Screenshots.Access.Partial -> return explain("部分照片权限无法读取新截图，请在「权限 › 照片和视频」中调整。")
             // 系统没有弹窗就直接回绝（以前拒绝过两次），只能去设置里开
             Screenshots.Access.None -> if (SystemClock.elapsedRealtime() - askedAt < SILENT_MS) {
                 return explain("系统不再弹窗问了。到「权限 › 照片和视频」里允许${Screenshots.pickAll}。")

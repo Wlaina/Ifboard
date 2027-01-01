@@ -35,7 +35,11 @@ import org.fcitx.fcitx5.android.ui.common.showWarm
 
 class LearnedWordsActivity : AppCompatActivity() {
 
-    private class Item(val word: String, val meta: String)
+    private class Item(
+        val word: String,
+        val meta: String,
+        val recoverable: DictLearnManager.DeletedCandidate? = null
+    )
 
     private enum class Tab(val label: String) { Chinese("中文"), English("英文"), Forgotten("已忘记") }
 
@@ -195,7 +199,7 @@ class LearnedWordsActivity : AppCompatActivity() {
         hintView.text = when (to) {
             Tab.Chinese -> "打过的词会越用越靠前。删掉以后不再优先出现，其他设备同步后也会删掉；以后再打会重新学。"
             Tab.English -> "英文和字母数字词打过 2 次就会出现在补全里。删掉以后不再学习，其他设备同步后也一样。"
-            Tab.Forgotten -> "这些词不会再出现在候选里。打字时长按候选词就能忘记它；点「恢复」可以重新打出来。"
+            Tab.Forgotten -> "长按候选词可屏蔽，选择「恢复」可取消屏蔽。"
         }
         all = emptyList()
         applyFilter()
@@ -226,7 +230,21 @@ class LearnedWordsActivity : AppCompatActivity() {
         Tab.English -> WordLearner.listLearned(this).map {
             Item(it.word, "用过 ${it.count} 次" + if (it.fromSync) " · 已同步" else "")
         }
-        Tab.Forgotten -> WordLearner.readBlocked(WordLearner.rimeDir(this)).sorted().map { Item(it, "") }
+        Tab.Forgotten -> {
+            val dir = WordLearner.rimeDir(this)
+            val history = DictLearnManager.readDeletedHistory(dir)
+            val blockedHistory = history
+                .filter { it.kind != DictLearnManager.DeletedKind.RIME_USERDB }
+                .associateBy { it.text.lowercase() }
+            val userDbItems = history
+                .filter { it.kind == DictLearnManager.DeletedKind.RIME_USERDB }
+                .map { Item(it.text, "已清除词频 · 可恢复", recoverable = it) }
+            val blockedItems = WordLearner.readBlocked(dir).sorted().map { w ->
+                val hit = blockedHistory[w]
+                Item(hit?.text ?: w, "", recoverable = hit)
+            }
+            userDbItems + blockedItems
+        }
     }
 
     private fun applyFilter() {
@@ -240,8 +258,8 @@ class LearnedWordsActivity : AppCompatActivity() {
     private fun renderState() {
         val empty = items.isEmpty()
         emptyView.text = if (all.isNotEmpty()) "没有找到" else when (tab) {
-            Tab.Chinese -> "还没有中文词\n打几句话再回来看看"
-            Tab.English -> "还没有英文词\n常打的新词（如 Ifboard）会自动记在这里"
+            Tab.Chinese -> "暂无已学习的中文词"
+            Tab.English -> "暂无已学习的英文词"
             Tab.Forgotten -> "没有忘记过的词"
         }
         emptyView.visibility = if (empty) View.VISIBLE else View.GONE
@@ -264,7 +282,14 @@ class LearnedWordsActivity : AppCompatActivity() {
                     when (now) {
                         Tab.Chinese -> ChineseUserDict.delete(ctx, item.word)
                         Tab.English -> { WordLearner.deleteLearned(ctx, item.word); true }
-                        Tab.Forgotten -> { WordLearner.unblock(WordLearner.rimeDir(ctx), item.word); true }
+                        Tab.Forgotten -> {
+                            val rec = item.recoverable
+                            if (rec != null) {
+                                DictLearnManager.restoreCandidate(ctx, rec)
+                            } else {
+                                WordLearner.unblock(WordLearner.rimeDir(ctx), item.word)
+                            }
+                        }
                     }
                 }.getOrDefault(false)
             }
@@ -281,7 +306,7 @@ class LearnedWordsActivity : AppCompatActivity() {
             }
             Toast.makeText(this@LearnedWordsActivity, when {
                 !ok -> "没有成功，请稍后再试"
-                now == Tab.Forgotten -> "「${item.word}」可以重新打出来了"
+                now == Tab.Forgotten -> "已恢复「${item.word}」"
                 else -> "已删除「${item.word}」"
             }, Toast.LENGTH_SHORT).show()
         }

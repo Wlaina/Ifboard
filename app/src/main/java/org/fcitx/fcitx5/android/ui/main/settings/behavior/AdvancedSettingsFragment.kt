@@ -143,7 +143,7 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
         screen.addCategory("专家选项") {
             fun entry(@androidx.annotation.StringRes title: Int, summary: String, route: SettingsRoute) =
                 addPreference(getString(title), summary) { navigateWithAnim(route) }
-            entry(R.string.global_options, "Fcitx 引擎的快捷键与默认状态，一般不用改", SettingsRoute.GlobalConfig)
+            entry(R.string.global_options, "Fcitx 快捷键与默认输入状态", SettingsRoute.GlobalConfig)
             entry(R.string.input_methods, "增删输入法（中文 Rime、英文）", SettingsRoute.InputMethodList)
             entry(R.string.addons, "Fcitx 各个模块的开关与设置", SettingsRoute.AddonList)
             entry(R.string.plugins, "已安装的扩展插件", SettingsRoute.Plugin)

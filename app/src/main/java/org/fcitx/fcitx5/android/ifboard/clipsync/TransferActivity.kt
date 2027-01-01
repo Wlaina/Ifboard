@@ -120,19 +120,19 @@ class TransferActivity : AppCompatActivity() {
             renderBackground()
         }
         content.addView(bgRow, lp(bottom = 6f))
-        batteryRow = linkRow("可选：如果熄屏一段时间后收不到内容，点此把 Ifboard 的省电策略设为「无限制」") {
+        batteryRow = linkRow("锁屏后无法接收？检查电池限制") {
             BackgroundSync.requestBatteryUnrestricted(this)
         }.apply { setTextColor(p.amber) }
         content.addView(batteryRow, lp(bottom = 6f))
         // 跨网络同步：OneDrive 登录 / 退出
         cloudRow = linkRow("") { onCloudRowClick() }
         content.addView(cloudRow, lp(bottom = 6f))
-        content.addView(linkRow("立即同步剪贴板（以防自动同步漏掉）") {
+        content.addView(linkRow("立即同步剪贴板") {
             statusText.text = "正在同步…"
             lifecycleScope.launch { statusText.text = ClipSync.syncNow() }
         }, lp(bottom = 14f))
 
-        content.addView(sectionTitle("发给谁"))
+        content.addView(sectionTitle("接收设备"))
         devicesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(devicesBox, lp(bottom = 8f))
 
@@ -147,7 +147,7 @@ class TransferActivity : AppCompatActivity() {
         content.addView(buttons, lp(bottom = 22f))
 
         content.addView(sectionTitle("传输记录"))
-        emptyLog = hint("还没有传输。收到的文件存在「下载/Ifboard」，电脑排队要发给这台手机的文件，在本页打开时会自动收下。")
+        emptyLog = hint("暂无传输记录\n保存位置：下载/Ifboard")
         content.addView(emptyLog)
         logBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(logBox, lp())
@@ -169,21 +169,21 @@ class TransferActivity : AppCompatActivity() {
         ClipSync.onPeersChanged = { renderDevices() }
         ClipSync.onXfer = { onXfer(it) }
         if (!ClipSync.isEnabled()) {
-            statusText.text = "剪贴板同步未开启：请先在键盘菜单里打开「剪贴板同步」（收发文件走同一条加密连接）。"
+            statusText.text = "文件传输需要启用「剪贴板同步」。"
             return
         }
         if (!ClipSync.isPaired()) {
-            statusText.text = "还没有配对：请在「Ifboard 设置 → 剪贴板同步配对」输入电脑上显示的配对码。"
+            statusText.text = "尚未配对，请前往「同步与传输」完成配对。"
             return
         }
         statusText.text = "正在连接电脑…"
         lifecycleScope.launch {
             val ok = ClipSync.holdForTransferPage()
-            statusText.text = if (ok) "已连上 ${ClipSync.connectedHubName() ?: "电脑"}。本页打开时保持连接，电脑排队的文件会自动收下。"
-            else if (ClipSync.pcTooOld) "找到了电脑，但电脑上的 Ifboard 版本太旧（新版改用配对码加密，旧版无法互通）：请把电脑端升级到 1.3.7 或更新，再在电脑上「剪贴板同步配对」里生成配对码，输入到本机。"
-            else if (ClipSync.cloudAccess() != null) "没连上电脑（不在同一网络）：剪贴板和文件经云中转加密收发，对方在线时几秒内送达。"
-            else if (SyncPlan.oneDriveOn()) "没连上电脑（不在同一网络）：剪贴板和文件经 OneDrive 加密收发，约 20 秒内送达。"
-            else "没连上电脑：请确认手机和电脑在同一网络、电脑上的 Ifboard 已开启剪贴板同步。登录 OneDrive 后不在同一网络也能收发。"
+            statusText.text = if (ok) "已连接：${ClipSync.connectedHubName() ?: "电脑"}"
+            else if (ClipSync.pcTooOld) "请将电脑版 Ifboard 更新至 1.3.7 或以上版本并重新配对。"
+            else if (ClipSync.cloudAccess() != null) "未直连，当前通过云中转加密传输。"
+            else if (SyncPlan.oneDriveOn()) "未直连，当前通过 OneDrive 加密传输。"
+            else "未连接。请检查局域网和电脑端剪贴板同步设置，或登录 OneDrive 跨网络传输。"
             renderDevices()
         }
     }
@@ -204,9 +204,9 @@ class TransferActivity : AppCompatActivity() {
 
     private fun renderCloud() {
         cloudRow.text = if (SyncPlan.oneDriveOn())
-            "跨网络同步（OneDrive）：已登录 ${CloudDrive.account() ?: ""} · 点此退出"
-        else if (CloudDrive.isLoggedIn()) "跨网络同步（OneDrive）：已登录，没有启用 · 点此设为备用"
-        else "跨网络同步（OneDrive）：未登录 · 点此登录（不在同一网络时也能收发）"
+            "OneDrive：${CloudDrive.account() ?: ""}　·　退出登录"
+        else if (CloudDrive.isLoggedIn()) "OneDrive 已登录　·　设为备用"
+        else "OneDrive 未登录　·　登录"
     }
 
     private fun onCloudRowClick() {
@@ -264,7 +264,7 @@ class TransferActivity : AppCompatActivity() {
             try {
                 val dc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CloudDrive.beginLogin() }
                 code = dc
-                msg.text = "验证码：${dc.userCode}\n\n点下面的按钮，在打开的网页里粘贴验证码，登录与电脑相同的微软账号并同意授权。完成后这里会自动继续。\n\nIfboard 只会读写 OneDrive 里「应用/Ifboard」这一个文件夹，内容都是加密的。"
+                msg.text = "验证码：${dc.userCode}\n\n请在授权页面输入验证码，使用与电脑端相同的微软账号登录并授权。\n\nIfboard 只会读写 OneDrive 里「应用/Ifboard」这一个文件夹，内容都是加密的。"
                 val acct = CloudDrive.completeLogin(dc)
                 // 主同步选的是别的方式时，把它设成备用，登录了才真的用得上
                 if (!SyncPlan.oneDriveOn() && SyncPlan.backup() == null) SyncPlan.setBackup(SyncPlan.Method.OneDrive)
@@ -292,17 +292,17 @@ class TransferActivity : AppCompatActivity() {
 
     private fun renderBackground() {
         val on = BackgroundSync.wanted(this)
-        bgRow.text = if (on) "后台保持连接：已开启（不弹键盘也能收发，不占通知栏）· 点此关闭"
-        else "后台保持连接：已关闭（只在弹出键盘或打开本页时同步）· 点此开启"
+        bgRow.text = if (on) "后台连接：已开启　·　关闭"
+        else "后台连接：已关闭　·　开启"
         batteryRow.visibility = if (on && !BackgroundSync.batteryUnrestricted(this)) View.VISIBLE else View.GONE
     }
 
     private fun renderDevices() {
-        selfRow.text = "本机：${ClipSync.myName()} · 点此改名（会同步到所有设备）"
+        selfRow.text = "本机名称：${ClipSync.myName()}　·　重命名"
         devicesBox.removeAllViews()
         val peers = ClipSync.peers()
         if (peers.isEmpty()) {
-            devicesBox.addView(hint("还没有设备：连上电脑一次后，这里会列出电脑和其他手机。"))
+            devicesBox.addView(hint("暂无设备，请先连接电脑。"))
             selectedId = null
             updateStaged()
             return
@@ -358,7 +358,7 @@ class TransferActivity : AppCompatActivity() {
             peer.hub -> "未连接"
             ClipSync.cloudAccess() != null -> "离线 · 经云中转发送，对方联网后自动接收"
             SyncPlan.oneDriveOn() -> "离线 · 经 OneDrive 发送，对方联网后自动下载"
-            else -> "离线 · 电脑会先收下，对方上线后转发"
+            else -> "离线 · 由电脑暂存，待对方上线后转发"
         }
         texts.addView(TextView(this).apply {
             text = "$kind · $state"

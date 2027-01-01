@@ -550,7 +550,7 @@ class StorageUsageFragment : Fragment() {
             subKey == StorageClassifier.SUB_RIME_ICE_UPDATE ->
                 "雾凇词库更新" to "在线更新的官方雾凇词典"
             subKey == StorageClassifier.SUB_FCITX_CHINESE ->
-                "Fcitx 自带的拼音和五笔" to "不用这几种输入法就可以删"
+                "Fcitx 自带的拼音和五笔" to "删除后将移除对应输入法"
             subKey == StorageClassifier.SUB_TABLE_IM ->
                 "导入的码表输入法" to "五笔、仓颉等自定义码表"
             subKey.startsWith(StorageClassifier.PREFIX_SCHEMA) -> {
@@ -558,12 +558,12 @@ class StorageUsageFragment : Fragment() {
                 val name = catalogNames[id] ?: id
                 "下载的方案 · $name" to null
             }
-            else -> "输入方案与配置" to "内置及自己导入的方案文件"
+            else -> "输入方案与配置" to "内置及导入的方案文件"
         }
 
         StorageCategory.OFFLINE_VOICE -> when (subKey) {
             StorageClassifier.SUB_VOICE_STREAMING -> "离线语音模型" to "边说边出字，中英文混说"
-            StorageClassifier.SUB_VOICE_PRECISE -> "精准识别模型" to "说完一句后整句重听改准"
+            StorageClassifier.SUB_VOICE_PRECISE -> "精准识别模型" to "整句语音校正"
             else -> "其他语音模型" to null
         }
 
@@ -720,7 +720,7 @@ class StorageUsageFragment : Fragment() {
             .setTitle("删除语法模型？")
             .setMessage(
                 "将释放约 ${StorageClassifier.formatBytes(bytes)}。删除后整句联想准确度会略降，正常打字不受影响。\n\n" +
-                    "以后随时可以在「词库与联想」里重新下载。"
+                    "可在「词库与联想」中重新下载。"
             )
             .setPositiveButton("删除") { _, _ ->
                 val app = ctx.applicationContext
@@ -748,11 +748,11 @@ class StorageUsageFragment : Fragment() {
         val impact = if (model === OfflineVoiceModel) {
             "删除后语音输入会改用手机系统的识别（多数需要联网）。"
         } else {
-            "删除后只保留边说边出的结果，不再整句改准。"
+            "删除后仅保留实时识别结果。"
         }
         AlertDialog.Builder(ctx)
             .setTitle("删除${model.label}模型？")
-            .setMessage("将释放约 ${StorageClassifier.formatBytes(bytes)}。$impact\n\n以后随时可以在「语音输入」里重新下载。")
+            .setMessage("将释放约 ${StorageClassifier.formatBytes(bytes)}。$impact\n\n可在「语音输入」中重新下载。")
             .setPositiveButton("删除") { _, _ ->
                 val app = ctx.applicationContext
                 model.delete(app)
@@ -781,7 +781,7 @@ class StorageUsageFragment : Fragment() {
             .setTitle("删除${name}语言包？")
             .setMessage(
                 "将释放约 ${StorageClassifier.formatBytes(bytes)}。删除后没有网络时不能离线翻译$name，在线翻译不受影响。\n\n" +
-                    "以后随时可以在「翻译」里重新下载。"
+                    "可在「翻译」中重新下载。"
             )
             .setPositiveButton("删除") { _, _ ->
                 val app = ctx.applicationContext
@@ -814,7 +814,7 @@ class StorageUsageFragment : Fragment() {
             .setTitle("删除手写识别模型？")
             .setMessage(
                 "将释放约 ${StorageClassifier.formatBytes(bytes)}。删除后暂时不能使用手写输入。\n\n" +
-                    "以后随时可以在「手写」里重新下载。"
+                    "可在「手写」中重新下载。"
             )
             .setPositiveButton("删除") { _, _ ->
                 HandwritingModel.delete()
@@ -833,8 +833,8 @@ class StorageUsageFragment : Fragment() {
         AlertDialog.Builder(ctx)
             .setTitle("删除 Fcitx 自带的拼音和五笔？")
             .setMessage(
-                "将释放约 ${StorageClassifier.formatBytes(bytes)}。这几种输入法会移出列表，自己加的词留着；" +
-                    "Rime 的拼音、双拼、五笔不受影响。\n\n以后随时可以在「添加语言和键盘」里重新下载。"
+                "将释放约 ${StorageClassifier.formatBytes(bytes)}。相关输入法将移出列表，保留自定义词条。" +
+                    "不影响 Rime 拼音、双拼及五笔。\n\n可在「添加语言和键盘」中重新下载。"
             )
             .setPositiveButton("删除") { _, _ ->
                 val app = ctx.applicationContext
@@ -859,7 +859,7 @@ class StorageUsageFragment : Fragment() {
             .setTitle("删除日语词典？")
             .setMessage(
                 "将释放约 ${StorageClassifier.formatBytes(bytes)}。日语会移出输入法列表，学过的记录会留着。\n\n" +
-                    "以后随时可以在「添加语言和键盘」里重新下载。"
+                    "可在「添加语言和键盘」中重新下载。"
             )
             .setPositiveButton("删除") { _, _ ->
                 val app = ctx.applicationContext
@@ -884,8 +884,8 @@ class StorageUsageFragment : Fragment() {
         AlertDialog.Builder(ctx)
             .setTitle("删除${name}词典？")
             .setMessage(
-                "将释放约 ${StorageClassifier.formatBytes(bytes)}。删除后仍然可以用${name}键盘打字，只是少了联想补全。\n\n" +
-                    "以后随时可以在「添加语言和键盘」里重新下载。"
+                "将释放约 ${StorageClassifier.formatBytes(bytes)}。删除后 ${name}键盘仍可输入，但不再提供联想补全。\n\n" +
+                    "可在「添加语言和键盘」中重新下载。"
             )
             .setPositiveButton("删除") { _, _ ->
                 val app = ctx.applicationContext
@@ -907,7 +907,7 @@ class StorageUsageFragment : Fragment() {
             return
         }
         val extra = if (wanxiangActive) {
-            "当前正在使用万象词库，删除后会自动切回内置的雾凇词库并重新编译，学过的词照样保留。"
+            "删除万象词库后将切换至内置雾凇词库并重新编译，已学词保留。"
         } else {
             "当前未使用万象词库，删除不影响打字。"
         }
@@ -939,7 +939,7 @@ class StorageUsageFragment : Fragment() {
             .setTitle("删除「$name」？")
             .setMessage(
                 "将删掉这个方案和它的独享词典（约 ${StorageClassifier.formatBytes(bytes)}），打过的词会留着。\n\n" +
-                    "以后随时可以在「输入方案」里重新下载。"
+                    "可在「输入方案」中重新下载。"
             )
             .setPositiveButton("删除") { _, _ ->
                 val app = ctx.applicationContext

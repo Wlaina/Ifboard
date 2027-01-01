@@ -112,6 +112,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     /** 正在用的九键键盘，别的键盘时是 null */
     val t9Keyboard: T9Keyboard? get() = currentKeyboard as? T9Keyboard
 
+    /** 正在用的带左侧拼音筛选列的键盘（九键、开启左侧选拼音的 14/18 键） */
+    val syllablePickerKeyboard: SyllablePickerKeyboard? get() = currentKeyboard as? SyllablePickerKeyboard
+
     /** 切换输入法或 Rime 方案后，换成对应的文字/九键/多键布局 */
     private fun syncTextLayout(ime: InputMethodEntry) {
         if (currentKeyboardName != TextKeyboard.Name || textLayoutFor(ime) == textLayout) return
@@ -120,6 +123,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     private val englishAssist by lazy { EnglishAssist(service) }
+    private val spanishAssist by lazy { SpanishAssist(service) }
     private val autoCapsHandler = Handler(Looper.getMainLooper())
     private var autoCapsScheduled = false
     private var pendingSelStart = -1
@@ -169,7 +173,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             deleteGlided(glided, it, source)
         ) return@KeyActionListener
         if (englishAssist.beforeKeyAction(it)) return@KeyActionListener
+        if (spanishAssist.beforeKeyAction(it, preeditActive) { clearTokenCompletion() }) return@KeyActionListener
         if (it is KeyAction.GlideWordAction) {
+            spanishAssist.clearUndo()
             // Gboard: a glided word gets a space in front when it follows another word
             val before = service.currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull()
             val space = before != null && (before.isLetterOrDigit() || before in ".,!?;:")
@@ -224,6 +230,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             ?: return clearTokenCompletion()
         val ime = fcitx.runImmediately { inputMethodEntryCached }.uniqueName
         val hit = if (!learn) null
+        else if (spanishAssist.hasAnyAssistEnabled) spanishAssist.candidatesForCursor(before)
         else LanguagePacks.completeBeforeCursor(context, ime, before) ?: WordLearner.completeToken(before)
         // 中文键盘接着打字母就是在打拼音，候选栏要让出来
         val suffix = EmailSuffix.onText(context, info, before)
@@ -255,6 +262,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     private fun replaceToken(token: String, word: String) {
         clearTokenCompletion()
+        spanishAssist.clearUndo()
         val ic = service.currentInputConnection ?: return
         if (ic.getTextBeforeCursor(token.length, 0)?.toString() != token) return
         ic.beginBatchEdit()
@@ -263,15 +271,23 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         ic.endBatchEdit()
         // 学词本只收英文：别的语言选中的词不记进去，免得混进英文联想
         if (LanguagePacks.dictCodeForIme(fcitx.runImmediately { inputMethodEntryCached }.uniqueName) == null) {
-            WordLearner.learn(word)
+            org.fcitx.fcitx5.android.ifboard.DictLearnManager.onEnglishWordCommitted(context, word, withTrailingSpace = true)
         }
     }
 
     private var preeditActive = false
 
+    override fun onInputPanelUpdate(data: org.fcitx.fcitx5.android.core.FcitxEvent.InputPanelEvent.Data) {
+        (currentKeyboard as? T9Keyboard)?.syncPreedit(data.preedit.toString())
+    }
+
+    override fun onClientPreeditUpdate(data: org.fcitx.fcitx5.android.core.FormattedText) {
+        (currentKeyboard as? T9Keyboard)?.syncPreedit(data.toString())
+    }
+
     override fun onPreeditEmptyStateUpdate(empty: Boolean) {
         preeditActive = !empty
-        (currentKeyboard as? T9Keyboard)?.onCompositionState(!empty)
+        (currentKeyboard as? SyllablePickerKeyboard)?.onCompositionState(!empty)
         (currentKeyboard as? TextKeyboard)?.onCompositionState(!empty)
         if (!empty) clearTokenCompletion() else scheduleTokenCompletion()
     }
@@ -285,7 +301,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         if (last.english) {
             val ic = service.currentInputConnection ?: return false
             if (ic.getTextBeforeCursor(last.text.length, 0)?.toString() != last.text) return false
-            return ic.deleteSurroundingText(last.text.length, 0)
+            val ok = ic.deleteSurroundingText(last.text.length, 0)
+            if (ok) org.fcitx.fcitx5.android.ifboard.DictLearnManager.onWordDeleted(context, last.text)
+            return ok
         }
         val keys = fcitx.runImmediately {
             GlideUndo.keysToErase(last.text, inputPanelCached.preedit.toString(), clientPreeditCached.toString())
@@ -387,7 +405,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         get() {
             // 切到「?123」时照旧算，键盘的高度才不会跟着变
             val frame = keyboardView as SlideFrame
-            if (currentKeyboard is TextKeyboard) sidePadBeside =
+            if (currentKeyboardName == TextKeyboard.Name) sidePadBeside =
                 frame.wantsSidePad(frame.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels)
             return sidePadBeside
         }
@@ -425,28 +443,37 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             val actions = runCatching { api.statusArea() }.getOrElse { api.statusAreaActionsCached }
             val live = sw.extractRimeSchemas(actions, latinLabel)
             val schemas = if (entries.any { it.uniqueName == "rime" })
-                sw.pickRimeSchemas(live, WordLearner.rimeDir(ctx)) else emptyList()
-            val activeSchema = if (current == "rime")
-                currentEntry.subMode.name.takeUnless { TextKeyboard.isRimeStatusText(it) } ?: sw.lastRimeSchema
-            else ""
-            val labels = ArrayList<String>()
-            val picks = ArrayList<() -> Unit>()
-            var selected = 0
-            entries.forEach { e ->
-                if (e.uniqueName == "rime" && schemas.isNotEmpty()) {
-                    schemas.forEach { s ->
-                        if (current == "rime" && s.name == activeSchema) selected = labels.size
-                        labels += org.fcitx.fcitx5.android.ifboard.WanxiangDict.schemaName(ctx, s.name)
-                        picks += { sw.activateRimeSchema(fcitx, current, s) }
-                    }
+                sw.pickRimeSchemas(live, WordLearner.rimeDir(ctx), sw.defaultSharedRimeDir()) else emptyList()
+            val fromAction = actions.firstOrNull { it.name == sw.RIME_IM_ACTION }?.shortText
+            val activeSchema = sw.resolveActiveRimeSchema(
+                currentIme = current,
+                subModeName = currentEntry.subMode.name,
+                actionShortText = fromAction,
+                schemas = schemas,
+                latinLabel = latinLabel
+            )
+            val model = sw.buildSlidePickerModel(
+                ownEntries = entries,
+                currentIme = current,
+                activeRimeSchema = activeSchema,
+                enabledRimeSchemas = schemas,
+                formatRimeName = { org.fcitx.fcitx5.android.ifboard.WanxiangDict.schemaName(ctx, it) },
+                formatOtherName = KeyboardCatalog::displayNameOf
+            )
+            val labels = ArrayList<String>(model.items.size + 1)
+            val picks = ArrayList<() -> Unit>(model.items.size + 1)
+            model.items.forEach { item ->
+                labels += item.displayName
+                val pick: () -> Unit = if (item.rimeSchema != null) {
+                    { sw.activateRimeSchema(fcitx, current, item.rimeSchema) }
                 } else {
-                    if (e.uniqueName == current) selected = labels.size
-                    labels += if (e.uniqueName == "rime") "中文" else KeyboardCatalog.displayNameOf(e.uniqueName, e.name)
-                    picks += { fcitx.launchOnReady { it.activateIme(e.uniqueName) } }
+                    { fcitx.launchOnReady { it.activateIme(item.uniqueName) } }
                 }
+                picks.add(pick)
             }
             labels += "更多…"
             picks += { windowManager.attachWindow(org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow()) }
+            val selected = model.selectedIndex
             ContextCompat.getMainExecutor(service).execute {
                 // 列表还没出来手指就松开了（那时已经打开了完整面板）
                 if (!kb.isImeSlideActive(v)) return@execute
@@ -537,12 +564,14 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             bar.clearGlideCandidates()
         }
         englishAssist.onStartInput(info)
+        spanishAssist.onStartInput(info)
         SmartTarget.onStartInput(info)
         scheduleUpdateAutoCaps()
     }
 
     override fun onSelectionUpdate(start: Int, end: Int) {
         scheduleUpdateAutoCaps(start, end)
+        spanishAssist.onSelectionUpdate(start, end)
         if (start == end) scheduleTokenCompletion() else clearTokenCompletion()
     }
 
@@ -560,38 +589,83 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         }
     }
 
+    private suspend fun org.fcitx.fcitx5.android.core.FcitxAPI.applySwitchTarget(
+        current: String,
+        target: org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.SwitchTarget,
+        showAddPrompt: Boolean
+    ) {
+        val sw = org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
+        when (target) {
+            is org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.SwitchTarget.EnumerateFcitx ->
+                enumerateIme()
+            is org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.SwitchTarget.ActivateIme ->
+                activateIme(target.uniqueName)
+            is org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.SwitchTarget.ActivateRimeSchema ->
+                sw.activateRimeSchema(fcitx, current, target.schema)
+            is org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.SwitchTarget.ShowAddMorePrompt ->
+                if (showAddPrompt) {
+                    ContextCompat.getMainExecutor(service).execute {
+                        service.showDialog(org.fcitx.fcitx5.android.input.dialog.AddMoreInputMethodsPrompt.build(service))
+                    }
+                }
+        }
+    }
+
+    /** 按序轮换已启用的输入法 / 已启用的中文方案（绝不轮换未启用方案，其他语言照常） */
+    fun enumerateInputMethod(showAddPrompt: Boolean = true) {
+        service.postFcitxJob {
+            val enabled = enabledIme().map { it.uniqueName }
+            val currentEntry = inputMethodEntryCached
+            val current = currentEntry.uniqueName
+            val sw = org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
+            val rime = "rime" in enabled
+            val latinLabel = if (rime) runCatching { translate("Latin Mode", "fcitx5-rime") }.getOrNull() else null
+            val actions = if (rime) runCatching { statusArea() }.getOrElse { statusAreaActionsCached } else emptyArray()
+            val schemas = if (rime) {
+                sw.pickRimeSchemas(sw.extractRimeSchemas(actions, latinLabel), WordLearner.rimeDir(context), sw.defaultSharedRimeDir())
+            } else emptyList()
+            val fromAction = if (rime) actions.firstOrNull { it.name == sw.RIME_IM_ACTION }?.shortText else null
+            val currentSchema = if (rime) {
+                sw.resolveActiveRimeSchema(current, currentEntry.subMode.name, fromAction, schemas, latinLabel)
+            } else ""
+            val target = sw.resolveEnumerateSwitch(
+                enabledImes = enabled,
+                currentIme = current,
+                currentRimeSchema = currentSchema,
+                lastEngineRimeSchema = sw.lastRimeSchema,
+                enabledRimeSchemas = schemas
+            )
+            applySwitchTarget(current, target, showAddPrompt)
+        }
+    }
+
     /** 在现在用的和上一次用的输入法之间来回切；上一次的已经删掉、或者还没换过，就照常轮换 */
     fun switchToLastUsedIme() {
         val last = recentInputMethods.previous
         service.postFcitxJob {
-            val enabled = enabledIme()
-            val current = inputMethodEntryCached.uniqueName
+            val enabled = enabledIme().map { it.uniqueName }
+            val currentEntry = inputMethodEntryCached
+            val current = currentEntry.uniqueName
             val sw = org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
-            val rime = enabled.any { it.uniqueName == "rime" }
-            val schemas = if (rime && (last?.uniqueName == "rime" || enabled.size < 2)) {
-                val latinLabel = runCatching { translate("Latin Mode", "fcitx5-rime") }.getOrNull()
-                val actions = runCatching { statusArea() }.getOrElse { statusAreaActionsCached }
-                sw.pickRimeSchemas(sw.extractRimeSchemas(actions, latinLabel), WordLearner.rimeDir(context))
+            val rime = "rime" in enabled
+            val latinLabel = if (rime) runCatching { translate("Latin Mode", "fcitx5-rime") }.getOrNull() else null
+            val actions = if (rime) runCatching { statusArea() }.getOrElse { statusAreaActionsCached } else emptyArray()
+            val schemas = if (rime) {
+                sw.pickRimeSchemas(sw.extractRimeSchemas(actions, latinLabel), WordLearner.rimeDir(context), sw.defaultSharedRimeDir())
             } else emptyList()
-            val schema = schemas.firstOrNull { it.name == last?.schema }
-            when {
-                last != null && last.uniqueName == "rime" && rime && schema != null -> {
-                    // 中文引擎记得自己上次的方案，一样就不用再选一遍
-                    if (current != "rime" && sw.knownRimeSchema(context) == schema.name) activateIme("rime")
-                    else sw.activateRimeSchema(fcitx, current, schema)
-                }
-                last != null && last.uniqueName != "rime" && last.uniqueName != current &&
-                    enabled.any { it.uniqueName == last.uniqueName } -> activateIme(last.uniqueName)
-                enabled.size > 1 -> enumerateIme()
-                // 只启用了中文，但有几个方案：换到另一个方案
-                schemas.size > 1 -> {
-                    val now = sw.knownRimeSchema(context)
-                    schemas.firstOrNull { it.name != now }?.let { sw.activateRimeSchema(fcitx, current, it) }
-                }
-                else -> ContextCompat.getMainExecutor(service).execute {
-                    service.showDialog(org.fcitx.fcitx5.android.input.dialog.AddMoreInputMethodsPrompt.build(service))
-                }
-            }
+            val fromAction = if (rime) actions.firstOrNull { it.name == sw.RIME_IM_ACTION }?.shortText else null
+            val currentSchema = if (rime) {
+                sw.resolveActiveRimeSchema(current, currentEntry.subMode.name, fromAction, schemas, latinLabel)
+            } else ""
+            val target = sw.resolveLastUsedSwitch(
+                last = last,
+                enabledImes = enabled,
+                currentIme = current,
+                currentRimeSchema = currentSchema,
+                lastEngineRimeSchema = sw.lastRimeSchema,
+                enabledRimeSchemas = schemas
+            )
+            applySwitchTarget(current, target, showAddPrompt = true)
         }
     }
 
@@ -600,6 +674,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         EmailSuffix.prepare(context)
         rememberIme(ime)
         englishAssist.onImeUpdate(ime)
+        spanishAssist.onImeUpdate(ime)
         if (windowManager.isAttached(this)) syncTextLayout(ime)
         currentKeyboard?.onInputMethodUpdate(ime)
         scheduleUpdateAutoCaps()
@@ -624,7 +699,10 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private var rowSettings: List<Any>? = null
 
     private fun currentRowSettings(): List<Any> =
-        with(AppPrefs.getInstance().keyboard) { listOf(BottomRow.current(), langKeyWords.getValue()) }
+        with(AppPrefs.getInstance().keyboard) {
+            listOf(BottomRow.current(), langKeyWords.getValue(), multiLetterPinyinStrip.getValue(),
+                org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.englishCompactLayout.getValue())
+        }
 
     /** 数字键盘是建好就留着的，左边的符号改了要重新建 */
     private var numberStrip = StripSymbols.Number.now()
@@ -668,7 +746,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     override fun onAttached() {
-        syncTextLayout(fcitx.runImmediately { inputMethodEntryCached })
+        val ime = fcitx.runImmediately { inputMethodEntryCached }
+        syncTextLayout(ime)
+        spanishAssist.syncIme(ime)
         currentKeyboard?.let {
             it.invalidateKeyMetrics()
             it.keyActionListener = keyActionListener
@@ -688,6 +768,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         autoCapsHandler.removeCallbacks(autoCapsRunnable)
         autoCapsHandler.removeCallbacks(tokenRunnable)
         tokenShown = null
+        spanishAssist.clearState()
         EmailSuffix.onLeave(context)
         autoCapsScheduled = false
         pendingSelStart = -1
@@ -912,9 +993,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         }
 
         private fun setSplit(on: Boolean) {
-            cancelKeys()
             val pref = if (DeviceType.isTablet) keyboardPrefs.tabletSplit else keyboardPrefs.landscapeSplit
             if (pref.getValue() == on) return
+            cancelKeys()
             org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(this)
             pref.setValue(on)
             val kb = currentKeyboard ?: return
@@ -960,6 +1041,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                 pad.cursorEnabled = tablet && keyboardPrefs.tabletCursorPad.getValue()
                 pad.splitEnabled = currentKeyboard?.canSplit == true &&
                     (if (tablet) keyboardPrefs.tabletSplitGesture else keyboardPrefs.landscapeSplitGesture).getValue()
+                pad.splitActive = currentKeyboard?.isSplit
                 pad.downForKeys = AppPrefs.getInstance().internal.keySwipeEnabled.getValue()
                 pad.slopDp = keyboardPrefs.twoFingerSensitivity.getValue().slopDp
                 twoFingerOn = pad.cursorEnabled || pad.splitEnabled
@@ -984,7 +1066,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                         downY = ev.rawY
                         lineX0 = ev.rawX
                         lineY0 = ev.rawY
-                        org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(hit.first)
+                        org.fcitx.fcitx5.android.data.InputFeedbacks.tap(hit.first)
                         switchLayout(act.act)
                         return true
                     }

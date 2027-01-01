@@ -78,7 +78,8 @@ public static class SkinImport
     private static readonly Dictionary<string, string> Aliases = new()
     {
         ["layout/border"] = "layout/border_width",
-        ["layout/hilited_corner_radius"] = "layout/round_corner"
+        ["layout/hilited_corner_radius"] = "layout/round_corner",
+        ["layout/round_corner_ex"] = "layout/corner_radius"
     };
 
     /// <summary>检查一个排版项；不认识或值不合适返回 null。写配置时也走这里，坏掉的设置文件不会带进引擎</summary>
@@ -101,8 +102,9 @@ public static class SkinImport
         if (EnumKeys.TryGetValue(key, out var allowed)) return allowed.Contains(value) ? value : null;
         if (FontKeys.Contains(key))
         {
+            // 小狼毫引擎 d2d.cpp 按逗号直接拆分且不裁剪前导空格，逗号后不能加空格，否则后续回退字体全部失效
             var fonts = value.Split(',').Select(f => CleanText(f, 80).Replace("\"", "").Replace("\\", "").Trim()).Where(f => f.Length > 0).Take(12);
-            var joined = string.Join(", ", fonts);
+            var joined = string.Join(",", fonts);
             return joined.Length > 0 ? joined : null;
         }
         // 引擎把它当格式串用：最多一个 %s，不能有别的 %
@@ -156,7 +158,7 @@ public static class SkinImport
             if (info.Length > MaxYamlBytes) throw new SkinFormatException("这个文件太大了，不像是皮肤配置。");
             return new Result(Parse(Decode(File.ReadAllBytes(path)), name, baseYaml), []);
         }
-        if (ext != ".zip") throw new SkinFormatException("只认 .zip 和 .yaml 的小狼毫皮肤。别的压缩格式请先解压，再选里面的 .yaml。");
+        if (ext != ".zip") throw new SkinFormatException("支持小狼毫 .zip 和 .yaml 格式。其他压缩包请先解压后选择 .yaml 文件。");
         if (info.Length > MaxZipBytes) throw new SkinFormatException("这个压缩包太大了，不像是皮肤包。");
 
         try
@@ -179,7 +181,7 @@ public static class SkinImport
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new SkinFormatException("读不了这个文件，可能正被别的程序占用。");
+            throw new SkinFormatException("文件读取失败，请检查文件占用情况。");
         }
     }
 
@@ -250,7 +252,7 @@ public static class SkinImport
         var lightName = style?.GetValueOrDefault("color_scheme") as string;
         var darkName = style?.GetValueOrDefault("color_scheme_dark") as string;
         lightName ??= darkName ?? schemes?.FirstOrDefault(p => p.Value is Dictionary<string, object?>).Key;
-        if (lightName == null) throw new SkinFormatException("这个文件里没有配色，没法当皮肤用。");
+        if (lightName == null) throw new SkinFormatException("未找到有效的皮肤配色。");
 
         Dictionary<string, object?>? builtIn = null;
         Dictionary<string, object?> Scheme(string id)
@@ -310,7 +312,7 @@ public static class SkinImport
             if (v is not string s && v is not null) continue;
             var target = Aliases.GetValueOrDefault(key, key);
             // 空着的 mark_text / label_format 也是一种设置
-            if (CleanStyle(target, v as string ?? (target is "mark_text" ? "" : null)) is { } ok) into[target] = ok;
+            if (CleanStyle(target, v as string ?? (target is "mark_text" or "label_format" ? "" : null)) is { } ok) into[target] = ok;
         }
     }
 

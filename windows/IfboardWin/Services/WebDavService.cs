@@ -226,7 +226,9 @@ public static class WebDavService
 
     private static string CloudMigratedFlag => Path.Combine(Paths.IfboardDataDir, "cf-store-migrated");
     private static string CloudSettingsStateFile(CloudStore cloud) => Path.Combine(Paths.IfboardDataDir, cloud.SettingsStateName);
+    private static string CloudImportedDictStateFile(CloudStore cloud) => Path.Combine(Paths.IfboardDataDir, cloud.ImportedDictStateName);
     internal static string OneDriveSettingsStateFile => Path.Combine(Paths.IfboardDataDir, "settings_sync_state_od.json");
+    internal static string OneDriveImportedDictStateFile => Path.Combine(Paths.IfboardDataDir, "imported_dict_sync_state_od.json");
     internal const long BackupIntervalMs = 7L * 24 * 60 * 60 * 1000;
 
     /// <summary>WebDAV 是否已配好账号与密码</summary>
@@ -266,13 +268,23 @@ public static class WebDavService
         return SyncPolicy.MethodDisplayName(SyncPolicy.ResolvePrimaryMethod(settings));
     }
 
-    /// <summary>清空全部本机同步进度记录（用于导入备份后防止旧数据静默覆盖云端）</summary>
+    /// <summary>清空全部本机同步进度记录（用于导入备份后防止旧数据静默覆盖云端；保留本机私有开关）</summary>
     public static void ClearSyncProgress(string? dataDir = null)
     {
         var dir = dataDir ?? Paths.IfboardDataDir;
-        var names = new[] { "settings_sync_state.json", "settings_sync_state_cf.json", "settings_sync_state_od.json" };
+        if (!Directory.Exists(dir)) return;
+        var names = new[]
+        {
+            "settings_sync_state.json",
+            "settings_sync_state_cf.json",
+            "settings_sync_state_od.json",
+            "imported_dict_sync_state.json",
+            "imported_dict_sync_state_cf.json",
+            "imported_dict_sync_state_od.json"
+        };
         foreach (var p in names.Select(name => Path.Combine(dir, name))
-                     .Concat(Directory.EnumerateFiles(dir, "settings_sync_state_self_*")))
+                     .Concat(Directory.EnumerateFiles(dir, "settings_sync_state_self_*"))
+                     .Concat(Directory.EnumerateFiles(dir, "imported_dict_sync_state_self_*")))
         {
             try { if (File.Exists(p)) File.Delete(p); } catch { }
         }
@@ -518,7 +530,7 @@ public static class WebDavService
         }
 
         var label = selfHosted ? "自建中继服务器" : "Cloudflare";
-        var res = await SyncWithStoreAsync(cloud, CloudSettingsStateFile(cloud), label, progress, ct, strategy);
+        var res = await SyncWithStoreAsync(cloud, CloudSettingsStateFile(cloud), label, progress, ct, strategy, CloudImportedDictStateFile(cloud));
         if (!selfHosted && migrated)
         {
             Directory.CreateDirectory(Paths.IfboardDataDir);
@@ -538,7 +550,7 @@ public static class WebDavService
         ValidateConfig(cfg);
         using var http = CreateClient(cfg);
         var remoteRoot = await EnsureMkcolPathAsync(http, cfg, ct);
-        var res = await SyncWithStoreAsync(new WebDavSettingsRemoteStore(http, remoteRoot), Paths.SettingsSyncStateFile, "WebDAV", progress, ct, strategy);
+        var res = await SyncWithStoreAsync(new WebDavSettingsRemoteStore(http, remoteRoot), Paths.SettingsSyncStateFile, "WebDAV", progress, ct, strategy, Paths.ImportedDictSyncStateFile);
         cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         SaveConfig(cfg);
         return res with { Via = "WebDAV" };
@@ -553,7 +565,7 @@ public static class WebDavService
             ?? throw new InvalidOperationException("请先登录 OneDrive 账号。");
         var store = new OneDriveRemoteStore(od);
         await store.EnsureDirAsync("", ct);
-        var res = await SyncWithStoreAsync(store, OneDriveSettingsStateFile, "OneDrive", progress, ct, strategy);
+        var res = await SyncWithStoreAsync(store, OneDriveSettingsStateFile, "OneDrive", progress, ct, strategy, OneDriveImportedDictStateFile);
         return res with { Via = "OneDrive" };
     }
 
@@ -561,7 +573,7 @@ public static class WebDavService
     internal static async Task ExchangeAsync(SettingsSyncEngine.IRemoteStore store, CancellationToken ct)
     {
         var state = Path.Combine(Path.GetTempPath(), $"ifb-move-{Guid.NewGuid():N}.json");
-        try { await SyncWithStoreAsync(store, state, "", null, ct); }
+        try { await SyncWithStoreAsync(store, state, "", null, ct, importedDictStateFile: null); }
         finally { File.Delete(state); }
     }
 
@@ -572,7 +584,8 @@ public static class WebDavService
         string via,
         IProgress<string>? progress,
         CancellationToken ct,
-        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
+        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default,
+        string? importedDictStateFile = null)
     {
         var cloud = store as CloudStore;
 
@@ -659,13 +672,50 @@ public static class WebDavService
         {
             LightFilesIgnoreUntilUtc = DateTime.UtcNow.AddSeconds(3);
         }
-        if (settingsRes.Downloaded > 0)
+        ImportedDictSyncService.SyncResult? importedDictRes = null;
+        string? importedDictError = null;
+        if (importedDictStateFile != null && ImportedDictSyncService.IsEnabled())
         {
-            progress?.Report($"正在应用 {settingsRes.Downloaded} 项设置并重新部署...");
+            progress?.Report("正在同步手动导入词库...");
+            try
+            {
+                importedDictRes = await ImportedDictSyncService.SyncAsync(
+                    UserDictService.Dir,
+                    importedDictStateFile,
+                    Paths.ImportedDictBackupDir,
+                    store,
+                    deviceId,
+                    ct,
+                    strategy: strategy);
+                importedDictRes = importedDictRes with { Via = via };
+                ImportedDictSyncService.RecordLastSync(via);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                importedDictError = ex.Message;
+            }
+        }
+
+        var needRebuildImported = importedDictRes?.NeedsEngineReload == true;
+        if (needRebuildImported)
+        {
+            progress?.Report("正在重建手动导入词库包...");
+            await Task.Run(UserDictService.Rebuild, ct);
+        }
+
+        if (settingsRes.Downloaded > 0 || needRebuildImported)
+        {
+            progress?.Report(settingsRes.Downloaded > 0
+                ? $"正在应用 {settingsRes.Downloaded} 项设置并重新部署..."
+                : "正在重新部署手动导入词库...");
             RimeConfigService.EnsurePostSyncSupportFiles();
             var deployCode = await RimeProcessService.DeployAsync();
             if (deployCode != 0)
-                throw new InvalidOperationException($"云端设置已拉取，但部署返回码 {deployCode}，请点击左侧「重新部署」重试。");
+                throw new InvalidOperationException($"云端变更已拉取，但部署返回码 {deployCode}，请点击左侧「重新部署」重试。");
         }
 
         var touchSamples = 0;
@@ -695,7 +745,9 @@ public static class WebDavService
             touchSamples,
             settingsRes.Uploaded,
             settingsRes.Downloaded,
-            settingsRes.ChangedFiles.Any(LightFiles.Contains));
+            settingsRes.ChangedFiles.Any(LightFiles.Contains),
+            ImportedDicts: importedDictRes,
+            ImportedDictError: importedDictError);
     }
 
     /// <summary>同步正在写个人词条 / 屏蔽表：这段时间里的文件变动是自己造成的</summary>
@@ -788,6 +840,180 @@ public static class WebDavService
             runPrimary: token => RunMethod(primaryMethod, token),
             runBackup: token => RunMethod(backupMethod, token),
             ct: ct);
+    }
+
+    /// <summary>
+    /// 仅同步手动导入词库调度核心（供 SyncImportedDictsOnlyAsync 与单元测试共用）：
+    /// 主同步失败且备用已配好时自动回落；用户取消绝不回落；不修改主同步时间戳。
+    /// </summary>
+    internal static async Task<ImportedDictSyncService.SyncResult> ExecuteImportedDictsWithFallbackAsync(
+        bool hasPrimary,
+        bool hasBackup,
+        Func<CancellationToken, Task<ImportedDictSyncService.SyncResult>> runPrimary,
+        Func<CancellationToken, Task<ImportedDictSyncService.SyncResult>> runBackup,
+        Action<string> recordLastSync,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        string primaryVia = "Cloudflare",
+        string backupVia = "WebDAV",
+        string backupFallbackVia = "备用 WebDAV")
+    {
+        if (!hasPrimary)
+        {
+            var res = await runBackup(ct);
+            recordLastSync(backupVia);
+            return res with { Via = backupVia };
+        }
+
+        try
+        {
+            var res = await runPrimary(ct);
+            recordLastSync(primaryVia);
+            return res with { Via = primaryVia };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            if (!hasBackup) throw;
+            progress?.Report($"{primaryVia} 连接失败，自动改走{backupFallbackVia}同步导入词库…");
+            var fallback = await runBackup(ct);
+            recordLastSync(backupFallbackVia);
+            return fallback with { Via = backupFallbackVia };
+        }
+    }
+
+    /// <summary>
+    /// 只同步手动导入词库：不导出/合并 Rime 用户词频，不触碰个人设置与短语，不影响主同步计划时间戳。
+    /// 要求同步总开关与手动导入词库独立同步开关均已开启。
+    /// </summary>
+    public static async Task<ImportedDictSyncService.SyncResult> SyncImportedDictsOnlyAsync(
+        WebDavConfig? cfg = null,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
+    {
+        var settings = AppSettingsService.Load();
+        if (!settings.SyncFeatureEnabled)
+            throw new InvalidOperationException("同步总开关已关闭。");
+        if (!ImportedDictSyncService.IsEnabled())
+            throw new InvalidOperationException("手动导入词库云同步未开启，请先打开独立同步开关。");
+
+        cfg ??= LoadConfig();
+        var isPaired = ClipboardSyncService.IsPaired;
+        var odReady = OneDriveService.Current != null;
+        var primaryMethod = SyncPolicy.ResolvePrimaryMethod(settings, cfg, isPaired, odReady);
+        var backupMethod = SyncPolicy.ResolveBackupMethod(settings, cfg, isPaired, odReady);
+        var hasPrimary = SyncPolicy.IsMethodConfigured(primaryMethod, settings, cfg, isPaired, odReady);
+        var hasBackup = backupMethod != SyncPolicy.BackupNone &&
+                        SyncPolicy.IsMethodConfigured(backupMethod, settings, cfg, isPaired, odReady);
+
+        if (!hasPrimary && !hasBackup)
+        {
+            throw new InvalidOperationException(primaryMethod == SyncPolicy.MethodLan
+                ? "当前主同步方式为「仅局域网」，不进行云端词库同步。如需云端同步，请更换同步方式或配置备用同步。"
+                : $"当前主同步（{SyncPolicy.MethodDisplayName(primaryMethod)}）尚未配好，请先完成配置。");
+        }
+
+        var syncRoot = GetSyncRoot();
+        Directory.CreateDirectory(syncRoot);
+        var deviceId = ResolveDeviceId(syncRoot);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        var primaryLabel = primaryMethod switch
+        {
+            SyncPolicy.MethodCloudflare => "Cloudflare",
+            SyncPolicy.MethodSelfHosted => "自建中继服务器",
+            SyncPolicy.MethodWebDav => "WebDAV",
+            SyncPolicy.MethodOneDrive => "OneDrive",
+            _ => "WebDAV"
+        };
+        var backupLabel = backupMethod == SyncPolicy.BackupOneDrive ? "OneDrive" : "WebDAV";
+        var backupFallbackLabel = backupMethod == SyncPolicy.BackupOneDrive ? "备用 OneDrive" : "备用 WebDAV";
+
+        async Task<ImportedDictSyncService.SyncResult> RunMethod(string method, CancellationToken token)
+        {
+            switch (method)
+            {
+                case SyncPolicy.MethodCloudflare:
+                case SyncPolicy.MethodSelfHosted:
+                {
+                    using var cloud = CloudStore.TryCreate()
+                        ?? throw new InvalidOperationException("请先配置中继地址并完成配对。");
+                    progress?.Report($"正在经{(method == SyncPolicy.MethodSelfHosted ? "自建中继服务器" : "Cloudflare")}同步手动导入词库...");
+                    return await ImportedDictSyncService.SyncAsync(
+                        UserDictService.Dir,
+                        CloudImportedDictStateFile(cloud),
+                        Paths.ImportedDictBackupDir,
+                        cloud,
+                        deviceId,
+                        token,
+                        nowMs,
+                        strategy: strategy);
+                }
+                case SyncPolicy.MethodWebDav:
+                {
+                    ValidateConfig(cfg);
+                    using var http = CreateClient(cfg);
+                    var remoteRoot = await EnsureMkcolPathAsync(http, cfg, token);
+                    progress?.Report("正在经 WebDAV 同步手动导入词库...");
+                    return await ImportedDictSyncService.SyncAsync(
+                        UserDictService.Dir,
+                        Paths.ImportedDictSyncStateFile,
+                        Paths.ImportedDictBackupDir,
+                        new WebDavSettingsRemoteStore(http, remoteRoot),
+                        deviceId,
+                        token,
+                        nowMs,
+                        strategy: strategy);
+                }
+                case SyncPolicy.MethodOneDrive:
+                {
+                    var od = OneDriveService.Current
+                        ?? throw new InvalidOperationException("请先登录 OneDrive 账号。");
+                    var store = new OneDriveRemoteStore(od);
+                    await store.EnsureDirAsync("", token);
+                    progress?.Report("正在经 OneDrive 同步手动导入词库...");
+                    return await ImportedDictSyncService.SyncAsync(
+                        UserDictService.Dir,
+                        OneDriveImportedDictStateFile,
+                        Paths.ImportedDictBackupDir,
+                        store,
+                        deviceId,
+                        token,
+                        nowMs,
+                        strategy: strategy);
+                }
+                default:
+                    throw new InvalidOperationException("当前同步方式不支持云端导入词库同步。");
+            }
+        }
+
+        var result = await ExecuteImportedDictsWithFallbackAsync(
+            hasPrimary: hasPrimary,
+            hasBackup: hasBackup,
+            runPrimary: token => RunMethod(primaryMethod, token),
+            runBackup: token => RunMethod(backupMethod, token),
+            recordLastSync: via => ImportedDictSyncService.RecordLastSync(via, nowMs),
+            progress: progress,
+            ct: ct,
+            primaryVia: primaryLabel,
+            backupVia: backupLabel,
+            backupFallbackVia: backupFallbackLabel);
+
+        if (result.NeedsEngineReload)
+        {
+            progress?.Report("正在重建手动导入词库并重新部署...");
+            await Task.Run(UserDictService.Rebuild, ct);
+            RimeConfigService.EnsurePostSyncSupportFiles();
+            var deployCode = await RimeProcessService.DeployAsync();
+            if (deployCode != 0)
+                throw new InvalidOperationException($"导入词库已拉取，但部署返回码 {deployCode}，请点击左侧「重新部署」重试。");
+        }
+
+        return result;
     }
 
     public static async Task<ProfileTransferResult> BackupProfileAsync(
@@ -1029,7 +1255,7 @@ public static class WebDavService
         }
         catch (HttpRequestException ex)
         {
-            throw new InvalidOperationException("没连上 GitHub，检查一下网络再试。", ex);
+            throw new InvalidOperationException("无法连接 GitHub，请检查网络后重试。", ex);
         }
 
         using (resp)
@@ -1041,8 +1267,8 @@ public static class WebDavService
             {
                 var code = (int)resp.StatusCode;
                 if (resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-                    throw new InvalidOperationException("GitHub 的查询次数用完了，过一会儿再试。");
-                throw new InvalidOperationException("GitHub 暂时有问题，没查到最新版本，过一会儿再试。");
+                    throw new InvalidOperationException("GitHub 请求已达上限，请稍后重试。");
+                throw new InvalidOperationException("GitHub 暂时有问题，没查到最新版本，请稍后重试。");
             }
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));

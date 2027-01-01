@@ -134,7 +134,7 @@ public sealed class SkinRemovalTests : IDisposable
         var a = Skin("a", "Foo", "Bar");
         var s = new AppSettings { Skins = [a, Skin("b", "Bar")], SkinId = "a", CandidateFont = "Foo" };
         var text = SkinListWindow.Question(s, a, SkinStyle.PlanRemoval(s, a, FontFiles.InstalledByUs()));
-        foreach (var part in new[] { "「皮肤a」", "换回原来的内置皮肤", "一起删掉：Foo", "Bar 还有别的皮肤在用", "改回「跟随皮肤」", "重新导入" }) Assert.Contains(part, text);
+        foreach (var part in new[] { "「皮肤a」", "恢复原内置皮肤", "同时删除随皮肤安装的字体：Foo", "Bar 正由其他皮肤使用", "重置为「跟随皮肤」", "重新导入" }) Assert.Contains(part, text);
 
         var plain = Skin("c", "Microsoft YaHei");
         var t2 = SkinListWindow.Question(s, plain, SkinStyle.PlanRemoval(s, plain, FontFiles.InstalledByUs()));

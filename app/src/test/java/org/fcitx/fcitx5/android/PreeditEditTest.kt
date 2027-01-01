@@ -1,9 +1,13 @@
 package org.fcitx.fcitx5.android
 
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.ifboard.Bootstrap
 import org.fcitx.fcitx5.android.input.preedit.PreeditEdit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -31,6 +35,28 @@ class PreeditEditTest {
             PreeditEdit.replaceAt(3, "ga").map { it.sym }
         )
         assertEquals(0x0F040002, PreeditEdit.replaceTail(2, "ni").last().sym)
+        assertEquals(
+            "bu'gao|ni".map { 0x0F020000 + it.code } + 0x0F060005,
+            PreeditEdit.pinTail(5, "bu'gao", "ni").map { it.sym }
+        )
+        assertEquals(
+            "bu|bu".map { 0x0F020000 + it.code } + 0x0F050000,
+            PreeditEdit.pinAt(0, "bu", "bu").map { it.sym }
+        )
+    }
+
+    @Test
+    fun `识别拼音编辑扩展键值`() {
+        assertTrue(PreeditEdit.isEditOp(PreeditEdit.caret(2)))
+        assertTrue(PreeditEdit.isEditOp(PreeditEdit.caretToEnd()))
+        assertTrue(PreeditEdit.replaceAt(3, "ga").all(PreeditEdit::isEditOp))
+        assertTrue(PreeditEdit.replaceTail(2, "ni").all(PreeditEdit::isEditOp))
+        assertTrue(PreeditEdit.pinAt(0, "bu", "bu").all(PreeditEdit::isEditOp))
+        assertTrue(PreeditEdit.pinTail(2, "bu", "ni").all(PreeditEdit::isEditOp))
+        assertFalse(PreeditEdit.isEditOp(KeySym(FcitxKeyMapping.FcitxKey_space)))
+        assertFalse(PreeditEdit.isEditOp(KeySym(FcitxKeyMapping.FcitxKey_BackSpace)))
+        assertFalse(PreeditEdit.isEditOp(KeySym(FcitxKeyMapping.FcitxKey_Left)))
+        assertFalse(PreeditEdit.isEditOp(KeySym('a'.code)))
     }
 
     @Test

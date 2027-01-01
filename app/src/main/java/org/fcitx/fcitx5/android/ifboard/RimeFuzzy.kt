@@ -45,6 +45,15 @@ object RimeFuzzy {
     const val RIME_ICE = "rime_ice"
     const val FLYPY = "double_pinyin_flypy"
 
+    /** SharedPreferences 键：模糊音原音优先开关（默认关闭：自然排序，不强制降权） */
+    const val PREF_PREFER_ORIGINAL = "ifb_fuzzy_prefer_original"
+
+    /** 原音优先默认值：关闭 */
+    const val DEFAULT_PREFER_ORIGINAL = false
+
+    /** 与 ifb_fuzzy.lua 约定的 Rime 用户目录控制标记文件 */
+    const val FLAG_PREFER_ORIGINAL = "ifb_fuzzy_prefer_original"
+
     val DOUBLE_PINYIN_SCHEMAS: Set<String> = linkedSetOf(
         FLYPY,
         "double_pinyin",
@@ -576,6 +585,44 @@ object RimeFuzzy {
             }
         }
         return ApplyReport(updated, skipped)
+    }
+
+    /** 检查 Rime 用户目录下「原音优先」运行时控制标记文件是否存在 */
+    fun isPreferOriginalFlagPresent(rimeDir: File): Boolean =
+        File(rimeDir, FLAG_PREFER_ORIGINAL).isFile
+
+    /**
+     * 同步「原音优先」运行时标记文件到 Rime 用户目录（与 ifb_fuzzy.lua 约定）。
+     * 仅在开启原音优先且当前存在生效的模糊音组（[activeFuzzy]）时写入标记文件；
+     * 关闭或无生效模糊音组时清理残留标记文件，避免旧配置或关闭总开关后遗留强制排序状态。
+     */
+    fun syncPreferOriginalFlag(
+        rimeDir: File,
+        preferOriginal: Boolean,
+        activeFuzzy: Boolean = true
+    ) {
+        val active = preferOriginal && activeFuzzy
+        val flag = File(rimeDir, FLAG_PREFER_ORIGINAL)
+        if (active) {
+            if (!flag.isFile) {
+                writeAtomically(flag, "1")
+            }
+        } else if (flag.exists()) {
+            flag.delete()
+        }
+    }
+
+    /**
+     * 按当前 Rime 目录中实际生效的模糊音组状态校准「原音优先」标记文件。
+     * 用于应用启动、旧配置升级、备份恢复后重启及云同步拉取配置后的状态迁移与对齐。
+     */
+    fun syncPreferOriginalFlag(
+        rimeDir: File,
+        enabledSchemas: List<String>,
+        preferOriginal: Boolean
+    ) {
+        val hasActiveFuzzy = loadFromDir(rimeDir, enabledSchemas).isNotEmpty()
+        syncPreferOriginalFlag(rimeDir, preferOriginal = preferOriginal, activeFuzzy = hasActiveFuzzy)
     }
 
     private fun writeAtomically(target: File, content: String) {

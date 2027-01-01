@@ -209,8 +209,10 @@ public class OneDriveAndBackupTests
             File.WriteAllText(Path.Combine(dictsA, "x.part"), "半截文件");
             File.WriteAllText(Path.Combine(dictsB, "地名.txt.off"), "旧的\tjiu de\n");
 
-            var (zip, _) = BackupService.CreateBackupZipBytes(rimeA, null, null, new AppSettings(), "PC", dictsDir: dictsA);
-            await BackupService.ImportBackupZipBytesAsync(zip, rimeB, dataB, null, new AppSettings(), _ => { });
+            var (zip, sum) = BackupService.CreateBackupZipBytes(rimeA, null, null, new AppSettings(), "PC", dictsDir: dictsA, includeImportedDicts: true);
+            Assert.True(sum.IncludesImportedDicts);
+            var res = await BackupService.ImportBackupZipBytesAsync(zip, rimeB, dataB, null, new AppSettings(), _ => { });
+            Assert.True(res.ImportedDictsRestored);
 
             Assert.Equal(["code_place", "五笔.codes.off", "地名.txt"],
                 Directory.GetFiles(dictsB).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));

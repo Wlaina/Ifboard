@@ -7,6 +7,7 @@ import org.fcitx.fcitx5.android.ifboard.predict.NextWordMemory
 import org.fcitx.fcitx5.android.ifboard.predict.NextWordTable
 import org.fcitx.fcitx5.android.ifboard.predict.NextWords
 import org.fcitx.fcitx5.android.ifboard.predict.PredictAmount
+import org.fcitx.fcitx5.android.ifboard.predict.PunctPredict
 import org.fcitx.fcitx5.android.ifboard.predict.TypedWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -171,5 +172,133 @@ class NextWordsTest {
         assertTrue(heads.size > 30_000)
         heads.forEachIndexed { i, h -> if (i % 7 == 0) assertTrue(h, real.find(h).isNotEmpty()) }
         assertEquals("快乐", real.find("生日").first().first)
+    }
+
+    /** 符合中文语境时给出对应标点候选，并保留原有文字联想 */
+    @Test
+    fun predictsContextualChinesePunctuation() {
+        val punctTable = NextWordTable(
+            listOf("怎么了\ta啊 呀 呢", "太好了\ta吧 呀", "例如\ta说 这样")
+                .sortedWith { a, b -> compare(a.toByteArray(), b.toByteArray()) }
+                .joinToString("\n", postfix = "\n").toByteArray()
+        )
+        val m = NextWordMemory()
+
+        val askFew = NextWords.rank(
+            punctTable, m, NextWords.heads("怎么了", "怎么了"), PredictAmount.Few,
+            before = "怎么了", committed = "怎么了", englishPunct = false
+        )
+        assertEquals(listOf("啊", "呀", "？"), askFew.map { it.word })
+        assertTrue(askFew.last().punctuation)
+        assertFalse(askFew.last().learned)
+
+        val askNormal = NextWords.rank(
+            punctTable, m, NextWords.heads("你怎么了", "怎么了"), PredictAmount.Normal,
+            before = "你怎么了", committed = "怎么了", englishPunct = false
+        )
+        assertEquals(listOf("啊", "呀", "？", "呢", "，"), askNormal.map { it.word })
+
+        val exclaim = NextWords.rank(
+            punctTable, m, NextWords.heads("太好了", "太好了"), PredictAmount.Few,
+            before = "太好了", committed = "太好了", englishPunct = false
+        )
+        assertEquals(listOf("吧", "呀", "！"), exclaim.map { it.word })
+
+        val colon = NextWords.rank(
+            punctTable, m, NextWords.heads("例如", "例如"), PredictAmount.Few,
+            before = "例如", committed = "例如", englishPunct = false
+        )
+        assertEquals(listOf("说", "这样", "："), colon.map { it.word })
+
+        // 无文字联想命中时也能单独给出标点候选
+        val onlyPunct = NextWords.rank(
+            table, m, NextWords.heads("你在吗", "在吗"), PredictAmount.Few,
+            before = "你在吗", committed = "在吗", englishPunct = false
+        )
+        assertEquals(listOf("？"), onlyPunct.map { it.word })
+        assertTrue(onlyPunct.single().punctuation)
+    }
+
+    /** 英文标点设定开启时，联想标点切换为英文标点，且屏蔽状态互通 */
+    @Test
+    fun respectsEnglishPunctuationSettingAndHide() {
+        val m = NextWordMemory()
+        val enQuestion = NextWords.rank(
+            table, m, NextWords.heads("怎么了", "怎么了"), PredictAmount.Normal,
+            before = "怎么了", committed = "怎么了", englishPunct = true
+        )
+        assertEquals(listOf("?", ","), enQuestion.map { it.word })
+        assertTrue(enQuestion.all { it.punctuation })
+
+        val enExclaim = NextWords.rank(
+            table, m, NextWords.heads("太好了", "太好了"), PredictAmount.Few,
+            before = "太好了", committed = "太好了", englishPunct = true
+        )
+        assertEquals(listOf("!"), enExclaim.map { it.word })
+
+        val enColon = NextWords.rank(
+            table, m, NextWords.heads("例如", "例如"), PredictAmount.Normal,
+            before = "例如", committed = "例如", englishPunct = true
+        )
+        assertEquals(listOf(":", ","), enColon.map { it.word })
+
+        // 屏蔽中文问号后，中英文标点模式下都不再出现问号
+        m.hide("？")
+        assertTrue(
+            NextWords.rank(
+                table, m, NextWords.heads("怎么了", "怎么了"), PredictAmount.Few,
+                before = "怎么了", committed = "怎么了", englishPunct = false
+            ).isEmpty()
+        )
+        assertTrue(
+            NextWords.rank(
+                table, m, NextWords.heads("怎么了", "怎么了"), PredictAmount.Few,
+                before = "怎么了", committed = "怎么了", englishPunct = true
+            ).isEmpty()
+        )
+    }
+
+    /** 语境规则应隔离前一句，避免把非疑问陈述句误判成问号 */
+    @Test
+    fun handlesClauseBoundariesAndNonQuestions() {
+        assertEquals("？", PunctPredict.suggest("你买iPhone了吗", "了吗").first().chinese)
+        assertEquals("？", PunctPredict.suggest("明天去不去", "去不去").first().chinese)
+        assertEquals("？", PunctPredict.suggest("你喜不喜欢", "喜欢").first().chinese)
+        assertEquals("？", PunctPredict.suggest("你不知道吗", "吗").first().chinese)
+        assertEquals("！", PunctPredict.suggest("太好吃了", "好吃了").first().chinese)
+        assertEquals("，", PunctPredict.suggest("对了", "对了").first().chinese)
+
+        // 上一句的问号不会污染当前陈述句
+        assertEquals("。", PunctPredict.suggest("你怎么了？我没事", "没事").first().chinese)
+        // 含否定/任指成分的陈述句不推问号
+        assertFalse(PunctPredict.suggest("我不知道怎么回事", "怎么回事").any { it.chinese == "？" })
+        assertFalse(PunctPredict.suggest("今天不怎么冷", "冷").any { it.chinese == "？" })
+        assertFalse(PunctPredict.suggest("什么都行", "都行").any { it.chinese == "？" })
+        assertFalse(PunctPredict.suggest("不太清楚了", "清楚了").any { it.chinese == "！" })
+        // 未说完的短词、非汉字和标点后不出标点
+        assertTrue(PunctPredict.suggest("那么", "那么").isEmpty())
+        assertTrue(PunctPredict.suggest("今天", "今天").isEmpty())
+        assertTrue(PunctPredict.suggest("怎么了？", "？").isEmpty())
+        assertTrue(PunctPredict.suggest("hello", "hello").isEmpty())
+    }
+
+    /** 选中标点候选不会污染学习词库，正常文字联想照常学习 */
+    @Test
+    fun punctuationDoesNotPolluteLearnedMemory() {
+        val m = NextWordMemory()
+        val punct = NextWords.rank(
+            table, m, NextWords.heads("怎么了", "怎么了"), PredictAmount.Few,
+            before = "怎么了", committed = "怎么了", englishPunct = false
+        ).single()
+        assertTrue(punct.punctuation)
+        assertFalse(NextWords.recordPicked(m, punct))
+        assertFalse(NextWords.recordPicked(m, NextWords.Suggestion("怎么了", "？", learned = false, punctuation = false)))
+        assertEquals(0, m.learnedCount)
+        assertEquals("", m.lines())
+
+        val word = NextWords.Suggestion("今天", "天气", learned = false)
+        assertTrue(NextWords.recordPicked(m, word))
+        assertEquals(1, m.learnedCount)
+        assertEquals(listOf("天气" to 2), m.after("今天"))
     }
 }

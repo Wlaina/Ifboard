@@ -26,6 +26,8 @@ open class KeyDef(
 
         /** 「?123」拆出来的「符」和「123」，圆不圆由 [BottomRow.Shape] 定 */
         var splitKey = false
+        var leftSplit = false
+        var splitCorner = KeyFrame.ALL
 
         enum class Variant {
             Normal, AltForeground, Alternative, Accent

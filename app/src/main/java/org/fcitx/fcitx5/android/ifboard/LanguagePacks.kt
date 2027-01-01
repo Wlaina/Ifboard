@@ -87,6 +87,7 @@ object LanguagePacks {
 
     sealed class State {
         data object Idle : State()
+        data object Deleting : State()
         data class Downloading(val done: Long, val total: Long) : State()
         data class Failed(val message: String) : State()
     }
@@ -121,7 +122,7 @@ object LanguagePacks {
 
     fun download(ctx: Context, dictCode: String, onDone: (() -> Unit)? = null) {
         val pack = PACKS[dictCode] ?: return
-        if (busy(dictCode)) return
+        if (busy(dictCode) || stateOf(dictCode) is State.Deleting) return
         val app = ctx.applicationContext
         setState(dictCode, State.Downloading(0L, pack.size))
         val job = FcitxApplication.getInstance().coroutineScope.launch {
@@ -157,6 +158,7 @@ object LanguagePacks {
         val old = jobs.remove(dictCode)
         old?.cancel()
         release(dictCode)
+        setState(dictCode, State.Deleting)
         FcitxApplication.getInstance().coroutineScope.launch {
             withContext(Dispatchers.IO) {
                 // 等正在下载的停手，不然它收尾时会把刚删掉的词典又写回来
@@ -386,7 +388,54 @@ object LanguagePacks {
         val buckets2: Map<String, List<DictEntry>>,
         /** 单字母前缀高频词（前 1 个字符 -> top 20） */
         val buckets1: Map<Char, List<DictEntry>>
-    )
+    ) {
+        /** 按折叠后小写查找最高频词条（按需构建） */
+        val byFolded: Map<String, DictEntry> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val map = HashMap<String, DictEntry>(4096)
+            for (list in buckets1.values) {
+                for (e in list) {
+                    if (e.folded.length == 1) {
+                        val old = map[e.folded]
+                        if (old == null || e.freq > old.freq) map[e.folded] = e
+                    }
+                }
+            }
+            for (list in buckets2.values) {
+                for (e in list) {
+                    val old = map[e.folded]
+                    if (old == null || e.freq > old.freq) map[e.folded] = e
+                }
+            }
+            map
+        }
+
+        /** 按保留变音的小写形式查找词频（区分 esta 与 está 等合法同折叠词） */
+        val exactLowerFreq: Map<String, Long> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val map = HashMap<String, Long>(4096)
+            for (list in buckets1.values) {
+                for (e in list) {
+                    if (e.folded.length == 1) {
+                        val k = e.word.lowercase(Locale.ROOT)
+                        val old = map[k]
+                        if (old == null || e.freq > old) map[k] = e.freq
+                    }
+                }
+            }
+            for (list in buckets2.values) {
+                for (e in list) {
+                    val k = e.word.lowercase(Locale.ROOT)
+                    val old = map[k]
+                    if (old == null || e.freq > old) map[k] = e.freq
+                }
+            }
+            map
+        }
+
+        fun exactFreq(word: String, locale: Locale = Locale.ROOT): Long =
+            exactLowerFreq[word.lowercase(locale)] ?: exactLowerFreq[word.lowercase(Locale.ROOT)] ?: 0L
+
+        fun bestFolded(folded: String): DictEntry? = byFolded[folded]
+    }
 
     private val loadedDicts = ConcurrentHashMap<String, LoadedDict>()
     private val loadingCodes = ConcurrentHashMap.newKeySet<String>()
@@ -398,6 +447,8 @@ object LanguagePacks {
     }
 
     fun isLoaded(dictCode: String): Boolean = loadedDicts.containsKey(dictCode)
+
+    internal fun loadedDict(dictCode: String): LoadedDict? = loadedDicts[dictCode]
 
     /** 后台按需加载词典，并释放非当前活跃语言占用的内存 */
     fun prepareDict(ctx: Context, dictCode: String) {
@@ -474,6 +525,16 @@ object LanguagePacks {
         return completeFromDict(dict, prefix, limit, locale, learnedWords)
     }
 
+    internal fun applyCase(word: String, reference: String, locale: Locale): String {
+        val allUpper = reference.length >= 2 && reference.all { !it.isLetter() || it.isUpperCase() }
+        val firstUpper = !allUpper && reference.isNotEmpty() && reference[0].isUpperCase()
+        return when {
+            allUpper -> word.uppercase(locale)
+            firstUpper -> word.replaceFirstChar { KeyboardCatalog.uppercaseChar(it.toString(), locale) }
+            else -> word
+        }
+    }
+
     internal fun completeFromDict(
         dict: LoadedDict?,
         prefix: String,
@@ -485,19 +546,11 @@ object LanguagePacks {
         val foldedPrefix = foldDiacritics(prefix)
         if (foldedPrefix.isEmpty()) return emptyList()
 
-        val allUpper = prefix.length >= 2 && prefix.all { !it.isLetter() || it.isUpperCase() }
-        val firstUpper = !allUpper && prefix[0].isUpperCase()
-        fun applyCase(word: String): String = when {
-            allUpper -> word.uppercase(locale)
-            firstUpper -> word.replaceFirstChar { KeyboardCatalog.uppercaseChar(it.toString(), locale) }
-            else -> word
-        }
-
         val out = ArrayList<String>(limit)
         val seen = HashSet<String>()
 
         fun emit(w: String): Boolean {
-            val formatted = applyCase(w)
+            val formatted = applyCase(w, prefix, locale)
             if (seen.add(formatted.lowercase(locale))) {
                 out.add(formatted)
                 return out.size >= limit

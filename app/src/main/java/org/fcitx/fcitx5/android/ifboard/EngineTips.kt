@@ -27,7 +27,7 @@ object EngineTips {
     private var told = false
     private val tellBusy = Runnable {
         told = true
-        appContext.toast("词库正在准备，稍等几秒就能打中文")
+        appContext.toast("正在准备中文词库…")
     }
 
     internal fun kindOf(tip: String): Kind? = when {
@@ -64,7 +64,7 @@ object EngineTips {
         }
         when (kind) {
             Kind.Busy -> handler.postDelayed(tellBusy, QUIET_MS)
-            Kind.Ready -> if (told) appContext.toast("词库准备好了")
+            Kind.Ready -> if (told) appContext.toast("词库已就绪")
             Kind.Failed -> appContext.toast("词库没有准备好。请重新打开 Ifboard，仍不行就在「关于与帮助」里反馈")
         }
         if (kind != Kind.Busy) told = false

@@ -165,7 +165,7 @@ public sealed partial class ClipboardSyncService
                 await CloudSendFileAsync(od, item.Path, name, item.Target!, item.FromName ?? DeviceName, item.Key, targetName);
                 if (item.DeleteAfter) try { Directory.Delete(Path.GetDirectoryName(item.Path)!, true); } catch { }
                 RaiseXfer(new XferProgress(item.Key, name, targetName, true, size, size, XferState.Done, $"已经 OneDrive 送出，{targetName}联网后自动下载"));
-                RaiseNotify("已经 OneDrive 发送", $"{name} → {targetName}（云中转放不下；对方联网后自动收下）");
+                RaiseNotify("已经 OneDrive 发送", $"{name} → {targetName}（超出云中转限制，等待设备上线）");
                 return;
             }
             RaiseXfer(new XferProgress(item.Key, name, targetName, true, 0, size, XferState.Failed, $"云中转：{e.Message}。登录 OneDrive 后可发更大的文件"));
@@ -177,7 +177,7 @@ public sealed partial class ClipboardSyncService
         Log($"cf sent file {size}B");
         UpdateIdleStatus();
         RaiseXfer(new XferProgress(item.Key, name, targetName, true, size, size, XferState.Done, $"已经云中转送出，{targetName}联网后自动接收"));
-        RaiseNotify("已经云中转发送", $"{name} → {targetName}（对方联网后自动收下）");
+        RaiseNotify("已经云中转发送", $"{name} → {targetName}（等待设备上线）");
     }
 
     // ---------------------------------------------------------------- 接收（手机 → 电脑）
@@ -270,7 +270,7 @@ public sealed partial class ClipboardSyncService
             Log($"cf received file {m.Size}B");
             UpdateIdleStatus();
             RaiseXfer(new XferProgress(key, Path.GetFileName(final), from, false, m.Size, m.Size, XferState.Done, "经云中转收到，已存到 下载\\Ifboard", final));
-            RaiseNotify($"收到 {from} 的文件（云中转）", $"{Path.GetFileName(final)}（已存到 下载\\Ifboard，点此打开）", final);
+            RaiseNotify($"收到 {from} 的文件（云中转）", $"{Path.GetFileName(final)}（下载\\Ifboard，点击打开）", final);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

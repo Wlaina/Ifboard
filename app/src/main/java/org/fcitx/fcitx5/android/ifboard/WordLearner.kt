@@ -289,10 +289,10 @@ object WordLearner {
      * @param sentenceStart 在句首：首字母大写多半是自动加的，不能当成这个词本来的写法
      */
     fun learn(word: String, sentenceStart: Boolean = false) {
-        if (PrivateMode.active || !learnable(word)) return
+        if (DictLearnManager.learningBlocked || !learnable(word)) return
         if (word.lowercase() in blocked) return
         handler.post {
-            if (!loaded) return@post
+            if (!loaded || DictLearnManager.learningBlocked) return@post
             val added = synchronized(local) { learnLocked(word, sentenceStart) }
             if (added) {
                 handler.removeCallbacks(saveTask)
@@ -301,8 +301,12 @@ object WordLearner {
         }
     }
 
-    internal fun learnLocked(typed: String, sentenceStart: Boolean = false): Boolean {
-        if (!learnable(typed)) return false
+    internal fun learnLocked(
+        typed: String,
+        sentenceStart: Boolean = false,
+        locked: Boolean = DictLearnManager.locked
+    ): Boolean {
+        if (locked || !learnable(typed)) return false
         val key = typed.lowercase()
         if (key in blocked) return false
         val e = local[key]
@@ -366,6 +370,24 @@ object WordLearner {
         return c >= MIN_SHOW
     }
 
+    /** 仅判断是否为自动学习过的词（不含个人手动词条），用于候选已学习标记与删除恢复 */
+    fun isLearnedWord(word: String): Boolean {
+        if (!loaded) return false
+        val key = word.lowercase()
+        if (key in blocked) return false
+        val c = (localCounts[key] ?: 0).coerceAtLeast(remote[key]?.second ?: 0)
+        return c >= MIN_SHOW
+    }
+
+    /** 当前已学习词的次数（删除前记录，便于一键恢复还原原次数） */
+    fun learnedCount(word: String): Int {
+        if (!loaded) return 0
+        val key = word.lowercase()
+        return (localCounts[key] ?: 0).coerceAtLeast(remote[key]?.second ?: 0)
+    }
+
+    data class CompletionItem(val word: String, val isManual: Boolean)
+
     private fun learnable(word: String): Boolean {
         if (word.length !in 3..32) return false
         if (!word[0].isLetter() || word[0].code > 0x7f) return false
@@ -373,7 +395,11 @@ object WordLearner {
     }
 
     /** 前缀补全：个人词条在前，学到的词按次数排；不含正在打的这个词本身 */
-    fun complete(prefix: String, limit: Int = 3, asyncReload: Boolean = true): List<String> {
+    fun complete(prefix: String, limit: Int = 3, asyncReload: Boolean = true): List<String> =
+        completeDetailed(prefix, limit, asyncReload).map { it.word }
+
+    /** 前缀补全（附带是否来自个人手动词条），便于给自学习词加标记及支持长按忘记/恢复 */
+    fun completeDetailed(prefix: String, limit: Int = 3, asyncReload: Boolean = true): List<CompletionItem> {
         if (!loaded || prefix.length < MIN_PREFIX) return emptyList()
         val d = dir
         if (asyncReload && d != null) {
@@ -392,12 +418,12 @@ object WordLearner {
             }
         }
         val p = prefix.lowercase()
-        val out = ArrayList<String>(limit)
+        val out = ArrayList<CompletionItem>(limit)
         val seen = HashSet<String>()
         for (m in manual) {
             val hit = if (m.alias) m.trigger == p || (p.length >= 3 && m.trigger.startsWith(p))
             else p.length >= MIN_PREFIX_MANUAL && m.trigger.length > p.length && m.trigger.startsWith(p)
-            if (hit && seen.add(m.value.lowercase())) out.add(m.value)
+            if (hit && seen.add(m.value.lowercase())) out.add(CompletionItem(m.value, isManual = true))
             if (out.size >= limit) return out
         }
         if (p.length < 3) return out
@@ -406,7 +432,7 @@ object WordLearner {
         for (cand in bucket) {
             if (cand.key !in blockedNow && cand.key.length > p.length && cand.key.startsWith(p)) {
                 if (seen.add(cand.word.lowercase())) {
-                    out.add(cand.word)
+                    out.add(CompletionItem(cand.word, isManual = false))
                     if (out.size >= limit) break
                 }
             }
@@ -591,6 +617,32 @@ object WordLearner {
         if (key !in now) return false
         writeBlocked(rimeDir, now - key)
         true
+    }
+
+    /** 恢复被删除的英文自学习词：移出屏蔽表并还原原学习次数 */
+    fun restoreLearned(rimeDir: File, word: String, count: Int): Boolean {
+        val clean = word.trim()
+        if (clean.isEmpty()) return false
+        unblock(rimeDir, clean)
+        if (!learnable(clean)) return true
+        val key = clean.lowercase()
+        val targetCount = count.coerceIn(1, 9999)
+        if (loaded && dir != null && sameDir(dir!!, rimeDir)) {
+            val snapshot = synchronized(local) {
+                val cur = local[key]
+                val next = maxOf(cur?.count ?: 0, targetCount)
+                local[key] = Entry(clean, next, System.currentTimeMillis())
+                rebuildAllIndexesLocked()
+                local.values.map { Entry(it.word, it.count, it.last) }
+            }
+            writeLocalEntriesToDisk(rimeDir, snapshot)
+        } else {
+            val disk = readLocalEntriesFromDisk(rimeDir)
+            val cur = disk[key]
+            disk[key] = Entry(clean, maxOf(cur?.count ?: 0, targetCount), System.currentTimeMillis())
+            writeLocalEntriesToDisk(rimeDir, disk.values)
+        }
+        return true
     }
 
     fun clearAllLearned(ctx: Context): Int = clearAllLearned(rimeDir(ctx))

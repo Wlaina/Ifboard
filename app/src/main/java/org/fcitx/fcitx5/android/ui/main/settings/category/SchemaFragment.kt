@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -66,6 +67,7 @@ class SchemaFragment : Fragment() {
     private var busy = false
 
     private val expandedCategories = HashSet<RimeSchemas.Category>()
+    private val expandedPacks = HashSet<String>()
     private var initialExpandDone = false
 
     private var toolbarLayoutListener: View.OnLayoutChangeListener? = null
@@ -74,6 +76,7 @@ class SchemaFragment : Fragment() {
     private lateinit var scrollView: ScrollView
     private lateinit var contentColumn: LinearLayout
     private lateinit var categoriesContainer: LinearLayout
+    private lateinit var packsContainer: LinearLayout
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) confirmImport(uri)
@@ -97,6 +100,11 @@ class SchemaFragment : Fragment() {
             orientation = LinearLayout.VERTICAL
         }
         contentColumn.addView(categoriesContainer, LinearLayout.LayoutParams(-1, -2))
+
+        packsContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        contentColumn.addView(packsContainer, LinearLayout.LayoutParams(-1, -2))
 
         // 底部：导入方案包与自动补全配置开关
         contentColumn.addView(sectionHeader("方案管理与设置"))
@@ -147,7 +155,7 @@ class SchemaFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                RimeSchemas.downloads.collectCalmly({ listOf(categoriesContainer) }) { renderCategories() }
+                RimeSchemas.downloads.collectCalmly({ listOf(categoriesContainer, packsContainer) }) { renderCategories() }
             }
         }
     }
@@ -163,26 +171,49 @@ class SchemaFragment : Fragment() {
         val ctx = context ?: return
         val p = palette
         val grouped = RimeSchemas.categorized(ctx)
+        val packs = RimeSchemas.listImportedPacks(ctx)
+        val packSchemaIds = packs.flatMapTo(HashSet()) { it.schemas }
         val enabledIds = RimeSchemas.enabled(ctx)
         val enabledSet = enabledIds.toSet()
 
-        // 首次进入：默认只展开正在使用的那一类（按首个启用的方案定位）
+        // 首次进入：默认只展开正在使用的那一类或所属方案包
         if (!initialExpandDone) {
             initialExpandDone = true
             expandedCategories.clear()
+            expandedPacks.clear()
             val primaryId = enabledIds.firstOrNull()
             val primaryCat = grouped.entries.firstOrNull { (_, list) ->
                 primaryId != null && list.any { it.id == primaryId }
-            }?.key ?: grouped.entries.firstOrNull { (_, list) ->
-                list.any { it.id in enabledSet }
-            }?.key ?: RimeSchemas.Category.FullPinyin
-            expandedCategories.add(primaryCat)
+            }?.key
+            val primaryPack = if (primaryId != null) packs.firstOrNull { primaryId in it.schemas } else null
+            if (primaryPack != null) {
+                expandedPacks.add(primaryPack.id)
+            } else {
+                val fallbackCat = primaryCat ?: grouped.entries.firstOrNull { (_, list) ->
+                    list.any { it.id in enabledSet }
+                }?.key ?: RimeSchemas.Category.FullPinyin
+                if (fallbackCat == RimeSchemas.Category.Custom && packs.isNotEmpty() &&
+                    grouped[RimeSchemas.Category.Custom].orEmpty().none { it.id !in packSchemaIds }
+                ) {
+                    packs.firstOrNull { pack -> pack.schemas.any { it in enabledSet } }
+                        ?.let { expandedPacks.add(it.id) }
+                        ?: expandedCategories.add(RimeSchemas.Category.FullPinyin)
+                } else {
+                    expandedCategories.add(fallbackCat)
+                }
+            }
         }
 
         categoriesContainer.removeAllViews()
         for (cat in RimeSchemas.Category.entries) {
-            val items = grouped[cat].orEmpty()
-            // 自己导入的为空时仍保留折叠卡，提示可从下方导入
+            val rawItems = grouped[cat].orEmpty()
+            // 已归属方案包的导入方案统一在下方「已导入方案包」卡片集中管理，避免重复平铺
+            val items = rawItems.filterNot { it.id in packSchemaIds }
+            if (items.isEmpty() && (rawItems.isNotEmpty() ||
+                    (cat == RimeSchemas.Category.Custom && packs.isNotEmpty()))) {
+                continue
+            }
+            // 自己导入的为空且没有方案包时仍保留折叠卡，提示可从下方导入
             val enabledCount = items.count { it.installed && it.id in enabledSet }
             val expanded = cat in expandedCategories
 
@@ -246,7 +277,7 @@ class SchemaFragment : Fragment() {
                     card.addView(dividerView())
                     card.addView(TextView(ctx).apply {
                         text = if (cat == RimeSchemas.Category.Custom) {
-                            "还没有自己导入的方案，可点下方「导入方案包」添加"
+                            "暂无导入方案，请选择「导入方案包」"
                         } else {
                             "暂无可用方案"
                         }
@@ -263,6 +294,203 @@ class SchemaFragment : Fragment() {
             }
             categoriesContainer.addView(card, cardMarginParams())
         }
+
+        renderImportedPacks(packs, enabledSet)
+    }
+
+    private fun renderImportedPacks(packs: List<RimeSchemas.ImportedPack>, enabledSet: Set<String>) {
+        packsContainer.removeAllViews()
+        if (packs.isEmpty()) return
+        packsContainer.addView(sectionHeader("已导入方案包"))
+        for (pack in packs) {
+            packsContainer.addView(buildPackCard(pack, enabledSet), cardMarginParams())
+        }
+    }
+
+    private fun orderedPackSchemas(pack: RimeSchemas.ImportedPack): List<String> {
+        if (pack.schemas.size <= 1) return pack.schemas
+        val primary = RimeSchemas.defaultSchemaToEnable(pack.schemas, pack.sourceFileName)
+        return if (primary != null && primary in pack.schemas) {
+            listOf(primary) + pack.schemas.filter { it != primary }
+        } else {
+            pack.schemas
+        }
+    }
+
+    private fun buildPackCard(pack: RimeSchemas.ImportedPack, enabledSet: Set<String>): View {
+        val ctx = requireContext()
+        val p = palette
+        val ordered = orderedPackSchemas(pack)
+        val enabledCount = ordered.count { it in enabledSet }
+        val expanded = pack.id in expandedPacks
+
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxDrawable(16f, p.cardBg)
+        }
+
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56f)
+            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+            background = rippleDrawable(boxDrawable(16f, Color.TRANSPARENT), 16f)
+            setOnClickListener {
+                if (pack.id in expandedPacks) expandedPacks.remove(pack.id)
+                else expandedPacks.add(pack.id)
+                renderCategories()
+            }
+        }
+        val titleCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val titleLine = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleLine.addView(TextView(ctx).apply {
+            text = pack.name
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(p.text)
+        })
+        titleLine.addView(TextView(ctx).apply {
+            text = "已启用 $enabledCount / ${ordered.size}"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(if (enabledCount > 0) p.brandInk else p.muted)
+            setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+            background = WarmPaperUi.pillDrawable(
+                ctx,
+                if (enabledCount > 0) p.brandSoft else p.divider
+            )
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8f) })
+        if (pack.legacy) {
+            titleLine.addView(TextView(ctx).apply {
+                text = "旧版兼容"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextColor(p.muted)
+                setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
+                background = WarmPaperUi.pillDrawable(ctx, p.divider)
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6f) })
+        }
+        titleCol.addView(titleLine)
+        titleCol.addView(TextView(ctx).apply {
+            text = buildString {
+                append("共 ${ordered.size} 个方案")
+                if (pack.files.isNotEmpty()) append(" · ${pack.files.size} 个文件")
+                if (pack.legacy) append(" · 移除时保留共享与个人文件")
+            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(p.muted)
+            setPadding(0, dp(3f), 0, 0)
+        })
+        header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8f) })
+        header.addView(TextView(ctx).apply {
+            text = if (expanded) "收起 ▲" else "展开 ▼"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(p.textSecondary)
+        })
+        card.addView(header, LinearLayout.LayoutParams(-1, -2))
+
+        if (expanded) {
+            card.addView(dividerView())
+            // 集中操作栏：批量勾选、全部停用、整包移除
+            val actions = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16f), dp(10f), dp(14f), dp(10f))
+            }
+            if (ordered.size > 1) {
+                actions.addView(TextView(ctx).apply {
+                    text = "批量勾选"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    gravity = Gravity.CENTER
+                    setTextColor(p.brandInk)
+                    setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+                    background = WarmPaperUi.pillRipple(ctx, p.brandSoft)
+                    setOnClickListener { if (!busy) showPackMultiSelectDialog(pack, ordered, enabledSet) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8f) })
+            }
+            if (enabledCount > 0) {
+                actions.addView(TextView(ctx).apply {
+                    text = "全部停用"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    gravity = Gravity.CENTER
+                    setTextColor(p.textSecondary)
+                    setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+                    background = WarmPaperUi.pillRipple(ctx, p.divider)
+                    setOnClickListener { if (!busy) disableAllInPack(pack) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8f) })
+            }
+            actions.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            actions.addView(TextView(ctx).apply {
+                text = "移除方案包"
+                contentDescription = "移除方案包 ${pack.name}"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER
+                setTextColor(p.error)
+                setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+                background = WarmPaperUi.pillRipple(ctx, p.divider)
+                setOnClickListener { if (!busy) confirmRemovePack(pack) }
+            })
+            card.addView(actions, LinearLayout.LayoutParams(-1, -2))
+
+            if (ordered.isEmpty()) {
+                card.addView(dividerView())
+                card.addView(TextView(ctx).apply {
+                    text = "此方案包没有可单独启用的输入方案"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTextColor(p.muted)
+                    setPadding(dp(16f), dp(12f), dp(16f), dp(14f))
+                })
+            } else {
+                for (schemaId in ordered) {
+                    card.addView(dividerView())
+                    card.addView(buildPackSchemaRow(schemaId, schemaId in enabledSet))
+                }
+            }
+        }
+        return card
+    }
+
+    private fun buildPackSchemaRow(schemaId: String, isChecked: Boolean): View {
+        val ctx = requireContext()
+        val p = palette
+        val display = RimeSchemas.displayName(ctx, schemaId)
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), dp(11f), dp(14f), dp(11f))
+        }
+        val textCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(TextView(ctx).apply {
+            text = display
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            setTextColor(p.text)
+        })
+        if (display != schemaId) {
+            textCol.addView(TextView(ctx).apply {
+                text = schemaId
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(p.muted)
+                setPadding(0, dp(2f), 0, 0)
+            })
+        }
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10f) })
+        val sw = SwitchCompat(ctx).apply {
+            this.isChecked = isChecked
+            contentDescription = display
+            WarmPaperUi.styleSwitch(this)
+            setOnClickListener {
+                val want = this.isChecked
+                if (!toggle(schemaId, want)) {
+                    this.isChecked = !want
+                } else {
+                    renderCategories()
+                }
+            }
+        }
+        row.addView(sw)
+        row.setOnClickListener { sw.performClick() }
+        return row
     }
 
     private fun buildSchemaRow(item: RimeSchemas.DisplayItem, isChecked: Boolean): View {
@@ -480,7 +708,7 @@ class SchemaFragment : Fragment() {
                     setTextColor(p.text)
                 })
                 addView(TextView(ctx).apply {
-                    text = "由 Ifboard 补上语法模型和学新词的设置。自己维护 *.custom.yaml 时可以关掉，关闭后不再改动已有文件"
+                    text = "自动配置语法模型和词语学习。手动维护 *.custom.yaml 时可关闭，保留已有文件。"
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setTextColor(p.muted)
                     setLineSpacing(dpf(1.5f), 1.12f)
@@ -531,7 +759,7 @@ class SchemaFragment : Fragment() {
             return false
         }
         if (!RimeSchemas.setEnabled(ctx, next.distinct())) {
-            toast("你的 default.custom.yaml 用了自定义写法，请直接在文件里修改 schema_list")
+            toast("检测到自定义配置，请手动修改 default.custom.yaml 中的 schema_list")
             return false
         }
         dirty = true
@@ -541,7 +769,7 @@ class SchemaFragment : Fragment() {
     private fun confirmRemove(item: RimeSchemas.DisplayItem) {
         AlertDialog.Builder(requireContext())
             .setTitle("删除「${item.name}」？")
-            .setMessage("会删掉这个方案和它的词典，你打过的词会留着。以后想用可以重新下载。")
+            .setMessage("将删除方案及配套词典，保留已学习词条。可重新下载。")
             .setPositiveButton("删除") { _, _ ->
                 val ctx = requireContext().applicationContext
                 lifecycleScope.launch {
@@ -583,17 +811,264 @@ class SchemaFragment : Fragment() {
             }
             busy = false
             result.onSuccess { r ->
-                val listed = RimeSchemas.setEnabled(app, (RimeSchemas.enabled(app) + r.schemas).distinct())
-                dirty = true
-                expandedCategories.add(RimeSchemas.Category.Custom)
-                renderCategories()
-                toast(buildString {
-                    append("已导入 ${r.schemas.size} 个方案")
-                    if (r.backedUp > 0) append("，备份了 ${r.backedUp} 个旧文件")
-                    if (!listed) append("。default.custom.yaml 是自定义写法，请自行加入 schema_list")
-                })
+                r.pack?.id?.let { expandedPacks.add(it) }
+                if (view != null) renderCategories()
+                if (r.schemas.isEmpty()) {
+                    toast(buildString {
+                        append("已导入 ${r.files} 个文件")
+                        if (r.backedUp > 0) append("，备份了 ${r.backedUp} 个旧文件")
+                    })
+                    return@onSuccess
+                }
+                if (isAdded && view != null) {
+                    showImportEnableDialog(r)
+                }
             }.onFailure { toast("导入失败：${it.message}") }
         }
+    }
+
+    /** 保留已有选择，首次导入只推荐一个新增方案。 */
+    private fun showImportEnableDialog(result: RimeSchemas.ImportResult) {
+        val ctx = context ?: return
+        val defaultId = result.defaultSchema?.takeIf { it in result.schemas } ?: result.schemas.first()
+        val ordered = listOf(defaultId) + result.schemas.filter { it != defaultId }
+        val packTitle = result.pack?.name?.takeIf { it.isNotBlank() } ?: "方案包"
+        val hint = buildString {
+            append("共导入 ${ordered.size} 个方案")
+            if (result.backedUp > 0) append("，已备份 ${result.backedUp} 个同名旧文件")
+            append("。取消勾选将停用对应方案。")
+        }
+        showSchemaCheckDialog(
+            title = "已导入「$packTitle」",
+            hint = hint,
+            schemaIds = ordered,
+            initialChecked = result.initialSelection(RimeSchemas.enabled(ctx)),
+            positiveLabel = "启用所选",
+            negativeLabel = "暂不启用"
+        ) { chosen ->
+            if (chosen.isEmpty()) {
+                toast("未启用新方案")
+                return@showSchemaCheckDialog
+            }
+            val app = ctx.applicationContext
+            val next = RimeSchemas.applyPackSelection(RimeSchemas.enabled(app), ordered, chosen)
+                ?: return@showSchemaCheckDialog
+            val listed = RimeSchemas.setEnabled(app, next)
+            if (listed) {
+                dirty = true
+                if (view != null) renderCategories()
+                toast("已启用 ${chosen.size} 个方案")
+            } else {
+                toast("default.custom.yaml 是自定义写法，请自行将所选方案加入 schema_list")
+            }
+        }
+    }
+
+    /** 集中批量勾选某个已导入方案包内的方案 */
+    private fun showPackMultiSelectDialog(
+        pack: RimeSchemas.ImportedPack,
+        orderedSchemas: List<String>,
+        enabledSet: Set<String>
+    ) {
+        val ctx = context ?: return
+        showSchemaCheckDialog(
+            title = "管理「${pack.name}」",
+            hint = "取消勾选可停用方案。至少保留一个输入方案。",
+            schemaIds = orderedSchemas,
+            initialChecked = orderedSchemas.filterTo(HashSet()) { it in enabledSet },
+            positiveLabel = "保存",
+            negativeLabel = "取消"
+        ) { chosen ->
+            val current = RimeSchemas.enabled(ctx)
+            val next = RimeSchemas.applyPackSelection(current, pack.schemas, chosen)
+            if (next == null) {
+                toast("至少要保留一个方案")
+                return@showSchemaCheckDialog
+            }
+            if (!RimeSchemas.setEnabled(ctx, next)) {
+                toast("检测到自定义配置，请手动修改 default.custom.yaml 中的 schema_list")
+                return@showSchemaCheckDialog
+            }
+            dirty = true
+            if (view != null) renderCategories()
+        }
+    }
+
+    private fun disableAllInPack(pack: RimeSchemas.ImportedPack) {
+        val ctx = context ?: return
+        val current = RimeSchemas.enabled(ctx)
+        val next = RimeSchemas.applyPackSelection(current, pack.schemas, emptySet())
+        if (next == null) {
+            toast("至少要保留一个方案，请先启用其他方案")
+            return
+        }
+        if (!RimeSchemas.setEnabled(ctx, next)) {
+            toast("检测到自定义配置，请手动修改 default.custom.yaml 中的 schema_list")
+            return
+        }
+        dirty = true
+        renderCategories()
+        toast("已停用「${pack.name}」内的方案")
+    }
+
+    private fun confirmRemovePack(pack: RimeSchemas.ImportedPack) {
+        val ctx = context ?: return
+        val app = ctx.applicationContext
+        busy = true
+        lifecycleScope.launch {
+            val plan = try {
+                withContext(Dispatchers.IO) { RimeSchemas.planPackRemoval(app, pack.id) }
+            } catch (e: Throwable) {
+                busy = false
+                toast("读取方案包信息失败：${e.message}")
+                return@launch
+            }
+            busy = false
+            if (!isAdded || view == null) return@launch
+            val curCtx = context ?: return@launch
+            if (plan == null) {
+                renderCategories()
+                toast("未找到该方案包")
+                return@launch
+            }
+            if (plan.blockedReason != null) {
+                toast(plan.blockedReason)
+                return@launch
+            }
+            val msg = buildString {
+                if (plan.schemasToDisable.isNotEmpty()) {
+                    val names = plan.schemasToDisable.take(4).map { RimeSchemas.displayName(curCtx, it) }
+                    append("将停用：").append(names.joinToString("、"))
+                    if (plan.schemasToDisable.size > 4) append(" 等 ${plan.schemasToDisable.size} 个方案")
+                    append("\n")
+                }
+                append("将删除本包文件 ${plan.deleteCount} 个")
+                if (plan.restoreCount > 0) append("，恢复导入前备份 ${plan.restoreCount} 个")
+                if (plan.keepCount > 0) append("，保留共享/已修改/个人文件 ${plan.keepCount} 个")
+                append("。\n已学习的词条、个人词库、同步记录与自定义配置不会被删除；非本包文件不受影响。")
+            }
+            AlertDialog.Builder(curCtx)
+                .setTitle("移除方案包「${pack.name}」？")
+                .setMessage(msg)
+                .setPositiveButton("确认移除") { _, _ -> doRemovePack(pack) }
+                .setNegativeButton("取消", null)
+                .create()
+                .showWarm(destructive = true)
+        }
+    }
+
+    private fun doRemovePack(pack: RimeSchemas.ImportedPack) {
+        val ctx = context ?: return
+        val app = ctx.applicationContext
+        busy = true
+        lifecycleScope.launch {
+            val outcome = try {
+                withContext(Dispatchers.IO) { RimeSchemas.removeImportedPack(app, pack.id) }
+            } catch (e: Throwable) {
+                RimeSchemas.PackRemovalOutcome(
+                    removedPackName = pack.name,
+                    error = "移除失败：${e.message ?: e.javaClass.simpleName}"
+                )
+            } finally {
+                busy = false
+            }
+            if (outcome.ok) {
+                dirty = true
+                expandedPacks.remove(pack.id)
+                if (view != null) renderCategories()
+                toast(buildString {
+                    append("已移除「${outcome.removedPackName}」（删除 ${outcome.deletedFiles} 个")
+                    if (outcome.restoredFiles > 0) append("，恢复备份 ${outcome.restoredFiles} 个")
+                    if (outcome.keptFiles > 0) append("，保留 ${outcome.keptFiles} 个共享/个人文件")
+                    append("）")
+                })
+            } else {
+                if (view != null) renderCategories()
+                toast(outcome.error ?: "移除方案包失败")
+            }
+        }
+    }
+
+    private fun showSchemaCheckDialog(
+        title: String,
+        hint: String,
+        schemaIds: List<String>,
+        initialChecked: Set<String>,
+        positiveLabel: String,
+        negativeLabel: String,
+        onConfirm: (Set<String>) -> Unit
+    ) {
+        val ctx = context ?: return
+        val p = palette
+        val selected = LinkedHashSet<String>(initialChecked)
+
+        val body = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(8f), dp(20f), dp(4f))
+        }
+        body.addView(TextView(ctx).apply {
+            text = hint
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextColor(p.muted)
+            setLineSpacing(dpf(1.5f), 1.12f)
+            setPadding(0, 0, 0, dp(10f))
+        })
+
+        val listBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        for (id in schemaIds) {
+            val display = RimeSchemas.displayName(ctx, id)
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+                background = rippleDrawable(boxDrawable(10f, Color.TRANSPARENT), 10f)
+            }
+            val cb = CheckBox(ctx).apply {
+                isChecked = id in selected
+                buttonTintList = ColorStateList.valueOf(p.brand)
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selected.add(id) else selected.remove(id)
+                }
+            }
+            val labelCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            labelCol.addView(TextView(ctx).apply {
+                text = display
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(p.text)
+            })
+            if (display != id) {
+                labelCol.addView(TextView(ctx).apply {
+                    text = id
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextColor(p.muted)
+                })
+            }
+            row.addView(cb)
+            row.addView(labelCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8f) })
+            row.setOnClickListener { cb.toggle() }
+            listBox.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        val maxListHeight = (ctx.resources.displayMetrics.heightPixels * 0.45f).toInt().coerceAtLeast(dp(180f))
+        val listScroll = ScrollView(ctx).apply {
+            addView(listBox, ViewGroup.LayoutParams(-1, -2))
+        }
+        body.addView(listScroll, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            // 方案较多时限制列表区最大高度，避免弹窗按钮被挤出屏幕
+        })
+        listScroll.doOnLayout {
+            if (listScroll.height > maxListHeight) {
+                listScroll.layoutParams = LinearLayout.LayoutParams(-1, maxListHeight)
+            }
+        }
+
+        AlertDialog.Builder(ctx)
+            .setTitle(title)
+            .setView(body)
+            .setPositiveButton(positiveLabel) { _, _ -> onConfirm(selected.toSet()) }
+            .setNegativeButton(negativeLabel, null)
+            .create()
+            .showWarm()
     }
 
     /** 离开页面时统一部署一次，连续勾选几个方案不会反复编译 */
@@ -602,7 +1077,7 @@ class SchemaFragment : Fragment() {
         // 旋转屏幕会重建本页，改过还没部署这件事由 onSaveInstanceState 带过去
         if (!dirty || requireActivity().isChangingConfigurations) return
         dirty = false
-        toast("正在应用输入方案，首次启用需要编译一小会儿")
+        toast("正在应用输入方案…")
         FcitxApplication.getInstance().coroutineScope.launch {
             withContext(Dispatchers.IO) { IfboardSync.rimeDeploy() }
         }

@@ -173,8 +173,50 @@ class RimeIceDictTest {
         assertEquals("2026-12-23", RimeIceDict.resolveRemote(limited, at("2026-12-23"), down, "2026-12-12").date)
         assertEquals("2026-12-20", RimeIceDict.resolveRemote(limited, down, at("2026-12-20"), "2026-12-12").date)
         val stale = runCatching { RimeIceDict.resolveRemote(limited, down, at("2026-06-30"), "2026-12-12") }.exceptionOrNull()!!.message!!
-        assertTrue(stale.startsWith("GitHub 的查询次数用完了，备用源上暂时没有比现在更新的词库"))
+        assertTrue(stale.startsWith("GitHub 请求已达上限，备用源暂无更新版本"))
         val none = runCatching { RimeIceDict.resolveRemote(down, down, down, "2026-12-12") }.exceptionOrNull()!!.message!!
-        assertTrue(none.startsWith("没连上 GitHub，备用源也没连上"))
+        assertTrue(none.startsWith("GitHub 和备用源均无法连接"))
+    }
+
+    @Test
+    fun downloadChecksEverySourceAndRemembersWinner() = kotlinx.coroutines.runBlocking {
+        val bytes = "---\nname: base\nversion: 2026-12-01\nsort: by_weight\n...\n词典\tci dian\t100\n".toByteArray()
+        val rf = RimeIceDict.RemoteFile("base.dict.yaml", bytes.size.toLong(), RimeIceDict.gitBlobSha1(bytes))
+        val out = tmp.newFile()
+        val urls = mutableListOf<String>()
+        val (winner, date) = RimeIceDict.downloadVerified("ref", rf, out, 0) { url ->
+            urls += url
+            when (urls.size) {
+                1 -> throw java.net.SocketException("Connection reset")
+                2 -> out.writeBytes(ByteArray(bytes.size))
+                else -> out.writeBytes(bytes)
+            }
+        }
+        assertEquals(3, urls.distinct().size)
+        assertEquals("2026-12-01", date)
+        RimeIceDict.downloadVerified("ref", rf, out, winner) {
+            assertEquals(urls.last(), it)
+            out.writeBytes(bytes)
+        }
+        Unit
+    }
+
+    @Test
+    fun downloadStopsOnCancelAndRejectsBadFiles() = kotlinx.coroutines.runBlocking {
+        val rf = RimeIceDict.RemoteFile("base.dict.yaml", 3, "a".repeat(40))
+        val out = tmp.newFile()
+        var calls = 0
+        val error = runCatching {
+            RimeIceDict.downloadVerified("ref", rf, out, 0) {
+                calls++
+                throw kotlinx.coroutines.CancellationException()
+            }
+        }.exceptionOrNull()
+        assertTrue(error is kotlinx.coroutines.CancellationException)
+        assertEquals(1, calls)
+        assertTrue(runCatching {
+            RimeIceDict.downloadVerified("ref", rf, out, 1) { out.writeText("bad") }
+        }.isFailure)
+        assertFalse(out.exists())
     }
 }

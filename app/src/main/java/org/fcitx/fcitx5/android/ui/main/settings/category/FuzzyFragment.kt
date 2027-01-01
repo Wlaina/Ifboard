@@ -22,10 +22,12 @@ import org.fcitx.fcitx5.android.ui.main.modified.MySwitchPreference
 class FuzzyFragment : CategoryPreferenceFragment() {
 
     private var masterSwitch: MySwitchPreference? = null
+    private var preferOriginalSwitch: MySwitchPreference? = null
     private var warningPref: Preference? = null
     private val groupSwitches = LinkedHashMap<RimeFuzzy.Group, MySwitchPreference>()
 
     private var masterEnabled = false
+    private var preferOriginal = RimeFuzzy.DEFAULT_PREFER_ORIGINAL
     private val selectedGroups = LinkedHashSet<RimeFuzzy.Group>()
     private var dirty = false
 
@@ -56,6 +58,21 @@ class FuzzyFragment : CategoryPreferenceFragment() {
                 setOnPreferenceChangeListener { _, newValue ->
                     if (updatingUi) return@setOnPreferenceChangeListener true
                     onMasterToggled(newValue == true)
+                }
+            }.also { addPreference(it) }
+
+            preferOriginalSwitch = MySwitchPreference(ctx).apply {
+                key = RimeFuzzy.PREF_PREFER_ORIGINAL
+                isPersistent = false
+                title = "原音优先"
+                summary = "优先显示与输入读音一致的候选"
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+                isEnabled = masterEnabled
+                isChecked = masterEnabled && preferOriginal
+                setOnPreferenceChangeListener { _, newValue ->
+                    if (updatingUi) return@setOnPreferenceChangeListener true
+                    onPreferOriginalToggled(newValue == true)
                 }
             }.also { addPreference(it) }
 
@@ -114,6 +131,7 @@ class FuzzyFragment : CategoryPreferenceFragment() {
         val dir = RimeSchemas.userDir(ctx)
         val enabledSchemas = RimeSchemas.enabled(ctx)
         val active = RimeFuzzy.loadFromDir(dir, enabledSchemas)
+        preferOriginal = loadPreferOriginal()
         selectedGroups.clear()
         if (active.isNotEmpty()) {
             masterEnabled = true
@@ -123,6 +141,9 @@ class FuzzyFragment : CategoryPreferenceFragment() {
             masterEnabled = false
             // 保留上次勾选记录，重新打开总开关时可直接恢复
             selectedGroups.addAll(loadRememberedGroups())
+        }
+        runCatching {
+            RimeFuzzy.syncPreferOriginalFlag(dir, preferOriginal = preferOriginal, activeFuzzy = active.isNotEmpty())
         }
     }
 
@@ -152,6 +173,24 @@ class FuzzyFragment : CategoryPreferenceFragment() {
             renderState()
             return true
         }
+    }
+
+    private fun onPreferOriginalToggled(on: Boolean): Boolean {
+        val ctx = context ?: return false
+        val dir = RimeSchemas.userDir(ctx)
+        val activeFuzzy = masterEnabled && selectedGroups.isNotEmpty()
+        runCatching {
+            RimeFuzzy.syncPreferOriginalFlag(dir, preferOriginal = on, activeFuzzy = activeFuzzy)
+        }.onFailure { e ->
+            toast("保存原音优先设置失败：${e.message}")
+            renderState()
+            return false
+        }
+        preferOriginal = on
+        savePreferOriginal(on)
+        dirty = true
+        renderState()
+        return true
     }
 
     private fun onGroupToggled(group: RimeFuzzy.Group, on: Boolean): Boolean {
@@ -192,6 +231,9 @@ class FuzzyFragment : CategoryPreferenceFragment() {
         if (report.skippedSchemas.isNotEmpty()) {
             toast("部分自定义方案配置已跳过，其余已保存")
         }
+        runCatching {
+            RimeFuzzy.syncPreferOriginalFlag(dir, preferOriginal = preferOriginal, activeFuzzy = groups.isNotEmpty())
+        }
         org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.fuzzyEnabled = groups.isNotEmpty()
         dirty = true
         return true
@@ -228,6 +270,11 @@ class FuzzyFragment : CategoryPreferenceFragment() {
                 else -> "已开启 ${selectedGroups.size} 组，离开页面后自动部署生效（作用于：$targetText）"
             }
 
+            preferOriginalSwitch?.let { sw ->
+                sw.isEnabled = masterEnabled
+                sw.isChecked = masterEnabled && preferOriginal
+            }
+
             for ((group, sw) in groupSwitches) {
                 sw.isEnabled = masterEnabled
                 sw.isChecked = masterEnabled && group in selectedGroups
@@ -235,6 +282,20 @@ class FuzzyFragment : CategoryPreferenceFragment() {
         } finally {
             updatingUi = false
         }
+    }
+
+    private fun savePreferOriginal(on: Boolean) {
+        val ctx = context ?: return
+        PreferenceManager.getDefaultSharedPreferences(ctx)
+            .edit()
+            .putBoolean(RimeFuzzy.PREF_PREFER_ORIGINAL, on)
+            .apply()
+    }
+
+    private fun loadPreferOriginal(): Boolean {
+        val ctx = context ?: return RimeFuzzy.DEFAULT_PREFER_ORIGINAL
+        return PreferenceManager.getDefaultSharedPreferences(ctx)
+            .getBoolean(RimeFuzzy.PREF_PREFER_ORIGINAL, RimeFuzzy.DEFAULT_PREFER_ORIGINAL)
     }
 
     private fun rememberGroups(groups: Set<RimeFuzzy.Group>) {

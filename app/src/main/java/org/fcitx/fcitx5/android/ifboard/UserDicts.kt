@@ -24,14 +24,18 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.data.DataManager
 import org.fcitx.fcitx5.android.data.pinyin.PinyinDictManager
 import org.fcitx.fcitx5.android.data.pinyin.dict.LibIMEDictionary
+import org.fcitx.fcitx5.android.data.pinyin.dict.PinyinDictionary
 import timber.log.Timber
 import java.io.File
+import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 object UserDicts {
     private const val PACK = "ifb_user"
     private const val PREF_SIGNATURE = "ifb_user_dicts_signature"
     /** 转换规则变了就加一，让旧结果重做 */
-    private const val FORMAT = 2
+    private const val FORMAT = 3
     const val PREF_PLACE = "ifb_dict_code_place"
     const val CODES_EXT = "codes"
     private const val CODES_FILE = "ifb_codes.txt"
@@ -39,6 +43,16 @@ object UserDicts {
     private const val WEIGHT = 1000
 
     private val lock = Mutex()
+    private val tmpSeq = AtomicLong(0L)
+    private val builtinCountCache = ConcurrentHashMap<String, Pair<Long, Int>>()
+
+    data class WriteStats(val words: Int, val skipped: Int)
+
+    fun metaStore(): UserDictCatalog.MetaStore =
+        UserDictCatalog.MetaStore(File(PinyinDictManager.userDictDir, UserDictCatalog.META_FILE))
+
+    private fun tempTxt(ctx: Context, prefix: String): File =
+        File(ctx.cacheDir, "${prefix}_${tmpSeq.incrementAndGet()}.txt")
 
     @Volatile
     private var parserCache: UserDictText? = null
@@ -132,14 +146,14 @@ object UserDicts {
             return null
         }
         val codes = writeCodes(ctx, dicts)
-        var words = 0
+        var stats = WriteStats(0, 0)
         if (dicts.isEmpty()) {
             target.delete()
             table(ctx).delete()
         } else {
             val tmp = File(target.parentFile, "$PACK.ifbtmp")
             try {
-                words = write(ctx, dicts, tmp)
+                stats = write(ctx, dicts, tmp)
                 if (!tmp.renameTo(target)) error("无法写入词库文件")
             } finally {
                 tmp.delete()
@@ -148,37 +162,141 @@ object UserDicts {
         val ok = IfboardSync.rimeDeploy()
         if (!ok) error("词库编译没有成功")
         sp.edit { putString(PREF_SIGNATURE, signature) }
+        val words = stats.words
+        val skippedNote = if (stats.skipped > 0) "，跳过 ${stats.skipped} 条无法识别" else ""
         return when {
             dicts.isEmpty() -> "已停用导入的词库"
-            words == 0 && codes == 0 -> "导入的词库里没有能用的词"
-            words == 0 -> "$codes 个字词可以打出来了，要打完整的编码"
-            codes == 0 -> "导入的 $words 个词已经可以打出来了"
-            else -> "$words 个词可以打出来了，另有 $codes 个要打完整的编码"
+            words == 0 && codes == 0 ->
+                if (stats.skipped > 0) "未找到有效词条（跳过 ${stats.skipped} 条无法识别）" else "未找到有效词条"
+            words == 0 -> "已导入 $codes 个词条，需输入完整编码$skippedNote"
+            codes == 0 -> "已导入 $words 个词条$skippedNote"
+            else -> "已导入 $words 个普通词条，另有 $codes 个需输入完整编码$skippedNote"
         }
     }
 
-    private fun write(ctx: Context, dicts: List<LibIMEDictionary>, out: File): Int {
+    private fun write(ctx: Context, dicts: List<LibIMEDictionary>, out: File): WriteStats {
         val parser = parser()
         var words = 0
+        var skipped = 0
         out.bufferedWriter().use { w ->
             w.write("# Ifboard 自动生成：「拼音词库」里导入的词。改这个文件没有用，会被覆盖\n---\nname: $PACK\n")
             // 引擎靠内容判断要不要重编，版本号跟着词库变就行
             w.write("version: \"${signature(dicts).hashCode().toUInt()}\"\nsort: by_weight\n...\n")
             for (dict in dicts) {
-                val text = File(ctx.cacheDir, "ifb_user_dict.txt")
+                val text = tempTxt(ctx, "ifb_user_dict")
                 try {
                     dict.toTextDictionary(text)
                     text.useLines { lines ->
-                        words += parser.convert(lines) {
+                        val report = parser.convert(lines) {
                             w.write("${it.word}\t${it.syllables.joinToString(" ")}\t$WEIGHT\n")
-                        }.words
+                        }
+                        words += report.words
+                        skipped += report.bad
                     }
                 } finally {
                     text.delete()
                 }
             }
         }
-        return words
+        return WriteStats(words, skipped)
+    }
+
+    /** 统计二进制词库（如 .scel / .dict）的可用条数与跳过条数，并刷新缓存 */
+    fun countAndReport(ctx: Context, dict: LibIMEDictionary): UserDictText.Report {
+        val parser = parser()
+        val text = tempTxt(ctx, "ifb_inspect_dict")
+        val report = try {
+            dict.toTextDictionary(text)
+            text.useLines { lines -> parser.convert(lines) {} }
+        } finally {
+            text.delete()
+        }
+        val codesFile = codesOf(dict)
+        val codeCount = UserDictCatalog.countCodeFile(codesFile)
+        metaStore().putCounts(dict.name, report.words, codeCount, dict.file, codesFile)
+        return UserDictText.Report(words = report.words, bad = report.bad, codes = codeCount)
+    }
+
+    /** 读取词库条数（优先读缓存，缺失或文件变化时再统计） */
+    fun loadCounts(ctx: Context, dict: PinyinDictionary): Pair<Int, Int> {
+        if (dict is LibIMEDictionary) {
+            val codesFile = codesOf(dict)
+            val store = metaStore()
+            val cached = store.get(dict.name)
+            if (store.isFresh(cached, dict.file, codesFile)) {
+                return cached!!.wordCount!! to cached.codeCount!!
+            }
+            val text = tempTxt(ctx, "ifb_count_dict")
+            val words = try {
+                dict.toTextDictionary(text)
+                UserDictCatalog.countTextDictFile(text)
+            } catch (e: Throwable) {
+                Timber.w(e, "count dict %s failed", dict.name)
+                0
+            } finally {
+                text.delete()
+            }
+            val codes = UserDictCatalog.countCodeFile(codesFile)
+            store.putCounts(dict.name, words, codes, dict.file, codesFile)
+            return words to codes
+        }
+        val key = dict.file.absolutePath
+        val mtime = dict.file.lastModified()
+        builtinCountCache[key]?.let { (cachedMtime, count) ->
+            if (cachedMtime == mtime) return count to 0
+        }
+        val text = tempTxt(ctx, "ifb_count_builtin")
+        val words = try {
+            dict.toTextDictionary(text)
+            UserDictCatalog.countTextDictFile(text)
+        } catch (e: Throwable) {
+            Timber.w(e, "count builtin dict %s failed", dict.name)
+            0
+        } finally {
+            text.delete()
+        }
+        builtinCountCache[key] = mtime to words
+        return words to 0
+    }
+
+    /** 导出单个词库（流式输出，保留拼音词、原词条规格与自定义编码） */
+    fun exportDictionary(ctx: Context, dict: PinyinDictionary, out: OutputStream): UserDictText.Report {
+        val parser = parser()
+        val text = tempTxt(ctx, "ifb_export_dict")
+        try {
+            dict.toTextDictionary(text)
+            val codesFile = (dict as? LibIMEDictionary)?.let { codesOf(it) }?.takeIf { it.isFile }
+            return text.useLines { wordLines ->
+                val wordSeq = wordLines.mapNotNull { line ->
+                    parser.parseLine(line)?.takeIf { it.syllables.isNotEmpty() }
+                }
+                if (codesFile != null) {
+                    codesFile.useLines { codeLines ->
+                        val codeSeq = codeLines.mapNotNull(UserDictText::parseCodeLine)
+                        UserDictCatalog.writeExportText(dict.name, wordSeq, codeSeq, out, parser)
+                    }
+                } else {
+                    UserDictCatalog.writeExportText(dict.name, wordSeq, emptySequence(), out, parser)
+                }
+            }
+        } finally {
+            text.delete()
+        }
+    }
+
+    /** 批量导出用户词库为 ZIP，附带自定义分类信息 */
+    fun exportAllDictionaries(ctx: Context, dicts: List<LibIMEDictionary>, out: OutputStream): Int {
+        val store = metaStore()
+        val metas = store.readAll()
+        val sources = dicts.map { dict ->
+            UserDictCatalog.ExportSource(
+                name = dict.name,
+                customCategory = metas[dict.name]?.customCategory,
+                enabled = dict.isEnabled,
+                writeContent = { stream -> exportDictionary(ctx, dict, stream) }
+            )
+        }
+        return UserDictCatalog.writeExportZip(sources, out)
     }
 
     /**
@@ -196,7 +314,10 @@ object UserDicts {
         }
         if (report.codes == 0) codes.delete()
         if (report.words == 0 && report.codes == 0) {
-            error(if (report.bad > 0) "认不出这份词库的编码" else "文件里没有找到词")
+            error(
+                if (report.bad > 0) "未能导入词条，跳过了 ${report.bad} 条不支持或编码无法识别的词条"
+                else "文件里没有找到词"
+            )
         }
         return report
     }

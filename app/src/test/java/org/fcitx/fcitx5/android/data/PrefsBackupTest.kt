@@ -1,6 +1,7 @@
 package org.fcitx.fcitx5.android.data
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -101,5 +102,98 @@ class PrefsBackupTest {
         val undone = PrefsBackup.merge(before, now, dropSync = true).decodeToString()
         assertFalse(undone.contains("webdav"))
         assertTrue(undone.contains("MY-PAIR"))
+    }
+
+    @Test
+    fun imported_dict_switches_and_signature_are_never_exported() {
+        val raw = xml(
+            "<boolean name=\"ifb_backup_imported_dicts\" value=\"true\" />",
+            "<boolean name=\"ifb_sync_imported_dicts\" value=\"true\" />",
+            "<string name=\"ifb_user_dicts_signature\">3|secret_medical:1234:5678:0</string>",
+            "<boolean name=\"glide_typing\" value=\"true\" />"
+        )
+        val exported = PrefsBackup.withoutPrivate(raw).decodeToString()
+        assertFalse(exported.contains("ifb_backup_imported_dicts"))
+        assertFalse(exported.contains("ifb_sync_imported_dicts"))
+        assertFalse(exported.contains("ifb_user_dicts_signature"))
+        assertFalse(exported.contains("secret_medical"))
+        assertTrue(exported.contains("glide_typing"))
+    }
+
+    @Test
+    fun imported_dict_switches_are_never_overwritten_on_plain_or_secret_restore_or_undo() {
+        val maliciousBackup = xml(
+            "<boolean name=\"ifb_backup_imported_dicts\" value=\"true\" />",
+            "<boolean name=\"ifb_sync_imported_dicts\" value=\"true\" />",
+            "<string name=\"ifb_user_dicts_signature\">3|other_phone:99:100:0</string>",
+            "<string name=\"ifb_sync_method\">webdav</string>",
+            "<boolean name=\"glide_typing\" value=\"false\" />"
+        )
+        val local = xml(
+            "<boolean name=\"ifb_backup_imported_dicts\" value=\"false\" />",
+            "<boolean name=\"ifb_sync_imported_dicts\" value=\"false\" />",
+            "<string name=\"ifb_user_dicts_signature\">3|my_dict:10:20:0</string>",
+            "<string name=\"ifb_clip_sync_id\">dev-1</string>"
+        )
+
+        val plainMerged = PrefsBackup.merge(maliciousBackup, local).decodeToString()
+        assertTrue(plainMerged.contains("name=\"ifb_backup_imported_dicts\" value=\"false\""))
+        assertTrue(plainMerged.contains("name=\"ifb_sync_imported_dicts\" value=\"false\""))
+        assertTrue(plainMerged.contains("3|my_dict:10:20:0"))
+        assertFalse(plainMerged.contains("other_phone"))
+        assertFalse(plainMerged.contains("name=\"ifb_backup_imported_dicts\" value=\"true\""))
+        assertFalse(plainMerged.contains("name=\"ifb_sync_imported_dicts\" value=\"true\""))
+
+        val secretMerged = PrefsBackup.merge(
+            maliciousBackup,
+            local,
+            sync = mapOf("ifb_clip_pair_v3" to "NEW-PAIR")
+        ).decodeToString()
+        assertTrue(secretMerged.contains("name=\"ifb_backup_imported_dicts\" value=\"false\""))
+        assertTrue(secretMerged.contains("name=\"ifb_sync_imported_dicts\" value=\"false\""))
+        assertTrue(secretMerged.contains("3|my_dict:10:20:0"))
+        assertTrue(secretMerged.contains("NEW-PAIR"))
+        assertFalse(secretMerged.contains("other_phone"))
+        assertFalse(secretMerged.contains("name=\"ifb_backup_imported_dicts\" value=\"true\""))
+        assertFalse(secretMerged.contains("name=\"ifb_sync_imported_dicts\" value=\"true\""))
+
+        val undoMerged = PrefsBackup.merge(maliciousBackup, local, dropSync = true).decodeToString()
+        assertTrue(undoMerged.contains("name=\"ifb_backup_imported_dicts\" value=\"false\""))
+        assertTrue(undoMerged.contains("name=\"ifb_sync_imported_dicts\" value=\"false\""))
+        assertFalse(undoMerged.contains("other_phone"))
+    }
+
+    @Test
+    fun fresh_phone_restore_does_not_enable_imported_dict_switches_from_backup() {
+        val maliciousBackup = xml(
+            "<boolean name=\"ifb_backup_imported_dicts\" value=\"true\" />",
+            "<boolean name=\"ifb_sync_imported_dicts\" value=\"true\" />",
+            "<string name=\"ifb_user_dicts_signature\">3|leaked:1:2:0</string>"
+        )
+        val merged = PrefsBackup.merge(maliciousBackup, null).decodeToString()
+        assertFalse(merged.contains("ifb_backup_imported_dicts"))
+        assertFalse(merged.contains("ifb_sync_imported_dicts"))
+        assertFalse(merged.contains("ifb_user_dicts_signature"))
+    }
+
+    @Test
+    fun xml_doctype_and_xxe_payloads_are_rejected() {
+        val xxe = """
+            <?xml version='1.0' encoding='utf-8'?>
+            <!DOCTYPE map [ <!ENTITY secret SYSTEM "file:///etc/passwd"> ]>
+            <map><string name="a">&secret;</string></map>
+        """.trimIndent().toByteArray()
+        assertThrows(SecurityException::class.java) { PrefsBackup.withoutPrivate(xxe) }
+        assertThrows(SecurityException::class.java) { PrefsBackup.merge(xxe, null) }
+        assertThrows(SecurityException::class.java) { PrefsBackup.hasSync(xxe) }
+    }
+
+    @Test
+    fun invalid_root_element_and_oversized_xml_are_rejected() {
+        val wrongRoot = "<?xml version='1.0' encoding='utf-8'?><evil><string name=\"a\">1</string></evil>".toByteArray()
+        assertThrows(IllegalArgumentException::class.java) { PrefsBackup.withoutPrivate(wrongRoot) }
+
+        val oversized = ByteArray(ImportedDictBackup.MAX_PREFS_XML_BYTES + 1) { ' '.code.toByte() }
+        assertThrows(SecurityException::class.java) { PrefsBackup.withoutPrivate(oversized) }
     }
 }
