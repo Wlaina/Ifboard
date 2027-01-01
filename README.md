@@ -17,9 +17,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/keyboard.png" width="31%" alt="浅色页面上的键盘">
-  <img src="docs/images/keyboard-dark.png" width="31%" alt="键盘颜色跟随深色页面">
-  <img src="docs/images/settings.png" width="31%" alt="设置">
+  <img src="docs/images/keyboard-176.png" width="39%" alt="浅色界面中的小鹤双拼候选词">
+  <img src="docs/images/keyboard-dark-176.png" width="39%" alt="深色界面中的小鹤双拼键盘">
 </p>
 
 ## 功能
