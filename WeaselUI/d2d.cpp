@@ -467,8 +467,9 @@ PtTextFormat D2D::GetOrCreateTextFormat(const std::wstring& face,
     fontFaceStrVector = ws_split(face, L",");
     static const std::basic_regex<wchar_t> styleorweight(
         (L":[^:]*[^a-f0-9:]+[^:]*"), std::basic_regex<wchar_t>::icase);
-    fontFaceStrVector[0] =
-        std::regex_replace(fontFaceStrVector[0], styleorweight, L"");
+    for (auto& entry : fontFaceStrVector) {
+      entry = std::regex_replace(entry, styleorweight, L"");
+    }
     SetFontFallback(pFormat, fontFaceStrVector);
 
     {
@@ -620,32 +621,41 @@ void D2D::SetFontFallback(PtTextFormat textFormat,
   ComPtr<IDWriteFontFallbackBuilder> pFontFallbackBuilder = NULL;
   HR(m_pWriteFactory->CreateFontFallbackBuilder(
       pFontFallbackBuilder.ReleaseAndGetAddressOf()));
+  const auto trim = [](std::wstring s) {
+    const auto first = s.find_first_not_of(L" \t\r\n");
+    if (first == std::wstring::npos)
+      return std::wstring();
+    const auto last = s.find_last_not_of(L" \t\r\n");
+    return s.substr(first, last - first + 1);
+  };
   std::vector<std::wstring> fallbackFontsVector;
   for (UINT32 i = 0; i < fontVector.size(); i++) {
     fallbackFontsVector = ws_split(fontVector[i], L":");
     std::wstring _fontFaceWstr, firstWstr, lastWstr;
     if (fallbackFontsVector.size() == 3) {
-      _fontFaceWstr = fallbackFontsVector[0];
-      firstWstr = fallbackFontsVector[1];
-      lastWstr = fallbackFontsVector[2];
+      _fontFaceWstr = trim(fallbackFontsVector[0]);
+      firstWstr = trim(fallbackFontsVector[1]);
+      lastWstr = trim(fallbackFontsVector[2]);
       if (lastWstr.empty())
         lastWstr = L"10ffff";
       if (firstWstr.empty())
         firstWstr = L"0";
     } else if (fallbackFontsVector.size() == 2)  // fontName : codepoint
     {
-      _fontFaceWstr = fallbackFontsVector[0];
-      firstWstr = fallbackFontsVector[1];
+      _fontFaceWstr = trim(fallbackFontsVector[0]);
+      firstWstr = trim(fallbackFontsVector[1]);
       if (firstWstr.empty())
         firstWstr = L"0";
       lastWstr = L"10ffff";
     } else if (fallbackFontsVector.size() ==
                1)  // if only font defined, use all range
     {
-      _fontFaceWstr = fallbackFontsVector[0];
+      _fontFaceWstr = trim(fallbackFontsVector[0]);
       firstWstr = L"0";
       lastWstr = L"10ffff";
     }
+    if (_fontFaceWstr.empty())
+      continue;
     const auto func = [](wstring wstr, UINT fallback) -> UINT {
       try {
         return std::stoul(wstr.c_str(), 0, 16);

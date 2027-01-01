@@ -215,8 +215,16 @@ bool StandardLayout::_IsHighlightOverCandidateWindow(const CRect& rc) {
   ComPtr<ID2D1PathGeometry> bgPathGeometry;
   HR(_pD2D->CreateRoundedRectanglePath(_bgRect, _style.round_corner_ex,
                                        IsToRoundStruct(), bgPathGeometry));
+  // 与 D2D::CreateRoundedRectanglePath 保持一致，将圆角半径限制在候选块半宽/半高内，
+  // 避免胶囊大圆角把检测点推到对边以外而误判为贴边半圆角
+  const float max_radius =
+      MAX(0.0f, MIN(static_cast<float>(rc.Width()),
+                    static_cast<float>(rc.Height())) /
+                    2.0f);
+  const float effective_radius =
+      MIN(static_cast<float>(_style.round_corner), max_radius);
   // check if the center of arcs is out of _bgRect
-  auto offset = _style.round_corner * 0.414213562f;
+  auto offset = effective_radius * 0.414213562f;
   D2D1_POINT_2F lt = D2D1::Point2F(rc.left + offset, rc.top + offset);
   D2D1_POINT_2F lb = D2D1::Point2F(rc.left + offset, rc.bottom - offset);
   D2D1_POINT_2F rb = D2D1::Point2F(rc.right - offset, rc.bottom - offset);
@@ -236,9 +244,9 @@ bool StandardLayout::_IsHighlightOverCandidateWindow(const CRect& rc) {
   bgPathGeometry->FillContainsPoint(rt, &wtf, flatteningTolerance, &inside);
   if (!inside)
     return true;
-  // check if the rc out of _bgRect
-  return (rc.left <= _bgRect.left || rc.right >= _bgRect.right ||
-          rc.top <= _bgRect.top || rc.bottom >= _bgRect.bottom);
+  // _bgRect 已相对窗口外框内缩 1px，仅真正贴边/越界才算超出，保留 1px 留白的悬浮高亮不误切为右侧直角
+  return (rc.left < _bgRect.left || rc.right > _bgRect.right ||
+          rc.top < _bgRect.top || rc.bottom > _bgRect.bottom);
 }
 
 void StandardLayout::_PrepareRoundInfo() {
