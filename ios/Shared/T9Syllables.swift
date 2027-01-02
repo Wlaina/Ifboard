@@ -32,10 +32,37 @@ public enum T9Syllables {
         return out
     }
 
+    /// 单键侧栏（方案 A）：某个数字键下合法拼音起头的字母，`4→g/h`、`8→t`；
+    /// 中文九键没有以 i / u / v 开头的拼音，这三个字母不列（由音节表首字母推出，不手写）
+    public static func initials(for digit: Character) -> [String] {
+        initialsByDigit[digit] ?? []
+    }
+
+    /// 左侧竖列现在该列什么。只剩 1 位还没锁定的数字（含锁定前缀之后再按 1 位，如锁「ni」再按 7）
+    /// 时列合法起头字母；多位数字照旧列能切出的音节
+    public static func sideList(forPending digits: String) -> [String] {
+        guard !digits.isEmpty else { return [] }
+        if digits.count == 1, let only = digits.first { return initials(for: only) }
+        return match(digits)
+    }
+
     /// 编码末尾还没锁定成拼音的那串数字：「ni'426」→「426」
     public static func pendingDigits(in rawInput: String) -> String {
         String(rawInput.reversed().prefix { ("2"..."9").contains($0) }.reversed())
     }
+
+    private static let initialsByDigit: [Character: [String]] = {
+        var letters = Set<Character>()
+        for syllable in table.split(separator: " ") {
+            if let first = syllable.first { letters.insert(first) }
+        }
+        var out: [Character: [String]] = [:]
+        for letter in letters.sorted() {
+            guard let d = digit(for: letter) else { continue }
+            out[d, default: []].append(String(letter))
+        }
+        return out
+    }()
 
     private static let byDigits = Dictionary(grouping: table.split(separator: " ").map(String.init), by: digits(for:))
 

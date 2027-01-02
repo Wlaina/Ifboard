@@ -27,6 +27,8 @@ public struct KeyboardLayoutSpec: Identifiable, Equatable, Hashable {
     public let longPress: [String: [String]]
     /// 是否为 5×6 滑行专用布局（ClearFlow / KASROZ）
     public let compactGlide: Bool
+    /// 是否为紧凑英文布局（收紧水平间距并铺满第二行，键面更宽，对应 1.7.6 #21）
+    public let isCompact: Bool
     /// 是否为该语言的默认布局
     public let isDefault: Bool
 
@@ -40,6 +42,7 @@ public struct KeyboardLayoutSpec: Identifiable, Equatable, Hashable {
         rows: [[String]],
         longPress: [String: [String]] = [:],
         compactGlide: Bool = false,
+        isCompact: Bool = false,
         isDefault: Bool = false
     ) {
         self.id = id
@@ -51,6 +54,7 @@ public struct KeyboardLayoutSpec: Identifiable, Equatable, Hashable {
         self.rows = rows
         self.longPress = longPress
         self.compactGlide = compactGlide
+        self.isCompact = isCompact
         self.isDefault = isDefault
     }
 
@@ -542,6 +546,17 @@ public enum KeyboardCatalog {
             longPress: lpEn,
             extraLayouts: [
                 KeyboardLayoutSpec(
+                    id: "en_compact",
+                    languageCode: "en-US",
+                    layoutId: "compact",
+                    layoutZhName: "紧凑布局 (Compact)",
+                    displayName: "英语（美式·紧凑）",
+                    spaceLabel: "US Compact",
+                    rows: rowQwerty,
+                    longPress: lpEn,
+                    isCompact: true
+                ),
+                KeyboardLayoutSpec(
                     id: "en_dvorak",
                     languageCode: "en-US",
                     layoutId: "dvorak",
@@ -615,7 +630,20 @@ public enum KeyboardCatalog {
             defaultLayoutId: "qwerty",
             defaultLayoutZhName: "QWERTY",
             defaultRows: rowQwerty,
-            longPress: lpEn
+            longPress: lpEn,
+            extraLayouts: [
+                KeyboardLayoutSpec(
+                    id: "en_gb_compact",
+                    languageCode: "en-GB",
+                    layoutId: "compact",
+                    layoutZhName: "紧凑布局 (Compact)",
+                    displayName: "英语（英式·紧凑）",
+                    spaceLabel: "UK Compact",
+                    rows: rowQwerty,
+                    longPress: lpEn,
+                    isCompact: true
+                ),
+            ]
         ),
         latinLanguage(
             code: "hu",

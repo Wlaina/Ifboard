@@ -166,27 +166,44 @@ struct MenuTilesView: View {
     }
 }
 
-/// 自动检查更新：一天最多看一次，只记下版本号，不打扰
+/// 自动检查更新：一天最多看一次，记录最新版本号并支持跳过此版本
 enum UpdateCheck {
     static let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
     static var newVersion: String? {
-        let found = SharedSettings.shared.foundVersion
-        return !found.isEmpty && OneClickCheckView.compareSemVer(found, isNewerThan: currentVersion) ? found : nil
+        let s = SharedSettings.shared
+        return UpdateReminderPolicy.visibleVersion(
+            foundVersion: s.foundVersion,
+            currentVersion: currentVersion,
+            skippedVersion: s.skippedUpdateVersion,
+            autoCheckEnabled: s.autoCheckUpdate
+        )
     }
 
-    static func runIfDue() async {
+    static func skipVersion(_ version: String) {
+        let clean = UpdateReminderPolicy.normalizeVersion(version)
+        guard !clean.isEmpty else { return }
+        SharedSettings.shared.skippedUpdateVersion = clean
+        SettingsBridge.shared.syncInBackground()
+    }
+
+    @discardableResult
+    static func runIfDue() async -> Bool {
         let s = SharedSettings.shared
         let now = Date().timeIntervalSince1970
         guard s.autoCheckUpdate, abs(now - s.lastUpdateCheck) > 24 * 3600,
-              let url = URL(string: "https://api.github.com/repos/Wlaina/Ifboard/releases/latest") else { return }
+              let url = URL(string: UpdateReminderPolicy.latestReleaseAPIURL) else { return false }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("Ifboard-iOS", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = json["tag_name"] as? String else { return }
+              let tag = json["tag_name"] as? String else { return false }
         s.lastUpdateCheck = now
-        s.foundVersion = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        let normalized = UpdateReminderPolicy.normalizeVersion(tag)
+        let changed = s.foundVersion != normalized
+        s.foundVersion = normalized
+        SettingsBridge.shared.syncInBackground()
+        return changed
     }
 }

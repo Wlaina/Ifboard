@@ -42,6 +42,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     }
 
     private var sections: [SectionData] = []
+    private var currentListMode: ClipboardListMode = SharedSettings.shared.clipboardListMode
     private var menuTargetItem: ClipboardItem?
     private var pairingInputChars: [Character] = []
 
@@ -80,9 +81,14 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
-        layout.minimumInteritemSpacing = 6
-        layout.minimumLineSpacing = 6
-        layout.sectionInset = UIEdgeInsets(top: 4, left: 8, bottom: 8, right: 8)
+        layout.minimumInteritemSpacing = ClipboardListLayout.spacing
+        layout.minimumLineSpacing = ClipboardListLayout.spacing
+        layout.sectionInset = UIEdgeInsets(
+            top: 4,
+            left: ClipboardListLayout.sideInset,
+            bottom: 8,
+            right: ClipboardListLayout.sideInset
+        )
         layout.headerReferenceSize = CGSize(width: 200, height: 22)
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
 
@@ -111,6 +117,9 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     // MARK: 公开刷新与弹层控制
 
     func reloadData() {
+        let listMode = SharedSettings.shared.clipboardListMode
+        let modeChanged = (listMode != currentListMode)
+        currentListMode = listMode
         ClipboardStore.shared.setMaxUnpinnedLimit(SharedSettings.shared.clipboardHistoryLimit)
         ClipboardStore.shared.setKeep(SharedSettings.shared.clipboardKeep)
         ClipboardStore.shared.reloadIfChanged()
@@ -130,6 +139,9 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         clearButton.alpha = recent.isEmpty ? 0.35 : 1.0
         refreshSyncChip()
         updateEmptyState()
+        if modeChanged {
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         collectionView.reloadData()
     }
 
@@ -845,12 +857,15 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ClipboardCardCell.reuseID, for: indexPath) as! ClipboardCardCell
         let item = sections[indexPath.section].items[indexPath.item]
-        let excerpt = Self.excerptText(item.text, maxLines: 4, maxChars: 128)
+        let listLayout = ClipboardListLayout.make(mode: currentListMode, panelWidth: collectionView.bounds.width)
+        let excerpt = Self.excerptText(item.text, maxLines: listLayout.textLines, maxChars: 128)
         cell.configure(
             excerpt: excerpt,
             pinned: item.pinned,
             sourceName: item.sourceName,
             image: item.isImage ? Self.thumbnail(for: item) : nil,
+            textLines: listLayout.textLines,
+            pinCentered: listLayout.pinCentered,
             dark: isDark
         )
         return cell
@@ -916,16 +931,19 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let available = max(140, collectionView.bounds.width - 16 - 6)
-        let width = floor(available / 2)
+        let listLayout = ClipboardListLayout.make(mode: currentListMode, panelWidth: collectionView.bounds.width)
+        let width = listLayout.itemWidth(panelWidth: collectionView.bounds.width)
         let item = sections[indexPath.section].items[indexPath.item]
         if item.isImage {
-            return CGSize(width: width, height: 74)
+            return CGSize(width: width, height: listLayout.imageHeight)
         }
-        let excerpt = Self.excerptText(item.text, maxLines: 4, maxChars: 128)
+        if listLayout.fixedHeight, let fixedH = listLayout.fixedTextHeight {
+            return CGSize(width: width, height: fixedH)
+        }
+        let excerpt = Self.excerptText(item.text, maxLines: listLayout.textLines, maxChars: 128)
         let font = GboardFont.font(ofSize: 13.5)
         let bounding = (excerpt as NSString).boundingRect(
-            with: CGSize(width: width - 16, height: 74),
+            with: CGSize(width: max(40, width - 16), height: 74),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font],
             context: nil
@@ -985,6 +1003,10 @@ private final class ClipboardCardCell: UICollectionViewCell {
     private let textLabel = UILabel()
     private let thumbImageView = UIImageView()
     private let pinImageView = UIImageView()
+    private var textTrailingConstraint: NSLayoutConstraint?
+    private var pinBottomConstraint: NSLayoutConstraint?
+    private var pinCenterYConstraint: NSLayoutConstraint?
+    private var pinTrailingConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1019,6 +1041,15 @@ private final class ClipboardCardCell: UICollectionViewCell {
         pinImageView.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(pinImageView)
 
+        let textTrailing = textLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -8)
+        let pinBottom = pinImageView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -4)
+        let pinCenterY = pinImageView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor)
+        let pinTrailing = pinImageView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -4)
+        textTrailingConstraint = textTrailing
+        pinBottomConstraint = pinBottom
+        pinCenterYConstraint = pinCenterY
+        pinTrailingConstraint = pinTrailing
+
         NSLayoutConstraint.activate([
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -1031,7 +1062,7 @@ private final class ClipboardCardCell: UICollectionViewCell {
             highlightOverlay.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
 
             textLabel.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 8),
-            textLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -8),
+            textTrailing,
             textLabel.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 6),
             textLabel.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor, constant: -6),
 
@@ -1040,8 +1071,8 @@ private final class ClipboardCardCell: UICollectionViewCell {
             thumbImageView.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 6),
             thumbImageView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -6),
 
-            pinImageView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -4),
-            pinImageView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -4),
+            pinTrailing,
+            pinBottom,
             pinImageView.widthAnchor.constraint(equalToConstant: 12),
             pinImageView.heightAnchor.constraint(equalToConstant: 12),
         ])
@@ -1057,13 +1088,27 @@ private final class ClipboardCardCell: UICollectionViewCell {
         }
     }
 
-    func configure(excerpt: String, pinned: Bool, sourceName: String?, image: UIImage?, dark: Bool) {
+    func configure(
+        excerpt: String,
+        pinned: Bool,
+        sourceName: String?,
+        image: UIImage?,
+        textLines: Int,
+        pinCentered: Bool,
+        dark: Bool
+    ) {
         let theme = KeyStyle.theme(dark)
         cardView.backgroundColor = theme.keyBackground
         highlightOverlay.backgroundColor = theme.keyPressHighlight
         textLabel.textColor = theme.keyText
+        textLabel.numberOfLines = max(1, textLines)
         pinImageView.tintColor = theme.altKeyText.withAlphaComponent(0.45)
         pinImageView.isHidden = !pinned
+
+        pinBottomConstraint?.isActive = !pinCentered
+        pinCenterYConstraint?.isActive = pinCentered
+        pinTrailingConstraint?.constant = pinCentered ? -8 : -4
+        textTrailingConstraint?.constant = (pinCentered && pinned) ? -24 : -8
 
         if let image {
             thumbImageView.image = image

@@ -16,7 +16,8 @@ struct CategoryDetailRouter: View {
     private static let entry = [
         "pickerSchemas": "schema", "rimeFullShape": "schema", "rimeTraditionalization": "schema",
         "keyCornerRadiusOverride": "letterKeyShape", "keyPillShape": "letterKeyShape",
-        "fuzzyZhChSh": "fuzzy", "fuzzyEnEng": "fuzzy", "fuzzyInIng": "fuzzy",
+        "swapSymbolNumberKey": "splitSymbolNumberKey", "splitKeyShape": "splitSymbolNumberKey",
+        "fuzzyZhChSh": "fuzzy", "fuzzyEnEng": "fuzzy", "fuzzyInIng": "fuzzy", "fuzzyExactFirst": "fuzzy",
     ]
 
     @State private var highlightedId: String?
@@ -467,6 +468,13 @@ struct FuzzySettingsView: View {
                     isOn: $store.fuzzyInIng
                 )
                 .settingAnchor("fuzzyInIng", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "原音优先（模糊音不抢首位）",
+                    note: SettingDescriptions.fuzzyExactFirst,
+                    isOn: $store.fuzzyExactFirst
+                )
+                .settingAnchor("fuzzyExactFirst", highlightedId: highlightedId)
             } header: {
                 SectionTitle("模糊音")
             } footer: {
@@ -610,6 +618,24 @@ struct CandidatesSettingsView: View {
 
                 PickerRow(title: "横向候选词样式", note: SettingDescriptions.candidateFill, selection: $store.candidateFill, options: CandidateFill.allCases.map { ($0, $0.displayName) })
                     .settingAnchor("candidateFill", highlightedId: highlightedId)
+
+                SliderRow(
+                    title: "候选词字号",
+                    note: SettingDescriptions.candidateFontSize,
+                    value: $store.candidateFontSize,
+                    range: Double(CandidateFontMetrics.minSize)...Double(CandidateFontMetrics.maxSize),
+                    step: 1,
+                    unit: " pt"
+                )
+                .settingAnchor("candidateFontSize", highlightedId: highlightedId)
+
+                PickerRow(
+                    title: "候选词粗细",
+                    note: SettingDescriptions.candidateFontWeight,
+                    selection: $store.candidateFontWeight,
+                    options: CandidateFontWeight.allCases.map { ($0, $0.displayName) }
+                )
+                .settingAnchor("candidateFontWeight", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "双拼显示按下的字母",
@@ -1367,7 +1393,41 @@ struct KeyStyleSettingsView: View {
                     .settingAnchor("gridKeyShape", highlightedId: highlightedId)
             }
 
-            Section(header: SectionTitle("数字键盘")) {
+            Section(header: SectionTitle("符号键与数字键")) {
+                SettingToggleRow(
+                    title: "拆分「?123」为「符」和「123」",
+                    note: SettingDescriptions.splitSymbolNumberKey,
+                    isOn: $store.splitSymbolNumberKey
+                )
+                .settingAnchor("splitSymbolNumberKey", highlightedId: highlightedId)
+
+                if store.splitSymbolNumberKey {
+                    SettingToggleRow(
+                        title: "互换「符」和「123」位置",
+                        note: SettingDescriptions.swapSymbolNumberKey,
+                        isOn: $store.swapSymbolNumberKey
+                    )
+                    .settingAnchor("swapSymbolNumberKey", highlightedId: highlightedId)
+
+                    PickerRow(
+                        title: "「符」「123」形状",
+                        note: SettingDescriptions.splitKeyShape,
+                        selection: $store.splitKeyShape,
+                        options: SplitKeyShape.allCases.map { ($0, $0.displayName) }
+                    )
+                    .settingAnchor("splitKeyShape", highlightedId: highlightedId)
+                }
+            }
+
+            Section(header: SectionTitle("九键与数字键盘")) {
+                PickerRow(
+                    title: "中文九键回车键位置",
+                    note: SettingDescriptions.t9ReturnPosition,
+                    selection: $store.t9ReturnPosition,
+                    options: T9ReturnPosition.allCases.map { ($0, $0.displayName) }
+                )
+                .settingAnchor("t9ReturnPosition", highlightedId: highlightedId)
+
                 SettingToggleRow(
                     title: "九宫格数字键盘：逗号、句号加宽",
                     note: SettingDescriptions.numberPadWidePunct,
@@ -1568,6 +1628,13 @@ struct ClipboardSettingsView: View {
                         }
                     ))
                     .settingAnchor("clipSyncHere", highlightedId: highlightedId)
+
+                    SettingToggleRow(
+                        title: "其他设备的截图直接放进剪贴板",
+                        note: SettingDescriptions.clipSyncScreenshotToClipboard,
+                        isOn: $store.clipSyncScreenshotToClipboard
+                    )
+                    .settingAnchor("clipSyncScreenshotToClipboard", highlightedId: highlightedId)
                 } footer: {
                     Text("和电脑、其他手机共用剪贴板。与「同步与传输」里的是同一个开关，同步方式在那边改。")
                 }
@@ -1627,6 +1694,14 @@ struct ClipboardSettingsView: View {
                         isOn: $store.clipboardReturnAfterPaste
                     )
                     .settingAnchor("clipboardReturnAfterPaste", highlightedId: highlightedId)
+
+                    PickerRow(
+                        title: "剪贴板列表显示",
+                        note: SettingDescriptions.clipboardListMode,
+                        selection: $store.clipboardListMode,
+                        options: ClipboardListMode.allCases.map { ($0, $0.displayName) }
+                    )
+                    .settingAnchor("clipboardListMode", highlightedId: highlightedId)
 
                 SettingToggleRow(title: "键盘剪贴板里显示连接信息", note: SettingDescriptions.clipboardShowsLink, isOn: $store.clipboardShowsLink)
                     .settingAnchor("clipboardShowsLink", highlightedId: highlightedId)

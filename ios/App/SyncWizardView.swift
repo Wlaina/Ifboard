@@ -728,9 +728,9 @@ struct SyncWizardView: View {
 
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("在手机、平板与电脑之间同步词库、剪贴板和文件")
+                    Text("跨设备同步词库、剪贴板和文件")
                         .font(.headline)
-                    Text("所有内容都在你自己的设备上端到端加密，中转和云盘都看不到明文。")
+                    Text("端到端加密传输；暂不需要同步可直接点左上角跳过，之后随时在「关于与帮助」里重开引导或检查更新。")
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
                 }

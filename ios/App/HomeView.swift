@@ -85,6 +85,15 @@ struct HomeView: View {
 
     // MARK: 分类
 
+    private var visibleUpdateVersion: String? {
+        UpdateReminderPolicy.visibleVersion(
+            foundVersion: SharedSettings.shared.foundVersion,
+            currentVersion: UpdateCheck.currentVersion,
+            skippedVersion: store.skippedUpdateVersion,
+            autoCheckEnabled: store.autoCheckUpdate
+        )
+    }
+
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if isKeyboardEnabled {
@@ -92,6 +101,10 @@ struct HomeView: View {
                     .background(cardFill, in: cardShape)
             } else {
                 setupCard
+            }
+            if !inSidebar, let found = visibleUpdateVersion {
+                updateBannerCard(version: found)
+                    .padding(.top, 12)
             }
             ForEach(SettingsCategory.Group.allCases) { group in
                 Text(group.rawValue)
@@ -190,11 +203,56 @@ struct HomeView: View {
             return clipSyncVM.syncEnabled ? category.shortDesc : "还没设置 · \(category.shortDesc)"
         case .about:
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-            if let found = UpdateCheck.newVersion { return "v\(version) · 有新版本 \(found)" }
+            if let found = visibleUpdateVersion { return "v\(version) · 有新版本 \(found)" }
             return "v\(version) · 新手引导、常见问题"
         default:
             return category.shortDesc
         }
+    }
+
+    // MARK: 更新提醒横幅（#10–#12）
+
+    private func updateBannerCard(version: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                CategoryIconBadge(systemName: "arrow.down.circle.fill", tint: AppTheme.onBrand, background: AppTheme.brand, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("发现新版本 v\(version)")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(AppTheme.text)
+                    Text("前往 GitHub 发布页查看更新说明与安装包")
+                        .font(.system(size: 13))
+                        .foregroundColor(AppTheme.muted)
+                }
+            }
+            HStack(spacing: 8) {
+                Button {
+                    searching = false
+                    open(CategoryRoute(.about, highlightSettingId: "oneClickCheck"))
+                } label: {
+                    Text("查看更新")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(AppTheme.onBrand)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(AppTheme.brand, in: Capsule())
+                }
+                Button {
+                    store.skippedUpdateVersion = version
+                    SettingsBridge.shared.syncInBackground()
+                } label: {
+                    Text("跳过此版本")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(AppTheme.brandInk)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(AppTheme.canvas, in: Capsule())
+                        .overlay(Capsule().strokeBorder(AppTheme.brand.opacity(0.4), lineWidth: 1))
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(AppTheme.brandSoft, in: cardShape)
     }
 
     // MARK: 还没启用键盘

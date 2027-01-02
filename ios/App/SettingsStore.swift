@@ -20,6 +20,7 @@ final class SettingsStore: ObservableObject {
     @Published var fuzzyZhChSh: Bool { didSet { settings.fuzzyZhChSh = fuzzyZhChSh } }
     @Published var fuzzyEnEng: Bool { didSet { settings.fuzzyEnEng = fuzzyEnEng } }
     @Published var fuzzyInIng: Bool { didSet { settings.fuzzyInIng = fuzzyInIng } }
+    @Published var fuzzyExactFirst: Bool { didSet { settings.fuzzyExactFirst = fuzzyExactFirst } }
     @Published var rimeAsciiPunct: Bool { didSet { settings.rimeAsciiPunct = rimeAsciiPunct } }
     @Published var rimeFullShape: Bool { didSet { settings.rimeFullShape = rimeFullShape } }
     @Published var rimeTraditionalization: Bool { didSet { settings.setOutputsTraditional(rimeTraditionalization, for: schema) } }
@@ -113,6 +114,12 @@ final class SettingsStore: ObservableObject {
     @Published var letterKeyShape: LetterKeyShape { didSet { settings.letterKeyShape = letterKeyShape } }
     @Published var gridKeyShape: GridKeyShape { didSet { settings.gridKeyShape = gridKeyShape } }
     @Published var numberPadWidePunct: Bool { didSet { settings.numberPadWidePunct = numberPadWidePunct } }
+    @Published var t9ReturnPosition: T9ReturnPosition { didSet { settings.t9ReturnPosition = t9ReturnPosition } }
+    @Published var splitSymbolNumberKey: Bool { didSet { settings.splitSymbolNumberKey = splitSymbolNumberKey } }
+    @Published var swapSymbolNumberKey: Bool { didSet { settings.swapSymbolNumberKey = swapSymbolNumberKey } }
+    @Published var splitKeyShape: SplitKeyShape { didSet { settings.splitKeyShape = splitKeyShape } }
+    @Published var candidateFontSize: Int { didSet { settings.candidateFontSize = candidateFontSize } }
+    @Published var candidateFontWeight: CandidateFontWeight { didSet { settings.candidateFontWeight = candidateFontWeight } }
     @Published var keyFont: KeyFontChoice { didSet { settings.keyFont = keyFont } }
     @Published var keyHorizontalMargin: Int { didSet { settings.keyHorizontalMargin = keyHorizontalMargin } }
     @Published var keyVerticalMargin: Int { didSet { settings.keyVerticalMargin = keyVerticalMargin } }
@@ -125,8 +132,11 @@ final class SettingsStore: ObservableObject {
     @Published var candidateFill: CandidateFill { didSet { settings.candidateFill = candidateFill } }
     @Published var hiddenStatusTiles: [String] { didSet { settings.hiddenStatusTiles = hiddenStatusTiles } }
     @Published var clipboardShowsLink: Bool { didSet { settings.clipboardShowsLink = clipboardShowsLink } }
+    @Published var clipboardListMode: ClipboardListMode { didSet { settings.clipboardListMode = clipboardListMode } }
+    @Published var clipSyncScreenshotToClipboard: Bool { didSet { settings.clipSyncScreenshotToClipboard = clipSyncScreenshotToClipboard } }
     @Published var splitTwins: Bool { didSet { settings.splitTwins = splitTwins } }
     @Published var autoCheckUpdate: Bool { didSet { settings.autoCheckUpdate = autoCheckUpdate } }
+    @Published var skippedUpdateVersion: String { didSet { settings.skippedUpdateVersion = skippedUpdateVersion } }
     @Published var statusAreaOrder: [String] { didSet { settings.statusAreaOrder = statusAreaOrder } }
     @Published var appAccent: AppAccent { didSet { settings.appAccent = appAccent } }
     @Published var appAccentCustomARGB: UInt32 { didSet { settings.appAccentCustomARGB = appAccentCustomARGB } }
@@ -257,6 +267,7 @@ final class SettingsStore: ObservableObject {
         fuzzyZhChSh = settings.fuzzyZhChSh
         fuzzyEnEng = settings.fuzzyEnEng
         fuzzyInIng = settings.fuzzyInIng
+        fuzzyExactFirst = settings.fuzzyExactFirst
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
         rimeTraditionalization = settings.outputsTraditional(settings.selectedSchema)
@@ -316,6 +327,12 @@ final class SettingsStore: ObservableObject {
         letterKeyShape = settings.letterKeyShape
         gridKeyShape = settings.gridKeyShape
         numberPadWidePunct = settings.numberPadWidePunct
+        t9ReturnPosition = settings.t9ReturnPosition
+        splitSymbolNumberKey = settings.splitSymbolNumberKey
+        swapSymbolNumberKey = settings.swapSymbolNumberKey
+        splitKeyShape = settings.splitKeyShape
+        candidateFontSize = settings.candidateFontSize
+        candidateFontWeight = settings.candidateFontWeight
         keyFont = settings.keyFont
         keyHorizontalMargin = settings.keyHorizontalMargin
         keyVerticalMargin = settings.keyVerticalMargin
@@ -328,8 +345,11 @@ final class SettingsStore: ObservableObject {
         candidateFill = settings.candidateFill
         hiddenStatusTiles = settings.hiddenStatusTiles
         clipboardShowsLink = settings.clipboardShowsLink
+        clipboardListMode = settings.clipboardListMode
+        clipSyncScreenshotToClipboard = settings.clipSyncScreenshotToClipboard
         splitTwins = settings.splitTwins
         autoCheckUpdate = settings.autoCheckUpdate
+        skippedUpdateVersion = settings.skippedUpdateVersion
         statusAreaOrder = settings.statusAreaOrder
         appAccent = settings.appAccent
         appAccentCustomARGB = settings.appAccentCustomARGB
@@ -398,6 +418,7 @@ final class SettingsStore: ObservableObject {
         fuzzyZhChSh = settings.fuzzyZhChSh
         fuzzyEnEng = settings.fuzzyEnEng
         fuzzyInIng = settings.fuzzyInIng
+        fuzzyExactFirst = settings.fuzzyExactFirst
         rimeAsciiPunct = settings.rimeAsciiPunct
         rimeFullShape = settings.rimeFullShape
         rimeTraditionalization = settings.outputsTraditional(settings.selectedSchema)
@@ -457,6 +478,12 @@ final class SettingsStore: ObservableObject {
         letterKeyShape = settings.letterKeyShape
         gridKeyShape = settings.gridKeyShape
         numberPadWidePunct = settings.numberPadWidePunct
+        t9ReturnPosition = settings.t9ReturnPosition
+        splitSymbolNumberKey = settings.splitSymbolNumberKey
+        swapSymbolNumberKey = settings.swapSymbolNumberKey
+        splitKeyShape = settings.splitKeyShape
+        candidateFontSize = settings.candidateFontSize
+        candidateFontWeight = settings.candidateFontWeight
         keyFont = settings.keyFont
         keyHorizontalMargin = settings.keyHorizontalMargin
         keyVerticalMargin = settings.keyVerticalMargin
@@ -469,8 +496,11 @@ final class SettingsStore: ObservableObject {
         candidateFill = settings.candidateFill
         hiddenStatusTiles = settings.hiddenStatusTiles
         clipboardShowsLink = settings.clipboardShowsLink
+        clipboardListMode = settings.clipboardListMode
+        clipSyncScreenshotToClipboard = settings.clipSyncScreenshotToClipboard
         splitTwins = settings.splitTwins
         autoCheckUpdate = settings.autoCheckUpdate
+        skippedUpdateVersion = settings.skippedUpdateVersion
         statusAreaOrder = settings.statusAreaOrder
         appAccent = settings.appAccent
         appAccentCustomARGB = settings.appAccentCustomARGB

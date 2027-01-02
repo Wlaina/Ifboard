@@ -33,4 +33,4 @@ speller:
     - abbrev/^([zcs]h).+$/$1/
     # 同键字母映射到该键代表字母：
     # Q->q WE->w RT->r Y->y U->u IO->i P->p / A->a SD->s FG->f H->h JK->j L->l / Z->z XC->x V->v BN->b M->m
-    - xlit/etodgkcn/wrisjfxb/
+    - xlit/etodgkcn/wrisfjxb/

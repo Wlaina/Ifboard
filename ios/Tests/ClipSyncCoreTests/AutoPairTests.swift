@@ -138,4 +138,10 @@ final class CandidateGesturesTests: XCTestCase {
         XCTAssertNil(CandidatePullAction.hide.result(down: false, expanded: false))
         XCTAssertNil(CandidatePullAction.off.result(down: true, expanded: false))
     }
+
+    func testIdleAreaSwipeDownOnlyHidesInHideMode() {
+        XCTAssertTrue(CandidatePullAction.hide.hidesKeyboardOnIdleSwipeDown)
+        XCTAssertFalse(CandidatePullAction.expand.hidesKeyboardOnIdleSwipeDown)
+        XCTAssertFalse(CandidatePullAction.off.hidesKeyboardOnIdleSwipeDown)
+    }
 }

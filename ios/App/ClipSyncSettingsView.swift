@@ -11,6 +11,7 @@ import UIKit
 final class ClipSyncSettingsViewModel: ObservableObject {
     @Published var syncEnabled: Bool = ClipSyncManager.shared.isEnabled
     @Published var clipboardListening: Bool = SharedSettings.shared.clipboardListening
+    @Published var screenshotToClipboard: Bool = SharedSettings.shared.clipSyncScreenshotToClipboard
     @Published var statusText: String = ClipSyncManager.shared.statusText
     @Published var shortState: String = ClipSyncManager.shared.shortState()
     @Published var isSyncing: Bool = false
@@ -66,6 +67,7 @@ final class ClipSyncSettingsViewModel: ObservableObject {
         let mgr = ClipSyncManager.shared
         syncEnabled = mgr.isEnabled
         clipboardListening = s.clipboardListening
+        screenshotToClipboard = s.clipSyncScreenshotToClipboard
         statusText = mgr.statusText
         shortState = mgr.shortState()
         fingerprint = mgr.fingerprint()
@@ -111,6 +113,12 @@ final class ClipSyncSettingsViewModel: ObservableObject {
     func setClipboardListening(_ on: Bool) {
         clipboardListening = on
         SharedSettings.shared.clipboardListening = on
+    }
+
+    func setScreenshotToClipboard(_ on: Bool) {
+        screenshotToClipboard = on
+        SharedSettings.shared.clipSyncScreenshotToClipboard = on
+        SettingsBridge.shared.syncInBackground()
     }
 
     func savePairingCode() {
@@ -404,6 +412,10 @@ struct ClipSyncSettingsView: View {
                     Toggle("启用剪贴板同步", isOn: Binding(
                         get: { vm.syncEnabled },
                         set: { vm.setSyncEnabled($0) }
+                    ))
+                    Toggle("其他设备的截图直接放进剪贴板", isOn: Binding(
+                        get: { vm.screenshotToClipboard },
+                        set: { vm.setScreenshotToClipboard($0) }
                     ))
                     HStack {
                         Text("当前状态")

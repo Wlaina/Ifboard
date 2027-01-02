@@ -270,8 +270,8 @@ enum SettingsSearchCatalog {
             category: .languages,
             sectionTitle: "语言和键盘",
             title: "添加语言和键盘",
-            subtitle: "英文多布局（QWERTY/Dvorak/Colemak/Workman/ClearFlow/KASROZ）及匈牙利、德、法、西等语言与按需词典",
-            keywords: "英文布局 语言 键盘布局 多语言 词典 匈牙利 德语 法语 西班牙语 俄语 dvorak colemak workman clearflow kasroz qwerty qwertz azerty ywbj dyy cd"
+            subtitle: "英文多布局（QWERTY/美英紧凑/Dvorak/Colemak/Workman/ClearFlow/KASROZ）及多语言与按需词典",
+            keywords: "英文布局 语言 键盘布局 多语言 词典 美式紧凑 英式紧凑 紧凑 compact 匈牙利 德语 法语 西班牙语 俄语 dvorak colemak workman clearflow kasroz qwerty qwertz azerty ywbj dyy cd jc"
         ),
         SearchableSettingItem(
             id: "autoSpaceAfterPeriod",
@@ -370,6 +370,14 @@ enum SettingsSearchCatalog {
             title: "模糊音：in = ing",
             subtitle: "前后鼻音 in / ing 互通",
             keywords: "模糊音 前后鼻音 in ing mhy qhby"
+        ),
+        SearchableSettingItem(
+            id: "fuzzyExactFirst",
+            category: .languages,
+            sectionTitle: "模糊音",
+            title: "模糊音原音优先",
+            subtitle: "模糊音候选不抢占精确拼音的首位（默认关闭）",
+            keywords: "模糊音 原音 优先 首位 精确 mhy yyyx"
         ),
         SearchableSettingItem(
             id: "localCustomPhrases",
@@ -1192,10 +1200,42 @@ enum SettingsSearchCatalog {
         SearchableSettingItem(
             id: "numberPadWidePunct",
             category: .keyStyle,
-            sectionTitle: "数字键盘",
+            sectionTitle: "九键与数字键盘",
             title: "九宫格数字键盘：逗号、句号加宽",
             subtitle: "打数字的九宫格，逗号、句号和数字键一样宽，默认关",
             keywords: "数字键盘 九宫格 小键盘 逗号 句号 小数点 宽 大 退格 布局 排列 sz szjp dh jh"
+        ),
+        SearchableSettingItem(
+            id: "t9ReturnPosition",
+            category: .keyStyle,
+            sectionTitle: "九键与数字键盘",
+            title: "中文九键回车键位置",
+            subtitle: "默认回车在右下角，可与第三行句号互换",
+            keywords: "九键 回车 句号 互换 位置 右下角 jj hc jh"
+        ),
+        SearchableSettingItem(
+            id: "splitSymbolNumberKey",
+            category: .keyStyle,
+            sectionTitle: "符号键与数字键",
+            title: "拆分「?123」为「符」和「123」",
+            subtitle: "把左下角切页键拆成独立的符号键与数字键，支持互换和形状",
+            keywords: "拆分 符号 数字 123 符 互换 形状 仅左圆 外侧底角圆 cf fh sz"
+        ),
+        SearchableSettingItem(
+            id: "swapSymbolNumberKey",
+            category: .keyStyle,
+            sectionTitle: "符号键与数字键",
+            title: "互换「符」和「123」位置",
+            subtitle: "拆分后互换符号键和数字键的左右顺序",
+            keywords: "互换 符号 数字 123 符 hh fh sz"
+        ),
+        SearchableSettingItem(
+            id: "splitKeyShape",
+            category: .keyStyle,
+            sectionTitle: "符号键与数字键",
+            title: "「符」「123」形状",
+            subtitle: "跟随圆角、胶囊形、仅左圆或仅外侧底角圆",
+            keywords: "符号 数字 形状 仅左圆 外侧底角圆 胶囊 xz jzy"
         ),
         SearchableSettingItem(
             id: "keyHorizontalMargin",
@@ -1246,6 +1286,22 @@ enum SettingsSearchCatalog {
             keywords: "候选栏 横向 填满 hx"
         ),
         SearchableSettingItem(
+            id: "candidateFontSize",
+            category: .candidates,
+            sectionTitle: "候选栏",
+            title: "候选词字号",
+            subtitle: "调整候选栏和展开网格里的文字大小（14~28 pt）",
+            keywords: "候选 字号 字体 大小 hxzh ztdx"
+        ),
+        SearchableSettingItem(
+            id: "candidateFontWeight",
+            category: .candidates,
+            sectionTitle: "候选栏",
+            title: "候选词粗细",
+            subtitle: "细体、标准、中等或粗体",
+            keywords: "候选 粗细 字重 字体 hxcx zz"
+        ),
+        SearchableSettingItem(
             id: "menuTiles",
             category: .toolbar,
             sectionTitle: "菜单栏",
@@ -1260,6 +1316,22 @@ enum SettingsSearchCatalog {
             title: "键盘剪贴板里显示连接信息",
             subtitle: "剪贴板最上面显示同步连着哪台设备",
             keywords: "剪贴板 连接 信息 状态 jtb lj"
+        ),
+        SearchableSettingItem(
+            id: "clipboardListMode",
+            category: .clipboard,
+            sectionTitle: "历史记录",
+            title: "剪贴板列表显示",
+            subtitle: "自动瀑布流、单列列表、紧凑列表或紧凑多列",
+            keywords: "剪贴板 列表 显示 瀑布流 单列 紧凑 多列 jtb lb pbl jc"
+        ),
+        SearchableSettingItem(
+            id: "clipSyncScreenshotToClipboard",
+            category: .clipboard,
+            sectionTitle: "剪贴板",
+            title: "其他设备的截图直接放进剪贴板",
+            subtitle: "2 分钟内刚收到的新截图顺手写入系统剪贴板，旧补发仍只进面板",
+            keywords: "截图 剪贴板 同步 粘贴 jt jtb tb"
         ),
         SearchableSettingItem(
             id: "autoCheckUpdate",

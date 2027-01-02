@@ -280,6 +280,31 @@ final class KeyboardView: UIView {
         didSet { if oldValue != numberPadWidePunct { relayout() } }
     }
 
+    /// 中文九键回车键位置（默认右下角，可与第三行句号互换）
+    var t9ReturnPosition: T9ReturnPosition = .bottomRight {
+        didSet { if oldValue != t9ReturnPosition { relayout() } }
+    }
+
+    /// 拆分左下角「?123」为「符」和「123」两个键
+    var splitSymbolNumber = false {
+        didSet { if oldValue != splitSymbolNumber { relayout() } }
+    }
+
+    /// 互换拆分后的「符」和「123」位置
+    var swapSymbolNumber = false {
+        didSet { if oldValue != swapSymbolNumber { relayout() } }
+    }
+
+    /// 拆分后「符」「123」的圆角形状
+    var splitKeyShape: SplitKeyShape = .follow {
+        didSet { if oldValue != splitKeyShape { relayout() } }
+    }
+
+    /// 当前英文布局是否为紧凑布局（美式/英式紧凑，对应 1.7.6 #21）
+    var compactEnglish = false {
+        didSet { if oldValue != compactEnglish, isAsciiMode && layer_ == .letters { relayout() } }
+    }
+
     /// 左右分开后，G 和 V 两边都有
     var splitTwins = true {
         didSet { if oldValue != splitTwins { relayout() } }
@@ -759,6 +784,11 @@ final class KeyboardView: UIView {
             splitTwins: splitTwins,
             padNative: isPadDevice && ipadNativeLayout,
             widePunct: numberPadWidePunct,
+            t9ReturnPosition: t9ReturnPosition,
+            splitSymbolNumber: splitSymbolNumber,
+            swapSymbolNumber: swapSymbolNumber,
+            splitKeyShape: splitKeyShape,
+            compactEnglish: isAsciiMode && compactEnglish,
             metrics: layoutMetrics
         )
         if layer_ == .numbers || showsT9 {
@@ -1976,8 +2006,9 @@ final class KeyboardView: UIView {
             let idx = smartKeyIndex(hit: hitIdx, at: p)
             let key = keys[idx]
 
-            // 在字母层按下 ?123：按下的瞬间立即切换到符号层并重绘，不等待任何长按或和弦判定
-            if layer_ == .letters, case .layer(.symbols1, _, _) = key.kind {
+            // 在字母层按下 ?123 或拆分后的「符」：按下的瞬间立即切换到符号层并重绘，不等待任何长按或和弦判定
+            // 拆分模式下点「符」强制进符号页（不走 rememberNumberPad），点「123」走常规 .layer(.numbers) 直接进数字页
+            if layer_ == .letters, case .layer(.symbols1, let label, _) = key.kind {
                 let state = TouchState(
                     keyIndex: idx,
                     key: key,
@@ -1993,7 +2024,8 @@ final class KeyboardView: UIView {
                 slideLineActive = false
                 slideLineFadeStart = nil
                 slideLineAlpha = 0
-                layer_ = rememberNumberPad && SharedSettings.shared.lastNumberPad ? .numbers : .symbols1
+                let openNumbers = (label == "?123") && rememberNumberPad && SharedSettings.shared.lastNumberPad
+                layer_ = openNumbers ? .numbers : .symbols1
                 // 在符号层左下角「返回」键上立即给一圈按下反馈，然后触发触感与按键音
                 if let bottomLeft = keys.first(where: { $0.frame.contains(p) }) {
                     state.rippleId = spawnRipple(for: bottomLeft, at: p)

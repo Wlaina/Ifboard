@@ -519,6 +519,8 @@ struct OneClickCheckView: View {
         CheckRow(id: "sync", title: "多设备同步", detail: "等待检查", status: .idle),
     ]
     @State private var latestReleaseURL: URL?
+    @State private var latestVersionFound: String?
+    @State private var skippedVersionNotice: String?
     @State private var dictsToReinstall: [String] = []
 
     private var hasUpdatableItems: Bool {
@@ -578,9 +580,21 @@ struct OneClickCheckView: View {
                                 .foregroundStyle(Color.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             if row.id == "app", let url = latestReleaseURL {
-                                Link("前往 GitHub 发布页查看新版本", destination: url)
-                                    .font(.caption.weight(.medium))
-                                    .padding(.top, 2)
+                                HStack(spacing: 14) {
+                                    Link("前往 GitHub 发布页查看新版本", destination: url)
+                                        .font(.caption.weight(.medium))
+                                    if let ver = latestVersionFound {
+                                        Button(skippedVersionNotice == ver ? "已跳过此版本" : "跳过此版本") {
+                                            UpdateCheck.skipVersion(ver)
+                                            skippedVersionNotice = ver
+                                            onRefreshAll()
+                                        }
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(AppTheme.muted)
+                                        .disabled(skippedVersionNotice == ver)
+                                    }
+                                }
+                                .padding(.top, 2)
                             }
                         }
                     }
@@ -625,6 +639,8 @@ struct OneClickCheckView: View {
         guard !isChecking else { return }
         isChecking = true
         latestReleaseURL = nil
+        latestVersionFound = nil
+        skippedVersionNotice = nil
         dictsToReinstall = []
         updateRow(id: "app", detail: "正在检查最新版本…", status: .checking)
         updateRow(id: "dicts", detail: "等待检查", status: .idle)
@@ -671,12 +687,16 @@ struct OneClickCheckView: View {
                 }
                 return
             }
-            let latest = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+            let latest = UpdateReminderPolicy.normalizeVersion(tag)
             let htmlUrl = (json["html_url"] as? String).flatMap(URL.init(string:))
             let hasNewer = Self.compareSemVer(latest, isNewerThan: currentVersion)
+            SharedSettings.shared.lastUpdateCheck = Date().timeIntervalSince1970
+            SharedSettings.shared.foundVersion = latest
+            SettingsBridge.shared.syncInBackground()
             await MainActor.run {
                 if hasNewer {
-                    self.latestReleaseURL = htmlUrl ?? URL(string: "https://github.com/Wlaina/Ifboard/releases")
+                    self.latestVersionFound = latest
+                    self.latestReleaseURL = htmlUrl ?? URL(string: UpdateReminderPolicy.releaseURLString(for: latest))
                     updateRow(id: "app", detail: "发现新版本 \(latest)（当前 \(currentVersion)）", status: .updateAvailable)
                 } else {
                     updateRow(id: "app", detail: "已是最新版本（\(currentVersion)）", status: .upToDate)
@@ -770,14 +790,6 @@ struct OneClickCheckView: View {
     }
 
     static func compareSemVer(_ a: String, isNewerThan b: String) -> Bool {
-        let pa = a.split(separator: ".").compactMap { Int($0.prefix(while: \.isNumber)) }
-        let pb = b.split(separator: ".").compactMap { Int($0.prefix(while: \.isNumber)) }
-        let n = max(pa.count, pb.count)
-        for i in 0..<n {
-            let va = i < pa.count ? pa[i] : 0
-            let vb = i < pb.count ? pb[i] : 0
-            if va != vb { return va > vb }
-        }
-        return false
+        UpdateReminderPolicy.compareSemVer(a, isNewerThan: b)
     }
 }

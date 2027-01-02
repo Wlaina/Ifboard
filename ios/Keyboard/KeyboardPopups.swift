@@ -1269,6 +1269,9 @@ final class NumberStripView: UIView {
             btn.tag = buttons.count
             btn.titleLabel?.adjustsFontSizeToFitWidth = true
             btn.titleLabel?.minimumScaleFactor = 0.72
+            btn.titleLabel?.textAlignment = .center
+            btn.contentEdgeInsets = .zero
+            btn.titleEdgeInsets = .zero
             btn.contentVerticalAlignment = .center
             btn.contentHorizontalAlignment = .center
             btn.addTarget(self, action: #selector(handleTouchDown), for: .touchDown)

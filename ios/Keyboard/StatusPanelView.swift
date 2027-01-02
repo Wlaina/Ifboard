@@ -43,6 +43,8 @@ protocol StatusPanelViewDelegate: AnyObject {
     func statusPanelDidCycleThemeAppearance(_ panel: StatusPanelView)
     func statusPanel(_ panel: StatusPanelView, didReorderKeys keys: [String])
     func statusPanelDidTriggerHaptic(_ panel: StatusPanelView)
+    func statusPanel(_ panel: StatusPanelView, didTapUpdateBanner version: String)
+    func statusPanel(_ panel: StatusPanelView, didSkipUpdateVersion version: String)
 }
 
 /// 对齐安卓 `StatusAreaWindow.kt` & `StatusAreaEntryUi.kt` 的状态面板：
@@ -65,6 +67,21 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     private let collectionView: UICollectionView
     private var draggingIndexPath: IndexPath?
     private var lastLayoutWidth: CGFloat = 0
+
+    // #10–#12 更新提醒横幅（有未跳过的新版本时显示在磁贴上方，点击跳转更新或跳过此版本）
+    private let updateBannerView = UIView()
+    private let updateBannerLabel = UILabel()
+    private let updateGoButton = UIButton(type: .system)
+    private let updateSkipButton = UIButton(type: .system)
+    private var updateBannerHeightConstraint: NSLayoutConstraint?
+    private var collectionTopToBanner: NSLayoutConstraint?
+    private var collectionTopToSelf: NSLayoutConstraint?
+    var updateBannerVersion: String? = nil {
+        didSet {
+            guard oldValue != updateBannerVersion else { return }
+            updateBannerUI()
+        }
+    }
 
     // 方案切换弹层（按「全拼 / 双拼」折叠分类，小鹤双拼收进双拼内）
     private let schemaDimView = UIControl()
@@ -122,11 +139,13 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         backgroundColor = .clear
         isOpaque = false
 
+        setupUpdateBanner()
         setupCollectionView()
         setupSchemaPickerOverlay()
         setupDictSyncOverlay()
         // 24 色色板与 HSB 渐变取色弹层推迟至首次点击「主题」磁贴时懒创建，减少冷启动初始化耗时
         applyTheme()
+        updateBannerUI()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -137,6 +156,88 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
             lastLayoutWidth = bounds.width
             collectionView.collectionViewLayout.invalidateLayout()
         }
+    }
+
+    private func setupUpdateBanner() {
+        updateBannerView.layer.cornerRadius = 12
+        updateBannerView.clipsToBounds = true
+        updateBannerView.isHidden = true
+        updateBannerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(updateBannerView)
+
+        updateBannerLabel.font = GboardFont.font(ofSize: 12.5, weight: .semibold)
+        updateBannerLabel.lineBreakMode = .byTruncatingTail
+        updateBannerLabel.translatesAutoresizingMaskIntoConstraints = false
+        updateBannerView.addSubview(updateBannerLabel)
+
+        updateGoButton.setTitle("查看更新", for: .normal)
+        updateGoButton.titleLabel?.font = GboardFont.font(ofSize: 12, weight: .semibold)
+        updateGoButton.layer.cornerRadius = 10
+        updateGoButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        updateGoButton.translatesAutoresizingMaskIntoConstraints = false
+        updateGoButton.addTarget(self, action: #selector(handleUpdateGoTap), for: .touchUpInside)
+        updateBannerView.addSubview(updateGoButton)
+
+        updateSkipButton.setTitle("跳过", for: .normal)
+        updateSkipButton.titleLabel?.font = GboardFont.font(ofSize: 12, weight: .medium)
+        updateSkipButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        updateSkipButton.translatesAutoresizingMaskIntoConstraints = false
+        updateSkipButton.addTarget(self, action: #selector(handleUpdateSkipTap), for: .touchUpInside)
+        updateBannerView.addSubview(updateSkipButton)
+
+        let hConstraint = updateBannerView.heightAnchor.constraint(equalToConstant: 0)
+        updateBannerHeightConstraint = hConstraint
+
+        NSLayoutConstraint.activate([
+            updateBannerView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
+            updateBannerView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -11),
+            updateBannerView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            hConstraint,
+
+            updateSkipButton.trailingAnchor.constraint(equalTo: updateBannerView.trailingAnchor, constant: -8),
+            updateSkipButton.centerYAnchor.constraint(equalTo: updateBannerView.centerYAnchor),
+
+            updateGoButton.trailingAnchor.constraint(equalTo: updateSkipButton.leadingAnchor, constant: -4),
+            updateGoButton.centerYAnchor.constraint(equalTo: updateBannerView.centerYAnchor),
+
+            updateBannerLabel.leadingAnchor.constraint(equalTo: updateBannerView.leadingAnchor, constant: 12),
+            updateBannerLabel.trailingAnchor.constraint(lessThanOrEqualTo: updateGoButton.leadingAnchor, constant: -8),
+            updateBannerLabel.centerYAnchor.constraint(equalTo: updateBannerView.centerYAnchor),
+        ])
+    }
+
+    private func updateBannerUI() {
+        let show = (updateBannerVersion?.isEmpty == false)
+        updateBannerView.isHidden = !show
+        updateBannerHeightConstraint?.constant = show ? 36 : 0
+        collectionTopToBanner?.isActive = show
+        collectionTopToSelf?.isActive = !show
+        if let ver = updateBannerVersion, !ver.isEmpty {
+            updateBannerLabel.text = "有新版本 v\(ver)"
+        }
+        applyUpdateBannerTheme()
+        setNeedsLayout()
+    }
+
+    private func applyUpdateBannerTheme() {
+        let theme = KeyStyle.theme(isDark)
+        updateBannerView.backgroundColor = theme.keyBackground
+        updateBannerLabel.textColor = theme.keyText
+        updateGoButton.backgroundColor = theme.genericActiveBackground
+        updateGoButton.setTitleColor(theme.genericActiveForeground, for: .normal)
+        updateSkipButton.setTitleColor(theme.candidateComment, for: .normal)
+    }
+
+    @objc private func handleUpdateGoTap() {
+        guard let ver = updateBannerVersion, !ver.isEmpty else { return }
+        delegate?.statusPanelDidTriggerHaptic(self)
+        delegate?.statusPanel(self, didTapUpdateBanner: ver)
+    }
+
+    @objc private func handleUpdateSkipTap() {
+        guard let ver = updateBannerVersion, !ver.isEmpty else { return }
+        delegate?.statusPanelDidTriggerHaptic(self)
+        delegate?.statusPanel(self, didSkipUpdateVersion: ver)
     }
 
     private func setupCollectionView() {
@@ -153,10 +254,15 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
         longPress.minimumPressDuration = 0.35
         collectionView.addGestureRecognizer(longPress)
 
+        let topToBanner = collectionView.topAnchor.constraint(equalTo: updateBannerView.bottomAnchor, constant: 4)
+        let topToSelf = collectionView.topAnchor.constraint(equalTo: topAnchor)
+        collectionTopToBanner = topToBanner
+        collectionTopToSelf = topToSelf
+
         NSLayoutConstraint.activate([
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            collectionView.topAnchor.constraint(equalTo: topAnchor),
+            topToSelf,
             collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
@@ -852,6 +958,7 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
     }
 
     private func applyTheme() {
+        applyUpdateBannerTheme()
         collectionView.reloadData()
         if hasSetupThemePicker && !themeDimView.isHidden {
             rebuildThemePickerContents()

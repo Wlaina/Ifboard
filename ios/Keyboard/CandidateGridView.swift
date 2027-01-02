@@ -159,6 +159,16 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         applyTheme()
     }
 
+    func refreshCandidateFont() {
+        cachedItemWidths = candidates.map {
+            CandidateGridCell.preferredWidth(text: $0.text, comment: $0.comment)
+        }
+        collectionView.collectionViewLayout.invalidateLayout()
+        if !candidates.isEmpty {
+            collectionView.reloadData()
+        }
+    }
+
     private func applyTheme() {
         currentTheme = KeyStyle.theme(isDark)
         backgroundColor = .clear
@@ -228,7 +238,8 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
         } else {
             needed = CandidateGridCell.preferredWidth(text: item.text, comment: item.comment)
         }
-        if style == .flow { return CGSize(width: min(available, max(44, needed)), height: 42) }
+        let rowH = CandidateFontMetrics.gridRowHeight(for: KeyStyle.candidateFontSize)
+        if style == .flow { return CGSize(width: min(available, max(44, needed)), height: rowH) }
         let width: CGFloat
         if needed <= colUnit {
             width = colUnit
@@ -236,7 +247,7 @@ final class CandidateGridView: UIView, UICollectionViewDataSource, UICollectionV
             let cols = min(CGFloat(colsTotal), max(2, ceil(needed / colUnit)))
             width = min(available, cols * colUnit)
         }
-        return CGSize(width: width, height: 42)
+        return CGSize(width: width, height: rowH)
     }
 }
 

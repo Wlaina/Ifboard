@@ -35,6 +35,9 @@ enum CandidatePullAction: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 空闲工具栏、联想条、面板标题栏（没有候选可展开的地方）往下滑是否收起键盘：只有「收起键盘」模式才会
+    var hidesKeyboardOnIdleSwipeDown: Bool { self == .hide }
+
     /// 这次上下滑要做的事；nil 表示没有
     func result(down: Bool, expanded: Bool) -> CandidatePullResult? {
         switch self {

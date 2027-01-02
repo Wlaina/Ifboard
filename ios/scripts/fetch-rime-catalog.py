@@ -27,9 +27,21 @@ def main(catalog, cache, out):
         print("catalog schema ready:", sid)
 
 
+def candidate_urls(f):
+    urls = [f["url"]]
+    mirror = f.get("mirror")
+    if mirror:
+        urls.append(mirror)
+        if "://cdn.jsdelivr.net/" in mirror:
+            urls.append(mirror.replace("://cdn.jsdelivr.net/", "://fastly.jsdelivr.net/", 1))
+            urls.append(mirror.replace("://cdn.jsdelivr.net/", "://gcore.jsdelivr.net/", 1))
+    urls.append(f["url"])
+    return urls
+
+
 def download(f):
     error = None
-    for url in [f["url"], f.get("mirror"), f["url"]]:
+    for url in candidate_urls(f):
         if not url:
             continue
         try:

@@ -301,7 +301,11 @@ struct ContentView: View {
             PinSyncManager.shared.sync(minGapMs: 0)
             await RimeDictSyncManager.shared.runAutoSyncIfDueFromMainApp()
         }
-        Task { await UpdateCheck.runIfDue() }
+        Task {
+            if await UpdateCheck.runIfDue() {
+                await MainActor.run { store.reload() }
+            }
+        }
         ManualClipSync.shared.runPending()
         ClipQuickActions.refresh()
         #if DEBUG
@@ -332,6 +336,13 @@ struct ContentView: View {
         } else if host == "clip" {
             // ifboard://clip/sync：给旧系统的快捷指令「打开 URL」用
             ClipActionInbox.post(String(path.drop(while: { $0 == "/" })))
+        } else if host == "update" || path.hasPrefix("/update") {
+            let route = CategoryRoute(.about, highlightSettingId: "oneClickCheck")
+            if isPad {
+                selectedPadRoute = .category(route)
+            } else {
+                navPath = [.category(route)]
+            }
         } else if host == "keyboard" || path.hasPrefix("/keyboard") {
             if isPad {
                 selectedPadRoute = .category(CategoryRoute(.keys))

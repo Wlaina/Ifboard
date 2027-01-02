@@ -20,6 +20,32 @@ final class T9SyllablesTests: XCTestCase {
         XCTAssertEqual(T9Syllables.pendingDigits(in: ""), "")
     }
 
+    func testSingleKeyListsOnlyLegalPinyinInitials() {
+        XCTAssertEqual(T9Syllables.initials(for: "2"), ["a", "b", "c"])
+        XCTAssertEqual(T9Syllables.initials(for: "3"), ["d", "e", "f"])
+        XCTAssertEqual(T9Syllables.initials(for: "4"), ["g", "h"])
+        XCTAssertEqual(T9Syllables.initials(for: "5"), ["j", "k", "l"])
+        XCTAssertEqual(T9Syllables.initials(for: "6"), ["m", "n", "o"])
+        XCTAssertEqual(T9Syllables.initials(for: "7"), ["p", "q", "r", "s"])
+        XCTAssertEqual(T9Syllables.initials(for: "8"), ["t"])
+        XCTAssertEqual(T9Syllables.initials(for: "9"), ["w", "x", "y", "z"])
+        // 中文九键没有 i / u / v 起头的拼音
+        let all = "23456789".flatMap { T9Syllables.initials(for: $0) }
+        for bad in ["i", "u", "v"] { XCTAssertFalse(all.contains(bad), bad) }
+        XCTAssertEqual(T9Syllables.initials(for: "1"), [])
+    }
+
+    func testSideListSingleKeyAndLockedPrefix() {
+        // 只按了一个键：列起头字母
+        XCTAssertEqual(T9Syllables.sideList(forPending: "4"), ["g", "h"])
+        // 锁了前缀「ni」再按 7：同样列 p/q/r/s
+        let pending = T9Syllables.pendingDigits(in: "ni'7")
+        XCTAssertEqual(T9Syllables.sideList(forPending: pending), ["p", "q", "r", "s"])
+        // 多键保持不变，仍是长音节在前
+        XCTAssertEqual(T9Syllables.sideList(forPending: "64426"), T9Syllables.match("64426"))
+        XCTAssertEqual(T9Syllables.sideList(forPending: ""), [])
+    }
+
     func testMergedKeyPreeditShowsPinyinOfFirstCandidate() {
         XCTAssertEqual(MergedKeyPreedit.display(preedit: "64 426", comment: "ni hao"), "ni hao")
         XCTAssertEqual(MergedKeyPreedit.display(preedit: "你426", comment: "hao"), "你hao")

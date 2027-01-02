@@ -27,7 +27,14 @@ public final class LanguageDictManager {
         public var fallbackURL: String {
             "https://cdn.jsdelivr.net/gh/hermitdave/FrequencyWords@\(LanguageDictManager.commitHash)/content/2018/\(dictCode)/\(fileName)"
         }
-        public var urls: [String] { [primaryURL, fallbackURL] }
+        /// 额外备用镜像（Fastly / Gcore jsDelivr 节点；所有源下载后均按固定字节数与 SHA-256 严格校验）
+        public var mirrorURLs: [String] {
+            [
+                "https://fastly.jsdelivr.net/gh/hermitdave/FrequencyWords@\(LanguageDictManager.commitHash)/content/2018/\(dictCode)/\(fileName)",
+                "https://gcore.jsdelivr.net/gh/hermitdave/FrequencyWords@\(LanguageDictManager.commitHash)/content/2018/\(dictCode)/\(fileName)",
+            ]
+        }
+        public var urls: [String] { [primaryURL, fallbackURL] + mirrorURLs }
 
         public init(dictCode: String, size: Int64, sha256: String, script: KeyboardScript) {
             self.dictCode = dictCode

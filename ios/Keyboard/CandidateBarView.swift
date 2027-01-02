@@ -59,6 +59,8 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBarDidToggleExpand(_ bar: CandidateBarView)
     /// 在候选词那一行上下滑（down 为往下）
     func candidateBar(_ bar: CandidateBarView, didPull down: Bool)
+    /// 在空闲工具栏、联想条、面板标题栏上往下滑；只有「往下滑」设为收起键盘时才处理
+    func candidateBarDidSwipeDownOnIdleArea(_ bar: CandidateBarView)
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView)
     func candidateBarDidLongPressModeSwitch(_ bar: CandidateBarView)
     func candidateBarNeedsMoreCandidates(_ bar: CandidateBarView)
@@ -181,6 +183,14 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
 
     var disableAnimation: Bool = false
 
+    /// 发现未跳过的新版本时，在左上角菜单图标右上角显示红点（对齐 #10–#12）
+    var hasUpdateBadge: Bool = false {
+        didSet {
+            guard oldValue != hasUpdateBadge else { return }
+            updateMenuBadgeVisibility()
+        }
+    }
+
     private var candidates: [CandidateDisplayItem] = []
     private var cachedCandidateWidths: [CGFloat] = []
     private var hasMoreCandidates: Bool = false
@@ -217,6 +227,7 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
     // 空闲工具栏视图（对齐 IdleUi + ButtonsBarUi + ClipboardSuggestionUi）
     private let idleBarView = UIView()
     private let menuButton = ToolCircleButton()
+    private let menuUpdateDot = UIView()
     private let dismissButton = ToolCircleButton()
     private let buttonsStack = UIStackView()
     private let translateButton = ToolCircleButton()
@@ -279,8 +290,28 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         setupPickerTabsBar()
         setupTitleBar()
         setupGlidePreviewBar()
+        // 候选栏没有候选时，空闲工具栏 / 联想条 / 面板标题栏 / 表情分类顶栏也要能下滑收键盘（「收起键盘」模式）
+        for host in [idleBarView, englishSuggestionBar, titleBar, pickerTabsBar] {
+            installIdleSwipeDown(on: host)
+        }
         applyTheme()
         updateVisibility(animated: false)
+    }
+
+    /// 给一块非候选区域挂上「下滑」手势。
+    /// 取消保护：手势一旦认出下滑，落在栏里按钮上的那次触摸按取消处理（`cancelsTouchesInView`），
+    /// 所以收起键盘的同时不会顺带点中翻译 / 表情 / 联想词等按钮。
+    private func installIdleSwipeDown(on host: UIView) {
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(handleIdleSwipeDown))
+        swipe.direction = .down
+        swipe.cancelsTouchesInView = true
+        swipe.delaysTouchesBegan = false
+        swipe.delaysTouchesEnded = false
+        host.addGestureRecognizer(swipe)
+    }
+
+    @objc private func handleIdleSwipeDown() {
+        delegate?.candidateBarDidSwipeDownOnIdleArea(self)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -445,6 +476,13 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         menuButton.addTarget(self, action: #selector(handleMenuTap), for: .touchUpInside)
         idleBarView.addSubview(menuButton)
 
+        menuUpdateDot.backgroundColor = UIColor.systemRed
+        menuUpdateDot.layer.cornerRadius = 3.5
+        menuUpdateDot.isUserInteractionEnabled = false
+        menuUpdateDot.isHidden = true
+        menuUpdateDot.translatesAutoresizingMaskIntoConstraints = false
+        menuButton.addSubview(menuUpdateDot)
+
         dismissButton.translatesAutoresizingMaskIntoConstraints = false
         dismissButton.accessibilityLabel = "收起键盘"
         dismissButton.addTarget(self, action: #selector(handleDismissTap), for: .touchUpInside)
@@ -519,6 +557,11 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
             menuButton.topAnchor.constraint(equalTo: idleBarView.topAnchor),
             menuButton.bottomAnchor.constraint(equalTo: idleBarView.bottomAnchor),
             menuButton.widthAnchor.constraint(equalToConstant: 38),
+
+            menuUpdateDot.widthAnchor.constraint(equalToConstant: 7),
+            menuUpdateDot.heightAnchor.constraint(equalToConstant: 7),
+            menuUpdateDot.trailingAnchor.constraint(equalTo: menuButton.trailingAnchor, constant: -6),
+            menuUpdateDot.topAnchor.constraint(equalTo: menuButton.topAnchor, constant: max(4, CandidateBarView.visualCenterY - 12)),
 
             dismissButton.trailingAnchor.constraint(equalTo: idleBarView.trailingAnchor, constant: -4),
             dismissButton.topAnchor.constraint(equalTo: idleBarView.topAnchor),
@@ -1089,6 +1132,21 @@ final class CandidateBarView: UIView, UICollectionViewDataSource, UICollectionVi
         let icon: MaterialIcon = isAnyOverlayPanelOpen ? .close : .gridView
         menuButton.configure(icon: icon, iconSize: 20, theme: currentTheme)
         menuButton.accessibilityLabel = isAnyOverlayPanelOpen ? "关闭面板" : "打开功能面板"
+        updateMenuBadgeVisibility()
+    }
+
+    private func updateMenuBadgeVisibility() {
+        menuUpdateDot.isHidden = !hasUpdateBadge || isAnyOverlayPanelOpen
+    }
+
+    /// 候选字号或字重变化后清理宽度缓存并刷新候选栏
+    func refreshCandidateFont() {
+        CandidateBarCell.clearWidthCache()
+        cachedCandidateWidths = candidates.map { CandidateBarCell.preferredWidth(text: $0.text, comment: $0.comment) }
+        collectionView.collectionViewLayout.invalidateLayout()
+        if !candidates.isEmpty {
+            collectionView.reloadData()
+        }
     }
 
     private func updateTranslateActiveAppearance() {
@@ -1780,11 +1838,14 @@ private final class CandidateBarCell: UICollectionViewCell {
         pressHighlightColor = theme.keyPressHighlight
         applyHighlight()
 
+        let candFont = KeyStyle.candidateFont
+        textLabel.font = candFont
         textLabel.text = text
         textLabel.textColor = theme.candidateText
-        let opticalOffset = CandidateTextOpticalMetrics.labelCenterYOffset(for: KeyStyle.candidateFont, text: text)
+        let opticalOffset = CandidateTextOpticalMetrics.labelCenterYOffset(for: candFont, text: text)
         stackCenterYConstraint?.constant = CandidateBarView.visualCenterY + opticalOffset
 
+        commentLabel.font = KeyStyle.candidateCommentFont
         if let comment, !comment.isEmpty {
             commentLabel.text = comment
             commentLabel.textColor = theme.candidateComment

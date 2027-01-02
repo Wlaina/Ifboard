@@ -168,6 +168,7 @@ final class KeyboardViewController: UIInputViewController,
         let traditionalization: Bool
         let emoji: Bool
         let searchSingleChar: Bool
+        let fuzzyExactFirst: Bool
         let engineData: String
     }
     private var lastSyncedRimeOptions: RimeOptionsSignature?
@@ -659,6 +660,12 @@ final class KeyboardViewController: UIInputViewController,
         updateAppearance()
         keyboard.refreshReturnKey()
         refreshPasswordNumberRow()
+        // 宿主清空输入框（发送消息、点清除）后，联想条不能还留着旧词；
+        // 有的宿主回调时前文还没更新，稍后再核对一次
+        collapseSuggestionsIfFieldEmpty()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.collapseSuggestionsIfFieldEmpty()
+        }
         autoSpaceEngine.reset()
         englishAssist.reset()
         cachedEditorAllowsEnglishSuggestions = englishAssist.editorAllowsCorrection(textDocumentProxy)
@@ -679,6 +686,29 @@ final class KeyboardViewController: UIInputViewController,
                     translatePanel.handleExternalEditorChange()
                 }
             }
+        }
+    }
+
+    override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        if isUpdatingProxy { return }
+        collapseSuggestionsIfFieldEmpty()
+    }
+
+    /// 输入框前后文都空、也没有选中内容、键盘自己没在组字：联想条立刻收起
+    private func isHostFieldEmpty() -> Bool {
+        guard !isComposingCached, !hasMarkedText else { return false }
+        let proxy = textDocumentProxy
+        return (proxy.documentContextBeforeInput ?? "").isEmpty
+            && (proxy.documentContextAfterInput ?? "").isEmpty
+            && (proxy.selectedText ?? "").isEmpty
+    }
+
+    private func collapseSuggestionsIfFieldEmpty() {
+        guard isHostFieldEmpty() else { return }
+        clearEnglishGlideAlternatesIfNeeded()
+        if activeEnglishSuggestionPrefix != nil || candidateBar.isShowingEnglishSuggestions {
+            clearEnglishSuggestions()
         }
     }
 
@@ -772,8 +802,16 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.keyPillShape = s.effectiveKeyPill
         keyboard.gridCornerRadius = s.gridKeyShape.radius
         keyboard.numberPadWidePunct = s.numberPadWidePunct
+        keyboard.t9ReturnPosition = s.t9ReturnPosition
+        keyboard.splitSymbolNumber = s.splitSymbolNumberKey
+        keyboard.swapSymbolNumber = s.swapSymbolNumberKey
+        keyboard.splitKeyShape = s.splitKeyShape
         keyboard.splitTwins = s.splitTwins
         if GboardFont.use(s.keyFont) { keyboard.fontDidChange() }
+        if KeyStyle.applyCandidateFont(size: s.candidateFontSize, weight: s.candidateFontWeight) {
+            candidateBar.refreshCandidateFont()
+            candidateGrid.refreshCandidateFont()
+        }
         candidateGrid.style = s.expandedCandidateStyle
         candidateBar.fill = s.candidateFill
         candidateBar.fillSpan = keyboard.layoutMetrics.isLandscape ? s.expandedCandidateGridSpanLandscape : s.expandedCandidateGridSpanPortrait
@@ -802,6 +840,7 @@ final class KeyboardViewController: UIInputViewController,
             }
         }
         candidateBar.disableAnimation = s.disableAnimation
+        refreshUpdateReminderBadgeAndBanner()
         ClipboardStore.shared.setMaxUnpinnedLimit(s.clipboardHistoryLimit)
         ClipboardStore.shared.setKeep(s.clipboardKeep)
         CandidateDisplayItem.showPinyinComment = s.candidateShowPinyin
@@ -922,12 +961,15 @@ final class KeyboardViewController: UIInputViewController,
         if spec.compactGlide, let legacy = spec.legacyEnglishLayout {
             keyboard.englishLayout = legacy
             keyboard.customLetterRows = nil
-        } else if spec.id == "en_qwerty" {
+            keyboard.compactEnglish = false
+        } else if spec.id == "en_qwerty" || spec.isCompact {
             keyboard.englishLayout = .qwerty
             keyboard.customLetterRows = nil
+            keyboard.compactEnglish = spec.isCompact
         } else {
             keyboard.englishLayout = .qwerty
             keyboard.customLetterRows = KeyboardCatalog.swipeRows(for: spec)
+            keyboard.compactEnglish = false
         }
         keyboard.customLongPressMap = spec.longPress
         keyboard.activeSpaceLabel = spec.spaceLabel
@@ -1317,6 +1359,11 @@ final class KeyboardViewController: UIInputViewController,
                   self.activeEnglishSuggestionPrefix == result.prefix else {
                 return
             }
+            // 异步结果回来时输入框已被宿主清空：不再显示旧联想
+            if self.isHostFieldEmpty() {
+                self.clearEnglishSuggestions()
+                return
+            }
             if result.items.isEmpty {
                 self.candidateBar.clearEnglishSuggestions()
             } else {
@@ -1418,6 +1465,24 @@ final class KeyboardViewController: UIInputViewController,
             savedOrder: s.statusAreaOrder
         ).filter { !s.hiddenStatusTiles.contains($0.orderKey) }
         statusPanel.update(items: items, currentSchema: activeSchema)
+        statusPanel.updateBannerVersion = currentVisibleUpdateVersion()
+    }
+
+    private func currentVisibleUpdateVersion() -> String? {
+        let s = SharedSettings.shared
+        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        return UpdateReminderPolicy.visibleVersion(
+            foundVersion: s.foundVersion,
+            currentVersion: current,
+            skippedVersion: s.skippedUpdateVersion,
+            autoCheckEnabled: s.autoCheckUpdate
+        )
+    }
+
+    private func refreshUpdateReminderBadgeAndBanner() {
+        let ver = currentVisibleUpdateVersion()
+        candidateBar.hasUpdateBadge = (ver != nil)
+        statusPanelIfLoaded?.updateBannerVersion = ver
     }
 
     // MARK: Rime 初始化与状态同步
@@ -1453,6 +1518,7 @@ final class KeyboardViewController: UIInputViewController,
             "traditionalization": NSNumber(value: o.traditionalization && o.schema.simplifyOption == nil),
             "emoji": NSNumber(value: o.emoji),
             "search_single_char": NSNumber(value: o.searchSingleChar),
+            "fuzzy_exact_first": NSNumber(value: o.fuzzyExactFirst),
         ]
         // 注音、仓颉这类本来就出繁体，要简体时打开它们自己的开关
         if let simplify = o.schema.simplifyOption {
@@ -1496,11 +1562,12 @@ final class KeyboardViewController: UIInputViewController,
             var ok = true
             if !warm {
                 _ = RimeDictSyncManager.shared.ensureInstallationId()
+                let userDir = SharedSettings.shared.rimeUserDataDirectory()
                 GrammarModelKeeper.engineWillStart()
                 bridge.overlayDirName = overlay
                 ok = bridge.start(
                     withSharedDataDir: sharedDir,
-                    userDataDir: SharedSettings.shared.rimeUserDataDirectory().path
+                    userDataDir: userDir.path
                 )
                 Self.loadedEngineData = ok ? desired.engineData : nil
             }
@@ -1564,6 +1631,7 @@ final class KeyboardViewController: UIInputViewController,
             traditionalization: s.outputsTraditional(s.selectedSchema),
             emoji: s.rimeEmoji,
             searchSingleChar: s.rimeSearchSingleChar,
+            fuzzyExactFirst: s.fuzzyExactFirst,
             engineData: Self.engineDataStamp(s)
         )
     }
@@ -1918,7 +1986,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.separating = composing && !isAsciiMode && SharedSettings.shared.capsSeparator
             && (activeSchema == .rimeIce || activeSchema == .lunaPinyin)
         if board == .t9 {
-            keyboard.syllables = composing ? T9Syllables.match(T9Syllables.pendingDigits(in: currentComposingRawInput)) : []
+            keyboard.syllables = composing ? T9Syllables.sideList(forPending: T9Syllables.pendingDigits(in: currentComposingRawInput)) : []
         }
 
         if isTranslatePanelOpen {
@@ -3411,16 +3479,28 @@ final class KeyboardViewController: UIInputViewController,
         englishAssist.reset()
         clearEnglishSuggestions()
 
-        if engineReady && isComposingCached {
+        // 1.7.6：正在打拼音时上滑退格只清未上屏拼音，不误删输入框里已上屏的文字
+        let action = BackspaceSwipeUpAction.decide(
+            hasPendingKeys: !pendingKeyEvents.isEmpty,
+            isComposing: engineReady && isComposingCached,
+            hasTranslateContent: isTranslatePanelOpen && translatePanel.hasAnyContent
+        )
+        switch action {
+        case .clearPendingKeys:
+            pendingKeyEvents.removeAll()
+            showPendingKeys()
+            return
+        case .clearComposing:
             GlideAlternates.shared.clear()
             TypoCorrector.shared.clear()
             rime.clearComposition()
             syncRimeState()
-        }
-
-        if isTranslatePanelOpen && translatePanel.hasAnyContent {
+            return
+        case .clearTranslate:
             translatePanel.clearAllContent()
             return
+        case .clearField:
+            break
         }
 
         let proxy = textDocumentProxy
@@ -3524,6 +3604,12 @@ final class KeyboardViewController: UIInputViewController,
         case .hideKeyboard: dismissKeyboard()
         case nil: break
         }
+    }
+
+    func candidateBarDidSwipeDownOnIdleArea(_ bar: CandidateBarView) {
+        // 这几块区域没有候选可展开，只有设成「收起键盘」时才响应；正在组字时交给候选行自己处理
+        guard SharedSettings.shared.candidatePullAction.hidesKeyboardOnIdleSwipeDown, !isComposingCached else { return }
+        dismissKeyboard()
     }
 
     func candidateBarDidTapModeSwitch(_ bar: CandidateBarView) {
@@ -4244,6 +4330,20 @@ final class KeyboardViewController: UIInputViewController,
             haptic.impactOccurred()
             haptic.prepare()
         }
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didTapUpdateBanner version: String) {
+        setStatusPanelOpen(false)
+        if !openHostApp(route: "update") {
+            candidateBar.showToast("发现新版本 v\(version)，请在 Ifboard 主 App 检查更新")
+        }
+    }
+
+    func statusPanel(_ panel: StatusPanelView, didSkipUpdateVersion version: String) {
+        SharedSettings.shared.skippedUpdateVersion = version
+        SettingsBridge.shared.syncInBackground()
+        refreshUpdateReminderBadgeAndBanner()
+        candidateBar.showToast("已跳过 v\(version)")
     }
 
     // MARK: ClipboardPanelViewDelegate

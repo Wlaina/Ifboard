@@ -40,6 +40,8 @@ let package = Package(
             sources: [
                 "AutoPair.swift",
                 "BackupManager.swift",
+                "Batch1CorePolicies.swift",
+                "Batch2CorePolicies.swift",
                 "BeamMath.swift",
                 "CandidateGestures.swift",
                 "ChineseUserDict.swift",

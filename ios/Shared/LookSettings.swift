@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 字母键盘的按键形状（和安卓 `ThemePrefs.KeyShape` 一样）：「自定义」才用圆角大小和胶囊开关
@@ -81,6 +82,15 @@ enum CandidateFill: String, CaseIterable, Identifiable {
 }
 
 private enum LookKey {
+    static let clipListMode = "ifboard.clip.list_mode"
+    static let clipScreenshotToClipboard = "ifboard.clip.screenshot_to_clipboard"
+    static let t9ReturnPosition = "ifboard.kb.t9_return_position"
+    static let splitSymbolNumberKey = "ifboard.kb.split_symbol_number_key"
+    static let swapSymbolNumberKey = "ifboard.kb.swap_symbol_number_key"
+    static let splitKeyShape = "ifboard.theme.split_key_shape"
+    static let candidateFontSize = "ifboard.kb.candidate_font_size"
+    static let candidateFontWeight = "ifboard.kb.candidate_font_weight"
+    static let fuzzyExactFirst = "ifboard.rime.fuzzy_exact_first"
     static let letterShape = "ifboard.theme.letter_key_shape"
     static let gridShape = "ifboard.theme.grid_key_shape"
     static let numberPadWidePunct = "ifboard.theme.number_pad_wide_punct"
@@ -99,6 +109,7 @@ private enum LookKey {
     static let twins = "ifboard.kb.split_twins"
     static let personalCompletionsBridge = "ifboard.kb.personal_completions_text"
     static let autoCheck = "ifboard.adv.auto_check_update"
+    static let skippedUpdateVersion = "ifboard.adv.skipped_update_version"
     static let lastCheck = "ifboard_last_update_check"
     static let foundVersion = "ifboard_found_version"
 }
@@ -149,6 +160,48 @@ extension SharedSettings {
     var numberPadWidePunct: Bool {
         get { flag(LookKey.numberPadWidePunct, false) }
         set { defaults.set(newValue, forKey: LookKey.numberPadWidePunct) }
+    }
+
+    /// 中文九键回车键位置（默认右下角，可与第三行句号互换）
+    var t9ReturnPosition: T9ReturnPosition {
+        get { choice(LookKey.t9ReturnPosition, .bottomRight) }
+        set { defaults.set(newValue.rawValue, forKey: LookKey.t9ReturnPosition) }
+    }
+
+    /// 把左下角 `?123` 拆成「符」和「123」两个独立按键（仅非 iPad 原生排法生效，默认关）
+    var splitSymbolNumberKey: Bool {
+        get { flag(LookKey.splitSymbolNumberKey, false) }
+        set { defaults.set(newValue, forKey: LookKey.splitSymbolNumberKey) }
+    }
+
+    /// 拆分后互换「符」和「123」的位置（默认左「符」右「123」）
+    var swapSymbolNumberKey: Bool {
+        get { flag(LookKey.swapSymbolNumberKey, false) }
+        set { defaults.set(newValue, forKey: LookKey.swapSymbolNumberKey) }
+    }
+
+    /// 拆分后「符」「123」两键的圆角形状（含 #9 仅左圆 / 仅外侧底角圆）
+    var splitKeyShape: SplitKeyShape {
+        get { choice(LookKey.splitKeyShape, .follow) }
+        set { defaults.set(newValue.rawValue, forKey: LookKey.splitKeyShape) }
+    }
+
+    /// 候选词字号（默认 20pt，范围 14...28pt）
+    var candidateFontSize: Int {
+        get { number(LookKey.candidateFontSize, CandidateFontMetrics.defaultSize, CandidateFontMetrics.minSize...CandidateFontMetrics.maxSize) }
+        set { defaults.set(CandidateFontMetrics.clampedSize(newValue), forKey: LookKey.candidateFontSize) }
+    }
+
+    /// 候选词粗细（默认标准）
+    var candidateFontWeight: CandidateFontWeight {
+        get { choice(LookKey.candidateFontWeight, .regular) }
+        set { defaults.set(newValue.rawValue, forKey: LookKey.candidateFontWeight) }
+    }
+
+    /// 模糊音「原音优先」：开启后精准匹配所按拼音的词优先排在模糊音词前面（默认关）
+    var fuzzyExactFirst: Bool {
+        get { flag(LookKey.fuzzyExactFirst, false) }
+        set { defaults.set(newValue, forKey: LookKey.fuzzyExactFirst) }
     }
 
     var keyFont: KeyFontChoice {
@@ -214,6 +267,18 @@ extension SharedSettings {
         set { defaults.set(newValue, forKey: LookKey.clipLink) }
     }
 
+    /// 键盘剪贴板列表怎么排；没设过（老用户）就是自动瀑布流
+    var clipboardListMode: ClipboardListMode {
+        get { choice(LookKey.clipListMode, .auto) }
+        set { defaults.set(newValue.rawValue, forKey: LookKey.clipListMode) }
+    }
+
+    /// 其他设备同步过来的截图是否直接放进本机系统剪贴板（默认开；仅非补发、2 分钟内且较新时写入）
+    var clipSyncScreenshotToClipboard: Bool {
+        get { flag(LookKey.clipScreenshotToClipboard, true) }
+        set { defaults.set(newValue, forKey: LookKey.clipScreenshotToClipboard) }
+    }
+
     /// 左右分开后，G 和 V 两边都有
     var splitTwins: Bool {
         get { flag(LookKey.twins, true) }
@@ -249,18 +314,33 @@ extension SharedSettings {
         get { defaults.string(forKey: LookKey.foundVersion) ?? "" }
         set { defaults.set(newValue, forKey: LookKey.foundVersion) }
     }
+
+    /// 用户选择「跳过此版本」的版本号
+    var skippedUpdateVersion: String {
+        get { defaults.string(forKey: LookKey.skippedUpdateVersion) ?? "" }
+        set { defaults.set(newValue, forKey: LookKey.skippedUpdateVersion) }
+    }
 }
 
 extension SettingDescriptions {
     static let letterKeyShape = "26 键、符号页等。选「自定义」后可以调圆角和胶囊形"
     static let gridKeyShape = "数字键盘从九键打开时用这个，从字母键盘打开时和字母键盘一样"
-    static let numberPadWidePunct = "只管打数字的 1–9 九宫格，不影响九键拼音。打开后逗号、句号和数字键一样宽，退格移到右上角"
+    static let numberPadWidePunct = "只管打数字的 1–9 九宫格，不影响九键拼音。打开后逗号、句号和数字键一样宽"
+    static let t9ReturnPosition = "只管中文九键。默认回车在右下角，和 26 键、数字键盘一致；习惯老排法可以和第三行句号互换"
+    static let splitSymbolNumberKey = "把左下角的「?123」拆成「符」和「123」两个键，点一下直接进符号页或九宫格数字（iPad 系统排法保持原样）"
+    static let swapSymbolNumberKey = "默认左边「符」、右边「123」，打开后互换位置"
+    static let splitKeyShape = "控制拆分后的「符」和「123」的圆角样子，可选胶囊、仅左圆或仅外侧底角圆"
+    static let candidateFontSize = "调整候选栏和展开候选网格里的字号（默认 20）"
+    static let candidateFontWeight = "调整候选词的字体粗细"
+    static let fuzzyExactFirst = "开启后，模糊音候选不会抢占原音的首位（默认关闭）"
     static let keyFont = "换成系统字体后，粗细和样子跟手机一致"
     static let keyMargin = "键盘总高度不变，间距大了按键就小一点"
     static let borderBeam = "键盘边缘走一圈淡淡的光。关闭过渡动画时不显示"
     static let expandedCandidateStyle = "按 ↓ 或往下滑展开以后的排法"
     static let candidateFill = "按需：词多时每排拉满，词少时靠左"
     static let clipboardShowsLink = "剪贴板最上面显示同步连着哪台设备"
+    static let clipboardListMode = "自动瀑布流是两列、高度跟着内容；紧凑列表每条最多 2 行；紧凑多列手机竖屏 3 列 3 行"
+    static let clipSyncScreenshotToClipboard = "收到其他设备刚截的图（2 分钟内且比本机剪贴板新）时，顺手放进系统剪贴板直接粘贴；旧补发仍只留在剪贴板面板里"
     static let splitTwins = "中间的字母左右手都够得着"
-    static let autoCheckUpdate = "每天看一次有没有新版本，有的话在「关于与帮助」里提示"
+    static let autoCheckUpdate = "每天看一次有没有新版本，有的话在键盘菜单和「关于与帮助」里提示，可跳过当前版本"
 }

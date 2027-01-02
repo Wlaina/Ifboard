@@ -273,10 +273,42 @@ enum KeyStyle {
     static var spaceLabelFont: UIFont { GboardFont.font(ofSize: 13) }
     static var previewBubbleFont: UIFont { GboardFont.font(ofSize: 24) }
     static var popupKeyFont: UIFont { GboardFont.font(ofSize: 22) }
-    static var candidateFont: UIFont { GboardFont.font(ofSize: 20) }
-    static var candidateCommentFont: UIFont { GboardFont.font(ofSize: 11) }
+    static var candidateFontSize: Int = CandidateFontMetrics.defaultSize
+    static var candidateFontWeight: CandidateFontWeight = .regular
+
+    @discardableResult
+    static func applyCandidateFont(size: Int, weight: CandidateFontWeight) -> Bool {
+        let clamped = CandidateFontMetrics.clampedSize(size)
+        guard clamped != candidateFontSize || weight != candidateFontWeight else { return false }
+        candidateFontSize = clamped
+        candidateFontWeight = weight
+        return true
+    }
+
+    static var candidateFont: UIFont {
+        let sz = CGFloat(candidateFontSize)
+        if candidateFontWeight == .regular {
+            return GboardFont.font(ofSize: sz)
+        }
+        return UIFont.systemFont(ofSize: sz, weight: candidateFontWeight.uiFontWeight)
+    }
+
+    static var candidateCommentFont: UIFont {
+        GboardFont.font(ofSize: CandidateFontMetrics.commentSize(for: candidateFontSize))
+    }
 
     static func theme(_ dark: Bool) -> IfboardTheme {
         IfboardTheme.current(dark: dark)
+    }
+}
+
+extension CandidateFontWeight {
+    var uiFontWeight: UIFont.Weight {
+        switch self {
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        }
     }
 }

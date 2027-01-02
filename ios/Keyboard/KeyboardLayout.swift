@@ -200,6 +200,41 @@ enum KeyboardLayout {
         var variant: KeyVariant = .normal
         var isPill: Bool = false
         var textSize: CGFloat? = nil
+        var roundedCorners: UIRectCorner? = nil
+    }
+
+    private static func uiRectCorner(from mask: SplitKeyCornerMask) -> UIRectCorner {
+        var out: UIRectCorner = []
+        if mask.contains(.topLeft) { out.insert(.topLeft) }
+        if mask.contains(.topRight) { out.insert(.topRight) }
+        if mask.contains(.bottomLeft) { out.insert(.bottomLeft) }
+        if mask.contains(.bottomRight) { out.insert(.bottomRight) }
+        return out
+    }
+
+    private static func splitModeSpecs(
+        weight: CGFloat,
+        swap: Bool,
+        shape: SplitKeyShape,
+        symbolTextSize: CGFloat = 18.5,
+        numberTextSize: CGFloat = 16.5
+    ) -> [Spec] {
+        let order = SplitSymbolNumberLayout.order(swapped: swap)
+        func makeSpec(_ target: SplitKeyTarget, isLeft: Bool) -> Spec {
+            let cornerSpec = shape.cornerSpec(isLeftKey: isLeft)
+            let kind: KeyKind = (target == .symbols)
+                ? .layer(.symbols1, label: target.label)
+                : .layer(.numbers, label: target.label)
+            return Spec(
+                kind: kind,
+                weight: weight,
+                variant: .alternative,
+                isPill: cornerSpec.isPill,
+                textSize: target == .symbols ? symbolTextSize : numberTextSize,
+                roundedCorners: cornerSpec.mask.map(uiRectCorner(from:))
+            )
+        }
+        return [makeSpec(order.left, isLeft: true), makeSpec(order.right, isLeft: false)]
     }
 
     /// iPad 浮动小键盘宽度通常在 320~380pt；宽度低于此阈值时按 iPhone 连续布局显示，不启用分体
@@ -237,6 +272,11 @@ enum KeyboardLayout {
         splitTwins: Bool = false,
         padNative: Bool = false,
         widePunct: Bool = false,
+        t9ReturnPosition: T9ReturnPosition = .bottomRight,
+        splitSymbolNumber: Bool = false,
+        swapSymbolNumber: Bool = false,
+        splitKeyShape: SplitKeyShape = .follow,
+        compactEnglish: Bool = false,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
@@ -253,6 +293,9 @@ enum KeyboardLayout {
                 useSemicolonOnL: useSemicolonOnL,
                 splitGapRatio: splitGapRatio,
                 twins: splitTwins,
+                splitSymbolNumber: splitSymbolNumber,
+                swapSymbolNumber: swapSymbolNumber,
+                splitKeyShape: splitKeyShape,
                 metrics: metrics
             )
             return isBoardLayer ? keys.map(withWubiName) : keys
@@ -289,8 +332,11 @@ enum KeyboardLayout {
             rowHeight = metrics.rowHeight
             rowGap = metrics.rowGap
         }
-        let keyGap = isNumbers ? metrics.numberKeyGap : metrics.keyGap
-        let sideInset = isNumbers ? metrics.numberSideInset : metrics.sideInset
+        let useCompactEnglish = (layer == .letters && !isBoardLayer && !isFiveRowGlide && !isFourRowLetters && compactEnglish)
+        let baseKeyGap = isNumbers ? metrics.numberKeyGap : metrics.keyGap
+        let baseSideInset = isNumbers ? metrics.numberSideInset : metrics.sideInset
+        let keyGap = useCompactEnglish ? max(2.0, baseKeyGap * 0.55) : baseKeyGap
+        let sideInset = useCompactEnglish ? max(2.0, baseSideInset * 0.5) : baseSideInset
         let totalSlots = width - 2 * sideInset + keyGap
         var out: [Key] = []
 
@@ -315,7 +361,8 @@ enum KeyboardLayout {
                         note: spec.note,
                         variant: spec.variant,
                         isPill: spec.isPill,
-                        textSize: spec.textSize
+                        textSize: spec.textSize,
+                        roundedCorners: spec.roundedCorners
                     )
                 )
                 x += slotW
@@ -340,15 +387,33 @@ enum KeyboardLayout {
         func symbolsKey(_ weight: CGFloat) -> Spec {
             Spec(kind: .layer(.symbols1, label: "?123"), weight: weight, variant: .alternative, isPill: true, textSize: 19.5)
         }
+        func leadingSwitchKeys(_ singleWeight: CGFloat, splitWeight: CGFloat = 0.10) -> [Spec] {
+            if splitSymbolNumber {
+                return Self.splitModeSpecs(weight: splitWeight, swap: swapSymbolNumber, shape: splitKeyShape)
+            }
+            return [symbolsKey(singleWeight)]
+        }
         func returnKey(_ weight: CGFloat) -> Spec {
             Spec(kind: .ret, weight: weight, variant: .accent, isPill: true)
         }
         func standardBottomRow(_ row: Int) {
-            placeBottomRow(
-                leading: [symbolsKey(0.15), Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .alternative, textSize: 26)],
-                trailing: [Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26), returnKey(0.15)],
-                row: row
-            )
+            if splitSymbolNumber {
+                let bothModes = showGlobe && showLangSwitchKey
+                let pW: CGFloat = bothModes ? 0.08 : 0.09
+                let mW: CGFloat = bothModes ? 0.08 : 0.09
+                placeBottomRow(
+                    leading: leadingSwitchKeys(0.15, splitWeight: 0.10) + [Spec(kind: .punct(",", isComma: true), weight: pW, variant: .alternative, textSize: 26)],
+                    modeWeight: mW,
+                    trailing: [Spec(kind: .punct(".", isComma: false), weight: pW, variant: .alternative, textSize: 26), returnKey(0.15)],
+                    row: row
+                )
+            } else {
+                placeBottomRow(
+                    leading: [symbolsKey(0.15), Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .alternative, textSize: 26)],
+                    trailing: [Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26), returnKey(0.15)],
+                    row: row
+                )
+            }
         }
 
         if isBoardLayer && !board.hasAllLetters {
@@ -359,17 +424,23 @@ enum KeyboardLayout {
                     Spec(kind: .code(letters, key: d, swipe: ""), weight: w, cornerHint: d, textSize: 20)
                 }
                 let split = Spec(kind: .code("分词", key: "'", swipe: ""), weight: w, cornerHint: "1", textSize: 18)
+                let periodSpec = Spec(kind: .punct(".", isComma: false), weight: 0.15, variant: .alternative, textSize: 26)
+                let row2Trailing = (t9ReturnPosition == .row3) ? returnKey(0.15) : periodSpec
+                let row3Trailing = (t9ReturnPosition == .row3) ? periodSpec : returnKey(0.15)
                 placeRow([split, digit("2", "ABC"), digit("3", "DEF"),
                           Spec(kind: .backspace, weight: 0.15, variant: .alternative)], row: 0, startWeight: 0.15)
                 placeRow([digit("4", "GHI"), digit("5", "JKL"), digit("6", "MNO"),
                           Spec(kind: .reset, weight: 0.15, variant: .alternative, textSize: 17)], row: 1, startWeight: 0.15)
                 placeRow([digit("7", "PQRS"), digit("8", "TUV"), digit("9", "WXYZ"),
-                          returnKey(0.15)], row: 2, startWeight: 0.15)
+                          row2Trailing], row: 2, startWeight: 0.15)
+                let t9Leading = leadingSwitchKeys(0.15, splitWeight: 0.10)
+                let t9ModeW: CGFloat = splitSymbolNumber ? 0.10 : (0.70 / 6)
+                let t9CommaW: CGFloat = splitSymbolNumber ? 0.10 : (0.70 / 6)
                 placeBottomRow(
-                    leading: [symbolsKey(0.15)],
-                    modeWeight: 0.70 / 6,
-                    trailing: [Spec(kind: .punct(",", isComma: true), weight: 0.70 / 6, variant: .altForeground, textSize: 26),
-                               Spec(kind: .punct(".", isComma: false), weight: 0.15, variant: .alternative, textSize: 26)],
+                    leading: t9Leading,
+                    modeWeight: t9ModeW,
+                    trailing: [Spec(kind: .punct(",", isComma: true), weight: t9CommaW, variant: .altForeground, textSize: 26),
+                               row3Trailing],
                     row: 3
                 )
 
@@ -547,12 +618,12 @@ enum KeyboardLayout {
                     return Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w0, cornerHint: hint, variant: .normal, textSize: (isFour || r0.count > 10) ? 21 : 25)
                 }, row: rowOffset)
 
-                let w1 = min(0.10, 1.0 / CGFloat(max(1, r1.count)))
+                let w1 = useCompactEnglish ? (1.0 / CGFloat(max(1, r1.count))) : min(0.10, 1.0 / CGFloat(max(1, r1.count)))
                 placeRow(r1.map { pair in
                     Spec(kind: .letter(pair.letter, swipe: pair.swipe), weight: w1, cornerHint: nil, variant: .normal, textSize: (isFour || r1.count > 10) ? 21 : 25)
                 }, row: rowOffset + 1)
 
-                let sideW: CGFloat = r2.count >= 8 ? 0.12 : 0.15
+                let sideW: CGFloat = (r2.count >= 8 || useCompactEnglish) ? 0.12 : 0.15
                 let w2 = (1.0 - 2 * sideW) / CGFloat(max(1, r2.count))
                 var row2: [Spec] = [Spec(kind: .shift, weight: sideW, variant: .alternative)]
                 row2.append(contentsOf: r2.map { pair in
@@ -570,48 +641,29 @@ enum KeyboardLayout {
                 ]
                 placeRow(row0.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.1, variant: .normal, textSize: 25) }, row: 0)
 
-                // 第 2 行：A(@)~L())，9 键各 0.10，合计 0.90 水平居中；
-                // 微软 / 搜狗 / 紫光双拼中文模式下 L 键下滑输出 `;`（ing 韵母）并显示 `;` 右上角提示
+                // 第 2 行：A(@)~L())，普通布局 9 键各 0.10 居中；紧凑英文布局铺满整行加宽按键
                 let lSwipe = useSemicolonOnL ? ";" : ")"
                 let row1: [(String, String, String?)] = [
                     ("a", "@", nil), ("s", "*", nil), ("d", "+", nil), ("f", "-", nil), ("g", "=", nil),
                     ("h", "/", nil), ("j", "#", nil), ("k", "(", nil), ("l", lSwipe, useSemicolonOnL ? ";" : nil),
                 ]
-                placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, cornerHint: $0.2, variant: .normal, textSize: 25) }, row: 1)
+                let row1Weight: CGFloat = useCompactEnglish ? (1.0 / 9.0) : 0.10
+                placeRow(row1.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: row1Weight, cornerHint: $0.2, variant: .normal, textSize: 25) }, row: 1)
 
-                // 第 3 行：Shift(0.15) + Z(')~M(\)(各 0.10) + Backspace(0.15)
+                // 第 3 行：Shift + Z(')~M(\) + Backspace（紧凑英文收窄两侧功能键让字母更宽）
                 let row2Letters: [(String, String)] = [
                     ("z", "'"), ("x", ":"), ("c", "\""), ("v", "?"), ("b", "!"), ("n", "~"), ("m", "\\"),
                 ]
-                var row2: [Spec] = [Spec(kind: .shift, weight: 0.15, variant: .alternative)]
-                row2.append(contentsOf: row2Letters.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: 0.10, variant: .normal, textSize: 25) })
-                row2.append(Spec(kind: .backspace, weight: 0.15, variant: .alternative))
+                let row2SideW: CGFloat = useCompactEnglish ? 0.12 : 0.15
+                let row2LetterW: CGFloat = useCompactEnglish ? ((1.0 - 2 * row2SideW) / 7.0) : 0.10
+                var row2: [Spec] = [Spec(kind: .shift, weight: row2SideW, variant: .alternative)]
+                row2.append(contentsOf: row2Letters.map { Spec(kind: .letter($0.0, swipe: $0.1), weight: row2LetterW, variant: .normal, textSize: 25) })
+                row2.append(Spec(kind: .backspace, weight: row2SideW, variant: .alternative))
                 placeRow(row2, row: 2)
             }
 
-            // 底行：?123(0.15, pill) ,(0.10, alt) 语言/地球(0.10, altFg) Space(0.40) .(0.10, alt) Return(0.15, pill+accent)
-            // 当全面屏关闭 showLangSwitchKey 时隐藏中/英键，空格自动扩宽至 0.50（对齐安卓 TextKeyboard.updateLangSwitchKey）
-            var bottomRow: [Spec] = [
-                Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
-                Spec(kind: .punct(",", isComma: true), weight: 0.10, variant: .alternative, textSize: 26),
-            ]
-            if showGlobe && showLangSwitchKey {
-                // iPad / 带 Home 键的 iPhone：地球键只管切键盘，中英文另有自己的键
-                bottomRow.append(Spec(kind: .globe, weight: 0.10, variant: .altForeground))
-                bottomRow.append(Spec(kind: .langSwitch, weight: 0.10, variant: .altForeground))
-                bottomRow.append(Spec(kind: .space, weight: 0.30, variant: .normal, textSize: 13))
-            } else if showGlobe {
-                bottomRow.append(Spec(kind: .globe, weight: 0.10, variant: .altForeground))
-                bottomRow.append(Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13))
-            } else if showLangSwitchKey {
-                bottomRow.append(Spec(kind: .langSwitch, weight: 0.10, variant: .altForeground))
-                bottomRow.append(Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13))
-            } else {
-                bottomRow.append(Spec(kind: .space, weight: 0.50, variant: .normal, textSize: 13))
-            }
-            bottomRow.append(Spec(kind: .punct(".", isComma: false), weight: 0.10, variant: .alternative, textSize: 26))
-            bottomRow.append(Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true))
-            placeRow(bottomRow, row: bottomRowIndex)
+            // 底行：未拆分时保持 ?123(0.15)；拆分时为「符」「123」两键（支持互换与 #9 形状）
+            standardBottomRow(bottomRowIndex)
 
         case .symbols1:
             // GboardSymbolKeyboard.Page1
@@ -689,13 +741,13 @@ enum KeyboardLayout {
                     Spec(kind: .ret, weight: sideW, variant: .accent, isPill: true),
                 ], row: 3, startWeight: 0)
             } else {
-                // Gboard 的排法：底排多放「!?#」和「=」，逗号句号窄一些
+                // 1.7.6 #18：默认九宫格数字页退格统一移至右上角（与九键、加宽标点排法一致），% 移至第三行
                 let digitW: CGFloat = 0.70 / 3.0
                 placeRow([
                     Spec(kind: .commit("1"), weight: digitW, variant: .normal, textSize: 30),
                     Spec(kind: .commit("2"), weight: digitW, variant: .normal, textSize: 30),
                     Spec(kind: .commit("3"), weight: digitW, variant: .normal, textSize: 30),
-                    Spec(kind: .commit("%"), weight: 0.15, variant: .alternative, textSize: 26),
+                    Spec(kind: .backspace, weight: 0.15, variant: .alternative),
                 ], row: 0, startWeight: 0.15)
 
                 placeRow([
@@ -709,7 +761,7 @@ enum KeyboardLayout {
                     Spec(kind: .commit("7"), weight: digitW, variant: .normal, textSize: 30),
                     Spec(kind: .commit("8"), weight: digitW, variant: .normal, textSize: 30),
                     Spec(kind: .commit("9"), weight: digitW, variant: .normal, textSize: 30),
-                    Spec(kind: .backspace, weight: 0.15, variant: .alternative),
+                    Spec(kind: .commit("%"), weight: 0.15, variant: .alternative, textSize: 26),
                 ], row: 2, startWeight: 0.15)
 
                 placeRow([
@@ -859,6 +911,9 @@ enum KeyboardLayout {
         useSemicolonOnL: Bool,
         splitGapRatio: CGFloat,
         twins: Bool,
+        splitSymbolNumber: Bool = false,
+        swapSymbolNumber: Bool = false,
+        splitKeyShape: SplitKeyShape = .follow,
         metrics: KeyboardMetrics
     ) -> [Key] {
         let isNumbers = (layer == .numbers)
@@ -897,7 +952,8 @@ enum KeyboardLayout {
                         note: spec.note,
                         variant: spec.variant,
                         isPill: spec.isPill,
-                        textSize: spec.textSize
+                        textSize: spec.textSize,
+                        roundedCorners: spec.roundedCorners
                     )
                 )
                 x += slotW
@@ -997,21 +1053,45 @@ enum KeyboardLayout {
             placeHalf(row2RightSpecs, row: 2, isRight: true, startWeight: 0)
 
             // Row 3: 两侧都有空格键
-            var row3LeftSpecs: [Spec] = [
-                Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.28, variant: .alternative, isPill: true, textSize: 17.5),
-            ]
-            if showGlobe && showLangSwitchKey {
-                row3LeftSpecs.append(Spec(kind: .globe, weight: 0.18, variant: .altForeground))
-                row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.18, variant: .altForeground))
-                row3LeftSpecs.append(Spec(kind: .space, weight: 0.36, variant: .normal, textSize: 12))
-            } else if showGlobe {
-                row3LeftSpecs.append(Spec(kind: .globe, weight: 0.20, variant: .altForeground))
-                row3LeftSpecs.append(Spec(kind: .space, weight: 0.52, variant: .normal, textSize: 12))
-            } else if showLangSwitchKey {
-                row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.20, variant: .altForeground))
-                row3LeftSpecs.append(Spec(kind: .space, weight: 0.52, variant: .normal, textSize: 12))
+            var row3LeftSpecs: [Spec]
+            if splitSymbolNumber {
+                row3LeftSpecs = Self.splitModeSpecs(
+                    weight: 0.18,
+                    swap: swapSymbolNumber,
+                    shape: splitKeyShape,
+                    symbolTextSize: 16.5,
+                    numberTextSize: 15.0
+                )
+                if showGlobe && showLangSwitchKey {
+                    row3LeftSpecs.append(Spec(kind: .globe, weight: 0.16, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.16, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.32, variant: .normal, textSize: 12))
+                } else if showGlobe {
+                    row3LeftSpecs.append(Spec(kind: .globe, weight: 0.18, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.46, variant: .normal, textSize: 12))
+                } else if showLangSwitchKey {
+                    row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.18, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.46, variant: .normal, textSize: 12))
+                } else {
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.64, variant: .normal, textSize: 12))
+                }
             } else {
-                row3LeftSpecs.append(Spec(kind: .space, weight: 0.72, variant: .normal, textSize: 12))
+                row3LeftSpecs = [
+                    Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.28, variant: .alternative, isPill: true, textSize: 17.5),
+                ]
+                if showGlobe && showLangSwitchKey {
+                    row3LeftSpecs.append(Spec(kind: .globe, weight: 0.18, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.18, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.36, variant: .normal, textSize: 12))
+                } else if showGlobe {
+                    row3LeftSpecs.append(Spec(kind: .globe, weight: 0.20, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.52, variant: .normal, textSize: 12))
+                } else if showLangSwitchKey {
+                    row3LeftSpecs.append(Spec(kind: .langSwitch, weight: 0.20, variant: .altForeground))
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.52, variant: .normal, textSize: 12))
+                } else {
+                    row3LeftSpecs.append(Spec(kind: .space, weight: 0.72, variant: .normal, textSize: 12))
+                }
             }
             placeHalf(row3LeftSpecs, row: 3, isRight: false, startWeight: 0)
 
@@ -1088,15 +1168,14 @@ enum KeyboardLayout {
             ], row: 3, isRight: true, startWeight: 0)
 
         case .numbers:
-            // 左半边：左侧 0.28 为符号条，其余为 1/4/7 与 2/5/8；右半边：3/6/9 与 %/空格/退格；底行两侧均有空格
+            // 左半边：左侧 0.28 为符号条，其余为 1/4/7 与 2/5/8；右半边：退格在右上（1.7.6 #18），3/6/9 与 退格/空格/% =；底行两侧均有空格
             placeHalf([
                 Spec(kind: .commit("1"), weight: 0.36, variant: .normal, textSize: 26),
                 Spec(kind: .commit("2"), weight: 0.36, variant: .normal, textSize: 26),
             ], row: 0, isRight: false, startWeight: 0.28)
             placeHalf([
                 Spec(kind: .commit("3"), weight: 0.42, variant: .normal, textSize: 26),
-                Spec(kind: .commit("%"), weight: 0.29, variant: .alternative, textSize: 22),
-                Spec(kind: .commit("="), weight: 0.29, variant: .alternative, textSize: 22),
+                Spec(kind: .backspace, weight: 0.58, variant: .alternative),
             ], row: 0, isRight: true, startWeight: 0)
 
             placeHalf([
@@ -1114,7 +1193,8 @@ enum KeyboardLayout {
             ], row: 2, isRight: false, startWeight: 0.28)
             placeHalf([
                 Spec(kind: .commit("9"), weight: 0.42, variant: .normal, textSize: 26),
-                Spec(kind: .backspace, weight: 0.58, variant: .alternative),
+                Spec(kind: .commit("%"), weight: 0.29, variant: .alternative, textSize: 22),
+                Spec(kind: .commit("="), weight: 0.29, variant: .alternative, textSize: 22),
             ], row: 2, isRight: true, startWeight: 0)
 
             placeHalf([

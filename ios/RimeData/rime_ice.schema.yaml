@@ -39,6 +39,8 @@ switches:
   - name: search_single_char  # search.lua 的功能开关，辅码查词时是否单字优先
     states: [正常, 单字]
     abbrev: [词, 单]
+  - name: fuzzy_exact_first   # 模糊音「原音优先」：开启后精确匹配原音的候选优先排在模糊音前面
+    reset: 0
 
 
 # 输入引擎
@@ -75,6 +77,7 @@ engine:
     - lua_translator@*calc_translator    # 计算器
     - lua_translator@*force_gc           # 暴力 GC
   filters:
+    - lua_filter@*fuzzy_exact_first_filter          # 模糊音原音优先（需在 corrector 清除拼音注释之前运行）
     - lua_filter@*corrector                         # 错音错字提示
     - reverse_lookup_filter@radical_reverse_lookup  # 部件拆字滤镜
     - lua_filter@*autocap_filter                    # 英文自动大写

@@ -26,12 +26,15 @@ final class SettingsBridge {
         // 键盘几何诊断与「键盘弹出过」标记（键盘写、主 App 读，见 KeyboardLayoutDiagnostics）
         "ifboard.diag.layout", "ifboard.kb.seen",
         "ifboard.clip.suggestion_enabled", "ifboard.clip.suggestion_timeout_sec", "ifboard.clip.return_after_paste",
-        "ifboard.clip.history_limit", "ifboard.clip.keep", "ifboard.clip.show_link",
+        "ifboard.clip.history_limit", "ifboard.clip.keep", "ifboard.clip.show_link", "ifboard.clip.list_mode",
+        "ifboard.clip.screenshot_to_clipboard",
         "ifboard.clip.listening", "ifboard.clip.sync_enabled",
         "ifboard.clip.manual_pc_addr", "ifboard.clip.last_pc_addr", "ifboard.clip.cached_peer_addrs",
         // 中转地址：主 App 里填，键盘要读到；两个进程各自的设备号互相告知，补发时认出「自己另一半」发的内容
         "ifboard.clip.relay_url", "ifboard.clip.self_hosted_url", "ifboard.clip.dev_app", "ifboard.clip.dev_kb",
         "ifboard.od.client_id", "ifboard.od.account",
+        // 自动检查到的最新版本号（主 App 查到后桥接给键盘，用于左上角红点与状态面板更新横幅）
+        "ifboard_found_version",
         // 第四批三端统一同步键
         "ifb_sync_method", "ifb_sync_backup", "ifb_feature_sync",
         "ifb_auto_sync_daily", "ifb_auto_sync_mode", "ifb_auto_sync_interval_min",

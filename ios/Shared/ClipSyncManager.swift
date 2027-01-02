@@ -314,7 +314,8 @@ final class ClipSyncManager {
             r.clips,
             via: "云中转",
             defaultPeerName: "电脑",
-            allowWritePasteboard: !keepBlockingPasteboard
+            allowWritePasteboard: !keepBlockingPasteboard,
+            isReplay: true
         )
         if n > 0 {
             updateStatus("已收到新内容（云中转）")
@@ -326,22 +327,20 @@ final class ClipSyncManager {
         }
     }
 
-    /// 解密中转收到的消息；补发的内容比本机剪贴板旧就丢弃（只记下 id）
+    /// 解密中转收到的消息：过期（超过 30 分钟）的忽略；
+    /// 补发里的旧内容（ts <= lastTs）不再丢弃，交给 `applyRemoteClips` 按 `RemoteClipApplyPolicy` 只进面板不覆写剪贴板
     private func decodeRelayClips(_ sealed: [Data], keys: ClipSyncKeys, replay: Bool) -> [ClipMessage] {
-        let lastTs = SharedSettings.shared.clipLastClipTs
+        _ = replay
         // 主 App 和键盘设备号不同：两个都算「自己」
         let ownIds = SharedSettings.shared.clipOwnDeviceIds
+        let nowMs = ClipboardStore.nowMs()
         var out: [ClipMessage] = []
         for data in sealed {
             guard let plain = ClipSyncCrypto.open(key: keys.enc, sealed: data),
                   let m = ClipMessage.decode(plain), m.op == "clip",
                   let from = m.str("from"), !ownIds.contains(from) else { continue }
             let ts = m.long("ts")
-            if ClipboardStore.nowMs() - ts > Self.freshWindowMs { continue }
-            if replay && ts <= lastTs {
-                if let id = m.str("id") { _ = rememberSeen(id) }
-                continue
-            }
+            if nowMs - ts > Self.freshWindowMs { continue }
             out.append(m)
         }
         return out
@@ -992,46 +991,89 @@ final class ClipSyncManager {
         return ManualResult(ok: false, title: "没能同步", preview: preview, detail: statusText)
     }
 
-    /// 只要比本机剪贴板新的
+    /// 并行探测已配置的网盘（OneDrive / WebDAV），供手动同步与中转/局域网一起跑
+    private func pullConfiguredCloudForManual(keys: ClipSyncKeys, timeout: TimeInterval) async -> (reached: Bool, pulled: Int) {
+        let s = SharedSettings.shared
+        if (s.syncMethod == .onedrive || s.syncBackup == .onedrive), OneDriveClient.shared.isLoggedIn {
+            let n = await pullFromOneDrive(keys: keys, allowWritePasteboard: true, timeout: timeout)
+            return (true, n)
+        }
+        if (s.syncMethod == .webdav || s.syncBackup == .webdav), let creds = webDavCredentials {
+            let n = await pullFromWebDav(creds: creds, keys: keys, allowWritePasteboard: true, timeout: timeout)
+            return (true, n)
+        }
+        return (false, 0)
+    }
+
+    /// 手动同步拉取：并行探测云中转、局域网与已配置的网盘（OneDrive / WebDAV），
+    /// 死连接会在 `connectAndCatchUp` 内自动重连；补发旧内容只进面板，较新内容写入剪贴板
     private func manualDownload() async -> ManualResult {
         guard let keys = keys() else { return ManualResult(ok: false, title: "还没有配对") }
+        let lastTsBefore = currentLastClipTs()
+
         async let relayPart = relayExchange(keys: keys, outgoing: nil, allowWritePasteboard: false, timeout: 5)
         async let lanPart = trySyncViaLan(keys: keys, outgoing: nil, timeout: 5, lastId: nil)
+        async let cloudPart = pullConfiguredCloudForManual(keys: keys, timeout: 6)
+
         let relayResult = await relayPart
         let lanResult = await lanPart
-        var reached = relayResult.connected
-        var found = relayResult.clips
+        let cloudResult = await cloudPart
+
+        var reached = relayResult.connected || cloudResult.reached
+        var lanClips: [ClipMessage] = []
         if case .connected(let r) = lanResult {
             reached = true
-            found += r.receivedClips
-        }
-        if let newest = found.filter({ ($0.str("file") == nil || $0.str("mime")?.hasPrefix("image/") == true) && $0.long("quiet") != 1 && !$0.body.isEmpty }).max(by: { $0.long("ts") < $1.long("ts") }) {
-            // 和它一起复制的其他图片只进历史
-            let others = found.filter { $0.long("quiet") == 1 }
-            _ = await applyRemoteClips(others + [newest], via: "手动", defaultPeerName: "电脑", allowWritePasteboard: true)
-            return Self.received(mime: newest.str("mime") ?? "text/plain", data: newest.body, from: newest.str("name"))
+            lanClips = r.receivedClips
         }
 
-        // 不在同一个网络、也没用中转：看网盘
-        let s = SharedSettings.shared
-        var pulled = 0
-        if s.syncMethod == .onedrive || s.syncBackup == .onedrive, OneDriveClient.shared.isLoggedIn {
-            reached = true
-            pulled = await pullFromOneDrive(keys: keys, allowWritePasteboard: true, timeout: 6)
-        } else if s.syncMethod == .webdav || s.syncBackup == .webdav, let creds = webDavCredentials {
-            reached = true
-            pulled = await pullFromWebDav(creds: creds, keys: keys, allowWritePasteboard: true, timeout: 6)
+        // 先把中转补发与局域网收到的条目按统一策略入库（旧补发只进面板，不覆写剪贴板）
+        if !relayResult.clips.isEmpty {
+            _ = await applyRemoteClips(relayResult.clips, via: "手动", defaultPeerName: "电脑", allowWritePasteboard: true, isReplay: true)
+        }
+        if !lanClips.isEmpty {
+            _ = await applyRemoteClips(lanClips, via: "手动", defaultPeerName: "电脑", allowWritePasteboard: true, isReplay: false)
         }
 
-        // 云端没有新的：用最近收到过的那条
-        if pulled > 0,
+        // 挑出比本机同步前更新、且非静默的最新一条用于结果卡片展示（判定与 applyRemoteClips 完全一致）
+        let allDirect: [(msg: ClipMessage, isReplay: Bool)] =
+            relayResult.clips.map { ($0, true) } + lanClips.map { ($0, false) }
+        if let newestEntry = allDirect.filter({
+            let m = $0.msg
+            return (m.str("file") == nil || m.str("mime")?.hasPrefix("image/") == true)
+                && m.long("quiet") != 1
+                && !m.body.isEmpty
+                && m.long("ts") > lastTsBefore
+        }).max(by: { $0.msg.long("ts") < $1.msg.long("ts") }) {
+            let newest = newestEntry.msg
+            let action = RemoteClipApplyPolicy.decide(
+                isScreenshot: newest.str("hist") == "1",
+                isReplay: newestEntry.isReplay,
+                isQuiet: false,
+                clipTs: newest.long("ts"),
+                lastClipTs: lastTsBefore,
+                nowMs: ClipboardStore.nowMs(),
+                freshWindowMs: Self.freshWindowMs,
+                screenshotToClipboardEnabled: SharedSettings.shared.clipSyncScreenshotToClipboard,
+                allowWritePasteboard: true
+            )
+            if action == .panelAndPasteboard {
+                return Self.received(mime: newest.str("mime") ?? "text/plain", data: newest.body, from: newest.str("name"))
+            }
+            let source = (newest.str("name") ?? "").isEmpty ? "其他设备" : newest.str("name")!
+            return ManualResult(
+                ok: true,
+                title: "已收入剪贴板面板",
+                preview: Self.preview(mime: newest.str("mime") ?? "image/png", data: newest.body),
+                detail: "来自 \(source)"
+            )
+        }
+
+        if cloudResult.pulled > 0,
            let last = ClipboardStore.shared.recentItems().first(where: { !($0.sourceName ?? "").isEmpty }) {
             if last.isImage, let data = ClipboardStore.shared.imageData(for: last) {
-                await writePasteboard(mime: last.mime, data: data)
                 return Self.received(mime: last.mime, data: data, from: last.sourceName)
             } else if !last.isImage {
                 let data = Data(last.text.utf8)
-                await writePasteboard(mime: "text/plain", data: data)
                 return Self.received(mime: "text/plain", data: data, from: last.sourceName)
             }
         }
@@ -1415,7 +1457,8 @@ final class ClipSyncManager {
                 relayResult.clips,
                 via: "云中转",
                 defaultPeerName: "电脑",
-                allowWritePasteboard: allowWritePasteboard && pendingOut == nil
+                allowWritePasteboard: allowWritePasteboard && pendingOut == nil,
+                isReplay: true
             )
         }
 
@@ -2026,11 +2069,15 @@ final class ClipSyncManager {
         _ messages: [ClipMessage],
         via: String,
         defaultPeerName: String,
-        allowWritePasteboard: Bool
+        allowWritePasteboard: Bool,
+        isReplay: Bool = false
     ) async -> Int {
         var appliedCount = 0
         var latestTextToPasteboard: (text: String, hash: String)? = nil
         var latestImageToPasteboard: (data: Data, hash: String)? = nil
+        let nowMs = ClipboardStore.nowMs()
+        let lastClipTsBefore = currentLastClipTs()
+        let screenshotToClipboard = SharedSettings.shared.clipSyncScreenshotToClipboard
 
         for msg in messages {
             guard let id = msg.str("id"), !id.isEmpty else { continue }
@@ -2039,11 +2086,8 @@ final class ClipSyncManager {
             guard rememberSeen(id) else { continue }
             // 电脑一次复制了好几个文件，这个不是最后一个：收好就行，剪贴板留给最后一个
             let quiet = msg.long("quiet") == 1
-            if !quiet {
-                let remoteTs = msg.long("ts")
-                noteClipTs(remoteTs)
-                handleRemoteClipTimestamp(remoteTs)
-            }
+            let rawTs = msg.long("ts")
+            let ts = rawTs > 0 ? rawTs : nowMs
 
             let from = msg.str("from")
             if let from, from != deviceId {
@@ -2053,28 +2097,45 @@ final class ClipSyncManager {
             // 在电脑的文件夹里复制的图片带着文件名，和截图一样收下；别的文件走「传输文件」，不进剪贴板
             if msg.str("file") != nil && !mime.hasPrefix("image/") { continue }
 
-            let ts = msg.long("ts") > 0 ? msg.long("ts") : ClipboardStore.nowMs()
+            let isScreenshot = msg.str("hist") == "1"
+            let action = RemoteClipApplyPolicy.decide(
+                isScreenshot: isScreenshot,
+                isReplay: isReplay,
+                isQuiet: quiet,
+                clipTs: ts,
+                lastClipTs: lastClipTsBefore,
+                nowMs: nowMs,
+                freshWindowMs: Self.freshWindowMs,
+                screenshotToClipboardEnabled: screenshotToClipboard,
+                allowWritePasteboard: allowWritePasteboard
+            )
+            if action == .ignore { continue }
+
+            if !quiet && action == .panelAndPasteboard {
+                noteClipTs(ts)
+                handleRemoteClipTimestamp(ts)
+            } else if !quiet && !isScreenshot && ts > lastClipTsBefore {
+                noteClipTs(ts)
+                handleRemoteClipTimestamp(ts)
+            }
+
             let peerName = msg.str("name") ?? defaultPeerName
             let hash = ClipSyncCrypto.contentHash(mime: mime, data: body)
-            // 手机截图：只进历史，不动正在用的剪贴板
-            let historyOnly = msg.str("hist") == "1"
+            let canWritePasteboard = (action == .panelAndPasteboard)
 
-            if historyOnly {
-                if mime.hasPrefix("image/") {
-                    ClipboardStore.shared.addImage(data: body, mime: mime, id: id, timestampMs: ts, sourceName: peerName)
-                    appliedCount += 1
-                }
-            } else if mime.hasPrefix("image/") {
+            if mime.hasPrefix("image/") {
                 ClipboardStore.shared.addImage(data: body, mime: mime, id: id, timestampMs: ts, sourceName: peerName)
-                if !quiet {
+                if canWritePasteboard {
                     latestImageToPasteboard = (body, hash)
                     latestTextToPasteboard = nil
                 }
                 appliedCount += 1
-            } else if let text = String(data: body, encoding: .utf8), !text.isEmpty {
+            } else if !isScreenshot, let text = String(data: body, encoding: .utf8), !text.isEmpty {
                 ClipboardStore.shared.addText(text, id: id, timestampMs: ts, sourceName: peerName)
-                latestTextToPasteboard = (text, hash)
-                latestImageToPasteboard = nil
+                if canWritePasteboard {
+                    latestTextToPasteboard = (text, hash)
+                    latestImageToPasteboard = nil
+                }
                 appliedCount += 1
             }
         }
