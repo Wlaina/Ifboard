@@ -124,6 +124,7 @@ final class SettingsStore: ObservableObject {
     @Published var customEmailSuffixes: String { didSet { settings.customEmailSuffixes = customEmailSuffixes } }
     @Published var candidateFontSize: Int { didSet { settings.candidateFontSize = candidateFontSize } }
     @Published var candidateFontWeight: CandidateFontWeight { didSet { settings.candidateFontWeight = candidateFontWeight } }
+    @Published var fastTypingCorrection: Bool { didSet { settings.fastTypingCorrection = fastTypingCorrection } }
     @Published var keyFont: KeyFontChoice { didSet { settings.keyFont = keyFont } }
     @Published var keyHorizontalMargin: Int { didSet { settings.keyHorizontalMargin = keyHorizontalMargin } }
     @Published var keyVerticalMargin: Int { didSet { settings.keyVerticalMargin = keyVerticalMargin } }
@@ -341,6 +342,7 @@ final class SettingsStore: ObservableObject {
         customEmailSuffixes = settings.customEmailSuffixes
         candidateFontSize = settings.candidateFontSize
         candidateFontWeight = settings.candidateFontWeight
+        fastTypingCorrection = settings.fastTypingCorrection
         keyFont = settings.keyFont
         keyHorizontalMargin = settings.keyHorizontalMargin
         keyVerticalMargin = settings.keyVerticalMargin
@@ -496,6 +498,7 @@ final class SettingsStore: ObservableObject {
         customEmailSuffixes = settings.customEmailSuffixes
         candidateFontSize = settings.candidateFontSize
         candidateFontWeight = settings.candidateFontWeight
+        fastTypingCorrection = settings.fastTypingCorrection
         keyFont = settings.keyFont
         keyHorizontalMargin = settings.keyHorizontalMargin
         keyVerticalMargin = settings.keyVerticalMargin

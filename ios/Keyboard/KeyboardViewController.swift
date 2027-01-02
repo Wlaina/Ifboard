@@ -212,6 +212,7 @@ final class KeyboardViewController: UIInputViewController,
     private var primaryCorrectionWord: String?
     private var primaryCorrectionCode: String?
     private var typoSuggestSeq: Int = 0
+    private var typoCompletedSeq: Int = 0
     private var coldStartBeginTime: CFTimeInterval = 0
     private var hasRecordedColdStartFrame: Bool = false
 
@@ -799,6 +800,7 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.candidateSlideArea = s.candidateSlideArea
         keyboard.rememberNumberPad = s.rememberNumberPad
         keyboard.smartTargetLevel = s.smartTarget
+        TypoCorrector.shared.fastTypingTuning = s.fastTypingCorrection ? .default : .conservative
         if appliedHapticStyle != s.hapticStyle {
             appliedHapticStyle = s.hapticStyle
             haptic = UIImpactFeedbackGenerator(style: s.hapticStyle.impact)
@@ -1050,6 +1052,7 @@ final class KeyboardViewController: UIInputViewController,
         }
         guard let sharedDirURL = Bundle.main.url(forResource: "RimeSharedData", withExtension: nil) else { return }
         let userDirURL = SharedSettings.shared.rimeUserDataDirectory()
+        TypoCorrector.shared.fastTypingTuning = SharedSettings.shared.fastTypingCorrection ? .default : .conservative
         TypoCorrector.shared.configureStorageAsync(baseDirectory: userDirURL)
         if mode == .pinyin || mode == .flypy {
             GlideTyping.shared.evictOtherChineseDictionary(keeping: mode)
@@ -1382,6 +1385,36 @@ final class KeyboardViewController: UIInputViewController,
                             ))
                         }
                         candidateBar.updateEnglishSuggestions(items)
+                    }
+                    // 西班牙语尚未下载 50k 词典且本地核心词典候选不足 2 条时，异步补充系统西语 UITextChecker 候选
+                    if dictCode == SpanishDictionaryCore.dictCode,
+                       words.count < 2,
+                       !LanguageDictManager.isInstalled(dictCode: dictCode, in: SharedSettings.shared.sharedLanguageDictDirectory()),
+                       let esCheckerLang = EnglishAssist.resolveSpellCheckLanguage(forLanguageCode: spec.languageCode) {
+                        englishSuggestionProvider.requestForeignSupplement(
+                            prefix: foreignPrefix,
+                            language: esCheckerLang,
+                            existingWords: words,
+                            manualSet: manualSet
+                        ) { [weak self] result in
+                            guard let self else { return }
+                            guard self.isEffectiveEnglishMode,
+                                  !self.isComposingCached,
+                                  !self.isTranslatePanelOpen,
+                                  !self.isStatusPanelOpen,
+                                  !self.isClipboardPanelOpen,
+                                  !self.isQuickPhrasePanelOpen,
+                                  !self.isEmojiPanelOpen,
+                                  !self.isTextEditingPanelOpen,
+                                  self.glideAltWord == nil,
+                                  self.activeEnglishSuggestionPrefix == result.prefix else {
+                                return
+                            }
+                            self.candidateBar.updateEnglishSuggestions(result.items)
+                        }
+                        return
+                    }
+                    if !words.isEmpty {
                         return
                     }
                 }
@@ -2023,16 +2056,17 @@ final class KeyboardViewController: UIInputViewController,
         let texts = rimeItems.map { $0.text }
         let geom = keyboard.currentGlideGeometry()
         let perfEnabled = SharedSettings.shared.perfLoggingEnabled
+        let delaySec = Double(TypoCorrector.shared.recommendedDebounceMs(rimeCandidateTexts: texts)) / 1000.0
         Self.typoLatestSeq.withLock { $0 = seq }
-        // 等 50ms 再算：快速连打时中间那几次直接跳过。纠错搜索全程持有 TypoCorrector 的锁，
-        // 主线程每按一个字母都要拿这把锁记触点，搜索一跑就是十几 ms，会让下一键卡一下。
-        Self.typoSuggestQueue.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        // 自适应防抖：音节已非法或候选不完整时 15ms 快速出纠错，正常连打保持 45ms 避免无谓搜索。
+        Self.typoSuggestQueue.asyncAfter(deadline: .now() + delaySec) { [weak self] in
             guard KeyboardViewController.typoLatestSeq.withLock({ $0 }) == seq else { return }
             let t0 = CACurrentMediaTime()
             let sugs = TypoCorrector.shared.suggest(rimeCandidateTexts: texts, geometry: geom)
             let elapsedMs = (CACurrentMediaTime() - t0) * 1000.0
             DispatchQueue.main.async {
                 guard let self, self.typoSuggestSeq == seq, self.isComposingCached else { return }
+                self.typoCompletedSeq = seq
                 if perfEnabled && elapsedMs >= 0.5 {
                     KeyboardPerfMonitor.shared.record(
                         event: "TypoSuggestBg",
@@ -2854,7 +2888,14 @@ final class KeyboardViewController: UIInputViewController,
         englishTapped = currentGlideMode == .english && text.count == 1 ? englishTapped + text : ""
         if supportsChineseTypoCorrection {
             if text.count == 1, let ch = text.first, ch >= "a" && ch <= "z" {
-                TypoCorrector.shared.recordTap(ch: ch, rawX: Float(rawPoint.x), rawY: Float(rawPoint.y), geometry: geometry, hit: hit)
+                TypoCorrector.shared.recordTap(
+                    ch: ch,
+                    rawX: Float(rawPoint.x),
+                    rawY: Float(rawPoint.y),
+                    geometry: geometry,
+                    hit: hit,
+                    timestampMs: TypoCorrector.monotonicTimeMillis()
+                )
             } else {
                 TypoCorrector.shared.clear()
             }
@@ -3306,6 +3347,26 @@ final class KeyboardViewController: UIInputViewController,
             return
         }
         if engineReady && isComposingCached {
+            // 快打按空格防竞态：若后台纠错防抖尚未完成且当前存在非法音节/不完整候选/猜键，即时补算一次避免漏纠
+            if supportsChineseTypoCorrection,
+               primaryCorrectionWord == nil,
+               SharedSettings.shared.fastTypingCorrection,
+               typoCompletedSeq != typoSuggestSeq,
+               GlideAlternates.shared.current.isEmpty,
+               TypoCorrector.shared.hasPendingTaps {
+                let rimeTexts = loadedCandidates.map { $0.text }
+                if TypoCorrector.shared.shouldRunImmediateCommitCorrection(rimeCandidateTexts: rimeTexts) {
+                    let immediate = TypoCorrector.shared.suggest(
+                        rimeCandidateTexts: rimeTexts,
+                        geometry: keyboard.currentGlideGeometry()
+                    )
+                    typoCompletedSeq = typoSuggestSeq
+                    if let first = immediate.first, first.promotePrimary {
+                        primaryCorrectionWord = first.word
+                        primaryCorrectionCode = first.code
+                    }
+                }
+            }
             if let word = primaryCorrectionWord {
                 let code = primaryCorrectionCode ?? ""
                 primaryCorrectionWord = nil
@@ -3358,7 +3419,11 @@ final class KeyboardViewController: UIInputViewController,
 
         if isAsciiMode {
             isUpdatingProxy = true
-            let result = englishAssist.handleSpace(proxy: textDocumentProxy, isAsciiMode: true)
+            let result = englishAssist.handleSpace(
+                proxy: textDocumentProxy,
+                isAsciiMode: true,
+                languageCode: activeLayoutSpec.languageCode
+            )
             isUpdatingProxy = false
             switch result {
             case .handledDoubleSpacePeriod:

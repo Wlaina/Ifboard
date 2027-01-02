@@ -43,6 +43,7 @@ let package = Package(
                 "Batch1CorePolicies.swift",
                 "Batch2CorePolicies.swift",
                 "Batch3CorePolicies.swift",
+                "Batch4CorePolicies.swift",
                 "BeamMath.swift",
                 "CandidateGestures.swift",
                 "ChineseUserDict.swift",

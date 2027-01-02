@@ -120,7 +120,11 @@ final class EnglishAssist {
         case handledAutoCorrect
     }
 
-    func handleSpace(proxy: UITextDocumentProxy, isAsciiMode: Bool) -> SpaceResult {
+    func handleSpace(
+        proxy: UITextDocumentProxy,
+        isAsciiMode: Bool,
+        languageCode: String? = "en-US"
+    ) -> SpaceResult {
         guard isAsciiMode else {
             reset()
             return .passThrough
@@ -149,20 +153,48 @@ final class EnglishAssist {
         lastSpaceTimestamp = now
         lastCorrection = nil
 
-        // 2. 空格自动拼写更正（对齐安卓 EnglishAssist.kt:98-169）
-        if allows, let word = extractTrailingEnglishWord(from: before) {
-            let sentenceStart = isWordAtSentenceStart(before: before, word: word)
-            if SharedSettings.shared.englishAutoCorrect,
-               !WordLearner.shared.isKnown(word),
-               let fixed = spellCorrect(word: word) {
-                for _ in 0..<word.count {
-                    proxy.deleteBackward()
+        let langLower = (languageCode ?? "en-US").lowercased()
+        let isEnglish = langLower.hasPrefix("en")
+        let isSpanish = langLower.hasPrefix("es")
+
+        // 2. 空格自动拼写更正：英语走 en_US；西班牙语优先走西语词典重音还原与 es_* 拼写检查，绝不用 en_US 误改外语词
+        if allows {
+            if isEnglish, let word = extractTrailingEnglishWord(from: before) {
+                let sentenceStart = isWordAtSentenceStart(before: before, word: word)
+                if SharedSettings.shared.englishAutoCorrect,
+                   !WordLearner.shared.isKnown(word),
+                   let fixed = spellCorrect(word: word, language: "en_US") {
+                    for _ in 0..<word.count {
+                        proxy.deleteBackward()
+                    }
+                    proxy.insertText(fixed + " ")
+                    lastCorrection = (word, fixed)
+                    return .handledAutoCorrect
                 }
-                proxy.insertText(fixed + " ")
-                lastCorrection = (word, fixed)
-                return .handledAutoCorrect
+                WordLearner.shared.learn(word, sentenceStart: sentenceStart)
+            } else if isSpanish, let word = extractTrailingLatinWord(from: before) {
+                if SharedSettings.shared.englishAutoCorrect,
+                   !WordLearner.shared.isKnown(word),
+                   !LanguageDictManager.shared.containsKnownWord(word, dictCode: SpanishDictionaryCore.dictCode) {
+                    let installedEs = LanguageDictManager.shared.effectiveLoadedDict(for: SpanishDictionaryCore.dictCode)
+                    let fixed: String?
+                    if let restored = SpanishDictionaryCore.unambiguousAccentRestoration(for: word, installedDict: installedEs) {
+                        fixed = restored
+                    } else if let esLang = Self.resolveSpellCheckLanguage(forLanguageCode: languageCode) {
+                        fixed = spellCorrect(word: word, language: esLang)
+                    } else {
+                        fixed = nil
+                    }
+                    if let fixed, fixed != word {
+                        for _ in 0..<word.count {
+                            proxy.deleteBackward()
+                        }
+                        proxy.insertText(fixed + " ")
+                        lastCorrection = (word, fixed)
+                        return .handledAutoCorrect
+                    }
+                }
             }
-            WordLearner.shared.learn(word, sentenceStart: sentenceStart)
         }
 
         return .passThrough
@@ -226,7 +258,25 @@ final class EnglishAssist {
         return word
     }
 
-    private func spellCorrect(word: String) -> String? {
+    /// 提取光标前紧邻的 2~31 位拉丁单词（含西班牙语重音与 ñ/ü，供西语拼写与重音还原使用）
+    private func extractTrailingLatinWord(from before: String) -> String? {
+        guard !before.isEmpty else { return nil }
+        let tail = String(before.suffix(40))
+        var chars: [Character] = []
+        for ch in tail.reversed() {
+            if ch.isLetter || ch == "'" {
+                chars.append(ch)
+            } else {
+                break
+            }
+        }
+        guard chars.count >= 2, chars.count <= 31 else { return nil }
+        let word = String(chars.reversed())
+        guard let first = word.first, first.isLetter else { return nil }
+        return word
+    }
+
+    private func spellCorrect(word: String, language: String = "en_US") -> String? {
         let nsWord = word as NSString
         let fullRange = NSRange(location: 0, length: nsWord.length)
         let misspelled = textChecker.rangeOfMisspelledWord(
@@ -234,19 +284,20 @@ final class EnglishAssist {
             range: fullRange,
             startingAt: 0,
             wrap: false,
-            language: "en_US"
+            language: language
         )
         guard misspelled.location != NSNotFound, misspelled.length == nsWord.length else {
             return nil
         }
-        guard var fixed = textChecker.guesses(forWordRange: misspelled, in: word, language: "en_US")?.first else {
+        guard var fixed = textChecker.guesses(forWordRange: misspelled, in: word, language: language)?.first else {
             return nil
         }
         if fixed.caseInsensitiveCompare(word) == .orderedSame || fixed.contains(" ") {
             return nil
         }
+        let locale = Locale(identifier: language)
         if let first = word.first, first.isUppercase, let fixedFirst = fixed.first {
-            fixed = String(fixedFirst).uppercased() + fixed.dropFirst()
+            fixed = KeyboardCatalog.uppercaseChar(String(fixedFirst), locale: locale) + fixed.dropFirst()
         }
         return fixed
     }
@@ -279,6 +330,33 @@ final class EnglishAssist {
             return "en_US"
         }
         return available.first(where: { $0.lowercased().hasPrefix("en") }) ?? "en_US"
+    }
+
+    /// 按当前布局语言代码解析 `UITextChecker` 支持的语言标识（如 `es` → `es_ES` / `es_MX` / `es`）。
+    /// 非英语语言若系统未安装对应拼写词典则返回 `nil`，绝不错误回退到 `en_US`。
+    static func resolveSpellCheckLanguage(forLanguageCode code: String?) -> String? {
+        guard let raw = code, !raw.isEmpty else { return resolveEnglishLanguage(from: nil) }
+        let normalized = raw.replacingOccurrences(of: "-", with: "_")
+        let lower = normalized.lowercased()
+        if lower.hasPrefix("en") {
+            return resolveEnglishLanguage(from: normalized)
+        }
+        let available = cachedAvailableLanguages
+        if let exact = available.first(where: { $0.caseInsensitiveCompare(normalized) == .orderedSame }) {
+            return exact
+        }
+        let baseLang = lower.split(separator: "_").first.map(String.init) ?? lower
+        if baseLang == "es" {
+            for pref in ["es_ES", "es_MX", "es_419", "es"] {
+                if let hit = available.first(where: { $0.caseInsensitiveCompare(pref) == .orderedSame }) {
+                    return hit
+                }
+            }
+        }
+        return available.first(where: {
+            let l = $0.lowercased()
+            return l == baseLang || l.hasPrefix(baseLang + "_")
+        })
     }
 
     /// 提取光标前正在输入的英文单词前缀（1~31 字符，仅含 ASCII 字母与撇号，首字符为字母）：
@@ -699,6 +777,84 @@ final class EnglishSuggestionProvider {
             )
             let result = EnglishSuggestionResult(prefix: prefix, items: items)
 
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isCurrentSeq(seq) else { return }
+                completion(result)
+            }
+        }
+    }
+
+    /// 外语（如西班牙语未下载 50k 词典时）异步补充系统 `UITextChecker` 候选词，与本地词典结果无缝合并
+    func requestForeignSupplement(
+        prefix: String,
+        language: String,
+        existingWords: [String],
+        manualSet: Set<String>,
+        completion: @escaping (EnglishSuggestionResult) -> Void
+    ) {
+        stateLock.lock()
+        requestSeq &+= 1
+        let seq = requestSeq
+        stateLock.unlock()
+
+        queue.async { [weak self] in
+            guard let self, self.isCurrentSeq(seq) else { return }
+            let checker: UITextChecker
+            if let existing = self.bgTextChecker {
+                checker = existing
+            } else {
+                let created = UITextChecker()
+                self.bgTextChecker = created
+                checker = created
+            }
+
+            let nsPrefix = prefix as NSString
+            let fullRange = NSRange(location: 0, length: nsPrefix.length)
+            let rawCompletions = checker.completions(
+                forPartialWordRange: fullRange,
+                in: prefix,
+                language: language
+            ) ?? []
+
+            guard self.isCurrentSeq(seq) else { return }
+
+            let locale = Locale(identifier: language)
+            var merged: [String] = []
+            var seen = Set<String>([prefix.lowercased(with: locale)])
+
+            for w in existingWords {
+                let key = w.lowercased(with: locale)
+                if seen.insert(key).inserted {
+                    merged.append(w)
+                }
+            }
+            for cand in rawCompletions.prefix(6) where merged.count < 2 {
+                let formatted = EnglishAssist.matchCase(of: cand, to: prefix)
+                let key = formatted.lowercased(with: locale)
+                if seen.insert(key).inserted {
+                    merged.append(formatted)
+                }
+            }
+            guard !merged.isEmpty else { return }
+
+            var items: [EnglishSuggestionItem] = [
+                EnglishSuggestionItem(
+                    word: prefix,
+                    displayText: "\"\(prefix)\"",
+                    isVerbatim: true,
+                    isPrimary: false
+                ),
+            ]
+            for (idx, w) in merged.prefix(2).enumerated() {
+                items.append(EnglishSuggestionItem(
+                    word: w,
+                    displayText: w,
+                    isVerbatim: false,
+                    isPrimary: idx == 0,
+                    appendSpaceOnCommit: !manualSet.contains(w)
+                ))
+            }
+            let result = EnglishSuggestionResult(prefix: prefix, items: items)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentSeq(seq) else { return }
                 completion(result)

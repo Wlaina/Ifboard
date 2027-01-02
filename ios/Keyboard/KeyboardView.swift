@@ -2472,7 +2472,8 @@ final class KeyboardView: UIView {
             } else {
                 scheduleLongPress(touch: touch, state: state) { [weak self] in
                     guard let self else { return }
-                    let keys = KeyboardPresets.periodGridKeys
+                    let isSpanish = self.isAsciiMode && self.activeLocale.identifier.lowercased().hasPrefix("es")
+                    let keys = isSpanish ? KeyboardPresets.spanishPeriodGridKeys : KeyboardPresets.periodGridKeys
                     let labels = keys.map {
                         PopupCandidatesView.ItemContent.text(
                             KeyboardPresets.displayPunctuation($0, isAsciiMode: self.isAsciiMode)

@@ -497,6 +497,16 @@ struct DictionarySettingsView: View {
     var body: some View {
         Form {
             Section(header: SectionTitle("拼音词库")) {
+                NavigationLink {
+                    DictionaryManagerView(store: store, dictSyncVM: dictSyncVM)
+                } label: {
+                    SettingLinkLabel(
+                        title: "词库管理",
+                        note: "统一查看用户词库占用、编辑自定义短语及管理外语词典（含西班牙语）"
+                    )
+                }
+                .settingAnchor("dictionaryManager", highlightedId: highlightedId)
+
                 PickerRow(
                     title: "当前拼音词库",
                     note: SettingDescriptions.pinyinDict,
@@ -560,37 +570,51 @@ struct DictionarySettingsView: View {
             }
 
             Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("全拼自定义短语")
-                        Text("custom_phrase.txt")
-                            .font(.system(.caption, design: .monospaced))
+                NavigationLink {
+                    CustomPhraseEditorView(kind: .fullPinyin) {
+                        dictSyncVM.reload()
+                    }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("全拼自定义短语")
+                                .foregroundStyle(Color.primary)
+                            Text("custom_phrase.txt")
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(AppTheme.muted)
+                        }
+                        Spacer()
+                        Text(dictSyncVM.fullPhraseLineCount > 0 ? "\(dictSyncVM.fullPhraseLineCount) 条" : "未添加 / 空")
+                            .font(.footnote)
                             .foregroundStyle(AppTheme.muted)
                     }
-                    Spacer()
-                    Text(dictSyncVM.fullPhraseLineCount > 0 ? "\(dictSyncVM.fullPhraseLineCount) 条" : "未同步 / 空")
-                        .font(.footnote)
-                        .foregroundStyle(AppTheme.muted)
                 }
                 .settingAnchor("localCustomPhrases", highlightedId: highlightedId)
 
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("双拼自定义短语")
-                        Text("custom_phrase_double.txt")
-                            .font(.system(.caption, design: .monospaced))
+                NavigationLink {
+                    CustomPhraseEditorView(kind: .doublePinyin) {
+                        dictSyncVM.reload()
+                    }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("双拼自定义短语")
+                                .foregroundStyle(Color.primary)
+                            Text("custom_phrase_double.txt")
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(AppTheme.muted)
+                        }
+                        Spacer()
+                        Text(dictSyncVM.doublePhraseLineCount > 0 ? "\(dictSyncVM.doublePhraseLineCount) 条" : "未添加 / 空")
+                            .font(.footnote)
                             .foregroundStyle(AppTheme.muted)
                     }
-                    Spacer()
-                    Text(dictSyncVM.doublePhraseLineCount > 0 ? "\(dictSyncVM.doublePhraseLineCount) 条" : "未同步 / 空")
-                        .font(.footnote)
-                        .foregroundStyle(AppTheme.muted)
                 }
                 .warmCardRow()
             } header: {
                 SectionTitle("自定义短语")
             } footer: {
-                Text("在电脑或安卓端编辑，再到「同步与传输」点「立即同步」，就会合进本机词库。")
+                Text("可直接点进编辑、导入与导出，也可在电脑或安卓端编辑后通过「同步与传输」合并到本机。")
             }
         }
         .warmFormStyle()
@@ -896,6 +920,13 @@ struct KeysSettingsView: View {
                     }
                 }
                 .settingAnchor("touchModel", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "26 键快打纠错优化",
+                    note: SettingDescriptions.fastTypingCorrection,
+                    isOn: $store.fastTypingCorrection
+                )
+                .settingAnchor("fastTypingCorrection", highlightedId: highlightedId)
 
                 SettingToggleRow(
                     title: "边缘空白并入边缘按键",

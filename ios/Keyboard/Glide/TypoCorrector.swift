@@ -14,13 +14,56 @@ public final class TypoCorrector {
         public let gy: Float
         /// 手指实际按到的字母；和 `ch` 不同说明是盲打纠正猜的
         public let hit: Character
+        /// 按键时间戳（毫秒，单调时钟或 0 表示未记录）；用于识别快打双拇指打反与误连击
+        public let timestampMs: Int64
 
-        public init(ch: Character, gx: Float, gy: Float, hit: Character? = nil) {
+        public init(ch: Character, gx: Float, gy: Float, hit: Character? = nil, timestampMs: Int64 = 0) {
             self.ch = ch
             self.hit = hit ?? ch
             self.gx = gx
             self.gy = gy
+            self.timestampMs = timestampMs
         }
+    }
+
+    /// 26 键快打纠错调优参数（兼容并增强既有空间模型，可由设置开关切换默认/保守档）
+    public struct FastTypingTuning: Equatable {
+        public var enabled: Bool
+        /// 相邻两键间隔 <= 该毫秒数视为双拇指快速交替打反，降低换位惩罚
+        public var fastSwapWindowMs: Int64
+        public var fastSwapCost: Float
+        /// 同键间隔 <= 该毫秒数视为快速误连击，降低删重惩罚
+        public var fastDoubleTapWindowMs: Int64
+        public var fastDoubleCost: Float
+        /// 小鹤双拼奇数键误连击挽救（仅当前缀已出现非法音节时触发，不打扰正常多字输入）
+        public var enableFlypyDoubleTapRescue: Bool
+        /// 全拼 3 键短词非法音节换位/去重挽救（如 `hoa` → `hao`、`nni` → `ni`）
+        public var enablePinyinShortEdit: Bool
+        /// 全拼 >= 4 键重击去重挽救（仅当原串非词典词时尝试，如 `nihaao` → `nihao`）
+        public var enablePinyinDoubleTapRescue: Bool
+
+        public init(
+            enabled: Bool = true,
+            fastSwapWindowMs: Int64 = 120,
+            fastSwapCost: Float = 3.2,
+            fastDoubleTapWindowMs: Int64 = 140,
+            fastDoubleCost: Float = 2.6,
+            enableFlypyDoubleTapRescue: Bool = true,
+            enablePinyinShortEdit: Bool = true,
+            enablePinyinDoubleTapRescue: Bool = true
+        ) {
+            self.enabled = enabled
+            self.fastSwapWindowMs = fastSwapWindowMs
+            self.fastSwapCost = fastSwapCost
+            self.fastDoubleTapWindowMs = fastDoubleTapWindowMs
+            self.fastDoubleCost = fastDoubleCost
+            self.enableFlypyDoubleTapRescue = enableFlypyDoubleTapRescue
+            self.enablePinyinShortEdit = enablePinyinShortEdit
+            self.enablePinyinDoubleTapRescue = enablePinyinDoubleTapRescue
+        }
+
+        public static let `default` = FastTypingTuning()
+        public static let conservative = FastTypingTuning(enabled: false)
     }
 
     public struct Suggestion: Equatable {
@@ -160,6 +203,7 @@ public final class TypoCorrector {
     public var learner: GlideLearner = .shared
 
     private var _mode: GlideTyping.Mode = .flypy
+    private var _fastTypingTuning: FastTypingTuning = .default
     private var offX = [Float](repeating: 0, count: 26)
     private var offY = [Float](repeating: 0, count: 26)
     private var learnedTotal: Int = 0
@@ -189,6 +233,24 @@ public final class TypoCorrector {
         lock.lock()
         defer { lock.unlock() }
         return _mode
+    }
+
+    public var fastTypingTuning: FastTypingTuning {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _fastTypingTuning
+        }
+        set {
+            lock.lock()
+            _fastTypingTuning = newValue
+            lock.unlock()
+        }
+    }
+
+    /// 供键盘主线程记录按键节律的单调毫秒时间戳
+    public static func monotonicTimeMillis() -> Int64 {
+        Int64(ProcessInfo.processInfo.systemUptime * 1000.0)
     }
 
     /// 当前是否有未消费的触点记录（供主线程 O(1) 判断是否需要派发后台纠错）
@@ -351,7 +413,14 @@ public final class TypoCorrector {
 
     // MARK: - 触点记录与回删信号
 
-    public func recordTap(ch: Character, rawX: Float, rawY: Float, geometry g: GlideTyping.Geometry?, hit: Character? = nil) {
+    public func recordTap(
+        ch: Character,
+        rawX: Float,
+        rawY: Float,
+        geometry g: GlideTyping.Geometry?,
+        hit: Character? = nil,
+        timestampMs: Int64 = 0
+    ) {
         guard let lower = ch.lowercased().first,
               let ascii = lower.asciiValue, ascii >= 97 && ascii <= 122 else {
             return
@@ -376,7 +445,7 @@ public final class TypoCorrector {
             gx = cx + offX[ki]
             gy = cy + offY[ki]
         }
-        taps.append(Tap(ch: lower, gx: gx, gy: gy, hit: hit))
+        taps.append(Tap(ch: lower, gx: gx, gy: gy, hit: hit, timestampMs: timestampMs))
     }
 
     /// 退格信号：移除最后一个触点，保持与当前 Rime 组字对齐
@@ -589,7 +658,15 @@ public final class TypoCorrector {
         // 锁里只拷一份按键快照（微秒级），束搜索本身不持锁：以前整段搜索持锁 15~40 ms，主线程按键 recordTap 会被卡住
         lock.lock()
         let m = _mode
-        let st = SearchState(taps: taps, geom: g ?? lastGeometry, offX: offX, offY: offY, mode: m, declined: declined)
+        let st = SearchState(
+            taps: taps,
+            geom: g ?? lastGeometry,
+            offX: offX,
+            offY: offY,
+            mode: m,
+            declined: declined,
+            tuning: _fastTypingTuning
+        )
         lock.unlock()
         let list = m == .pinyin
             ? suggestPinyin(st, rimeCandidateTexts: rimeCandidateTexts)
@@ -602,6 +679,77 @@ public final class TypoCorrector {
         }
         lock.unlock()
         return list
+    }
+
+    /// 轻量 O(1) 判定：快打按下空格时若后台防抖任务尚未跑完，是否需要同步补算纠错避免漏纠。
+    /// 正常无误输入返回 false（零额外延迟）；仅在音节非法、候选不完整、存在盲打猜键或快打重击时返回 true。
+    public func shouldRunImmediateCommitCorrection(rimeCandidateTexts: [String]) -> Bool {
+        lock.lock()
+        let snapTaps = taps
+        let m = _mode
+        let tuning = _fastTypingTuning
+        lock.unlock()
+
+        let n = snapTaps.count
+        guard n >= 2 else { return false }
+        if snapTaps.contains(where: { $0.hit != $0.ch }) { return true }
+
+        let typed = String(snapTaps.map { $0.ch })
+        let topText = rimeCandidateTexts.first ?? ""
+
+        if m == .flypy {
+            guard let dict = glide.dict(for: .flypy),
+                  let validSyl = dict.validSyllables else {
+                return false
+            }
+            if tuning.enabled && tuning.enableFlypyDoubleTapRescue && (n == 5 || n == 7 || n == 9) {
+                let bytes = Array(typed.utf8)
+                let pairCount = (n - 1) / 2
+                let hasBrokenPrefix = (0..<pairCount).contains {
+                    !validSyl.contains(String(decoding: bytes[(2 * $0)..<(2 * $0 + 2)], as: UTF8.self))
+                }
+                if hasBrokenPrefix && (0..<(n - 1)).contains(where: { bytes[$0] == bytes[$0 + 1] }) {
+                    return true
+                }
+                return false
+            }
+            guard n == 2 || n == 4 || n == 6 || n == 8 else { return false }
+            let bytes = Array(typed.utf8)
+            for k in 0..<(n / 2) {
+                let syl = String(decoding: bytes[(2 * k)..<(2 * k + 2)], as: UTF8.self)
+                if !validSyl.contains(syl) { return true }
+            }
+            if n >= 4 && (rimeCandidateTexts.isEmpty || Self.cjkCount(topText) < n / 2) {
+                return true
+            }
+            return false
+        } else {
+            guard let dict = glide.dict(for: .pinyin),
+                  let codeToIdx = dict.codeToIdx,
+                  n <= 14 else {
+                return false
+            }
+            let complete = pinyinSyllableCount(typed)
+            if complete < 0 {
+                return pinyinSyllableCount(typed, allowPartialLast: true) < 0
+            }
+            if complete == 1 { return false }
+            if rimeCandidateTexts.isEmpty || Self.cjkCount(topText) < complete {
+                return true
+            }
+            if tuning.enabled && tuning.enablePinyinDoubleTapRescue && n >= 4 && codeToIdx[typed] == nil {
+                let bytes = Array(typed.utf8)
+                if (0..<(n - 1)).contains(where: { bytes[$0] == bytes[$0 + 1] }) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    /// 推荐后台纠错防抖时间（毫秒）：音节已错或候选不完整时缩至 15ms 快速出纠错，正常连打保持 45ms 省电防抖
+    public func recommendedDebounceMs(rimeCandidateTexts: [String]) -> Int {
+        shouldRunImmediateCommitCorrection(rimeCandidateTexts: rimeCandidateTexts) ? 15 : 45
     }
 
     // MARK: - 用户否掉的纠正
@@ -641,6 +789,7 @@ public final class TypoCorrector {
         let offY: [Float]
         let mode: GlideTyping.Mode
         let declined: [String]
+        let tuning: FastTypingTuning
         var typed: String { String(taps.map { $0.ch }) }
         /// 有字母是猜的时，手指实际按到的那一串；没有猜过是 nil
         var hitCode: String? { taps.contains { $0.hit != $0.ch } ? String(taps.map { $0.hit }) : nil }
@@ -1064,6 +1213,35 @@ public final class TypoCorrector {
         return cnt
     }
 
+    private static func effectiveSwapCost(taps: [Tap], index i: Int, tuning: FastTypingTuning) -> Float {
+        guard tuning.enabled, i >= 0, i + 1 < taps.count else { return swapCost }
+        let t0 = taps[i].timestampMs
+        let t1 = taps[i + 1].timestampMs
+        if t0 > 0 && t1 >= t0 && (t1 - t0) <= tuning.fastSwapWindowMs {
+            return tuning.fastSwapCost
+        }
+        return swapCost
+    }
+
+    private static func effectiveDoubleCost(taps: [Tap], index i: Int, tuning: FastTypingTuning) -> Float {
+        guard tuning.enabled, i >= 0, i < taps.count else { return doubleCost }
+        if i > 0 && taps[i - 1].ch == taps[i].ch {
+            let t0 = taps[i - 1].timestampMs
+            let t1 = taps[i].timestampMs
+            if t0 > 0 && t1 >= t0 && (t1 - t0) <= tuning.fastDoubleTapWindowMs {
+                return tuning.fastDoubleCost
+            }
+        }
+        if i + 1 < taps.count && taps[i + 1].ch == taps[i].ch {
+            let t0 = taps[i].timestampMs
+            let t1 = taps[i + 1].timestampMs
+            if t0 > 0 && t1 >= t0 && (t1 - t0) <= tuning.fastDoubleTapWindowMs {
+                return tuning.fastDoubleCost
+            }
+        }
+        return doubleCost
+    }
+
     private func suggestFlypy(_ st: SearchState, rimeCandidateTexts: [String]) -> [Suggestion] {
         let taps = st.taps
         guard let dict = glide.dict(for: .flypy),
@@ -1072,10 +1250,59 @@ public final class TypoCorrector {
             return []
         }
         let n = taps.count
-        guard n == 2 || n == 4 || n == 6 || n == 8 else { return [] }
-
         let typed = st.typed
         let typedBytes = Array(typed.utf8)
+
+        // 快打双拼误连击挽救（如 5 键 `wffti` / `wftti` → `wfti` 问题）：
+        // 仅当前 `n - 1` 键里已经出现非法音节时才触发，确保正常输入下一字（如 `nihcd`）零误触。
+        if st.tuning.enabled && st.tuning.enableFlypyDoubleTapRescue && (n == 5 || n == 7 || n == 9) {
+            let pairCount = (n - 1) / 2
+            var hasBrokenPrefix = false
+            for k in 0..<pairCount {
+                let syl = String(decoding: typedBytes[(2 * k)..<(2 * k + 2)], as: UTF8.self)
+                if !validSyl.contains(syl) {
+                    hasBrokenPrefix = true
+                    break
+                }
+            }
+            guard hasBrokenPrefix else { return [] }
+
+            var literalLl: Float = 0
+            for i in 0..<n {
+                literalLl += Self.tapLogLik(taps[i], key: Int(typedBytes[i] - 97), st)
+            }
+            var dedupBeam: [String: Float] = [:]
+            for i in 0..<(n - 1) where typedBytes[i] == typedBytes[i + 1] {
+                var c = typedBytes
+                c.remove(at: i)
+                let ok = (0..<pairCount).allSatisfy {
+                    validSyl.contains(String(decoding: c[(2 * $0)..<(2 * $0 + 2)], as: UTF8.self))
+                }
+                if ok {
+                    let candCode = String(decoding: c, as: UTF8.self)
+                    if codeToIdx[candCode] != nil {
+                        let cost = Self.effectiveDoubleCost(taps: taps, index: i, tuning: st.tuning)
+                        dedupBeam[candCode] = max(dedupBeam[candCode] ?? -.greatestFiniteMagnitude, literalLl - cost)
+                    }
+                }
+            }
+            guard !dedupBeam.isEmpty else { return [] }
+            let beam = dedupBeam.map { Partial(code: $0.key, ll: $0.value) }
+            return decideLocked(
+                st,
+                rimeCandidateTexts: rimeCandidateTexts,
+                promotePrimary: true,
+                typed: typed,
+                literalLl: literalLl,
+                literalFreq: nil,
+                beam: beam,
+                dict: dict,
+                hitCode: st.hitCode
+            ) { $0.count == pairCount }
+        }
+
+        guard n == 2 || n == 4 || n == 6 || n == 8 else { return [] }
+
         var hasInvalidSyllable = false
         for k in 0..<(n / 2) {
             let syl = String(decoding: typedBytes[(2 * k)..<(2 * k + 2)], as: UTF8.self)
@@ -1130,12 +1357,15 @@ public final class TypoCorrector {
             beam = Array(next.prefix(Self.flypyBeam))
         }
         if hasInvalidSyllable {
-            // 相邻两键打反了（ju 打成 uj）：换过来就全是合法音节的才算
+            // 相邻两键打反了（ju 打成 uj）：换过来就全是合法音节的才算；快打窗口内降低换位惩罚
             for i in 0..<(n - 1) where typedBytes[i] != typedBytes[i + 1] {
                 var c = typedBytes
                 c.swapAt(i, i + 1)
                 let ok = (0..<expectedChars).allSatisfy { validSyl.contains(String(decoding: c[(2 * $0)..<(2 * $0 + 2)], as: UTF8.self)) }
-                if ok { beam.append(Partial(code: String(decoding: c, as: UTF8.self), ll: literalLl - Self.swapCost)) }
+                if ok {
+                    let cost = Self.effectiveSwapCost(taps: taps, index: i, tuning: st.tuning)
+                    beam.append(Partial(code: String(decoding: c, as: UTF8.self), ll: literalLl - cost))
+                }
             }
         }
 
@@ -1208,8 +1438,32 @@ public final class TypoCorrector {
                 beam = next
             }
         }
-        // 整串切不成拼音：除了按偏，还可能是两个字母打反、漏了一个或多打一个
-        if invalid && n >= 4 { beam += Self.editedCodes(typedBytes, sorted: sorted, literalLl: literalLl) }
+        // 整串切不成拼音：除了按偏，还可能是两个字母打反、漏了一个或多打一个（快打开启时 3 键也允许换位/去重）
+        if invalid && (n >= 4 || (st.tuning.enabled && st.tuning.enablePinyinShortEdit && n >= 3)) {
+            beam += Self.editedCodes(
+                typedBytes,
+                taps: taps,
+                sorted: sorted,
+                literalLl: literalLl,
+                tuning: st.tuning,
+                allowInsert: n >= 4
+            )
+        } else if !invalid && st.tuning.enabled && st.tuning.enablePinyinDoubleTapRescue && n >= 4 && literalFreq == nil {
+            // 原串虽凑巧能切分（如 `nihaao` → `ni+ha+ao`）但不在词典内：检查同键连击去重
+            var dedup: [String: Float] = [:]
+            for i in 0..<(n - 1) where typedBytes[i] == typedBytes[i + 1] {
+                var c = typedBytes
+                c.remove(at: i)
+                let code = String(decoding: c, as: UTF8.self)
+                if Self.isCode(sorted, code) {
+                    let cost = Self.effectiveDoubleCost(taps: taps, index: i, tuning: st.tuning)
+                    dedup[code] = max(dedup[code] ?? -.greatestFiniteMagnitude, literalLl - cost)
+                }
+            }
+            for (code, ll) in dedup {
+                beam.append(Partial(code: code, ll: ll))
+            }
+        }
 
         return decideLocked(
             st,
@@ -1225,7 +1479,14 @@ public final class TypoCorrector {
     }
 
     /// 恰好改一处（打反 / 漏一个 / 多一个）后仍是词典编码的串
-    private static func editedCodes(_ typed: [UInt8], sorted: [String], literalLl: Float) -> [Partial] {
+    private static func editedCodes(
+        _ typed: [UInt8],
+        taps: [Tap],
+        sorted: [String],
+        literalLl: Float,
+        tuning: FastTypingTuning,
+        allowInsert: Bool
+    ) -> [Partial] {
         func text(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self) }
         let n = typed.count
         // 先算出前缀最远能走到哪：改动点必须在它之前或正好在那里
@@ -1240,19 +1501,21 @@ public final class TypoCorrector {
             if i < n - 1 && typed[i] != typed[i + 1] {
                 var c = typed
                 c.swapAt(i, i + 1)
-                add(c, swapCost)
+                add(c, effectiveSwapCost(taps: taps, index: i, tuning: tuning))
             }
             if i < n {
                 let twice = (i > 0 && typed[i - 1] == typed[i]) || (i < n - 1 && typed[i + 1] == typed[i])
                 var c = typed
                 c.remove(at: i)
-                add(c, twice ? doubleCost : extraCost)
+                add(c, twice ? effectiveDoubleCost(taps: taps, index: i, tuning: tuning) : extraCost)
             }
-            let head = Array(typed[0..<i])
-            for ch in UInt8(97)...UInt8(122) where hasPrefix(sorted, prefix: text(head + [ch])) {
-                var c = typed
-                c.insert(ch, at: i)
-                add(c, missCost)
+            if allowInsert {
+                let head = Array(typed[0..<i])
+                for ch in UInt8(97)...UInt8(122) where hasPrefix(sorted, prefix: text(head + [ch])) {
+                    var c = typed
+                    c.insert(ch, at: i)
+                    add(c, missCost)
+                }
             }
         }
         return out.map { Partial(code: $0.key, ll: $0.value) }

@@ -403,8 +403,7 @@ public final class LanguageDictManager {
         var lastError: Error?
         var downloadedData: Data?
 
-        for urlStr in pack.urls {
-            guard let url = URL(string: urlStr) else { continue }
+        for url in DictionaryMirrorPolicy.sanitizedHTTPSURLs(pack.urls) {
             do {
                 let (data, resp) = try await session.data(from: url)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -412,12 +411,13 @@ public final class LanguageDictManager {
                     lastError = DictError.downloadFailed("HTTP \(code)")
                     continue
                 }
-                guard Int64(data.count) == pack.size else {
+                switch DictionaryMirrorPolicy.verify(data: data, expectedSize: pack.size, expectedSha256: pack.sha256) {
+                case .valid:
+                    break
+                case .sizeMismatch:
                     lastError = DictError.sizeMismatch
                     continue
-                }
-                let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                guard digest == pack.sha256 else {
+                case .sha256Mismatch:
                     lastError = DictError.checksumMismatch
                     continue
                 }
@@ -483,6 +483,44 @@ public final class LanguageDictManager {
         }
     }
 
+    /// 是否有离线内置基础词典（西班牙语提供轻量离线核心词典，未下载 50k 包或无 App Group 时自动兜底）
+    public static func hasBuiltInFallback(dictCode: String) -> Bool {
+        dictCode.lowercased() == SpanishDictionaryCore.dictCode
+    }
+
+    /// 获取当前可用的词典实例：优先返回已加载的按需下载 50k 词典；西班牙语未加载时回落到内置核心词典
+    public func effectiveLoadedDict(for dictCode: String) -> LoadedDict? {
+        lock.lock()
+        let dict = loadedDicts[dictCode]
+        lock.unlock()
+        if let dict { return dict }
+        if Self.hasBuiltInFallback(dictCode: dictCode) {
+            return SpanishDictionaryCore.builtInDict
+        }
+        return nil
+    }
+
+    /// 检查给定词是否属于目标语言的已知词条（已加载 50k 词典 + 西班牙语内置词典）
+    public func containsKnownWord(_ word: String, dictCode: String) -> Bool {
+        if dictCode.lowercased() == SpanishDictionaryCore.dictCode {
+            lock.lock()
+            let installed = loadedDicts[dictCode]
+            lock.unlock()
+            return SpanishDictionaryCore.isKnownWord(word, installedDict: installed)
+        }
+        guard let dict = effectiveLoadedDict(for: dictCode) else { return false }
+        let folded = Self.foldDiacritics(word)
+        guard !folded.isEmpty else { return false }
+        let pool: [DictEntry]
+        if folded.count == 1, let first = folded.first {
+            pool = dict.buckets1[first] ?? []
+        } else {
+            pool = dict.buckets2[String(folded.prefix(2))] ?? []
+        }
+        let lower = word.lowercased()
+        return pool.contains { $0.word.lowercased() == lower }
+    }
+
     public func complete(
         dictCode: String,
         prefix: String,
@@ -490,9 +528,7 @@ public final class LanguageDictManager {
         locale: Locale = Locale(identifier: "en_US"),
         learnedWords: [String] = []
     ) -> [String] {
-        lock.lock()
-        let dict = loadedDicts[dictCode]
-        lock.unlock()
+        let dict = effectiveLoadedDict(for: dictCode)
         return Self.completeFromDict(dict: dict, prefix: prefix, limit: limit, locale: locale, learnedWords: learnedWords)
     }
 

@@ -308,6 +308,14 @@ enum SettingsSearchCatalog {
 
         // MARK: 2. 词库与联想
         SearchableSettingItem(
+            id: "dictionaryManager",
+            category: .dictionary,
+            sectionTitle: "拼音词库",
+            title: "词库管理",
+            subtitle: "查看用户词库占用、编辑全拼/双拼自定义短语及管理外语与西班牙语词典",
+            keywords: "词库管理 词库 自定义短语 西班牙语 外语词典 userdb ckgl xbyy"
+        ),
+        SearchableSettingItem(
             id: "learnedWords",
             category: .dictionary,
             sectionTitle: "联想与短语",
@@ -362,6 +370,14 @@ enum SettingsSearchCatalog {
             title: "触摸习惯（邻键纠错）",
             subtitle: "查看或重置拼音打字落点偏移学习记录",
             keywords: "邻键纠错 拼写纠错 纠错 容错 落点 触摸习惯 typo jc"
+        ),
+        SearchableSettingItem(
+            id: "fastTypingCorrection",
+            category: .keys,
+            sectionTitle: "防误触",
+            title: "26 键快打纠错优化",
+            subtitle: "快速连打时优化双拇指打反、同键误连击挽救及空格防漏纠",
+            keywords: "快打 纠错 连击 打反 容错 26键 kdjc jc"
         ),
         SearchableSettingItem(
             id: "fuzzyZhChSh",

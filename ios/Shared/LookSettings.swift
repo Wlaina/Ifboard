@@ -95,6 +95,7 @@ private enum LookKey {
     static let quickPhrasesBridge = "ifboard.kb.quick_phrases_json"
     static let candidateFontSize = "ifboard.kb.candidate_font_size"
     static let candidateFontWeight = "ifboard.kb.candidate_font_weight"
+    static let fastTypingCorrection = "ifboard.kb.fast_typing_correction"
     static let fuzzyExactFirst = "ifboard.rime.fuzzy_exact_first"
     static let letterShape = "ifboard.theme.letter_key_shape"
     static let gridShape = "ifboard.theme.grid_key_shape"
@@ -239,6 +240,12 @@ extension SharedSettings {
         set { defaults.set(newValue.rawValue, forKey: LookKey.candidateFontWeight) }
     }
 
+    /// 26 键快打纠错优化（默认开）：支持快速交替打反/误连击挽救，以及快打空格直出防漏纠
+    var fastTypingCorrection: Bool {
+        get { flag(LookKey.fastTypingCorrection, true) }
+        set { defaults.set(newValue, forKey: LookKey.fastTypingCorrection) }
+    }
+
     /// 模糊音「原音优先」：开启后精准匹配所按拼音的词优先排在模糊音词前面（默认关）
     var fuzzyExactFirst: Bool {
         get { flag(LookKey.fuzzyExactFirst, false) }
@@ -377,6 +384,7 @@ extension SettingDescriptions {
     static let customEmailSuffixes = "每行一个自定义后缀（如 company.com），会自动排在最前面"
     static let candidateFontSize = "调整候选栏和展开候选网格里的字号（默认 20）"
     static let candidateFontWeight = "调整候选词的字体粗细"
+    static let fastTypingCorrection = "快速连打时放宽双拇指打反与同键误连击纠错，并在快打按空格前即时补算，减少漏纠（支持全拼与小鹤双拼）"
     static let fuzzyExactFirst = "开启后，模糊音候选不会抢占原音的首位（默认关闭）"
     static let keyFont = "换成系统字体后，粗细和样子跟手机一致"
     static let keyMargin = "键盘总高度不变，间距大了按键就小一点"

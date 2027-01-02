@@ -96,7 +96,7 @@ struct LanguageLayoutsView: View {
                         Label("当前签名未启用 App Group（共享空间）", systemImage: "info.circle")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(AppTheme.amber)
-                        Text("通过免费账号自签安装时，主 App 无法把下载的外语词典传给键盘扩展，因此已回落为无外语词典模式。你依然可以添加并切换全部语言布局正常打字（英语仍可使用系统拼写与自学习补全）。")
+                        Text("通过免费账号自签安装时，主 App 无法把下载的 50k 外语词典传给键盘扩展。你依然可以添加并切换全部语言布局正常打字（英语使用系统词典，西班牙语已内置基础重音与高频词典及系统西语辅助）。")
                             .font(.caption)
                             .foregroundStyle(Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -167,18 +167,30 @@ struct LanguageLayoutsView: View {
         let pack = LanguageDictManager.packs[dictCode]
         let installed = LanguageDictManager.isInstalled(dictCode: dictCode, in: dictDir)
         let isBusy = downloadingCodes.contains(dictCode)
+        let hasBuiltIn = LanguageDictManager.hasBuiltInFallback(dictCode: dictCode)
 
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(lang?.zhName ?? dictCode)
-                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 6) {
+                    Text(lang?.zhName ?? dictCode)
+                        .font(.subheadline.weight(.medium))
+                    if hasBuiltIn {
+                        StatusPillBadge(
+                            text: installed ? "50k 完整" : "内置基础",
+                            tint: AppTheme.sage,
+                            background: AppTheme.sageSoft
+                        )
+                    }
+                }
                 if installed {
                     let sz = LanguageDictManager.installedSize(dictCode: dictCode, in: dictDir)
-                    Text("已下载（\(LanguageDictManager.formatSize(sz))）")
+                    Text("已下载 50k 词典（\(LanguageDictManager.formatSize(sz))）")
                         .font(.caption)
                         .foregroundStyle(AppTheme.sage)
                 } else if let pack {
-                    Text("未下载（约 \(LanguageDictManager.formatSize(pack.size))）")
+                    Text(hasBuiltIn
+                         ? "已内置基础西语词典 · 可选下载 50k 完整包（约 \(LanguageDictManager.formatSize(pack.size))）"
+                         : "未下载（约 \(LanguageDictManager.formatSize(pack.size))）")
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
                 }
