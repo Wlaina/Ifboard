@@ -3,7 +3,10 @@ import UIKit
 
 protocol ClipboardPanelViewDelegate: AnyObject {
     func clipboardPanel(_ panel: ClipboardPanelView, didPasteText text: String)
+    func clipboardPanel(_ panel: ClipboardPanelView, didPasteAndDeleteText text: String, id: String)
     func clipboardPanel(_ panel: ClipboardPanelView, didCopyImageData data: Data)
+    func clipboardPanel(_ panel: ClipboardPanelView, didCopyAndDeleteImageData data: Data, id: String)
+    func clipboardPanelDidTapQuickPhrases(_ panel: ClipboardPanelView)
     func clipboardPanel(_ panel: ClipboardPanelView, showToast message: String)
     func clipboardPanelDidRequestSync(_ panel: ClipboardPanelView)
     func clipboardPanelDidUpdatePairing(_ panel: ClipboardPanelView)
@@ -49,6 +52,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     // 顶栏控件
     private let headerBar = UIView()
     private let titleLabel = UILabel()
+    private let quickPhraseButton = UIButton(type: .system)
     private let syncChipButton = UIButton(type: .system)
     private let pairButton = UIButton(type: .system)
     private let listeningSwitch = UISwitch()
@@ -193,6 +197,14 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerBar.addSubview(titleLabel)
 
+        quickPhraseButton.setTitle("常用语", for: .normal)
+        quickPhraseButton.titleLabel?.font = GboardFont.font(ofSize: 11, weight: .medium)
+        quickPhraseButton.layer.cornerRadius = 10
+        quickPhraseButton.contentEdgeInsets = UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+        quickPhraseButton.translatesAutoresizingMaskIntoConstraints = false
+        quickPhraseButton.addTarget(self, action: #selector(handleQuickPhraseTap), for: .touchUpInside)
+        headerBar.addSubview(quickPhraseButton)
+
         syncChipButton.titleLabel?.font = GboardFont.font(ofSize: 11, weight: .medium)
         syncChipButton.layer.cornerRadius = 10
         syncChipButton.contentEdgeInsets = UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
@@ -230,7 +242,11 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
             titleLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 12),
             titleLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
-            syncChipButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+            quickPhraseButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+            quickPhraseButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            quickPhraseButton.heightAnchor.constraint(equalToConstant: 22),
+
+            syncChipButton.leadingAnchor.constraint(equalTo: quickPhraseButton.trailingAnchor, constant: 6),
             syncChipButton.trailingAnchor.constraint(lessThanOrEqualTo: pairButton.leadingAnchor, constant: -4),
             syncChipButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             syncChipButton.heightAnchor.constraint(equalToConstant: 22),
@@ -474,6 +490,8 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     private func applyTheme() {
         let theme = KeyStyle.theme(isDark)
         titleLabel.textColor = theme.keyText
+        quickPhraseButton.backgroundColor = theme.surfaceContainerHigh
+        quickPhraseButton.setTitleColor(theme.keyText, for: .normal)
         pairButton.tintColor = theme.keyText
         clearButton.tintColor = theme.keyText
         listeningSwitch.onTintColor = theme.genericActiveBackground
@@ -542,6 +560,11 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
     // MARK: 顶栏事件
 
+    @objc private func handleQuickPhraseTap() {
+        delegate?.clipboardPanelDidTriggerHaptic(self)
+        delegate?.clipboardPanelDidTapQuickPhrases(self)
+    }
+
     @objc private func handleSyncChipTap() {
         delegate?.clipboardPanelDidTriggerHaptic(self)
         if !ClipSyncManager.shared.isPaired {
@@ -608,9 +631,15 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         preview.numberOfLines = 2
         actionStackView.addArrangedSubview(preview)
 
+        let pasteAndDeleteBtn = makeOverlayButton(
+            title: item.isImage ? "复制并删除" : "粘贴并删除",
+            highlighted: true,
+            theme: theme,
+            action: #selector(handleMenuPasteAndDelete)
+        )
         let pinBtn = makeOverlayButton(
             title: item.pinned ? "取消固定" : "固定",
-            highlighted: true,
+            highlighted: false,
             theme: theme,
             action: #selector(handleMenuTogglePin)
         )
@@ -626,6 +655,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
             theme: theme,
             action: #selector(dismissActionOverlay)
         )
+        actionStackView.addArrangedSubview(pasteAndDeleteBtn)
         actionStackView.addArrangedSubview(pinBtn)
         actionStackView.addArrangedSubview(delBtn)
         actionStackView.addArrangedSubview(cancelBtn)
@@ -699,6 +729,24 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         }) { _ in
             self.actionDimView.isHidden = true
             self.menuTargetItem = nil
+        }
+    }
+
+    @objc private func handleMenuPasteAndDelete() {
+        guard let item = menuTargetItem else { return }
+        dismissActionOverlay()
+        if item.isImage {
+            guard let data = ClipboardStore.shared.imageData(for: item) else {
+                delegate?.clipboardPanel(self, showToast: "图片读取失败")
+                return
+            }
+            ClipboardStore.shared.delete(id: item.id)
+            reloadData()
+            delegate?.clipboardPanel(self, didCopyAndDeleteImageData: data, id: item.id)
+        } else {
+            let text = ClipboardStore.shared.consumeText(id: item.id) ?? item.text
+            reloadData()
+            delegate?.clipboardPanel(self, didPasteAndDeleteText: text, id: item.id)
         }
     }
 

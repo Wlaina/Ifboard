@@ -343,6 +343,13 @@ struct ContentView: View {
             } else {
                 navPath = [.category(route)]
             }
+        } else if host == "quickphrase" || path.hasPrefix("/quickphrase") {
+            let route = CategoryRoute(.dictionary, highlightSettingId: "quickPhrases")
+            if isPad {
+                selectedPadRoute = .category(route)
+            } else {
+                navPath = [.category(route)]
+            }
         } else if host == "keyboard" || path.hasPrefix("/keyboard") {
             if isPad {
                 selectedPadRoute = .category(CategoryRoute(.keys))
@@ -360,6 +367,7 @@ struct ContentView: View {
         case .active:
             if SettingsBridge.shared.sync() {
                 applyBridgedPersonalCompletionsToDisk()
+                applyBridgedQuickPhrasesToDisk()
             }
             store.reload()
             clipSyncVM.reload()
@@ -405,6 +413,13 @@ struct ContentView: View {
         if WordLearner.readManualText(in: dir) != bridged {
             try? WordLearner.shared.writeManualText(bridged, in: dir)
         }
+    }
+
+    private func applyBridgedQuickPhrasesToDisk() {
+        guard !SharedSettings.shared.isAppGroupAvailable,
+              let bridged = SharedSettings.shared.quickPhrasesBridgeJSON,
+              let data = bridged.data(using: .utf8) else { return }
+        QuickPhraseStore.shared.importJSONData(data)
     }
 
     private func seedPersonalCompletionsBridgeIfNeeded() {

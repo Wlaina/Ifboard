@@ -277,6 +277,7 @@ enum KeyboardLayout {
         swapSymbolNumber: Bool = false,
         splitKeyShape: SplitKeyShape = .follow,
         compactEnglish: Bool = false,
+        useChinesePunct: Bool = false,
         metrics: KeyboardMetrics = KeyboardLayoutMetrics.metrics(isLandscape: false, heightScalePercent: 100)
     ) -> [Key] {
         guard width > 0 else { return [] }
@@ -296,6 +297,7 @@ enum KeyboardLayout {
                 splitSymbolNumber: splitSymbolNumber,
                 swapSymbolNumber: swapSymbolNumber,
                 splitKeyShape: splitKeyShape,
+                useChinesePunct: useChinesePunct,
                 metrics: metrics
             )
             return isBoardLayer ? keys.map(withWubiName) : keys
@@ -310,6 +312,7 @@ enum KeyboardLayout {
                 showLangSwitchKey: showLangSwitchKey,
                 customLetterRows: customLetterRows,
                 useSemicolonOnL: useSemicolonOnL,
+                useChinesePunct: useChinesePunct,
                 metrics: metrics
             )
             return isBoardLayer ? keys.map(withWubiName) : keys
@@ -666,10 +669,12 @@ enum KeyboardLayout {
             standardBottomRow(bottomRowIndex)
 
         case .symbols1:
-            // GboardSymbolKeyboard.Page1
+            // GboardSymbolKeyboard.Page1（开启符号键盘中文标点且处于中文标点态时自动映射为中文全角标点）
             let r0 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
-            let r1 = ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"]
-            let r2 = ["、", "“", "”", ":", ";", "!", "?"]
+            let r1 = SymbolChinesePunctuationPolicy.mappedRow(["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"], useChinese: useChinesePunct)
+            let r2 = SymbolChinesePunctuationPolicy.mappedRow(["、", "“", "”", ":", ";", "!", "?"], useChinese: useChinesePunct)
+            let commaSym = SymbolChinesePunctuationPolicy.mappedSymbol(",", useChinese: useChinesePunct)
+            let periodSym = SymbolChinesePunctuationPolicy.mappedSymbol(".", useChinese: useChinesePunct)
             placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 0)
             placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 1)
             var row2: [Spec] = [Spec(kind: .layer(.symbols2, label: "=\\<"), weight: 0.15, variant: .alternative, textSize: 19.5)]
@@ -678,18 +683,20 @@ enum KeyboardLayout {
             placeRow(row2, row: 2)
             placeRow([
                 Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
-                Spec(kind: .commit(","), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .commit(commaSym), weight: 0.10, variant: .alternative, textSize: 26),
                 Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10, variant: .normal),
                 Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13),
-                Spec(kind: .commit("."), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .commit(periodSym), weight: 0.10, variant: .alternative, textSize: 26),
                 Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
             ], row: 3)
 
         case .symbols2:
             // GboardSymbolKeyboard.Page2
-            let r0 = ["~", "`", "|", "•", "√", "π", "÷", "×", "*", "§"]
+            let r0 = SymbolChinesePunctuationPolicy.mappedRow(["~", "`", "|", "•", "√", "π", "÷", "×", "*", "§"], useChinese: useChinesePunct)
             let r1 = ["£", "¢", "€", "¥", "^", "°", "=", "「", "」", "\\"]
-            let r2 = ["%", "‘", "’", "™", "✓", "[", "]"]
+            let r2 = SymbolChinesePunctuationPolicy.mappedRow(["%", "‘", "’", "™", "✓", "[", "]"], useChinese: useChinesePunct)
+            let ltSym = SymbolChinesePunctuationPolicy.mappedSymbol("<", useChinese: useChinesePunct)
+            let gtSym = SymbolChinesePunctuationPolicy.mappedSymbol(">", useChinese: useChinesePunct)
             placeRow(r0.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 0)
             placeRow(r1.map { Spec(kind: .commit($0), weight: 0.10, variant: .normal, textSize: 26.8) }, row: 1)
             var row2: [Spec] = [Spec(kind: .layer(.symbols1, label: "?123"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5)]
@@ -698,10 +705,10 @@ enum KeyboardLayout {
             placeRow(row2, row: 2)
             placeRow([
                 Spec(kind: .layer(.letters, label: "返回"), weight: 0.15, variant: .alternative, isPill: true, textSize: 19.5),
-                Spec(kind: .commit("<"), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .commit(ltSym), weight: 0.10, variant: .alternative, textSize: 26),
                 Spec(kind: .layer(.numbers, label: "1234", isDigitGrid: true), weight: 0.10, variant: .normal),
                 Spec(kind: .space, weight: 0.40, variant: .normal, textSize: 13),
-                Spec(kind: .commit(">"), weight: 0.10, variant: .alternative, textSize: 26),
+                Spec(kind: .commit(gtSym), weight: 0.10, variant: .alternative, textSize: 26),
                 Spec(kind: .ret, weight: 0.15, variant: .accent, isPill: true),
             ], row: 3)
 
@@ -790,6 +797,7 @@ enum KeyboardLayout {
         showLangSwitchKey: Bool,
         customLetterRows: [[(letter: String, swipe: String)]]?,
         useSemicolonOnL: Bool,
+        useChinesePunct: Bool = false,
         metrics: KeyboardMetrics
     ) -> [Key] {
         typealias Pair = (letter: String, swipe: String)
@@ -829,7 +837,9 @@ enum KeyboardLayout {
             let first = layer == .symbols1
             let texts: [[String]] = (first
                 ? ["1234567890", "@#$_&-+()/", "、“”:;!?,."]
-                : ["~`|•√π÷×*§", "£¢€¥^°=「」\\", "%‘’™✓[]<>"]).map { line in line.map { String($0) } }
+                : ["~`|•√π÷×*§", "£¢€¥^°=「」\\", "%‘’™✓[]<>"]).map { line in
+                    SymbolChinesePunctuationPolicy.mappedRow(line.map { String($0) }, useChinese: useChinesePunct)
+                }
             func signs(_ list: [String]) -> [Spec] {
                 list.map { Spec(kind: .commit($0), weight: 1, variant: .normal, textSize: 25) }
             }
@@ -914,6 +924,7 @@ enum KeyboardLayout {
         splitSymbolNumber: Bool = false,
         swapSymbolNumber: Bool = false,
         splitKeyShape: SplitKeyShape = .follow,
+        useChinesePunct: Bool = false,
         metrics: KeyboardMetrics
     ) -> [Key] {
         let isNumbers = (layer == .numbers)
@@ -1112,10 +1123,12 @@ enum KeyboardLayout {
         case .symbols1:
             let r0L = ["1", "2", "3", "4", "5"]
             let r0R = ["6", "7", "8", "9", "0"]
-            let r1L = ["@", "#", "$", "_", "&"]
-            let r1R = ["-", "+", "(", ")", "/"]
-            let r2L = ["、", "“", "”", ":"]
-            let r2R = [";", "!", "?"]
+            let r1L = SymbolChinesePunctuationPolicy.mappedRow(["@", "#", "$", "_", "&"], useChinese: useChinesePunct)
+            let r1R = SymbolChinesePunctuationPolicy.mappedRow(["-", "+", "(", ")", "/"], useChinese: useChinesePunct)
+            let r2L = SymbolChinesePunctuationPolicy.mappedRow(["、", "“", "”", ":"], useChinese: useChinesePunct)
+            let r2R = SymbolChinesePunctuationPolicy.mappedRow([";", "!", "?"], useChinese: useChinesePunct)
+            let commaSym = SymbolChinesePunctuationPolicy.mappedSymbol(",", useChinese: useChinesePunct)
+            let periodSym = SymbolChinesePunctuationPolicy.mappedSymbol(".", useChinese: useChinesePunct)
             placeHalf(r0L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: false, startWeight: 0)
             placeHalf(r0R.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: true, startWeight: 0)
             placeHalf(r1L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 1, isRight: false, startWeight: 0)
@@ -1133,18 +1146,20 @@ enum KeyboardLayout {
             ], row: 3, isRight: false, startWeight: 0)
             placeHalf([
                 Spec(kind: .space, weight: 0.44, variant: .normal, textSize: 12),
-                Spec(kind: .commit(","), weight: 0.12, variant: .alternative, textSize: 22),
-                Spec(kind: .commit("."), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .commit(commaSym), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .commit(periodSym), weight: 0.12, variant: .alternative, textSize: 22),
                 Spec(kind: .ret, weight: 0.32, variant: .accent, isPill: true),
             ], row: 3, isRight: true, startWeight: 0)
 
         case .symbols2:
-            let r0L = ["~", "`", "|", "•", "√"]
+            let r0L = SymbolChinesePunctuationPolicy.mappedRow(["~", "`", "|", "•", "√"], useChinese: useChinesePunct)
             let r0R = ["π", "÷", "×", "*", "§"]
             let r1L = ["£", "¢", "€", "¥", "^"]
             let r1R = ["°", "=", "「", "」", "\\"]
             let r2L = ["%", "‘", "’", "™"]
-            let r2R = ["✓", "[", "]"]
+            let r2R = SymbolChinesePunctuationPolicy.mappedRow(["✓", "[", "]"], useChinese: useChinesePunct)
+            let ltSym = SymbolChinesePunctuationPolicy.mappedSymbol("<", useChinese: useChinesePunct)
+            let gtSym = SymbolChinesePunctuationPolicy.mappedSymbol(">", useChinese: useChinesePunct)
             placeHalf(r0L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: false, startWeight: 0)
             placeHalf(r0R.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 0, isRight: true, startWeight: 0)
             placeHalf(r1L.map { Spec(kind: .commit($0), weight: 0.20, variant: .normal, textSize: 23) }, row: 1, isRight: false, startWeight: 0)
@@ -1162,8 +1177,8 @@ enum KeyboardLayout {
             ], row: 3, isRight: false, startWeight: 0)
             placeHalf([
                 Spec(kind: .space, weight: 0.44, variant: .normal, textSize: 12),
-                Spec(kind: .commit("<"), weight: 0.12, variant: .alternative, textSize: 22),
-                Spec(kind: .commit(">"), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .commit(ltSym), weight: 0.12, variant: .alternative, textSize: 22),
+                Spec(kind: .commit(gtSym), weight: 0.12, variant: .alternative, textSize: 22),
                 Spec(kind: .ret, weight: 0.32, variant: .accent, isPill: true),
             ], row: 3, isRight: true, startWeight: 0)
 

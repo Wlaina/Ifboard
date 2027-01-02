@@ -105,6 +105,7 @@ struct MenuTilesView: View {
         Tile(id: "a:AutoSpace", name: "「. ,」后加空格"),
         Tile(id: "a:FloatingKeyboard", name: "单手模式"),
         Tile(id: "a:TextEditing", name: "文本编辑"),
+        Tile(id: "a:QuickPhrase", name: "常用语"),
         Tile(id: "a:Transfer", name: "传输文件"),
         Tile(id: "a:ClipSync", name: "剪贴板同步"),
         Tile(id: "f:rime-traditionalization", name: "简体 / 繁体"),

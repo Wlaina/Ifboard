@@ -242,6 +242,7 @@ public enum BackupPolicy {
         "ifboard.od.cid_used",
         "ifboard.od.account",
         "ifboard.kb.personal_completions_text",
+        "ifboard.kb.quick_phrases_json",
     ]
 
     /// 同步方式、中转地址、WebDAV 账号与 OneDrive 应用 ID 需与本机钥匙串密码/令牌匹配，恢复备份时作为一整组处理（对齐安卓 `PrefsBackup.syncKeys`）
@@ -297,12 +298,19 @@ public enum BackupPolicy {
         return filtered
     }
 
-    /// 生成符合规格 D 的备份文件名：`<平台>-<设备名简称>-<yyyyMMdd-HHmm>.zip`
+    /// 判断是否为受支持的备份文件名（明文 `.zip` 或加密 `.ifbbackup`）
+    public static func isBackupFileName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return !lower.hasSuffix("/") && (lower.hasSuffix(".zip") || lower.hasSuffix(".\(EncryptedBackupEnvelope.fileExtension)"))
+    }
+
+    /// 生成符合规格 D 的备份文件名：`<平台>-<设备名简称>-<yyyyMMdd-HHmm>.zip`（加密时为 `.ifbbackup`）
     public static func makeBackupFileName(
         platform: String,
         deviceName: String,
         date: Date = Date(),
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        encrypted: Bool = false
     ) -> String {
         let shortPlat = sanitizeToken(platform, fallback: "ios", maxLen: 12).lowercased()
         let shortDev = sanitizeToken(deviceName, fallback: "device", maxLen: 18)
@@ -310,7 +318,8 @@ public enum BackupPolicy {
         df.locale = Locale(identifier: "en_US_POSIX")
         df.timeZone = timeZone
         df.dateFormat = "yyyyMMdd-HHmm"
-        return "\(shortPlat)-\(shortDev)-\(df.string(from: date)).zip"
+        let ext = encrypted ? EncryptedBackupEnvelope.fileExtension : "zip"
+        return "\(shortPlat)-\(shortDev)-\(df.string(from: date)).\(ext)"
     }
 
     public static func devicePrefix(platform: String, deviceName: String) -> String {
@@ -319,14 +328,14 @@ public enum BackupPolicy {
         return "\(shortPlat)-\(shortDev)-"
     }
 
-    /// 找出同一台设备超出 `maxKeep`（默认 3 份）应删除的旧备份文件名
+    /// 找出同一台设备超出 `maxKeep`（默认 3 份）应删除的旧备份文件名（明文 `.zip` 与加密 `.ifbbackup` 统一计数）
     public static func filesToPrune(
         allNames: [String],
         devicePrefix: String,
         maxKeep: Int = maxCloudBackupsPerDevice
     ) -> [String] {
         let matching = allNames
-            .filter { $0.hasPrefix(devicePrefix) && $0.hasSuffix(".zip") }
+            .filter { $0.hasPrefix(devicePrefix) && isBackupFileName($0) }
             .sorted(by: >) // yyyyMMdd-HHmm 字典倒序即时间倒序
         guard matching.count > maxKeep else { return [] }
         return Array(matching.dropFirst(maxKeep))

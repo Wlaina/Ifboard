@@ -88,6 +88,11 @@ private enum LookKey {
     static let splitSymbolNumberKey = "ifboard.kb.split_symbol_number_key"
     static let swapSymbolNumberKey = "ifboard.kb.swap_symbol_number_key"
     static let splitKeyShape = "ifboard.theme.split_key_shape"
+    static let symbolKeyOpensPicker = "ifboard.kb.symbol_key_opens_picker"
+    static let symbolChinesePunctuation = "ifboard.kb.symbol_chinese_punct"
+    static let emailSuffixEnabled = "ifboard.kb.email_suffix_enabled"
+    static let customEmailSuffixes = "ifboard.kb.custom_email_suffixes"
+    static let quickPhrasesBridge = "ifboard.kb.quick_phrases_json"
     static let candidateFontSize = "ifboard.kb.candidate_font_size"
     static let candidateFontWeight = "ifboard.kb.candidate_font_weight"
     static let fuzzyExactFirst = "ifboard.rime.fuzzy_exact_first"
@@ -184,6 +189,42 @@ extension SharedSettings {
     var splitKeyShape: SplitKeyShape {
         get { choice(LookKey.splitKeyShape, .follow) }
         set { defaults.set(newValue.rawValue, forKey: LookKey.splitKeyShape) }
+    }
+
+    /// 点「?123」或拆分后的「符」键时，直接打开分类符号面板（默认关，保持老用户经典两页符号键盘）
+    var symbolKeyOpensPicker: Bool {
+        get { flag(LookKey.symbolKeyOpensPicker, false) }
+        set { defaults.set(newValue, forKey: LookKey.symbolKeyOpensPicker) }
+    }
+
+    /// 符号键盘中文标点：中文模式且未开英文标点时，符号页常用标点自动切换为中文标点（默认关）
+    var symbolChinesePunctuation: Bool {
+        get { flag(LookKey.symbolChinesePunctuation, false) }
+        set { defaults.set(newValue, forKey: LookKey.symbolChinesePunctuation) }
+    }
+
+    /// 输入 `@` 后在候选栏提示常见邮箱后缀（默认开）
+    var emailSuffixEnabled: Bool {
+        get { flag(LookKey.emailSuffixEnabled, true) }
+        set { defaults.set(newValue, forKey: LookKey.emailSuffixEnabled) }
+    }
+
+    /// 用户自定义邮箱后缀列表原文（每行一个，优先排在内置常见后缀之前）
+    var customEmailSuffixes: String {
+        get { defaults.string(forKey: LookKey.customEmailSuffixes) ?? "" }
+        set { defaults.set(newValue, forKey: LookKey.customEmailSuffixes) }
+    }
+
+    /// 无 App Group 时经钥匙串桥（`SettingsBridge`）在主 App 与键盘之间同步 `quick_phrases.json`
+    var quickPhrasesBridgeJSON: String? {
+        get { defaults.string(forKey: LookKey.quickPhrasesBridge) }
+        set {
+            if let newValue, newValue.utf8.count <= QuickPhraseStore.bridgeMaxBytes {
+                defaults.set(newValue, forKey: LookKey.quickPhrasesBridge)
+            } else if newValue == nil {
+                defaults.removeObject(forKey: LookKey.quickPhrasesBridge)
+            }
+        }
     }
 
     /// 候选词字号（默认 20pt，范围 14...28pt）
@@ -330,6 +371,10 @@ extension SettingDescriptions {
     static let splitSymbolNumberKey = "把左下角的「?123」拆成「符」和「123」两个键，点一下直接进符号页或九宫格数字（iPad 系统排法保持原样）"
     static let swapSymbolNumberKey = "默认左边「符」、右边「123」，打开后互换位置"
     static let splitKeyShape = "控制拆分后的「符」和「123」的圆角样子，可选胶囊、仅左圆或仅外侧底角圆"
+    static let symbolKeyOpensPicker = "打开后，点「?123」或「符」直接进分类符号面板（含中文标点、英文、括号、数学等，底栏可随时切回 123 数字键盘）"
+    static let symbolChinesePunctuation = "中文输入且未开英文标点时，符号键盘里的逗号、句号、冒号、分号、括号等自动换为中文标点"
+    static let emailSuffixEnabled = "输入 @ 后在候选栏提示 @qq.com、@163.com、@gmail.com 等常用邮箱后缀，一键补全"
+    static let customEmailSuffixes = "每行一个自定义后缀（如 company.com），会自动排在最前面"
     static let candidateFontSize = "调整候选栏和展开候选网格里的字号（默认 20）"
     static let candidateFontWeight = "调整候选词的字体粗细"
     static let fuzzyExactFirst = "开启后，模糊音候选不会抢占原音的首位（默认关闭）"

@@ -332,6 +332,22 @@ enum SettingsSearchCatalog {
             keywords: "语法 模型 整句 长句 万象 下载 yf mx"
         ),
         SearchableSettingItem(
+            id: "quickPhrases",
+            category: .dictionary,
+            sectionTitle: "联想与短语",
+            title: "常用语",
+            subtitle: "添加多行常用回复、地址或模板，支持排序并在键盘里一键输入",
+            keywords: "常用语 短语 模板 多行 排序 快捷回复 cyy dy"
+        ),
+        SearchableSettingItem(
+            id: "emailSuffix",
+            category: .dictionary,
+            sectionTitle: "联想与短语",
+            title: "邮箱后缀",
+            subtitle: "输入 @ 自动提示常见及自定义邮箱后缀",
+            keywords: "邮箱 后缀 邮件 email @ qq 163 gmail outlook icloud yx hz"
+        ),
+        SearchableSettingItem(
             id: "personalCompletions",
             category: .dictionary,
             sectionTitle: "联想与短语",
@@ -1072,8 +1088,8 @@ enum SettingsSearchCatalog {
             category: .backup,
             sectionTitle: "备份与恢复",
             title: "备份与恢复",
-            subtitle: "导出/导入本地 .zip，或备份到当前主同步的 _backups/（每台设备留 3 份）",
-            keywords: "备份 恢复 导出 导入 云端备份 zip backup bf hf"
+            subtitle: "支持明文 .zip 与加密 .ifbbackup 本地/云端备份，及扫码搬设置",
+            keywords: "备份 恢复 导出 导入 云端备份 加密 密码 扫码 搬设置 迁移 二维码 zip ifbbackup backup bf hf jm sm bsz"
         ),
         SearchableSettingItem(
             id: "oneClickCheck",
@@ -1236,6 +1252,22 @@ enum SettingsSearchCatalog {
             title: "「符」「123」形状",
             subtitle: "跟随圆角、胶囊形、仅左圆或仅外侧底角圆",
             keywords: "符号 数字 形状 仅左圆 外侧底角圆 胶囊 xz jzy"
+        ),
+        SearchableSettingItem(
+            id: "symbolKeyOpensPicker",
+            category: .keyStyle,
+            sectionTitle: "符号键与数字键",
+            title: "点「?123」或「符」打开分类符号面板",
+            subtitle: "直接打开含中文标点、英文、括号、数学等分类的符号面板",
+            keywords: "符号 面板 分类 ?123 符 开关 fh mb fl"
+        ),
+        SearchableSettingItem(
+            id: "symbolChinesePunctuation",
+            category: .keyStyle,
+            sectionTitle: "符号键与数字键",
+            title: "符号键盘中文标点",
+            subtitle: "中文模式下符号页自动切换为中文全角标点",
+            keywords: "中文 标点 符号 全角 逗号 句号 括号 zw bd fh"
         ),
         SearchableSettingItem(
             id: "keyHorizontalMargin",

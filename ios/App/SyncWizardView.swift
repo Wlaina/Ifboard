@@ -582,6 +582,7 @@ struct SyncWizardView: View {
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var vm: SyncWizardViewModel
+    @State private var showQRScanner = false
 
     init(
         isOnboarding: Bool,
@@ -640,6 +641,14 @@ struct SyncWizardView: View {
             }
         }
         .tint(AppTheme.brand)
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerSheetView(
+                title: "扫描配对二维码",
+                hint: "将其他设备 Ifboard 显示的配对二维码置于框内"
+            ) { scanned in
+                handleScannedInvite(scanned)
+            }
+        }
         .onDisappear {
             vm.cancelAndCleanup()
         }
@@ -813,6 +822,11 @@ struct SyncWizardView: View {
                     .warmCardRow()
 
                 HStack(spacing: 10) {
+                    Button("扫码填入") {
+                        showQRScanner = true
+                    }
+                    .buttonStyle(.bordered)
+
                     Button("从剪贴板粘贴") {
                         vm.pasteJoinInvite()
                     }
@@ -1335,6 +1349,12 @@ struct SyncWizardView: View {
                 .warmCardRow()
 
                 if let invite = vm.currentInviteText {
+                    QRCodeCardView(
+                        payload: invite,
+                        caption: "用另一台设备的 Ifboard 扫描此二维码即可直接填入配对信息"
+                    )
+                    .warmCardRow()
+
                     VStack(alignment: .leading, spacing: 6) {
                         Text(invite.contains("@") ? "完整配对信息（配对码@中转地址）" : "本机配对码")
                             .font(.caption)
@@ -1388,5 +1408,14 @@ struct SyncWizardView: View {
             }
         }
         .warmFormStyle()
+    }
+
+    private func handleScannedInvite(_ scanned: String) {
+        if case .syncInvite(let parsed) = SyncQRPayload.parse(scanned) {
+            vm.joinInviteInput = SyncInvite.format(code: parsed.code, relay: parsed.relay)
+            vm.joinError = nil
+        } else {
+            vm.joinError = "未识别到有效的配对二维码（需包含配对码或「配对码@中转地址」）"
+        }
     }
 }

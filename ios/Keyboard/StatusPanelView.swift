@@ -19,6 +19,7 @@ struct StatusTileItem: Equatable {
         case schema = "f:rime-schema"
         case dictSync = "a:DictSync"
         case textEditing = "a:TextEditing"
+        case quickPhrase = "a:QuickPhrase"
     }
 
     enum Icon: Equatable {
@@ -1088,6 +1089,12 @@ final class StatusPanelView: UIView, UICollectionViewDataSource, UICollectionVie
                 kind: .textEditing,
                 label: "文本编辑",
                 icon: .material(.cursorMove),
+                active: false
+            ),
+            StatusTileItem(
+                kind: .quickPhrase,
+                label: "常用语",
+                icon: .text("常"),
                 active: false
             ),
         ]

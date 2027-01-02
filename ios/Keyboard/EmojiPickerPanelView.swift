@@ -9,6 +9,7 @@ struct PickerTabDescriptor: Equatable {
 protocol EmojiPickerPanelViewDelegate: AnyObject {
     func emojiPicker(_ panel: EmojiPickerPanelView, didCommit text: String)
     func emojiPickerDidTapBack(_ panel: EmojiPickerPanelView)
+    func emojiPickerDidTapNumbers(_ panel: EmojiPickerPanelView)
     func emojiPickerDidTapSpace(_ panel: EmojiPickerPanelView)
     func emojiPickerDidTapBackspace(_ panel: EmojiPickerPanelView, isRepeat: Bool)
     func emojiPicker(_ panel: EmojiPickerPanelView, didUpdateTabs tabs: [PickerTabDescriptor], activeIndex: Int)
@@ -56,8 +57,11 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
     private let emojiTabButton = PickerBottomKeyButton()
     private let emoticonTabButton = PickerBottomKeyButton()
     private let symbolTabButton = PickerBottomKeyButton()
+    private let numbersButton = PickerBottomKeyButton()
     private let spaceButton = PickerBottomKeyButton()
     private let backspaceButton = PickerBottomKeyButton()
+    private var spaceLeadingToSymbolConstraint: NSLayoutConstraint?
+    private var spaceLeadingToNumbersConstraint: NSLayoutConstraint?
 
     private var backspaceRepeatTimer: Timer?
     private var backspaceLongPressTimer: Timer?
@@ -126,17 +130,23 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
         emojiTabButton.addTarget(self, action: #selector(handleEmojiModeTap), for: .touchUpInside)
         emoticonTabButton.addTarget(self, action: #selector(handleEmoticonModeTap), for: .touchUpInside)
         symbolTabButton.addTarget(self, action: #selector(handleSymbolModeTap), for: .touchUpInside)
+        numbersButton.addTarget(self, action: #selector(handleNumbersTap), for: .touchUpInside)
         spaceButton.addTarget(self, action: #selector(handleSpaceTap), for: .touchUpInside)
 
         // 退格键支持按下即删 + 300ms 后 55ms 连删
         backspaceButton.addTarget(self, action: #selector(handleBackspaceDown), for: .touchDown)
         backspaceButton.addTarget(self, action: #selector(handleBackspaceUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
 
-        let buttons = [backButton, emojiTabButton, emoticonTabButton, symbolTabButton, spaceButton, backspaceButton]
+        let buttons = [backButton, emojiTabButton, emoticonTabButton, symbolTabButton, numbersButton, spaceButton, backspaceButton]
         for b in buttons {
             b.translatesAutoresizingMaskIntoConstraints = false
             bottomBar.addSubview(b)
         }
+        numbersButton.isHidden = true
+        let spaceToSymbol = spaceButton.leadingAnchor.constraint(equalTo: symbolTabButton.trailingAnchor, constant: 5)
+        let spaceToNumbers = spaceButton.leadingAnchor.constraint(equalTo: numbersButton.trailingAnchor, constant: 5)
+        spaceLeadingToSymbolConstraint = spaceToSymbol
+        spaceLeadingToNumbersConstraint = spaceToNumbers
 
         NSLayoutConstraint.activate([
             bottomBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
@@ -157,24 +167,29 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
             emojiTabButton.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 5),
             emojiTabButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
             emojiTabButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
-            emojiTabButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.13, constant: -4),
+            emojiTabButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.12, constant: -4),
 
             emoticonTabButton.leadingAnchor.constraint(equalTo: emojiTabButton.trailingAnchor, constant: 5),
             emoticonTabButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
             emoticonTabButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
-            emoticonTabButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.14, constant: -4),
+            emoticonTabButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.13, constant: -4),
 
             symbolTabButton.leadingAnchor.constraint(equalTo: emoticonTabButton.trailingAnchor, constant: 5),
             symbolTabButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
             symbolTabButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
-            symbolTabButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.13, constant: -4),
+            symbolTabButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.12, constant: -4),
+
+            numbersButton.leadingAnchor.constraint(equalTo: symbolTabButton.trailingAnchor, constant: 5),
+            numbersButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
+            numbersButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
+            numbersButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.12, constant: -4),
 
             backspaceButton.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
             backspaceButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
             backspaceButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
             backspaceButton.widthAnchor.constraint(equalTo: bottomBar.widthAnchor, multiplier: 0.15, constant: -4),
 
-            spaceButton.leadingAnchor.constraint(equalTo: symbolTabButton.trailingAnchor, constant: 5),
+            spaceToSymbol,
             spaceButton.trailingAnchor.constraint(equalTo: backspaceButton.leadingAnchor, constant: -5),
             spaceButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
             spaceButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
@@ -444,6 +459,11 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
         switchMode(.symbol)
     }
 
+    @objc private func handleNumbersTap() {
+        delegate?.emojiPickerDidTriggerHaptic(self)
+        delegate?.emojiPickerDidTapNumbers(self)
+    }
+
     @objc private func handleSpaceTap() {
         delegate?.emojiPickerDidTriggerHaptic(self)
         delegate?.emojiPickerDidTapSpace(self)
@@ -488,6 +508,11 @@ final class EmojiPickerPanelView: UIView, UICollectionViewDataSource, UICollecti
         emojiTabButton.configure(text: nil, icon: .sentimentSatisfied, isPill: false, active: mode == .emoji, alternative: false, theme: theme)
         emoticonTabButton.configure(text: ":-)", icon: nil, isPill: false, active: mode == .emoticon, alternative: false, theme: theme)
         symbolTabButton.configure(text: "符号", icon: nil, isPill: false, active: mode == .symbol, alternative: false, theme: theme)
+        let showNumbers = (mode == .symbol)
+        numbersButton.isHidden = !showNumbers
+        spaceLeadingToSymbolConstraint?.isActive = !showNumbers
+        spaceLeadingToNumbersConstraint?.isActive = showNumbers
+        numbersButton.configure(text: "123", icon: nil, isPill: false, active: false, alternative: true, theme: theme)
         spaceButton.configure(text: nil, icon: .spaceBar, isPill: false, active: false, alternative: false, theme: theme)
         backspaceButton.configure(text: nil, icon: .backspace, isPill: false, active: false, alternative: true, theme: theme)
     }

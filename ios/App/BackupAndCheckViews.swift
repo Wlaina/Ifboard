@@ -2,9 +2,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 供 SwiftUI `.fileExporter` 导出的 ZIP 备份文档
+/// 供 SwiftUI `.fileExporter` 导出的备份文档（支持明文 `.zip` 与加密 `.ifbbackup`）
 struct ZipBackupFileDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.zip] }
+    static var readableContentTypes: [UTType] { [.zip, .data] }
     var data: Data
 
     init(data: Data) {
@@ -23,6 +23,10 @@ struct ZipBackupFileDocument: FileDocument {
 struct CloudBackupItem: Identifiable, Equatable {
     var id: String { fileName }
     let fileName: String
+
+    var isEncryptedFileName: Bool {
+        fileName.lowercased().hasSuffix(".\(EncryptedBackupEnvelope.fileExtension)")
+    }
 }
 
 enum BackupServiceError: Error, LocalizedError {
@@ -30,6 +34,7 @@ enum BackupServiceError: Error, LocalizedError {
     case cloudUnavailable
     case emptyArchive
     case downloadFailed
+    case passwordRequired
 
     var errorDescription: String? {
         switch self {
@@ -41,6 +46,8 @@ enum BackupServiceError: Error, LocalizedError {
             return "备份包里没有可恢复的设置或词库内容。"
         case .downloadFailed:
             return "下载云端备份失败，请检查网络后重试。"
+        case .passwordRequired:
+            return "这是一份加密备份，请输入备份密码后恢复。"
         }
     }
 }
@@ -64,7 +71,7 @@ enum BackupService {
         ClipSyncManager.shared.rawSystemDeviceName
     }
 
-    static func buildBackupArchive() throws -> (fileName: String, data: Data, itemCount: Int) {
+    static func buildBackupArchive(password: String? = nil) throws -> (fileName: String, data: Data, itemCount: Int, encrypted: Bool) {
         let s = SharedSettings.shared
         let rimeDir = s.rimeUserDataDirectory()
         var entries: [SimpleZipArchive.Entry] = []
@@ -81,6 +88,12 @@ enum BackupService {
             if let data = try? Data(contentsOf: url), !data.isEmpty {
                 entries.append(SimpleZipArchive.Entry(path: "rime/\(name)", data: data))
             }
+        }
+
+        // 2b. 常用语（支持多行与顺序）
+        QuickPhraseStore.shared.reloadIfChanged()
+        if let qpData = try? Data(contentsOf: QuickPhraseStore.shared.fileURL), !qpData.isEmpty {
+            entries.append(SimpleZipArchive.Entry(path: QuickPhraseStore.fileName, data: qpData))
         }
 
         // 3. 本机导出的中文词库快照（sync/<self>/*.userdb.txt），不包含 installation.yaml
@@ -106,11 +119,34 @@ enum BackupService {
         entries.append(SimpleZipArchive.Entry(path: "manifest.json", data: manifestData))
 
         let zipData = SimpleZipArchive.pack(entries)
-        let fileName = BackupPolicy.makeBackupFileName(platform: platformTag, deviceName: deviceShortName)
-        return (fileName, zipData, entries.count)
+        let pwd = password?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let payloadData: Data
+        let isEncrypted: Bool
+        if !pwd.isEmpty {
+            payloadData = try EncryptedBackupEnvelope.encrypt(plainData: zipData, password: pwd)
+            isEncrypted = true
+        } else {
+            payloadData = zipData
+            isEncrypted = false
+        }
+        let fileName = BackupPolicy.makeBackupFileName(
+            platform: platformTag,
+            deviceName: deviceShortName,
+            encrypted: isEncrypted
+        )
+        return (fileName, payloadData, entries.count, isEncrypted)
     }
 
-    static func restoreBackupArchive(_ zipData: Data) throws -> String {
+    static func restoreBackupArchive(_ rawData: Data, password: String? = nil) throws -> String {
+        // 先在内存中完成解密与解包校验；密码错误或文件损坏绝不修改任何本地文件与用户库
+        let zipData: Data
+        if EncryptedBackupEnvelope.isEncrypted(rawData) {
+            let pwd = password?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !pwd.isEmpty else { throw BackupServiceError.passwordRequired }
+            zipData = try EncryptedBackupEnvelope.decrypt(encryptedData: rawData, password: pwd)
+        } else {
+            zipData = rawData
+        }
         let entries = try SimpleZipArchive.unpack(zipData)
         guard !entries.isEmpty else { throw BackupServiceError.emptyArchive }
 
@@ -122,6 +158,7 @@ enum BackupService {
         var restoredPrefs = 0
         var restoredFiles = 0
         var restoredUserDbs = 0
+        var restoredQuickPhrases = false
 
         let hasLocalSyncCreds = OneDriveClient.shared.isLoggedIn
             || (PairingKeychain.shared.loadString(for: .webDavPassword)?.isEmpty == false)
@@ -130,6 +167,15 @@ enum BackupService {
             if entry.path == "prefs.json" {
                 if let obj = try? JSONSerialization.jsonObject(with: entry.data, options: []) as? [String: Any] {
                     restoredPrefs = s.applyBackupPreferences(obj, hasLocalSyncCredentials: hasLocalSyncCreds)
+                }
+            } else if entry.path == QuickPhraseStore.fileName {
+                if QuickPhraseStore.shared.importJSONData(entry.data) {
+                    restoredQuickPhrases = true
+                } else if !QuickPhraseStore.shared.allItems().isEmpty {
+                    restoredQuickPhrases = true
+                }
+                if !s.isAppGroupAvailable, let json = QuickPhraseStore.shared.exportJSONString() {
+                    s.quickPhrasesBridgeJSON = json
                 }
             } else if entry.path.hasPrefix("rime/") {
                 let name = String(entry.path.dropFirst("rime/".count))
@@ -148,7 +194,7 @@ enum BackupService {
             }
         }
 
-        guard restoredPrefs > 0 || restoredFiles > 0 || restoredUserDbs > 0 else {
+        guard restoredPrefs > 0 || restoredFiles > 0 || restoredUserDbs > 0 || restoredQuickPhrases else {
             throw BackupServiceError.emptyArchive
         }
 
@@ -157,14 +203,15 @@ enum BackupService {
         s.rimeDataReloadToken += 1
         SettingsBridge.shared.sync()
 
-        return "已恢复 \(restoredPrefs) 项设置、\(restoredFiles) 个词条/短语文件、\(restoredUserDbs) 份词库快照。本机设备号与账号凭证已保留；下次同步前会询问以云端还是以备份为准。"
+        let qpNote = restoredQuickPhrases ? "、常用语" : ""
+        return "已恢复 \(restoredPrefs) 项设置、\(restoredFiles) 个词条/短语文件、\(restoredUserDbs) 份词库快照\(qpNote)。本机设备号与账号凭证已保留；下次同步前会询问以云端还是以备份为准。"
     }
 
-    static func backupToCloud() async throws -> String {
+    static func backupToCloud(password: String? = nil) async throws -> String {
         guard let handle = RimeDictSyncManager.shared.activePrimaryBackupHandle() else {
             throw BackupServiceError.cloudUnavailable
         }
-        let built = try buildBackupArchive()
+        let built = try buildBackupArchive(password: password)
         if built.data.count > BackupPolicy.maxCloudBackupBytes {
             let mb = Double(built.data.count) / (1024.0 * 1024.0)
             throw BackupServiceError.exceedsCloudLimit(actualMB: mb)
@@ -172,7 +219,8 @@ enum BackupService {
         let dirPath = "\(RimeSyncLayout.normalizedBaseDir(handle.baseDir))/\(BackupPolicy.cloudBackupsDirName)"
         try await handle.store.mkcol(dirPath)
         let remotePath = "\(dirPath)/\(built.fileName)"
-        try await handle.store.put(remotePath, data: built.data, contentType: "application/zip")
+        let mime = built.encrypted ? "application/octet-stream" : "application/zip"
+        try await handle.store.put(remotePath, data: built.data, contentType: mime)
 
         // 每台设备最多留 3 份，自动清理多余旧备份
         let prefix = BackupPolicy.devicePrefix(platform: platformTag, deviceName: deviceShortName)
@@ -182,7 +230,8 @@ enum BackupService {
             try? await handle.deletePath("\(dirPath)/\(oldName)")
         }
         let sizeText = LanguageDictManager.formatSize(Int64(built.data.count))
-        return "已备份到 \(handle.label)：\(built.fileName)（\(sizeText)）"
+        let encTag = built.encrypted ? "（已加密）" : ""
+        return "已备份到 \(handle.label)：\(built.fileName)（\(sizeText)）\(encTag)"
     }
 
     static func listCloudBackups() async throws -> (label: String, items: [CloudBackupItem]) {
@@ -191,14 +240,14 @@ enum BackupService {
         }
         let dirPath = "\(RimeSyncLayout.normalizedBaseDir(handle.baseDir))/\(BackupPolicy.cloudBackupsDirName)"
         let entries = (try? await handle.store.list(dirPath)) ?? []
-        let zips = entries
-            .filter { !$0.hasSuffix("/") && $0.hasSuffix(".zip") }
+        let files = entries
+            .filter { BackupPolicy.isBackupFileName($0) }
             .sorted(by: >)
             .map { CloudBackupItem(fileName: $0) }
-        return (handle.label, zips)
+        return (handle.label, files)
     }
 
-    static func restoreFromCloud(fileName: String) async throws -> String {
+    static func downloadCloudBackup(fileName: String) async throws -> Data {
         guard let handle = RimeDictSyncManager.shared.activePrimaryBackupHandle() else {
             throw BackupServiceError.cloudUnavailable
         }
@@ -207,7 +256,12 @@ enum BackupService {
         guard let data = try await handle.store.get(remotePath), !data.isEmpty else {
             throw BackupServiceError.downloadFailed
         }
-        return try restoreBackupArchive(data)
+        return data
+    }
+
+    static func restoreFromCloud(fileName: String, password: String? = nil) async throws -> String {
+        let data = try await downloadCloudBackup(fileName: fileName)
+        return try restoreBackupArchive(data, password: password)
     }
 }
 
@@ -218,8 +272,19 @@ struct BackupRestoreView: View {
 
     @State private var exportDocument: ZipBackupFileDocument?
     @State private var exportFileName: String = "ifboard-backup.zip"
+    @State private var exportIsEncrypted: Bool = false
     @State private var showExporter = false
     @State private var showImporter = false
+
+    // 备份加密密码（仅存于内存）
+    @State private var encryptBackup: Bool = false
+    @State private var backupPassword: String = ""
+    @State private var backupPasswordConfirm: String = ""
+    @State private var pendingEncryptedRestore: PendingEncryptedRestore?
+
+    // 扫码搬设置（基于既有 BackupPolicy 安全过滤，iOS 端互通）
+    @State private var transferQRPayload: SettingsTransferPayload.EncodedResult?
+    @State private var showTransferScanner: Bool = false
 
     @State private var isCloudBusy = false
     @State private var cloudBackups: [CloudBackupItem] = []
@@ -228,27 +293,54 @@ struct BackupRestoreView: View {
     @State private var errorMessage: String?
     @State private var pendingRestoreCloudItem: CloudBackupItem?
 
+    private struct PendingEncryptedRestore: Identifiable {
+        let id = UUID()
+        let label: String
+        let data: Data
+    }
+
     var body: some View {
         Form {
+            Section {
+                Toggle("用密码加密本次备份", isOn: $encryptBackup)
+                    .warmCardRow()
+
+                if encryptBackup {
+                    SecureField("设置备份密码（至少 4 位）", text: $backupPassword)
+                        .textContentType(.newPassword)
+                        .warmCardRow()
+                    SecureField("再次输入备份密码", text: $backupPasswordConfirm)
+                        .textContentType(.newPassword)
+                        .warmCardRow()
+                }
+            } header: {
+                Text("备份加密（可选）")
+            } footer: {
+                Text("开启后会用 PBKDF2-SHA256 + AES-256-GCM 加密备份包（.ifbbackup），本地导出和云端备份均生效；恢复时需输入同一密码，密码错误不会改动本机任何数据。")
+            }
+
             Section {
                 Button {
                     startLocalExport()
                 } label: {
-                    Label("导出到本地文件（.zip）", systemImage: "square.and.arrow.up")
-                        .font(.body.weight(.medium))
+                    Label(
+                        encryptBackup ? "导出加密备份（.ifbbackup）" : "导出到本地文件（.zip）",
+                        systemImage: encryptBackup ? "lock.doc" : "square.and.arrow.up"
+                    )
+                    .font(.body.weight(.medium))
                 }
                 .warmCardRow()
 
                 Button {
                     showImporter = true
                 } label: {
-                    Label("从本地文件导入恢复", systemImage: "square.and.arrow.down")
+                    Label("从本地文件导入恢复（支持 .zip / .ifbbackup）", systemImage: "square.and.arrow.down")
                 }
                 .warmCardRow()
             } header: {
                 Text("本地备份")
             } footer: {
-                Text("导出与导入标准 .zip 备份包。导入后会保留本机设备号、配对密钥与账号密码，并清空同步进度以免旧内容盖掉云端新数据。")
+                Text("支持标准 .zip 与加密 .ifbbackup 备份包。导入后会保留本机设备号、配对密钥与账号密码，并清空同步进度以免旧内容盖掉云端新数据。")
             }
 
             Section {
@@ -282,11 +374,20 @@ struct BackupRestoreView: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.fileName)
-                                        .font(.system(.subheadline, design: .monospaced))
-                                        .foregroundStyle(Color.primary)
-                                        .lineLimit(1)
-                                    Text("点击从 \(cloudBackendLabel) 恢复此备份")
+                                    HStack(spacing: 4) {
+                                        if item.isEncryptedFileName {
+                                            Image(systemName: "lock.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(AppTheme.brand)
+                                        }
+                                        Text(item.fileName)
+                                            .font(.system(.subheadline, design: .monospaced))
+                                            .foregroundStyle(Color.primary)
+                                            .lineLimit(1)
+                                    }
+                                    Text(item.isEncryptedFileName
+                                         ? "加密备份 · 点击从 \(cloudBackendLabel) 恢复"
+                                         : "点击从 \(cloudBackendLabel) 恢复此备份")
                                         .font(.caption2)
                                         .foregroundStyle(Color.secondary)
                                 }
@@ -329,9 +430,61 @@ struct BackupRestoreView: View {
                 }
             }
 
+            Section {
+                Button {
+                    generateTransferPayload()
+                } label: {
+                    Label("生成本机设置二维码", systemImage: "qrcode")
+                }
+                .warmCardRow()
+
+                if let transfer = transferQRPayload {
+                    if transfer.fitsInQRCode {
+                        QRCodeCardView(
+                            payload: transfer.payload,
+                            caption: "已打包 \(transfer.keyCount) 项安全设置（不含密钥、密码与设备号），用另一台 iOS 设备扫描即可搬设置"
+                        )
+                        .warmCardRow()
+                    } else {
+                        Text("当前设置项较多（\(transfer.keyCount) 项，超出单个二维码安全容量），请复制迁移码或改用本地备份。")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                            .warmCardRow()
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = transfer.payload
+                        ClipSyncManager.shared.noteSelfPasteboardWrite()
+                        statusMessage = "已复制设置迁移码（\(transfer.keyCount) 项设置）"
+                        errorMessage = nil
+                    } label: {
+                        Label("复制设置迁移码", systemImage: "doc.on.doc")
+                    }
+                    .warmCardRow()
+                }
+
+                Button {
+                    showTransferScanner = true
+                } label: {
+                    Label("扫码接收设置", systemImage: "qrcode.viewfinder")
+                }
+                .warmCardRow()
+
+                Button {
+                    importTransferPayloadFromPasteboard()
+                } label: {
+                    Label("从剪贴板粘贴迁移码", systemImage: "doc.on.clipboard")
+                }
+                .warmCardRow()
+            } header: {
+                Text("扫码搬设置（iOS 设备间）")
+            } footer: {
+                Text("只搬运键盘外观、手感、手势与输入偏好，绝不包含设备号、配对密钥或账号密码；若本机已配好同步会完整保留本机同步配置。词库与常用语请使用上方备份包迁移。")
+            }
+
             Section("备份包含与排除说明") {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("• 包含：个人设置、个人补全词条、屏蔽词表、自定义短语、触摸习惯模型、本机学到的词与词库快照。")
+                    Text("• 包含：个人设置、常用语、个人补全词条、屏蔽词表、自定义短语、触摸习惯模型、本机学到的词与词库快照。")
                     Text("• 不带：本机设备号、同步进度记录、配对密钥、WebDAV 密码、OneDrive 登录令牌、可重新下载的语言词典。")
                 }
                 .font(.caption)
@@ -346,7 +499,7 @@ struct BackupRestoreView: View {
         .fileExporter(
             isPresented: $showExporter,
             document: exportDocument,
-            contentType: .zip,
+            contentType: exportIsEncrypted ? .data : .zip,
             defaultFilename: exportFileName
         ) { result in
             switch result {
@@ -359,10 +512,32 @@ struct BackupRestoreView: View {
         }
         .fileImporter(
             isPresented: $showImporter,
-            allowedContentTypes: [.zip],
+            allowedContentTypes: [.zip, .data],
             allowsMultipleSelection: false
         ) { result in
             handleLocalImport(result)
+        }
+        .sheet(item: $pendingEncryptedRestore) { pending in
+            BackupPasswordPromptSheet(label: pending.label) { password in
+                do {
+                    let summary = try BackupService.restoreBackupArchive(pending.data, password: password)
+                    errorMessage = nil
+                    statusMessage = summary
+                    pendingEncryptedRestore = nil
+                    onRestored()
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }
+        }
+        .sheet(isPresented: $showTransferScanner) {
+            QRScannerSheetView(
+                title: "扫码接收设置",
+                hint: "扫描另一台 iOS 设备生成的 Ifboard 设置二维码"
+            ) { scanned in
+                applySettingsTransferPayload(scanned)
+            }
         }
         .confirmationDialog(
             "确认从此云端备份恢复？",
@@ -385,11 +560,27 @@ struct BackupRestoreView: View {
         }
     }
 
+    private func validatedExportPassword() -> String? {
+        guard encryptBackup else { return "" }
+        let pwd = backupPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard pwd.count >= 4 else {
+            errorMessage = "加密备份密码至少需要 4 位。"
+            return nil
+        }
+        guard pwd == backupPasswordConfirm.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            errorMessage = "两次输入的备份密码不一致。"
+            return nil
+        }
+        return pwd
+    }
+
     private func startLocalExport() {
+        guard let pwd = validatedExportPassword() else { return }
         do {
-            let built = try BackupService.buildBackupArchive()
+            let built = try BackupService.buildBackupArchive(password: pwd.isEmpty ? nil : pwd)
             exportDocument = ZipBackupFileDocument(data: built.data)
             exportFileName = built.fileName
+            exportIsEncrypted = built.encrypted
             errorMessage = nil
             showExporter = true
         } catch {
@@ -407,6 +598,11 @@ struct BackupRestoreView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
                 let data = try Data(contentsOf: url)
+                if EncryptedBackupEnvelope.isEncrypted(data) {
+                    errorMessage = nil
+                    pendingEncryptedRestore = PendingEncryptedRestore(label: url.lastPathComponent, data: data)
+                    return
+                }
                 let summary = try BackupService.restoreBackupArchive(data)
                 errorMessage = nil
                 statusMessage = summary
@@ -419,12 +615,14 @@ struct BackupRestoreView: View {
 
     private func startCloudBackup() {
         guard !isCloudBusy else { return }
+        guard let pwd = validatedExportPassword() else { return }
         isCloudBusy = true
         errorMessage = nil
-        statusMessage = "正在打包并上传备份到云端…"
+        statusMessage = encryptBackup ? "正在加密并上传备份到云端…" : "正在打包并上传备份到云端…"
+        let effectivePwd = pwd.isEmpty ? nil : pwd
         Task {
             do {
-                let summary = try await BackupService.backupToCloud()
+                let summary = try await BackupService.backupToCloud(password: effectivePwd)
                 let listRes = try? await BackupService.listCloudBackups()
                 await MainActor.run {
                     self.isCloudBusy = false
@@ -471,10 +669,19 @@ struct BackupRestoreView: View {
         guard !isCloudBusy else { return }
         isCloudBusy = true
         errorMessage = nil
-        statusMessage = "正在从云端下载并恢复 \(item.fileName)…"
+        statusMessage = "正在从云端下载 \(item.fileName)…"
         Task {
             do {
-                let summary = try await BackupService.restoreFromCloud(fileName: item.fileName)
+                let data = try await BackupService.downloadCloudBackup(fileName: item.fileName)
+                if EncryptedBackupEnvelope.isEncrypted(data) {
+                    await MainActor.run {
+                        self.isCloudBusy = false
+                        self.statusMessage = nil
+                        self.pendingEncryptedRestore = PendingEncryptedRestore(label: item.fileName, data: data)
+                    }
+                    return
+                }
+                let summary = try BackupService.restoreBackupArchive(data)
                 await MainActor.run {
                     self.isCloudBusy = false
                     self.statusMessage = summary
@@ -485,6 +692,94 @@ struct BackupRestoreView: View {
                     self.isCloudBusy = false
                     self.statusMessage = nil
                     self.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func generateTransferPayload() {
+        do {
+            let encoded = try SettingsTransferPayload.encode(rawPrefs: SharedSettings.shared.exportBackupPreferences())
+            transferQRPayload = encoded
+            errorMessage = nil
+            statusMessage = "已生成设置迁移信息（\(encoded.keyCount) 项）"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func importTransferPayloadFromPasteboard() {
+        guard let raw = UIPasteboard.general.string, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            errorMessage = "剪贴板里没有设置迁移码。"
+            return
+        }
+        applySettingsTransferPayload(raw)
+    }
+
+    private func applySettingsTransferPayload(_ raw: String) {
+        guard let prefs = SettingsTransferPayload.decode(raw), !prefs.isEmpty else {
+            errorMessage = "未识别到有效的 Ifboard 设置迁移码或二维码。"
+            return
+        }
+        let hasLocalSyncCreds = OneDriveClient.shared.isLoggedIn
+            || (PairingKeychain.shared.loadString(for: .webDavPassword)?.isEmpty == false)
+        let applied = SharedSettings.shared.applyBackupPreferences(prefs, hasLocalSyncCredentials: hasLocalSyncCreds)
+        SettingsBridge.shared.sync()
+        errorMessage = nil
+        statusMessage = "已接收并应用 \(applied) 项设置（本机设备号、密钥与现有同步配置已保留）。"
+        onRestored()
+    }
+}
+
+/// 恢复加密备份时的密码输入弹窗（解密失败原地报错，绝不修改本地数据）
+private struct BackupPasswordPromptSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let label: String
+    let onSubmit: (String) -> String?
+
+    @State private var password: String = ""
+    @State private var errorText: String?
+
+    var body: some View {
+        CompatNavigationStack {
+            Form {
+                Section {
+                    Text("备份文件「\(label)」已加密，请输入备份时设置的密码。")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                        .warmCardRow()
+
+                    SecureField("输入备份密码", text: $password)
+                        .warmCardRow()
+
+                    if let err = errorText {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .warmCardRow()
+                    }
+                } header: {
+                    Text("解密备份")
+                } footer: {
+                    Text("密码校验完全在内存中完成，密码错误不会改动本机任何设置或词库。")
+                }
+            }
+            .warmFormStyle()
+            .navigationTitle("输入备份密码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("解密并恢复") {
+                        if let err = onSubmit(password) {
+                            errorText = err
+                        } else {
+                            dismiss()
+                        }
+                    }
+                    .disabled(password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

@@ -331,6 +331,21 @@ public final class ClipboardStore {
         }
     }
 
+    /// 原子「粘贴并删除」：取出条目文本（或图片数据）并立即从剪贴板历史中删除该条目
+    @discardableResult
+    public func consumeText(id: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        reloadIfChangedLocked(nowMs: Self.nowMs())
+        guard let idx = items.firstIndex(where: { $0.id == id && !$0.isImage }) else { return nil }
+        let removed = items.remove(at: idx)
+        if removed.pinned {
+            updatePinsLocked { $0.setUnpinned(removed.text, deleted: true, nowMs: Self.nowMs()) }
+        }
+        saveLocked()
+        return removed.text
+    }
+
     // MARK: 固定条目同步
 
     private var pinsFileURL: URL { storageDir.appendingPathComponent("clipboard_pins.json") }

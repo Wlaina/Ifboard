@@ -118,6 +118,10 @@ final class SettingsStore: ObservableObject {
     @Published var splitSymbolNumberKey: Bool { didSet { settings.splitSymbolNumberKey = splitSymbolNumberKey } }
     @Published var swapSymbolNumberKey: Bool { didSet { settings.swapSymbolNumberKey = swapSymbolNumberKey } }
     @Published var splitKeyShape: SplitKeyShape { didSet { settings.splitKeyShape = splitKeyShape } }
+    @Published var symbolKeyOpensPicker: Bool { didSet { settings.symbolKeyOpensPicker = symbolKeyOpensPicker } }
+    @Published var symbolChinesePunctuation: Bool { didSet { settings.symbolChinesePunctuation = symbolChinesePunctuation } }
+    @Published var emailSuffixEnabled: Bool { didSet { settings.emailSuffixEnabled = emailSuffixEnabled } }
+    @Published var customEmailSuffixes: String { didSet { settings.customEmailSuffixes = customEmailSuffixes } }
     @Published var candidateFontSize: Int { didSet { settings.candidateFontSize = candidateFontSize } }
     @Published var candidateFontWeight: CandidateFontWeight { didSet { settings.candidateFontWeight = candidateFontWeight } }
     @Published var keyFont: KeyFontChoice { didSet { settings.keyFont = keyFont } }
@@ -331,6 +335,10 @@ final class SettingsStore: ObservableObject {
         splitSymbolNumberKey = settings.splitSymbolNumberKey
         swapSymbolNumberKey = settings.swapSymbolNumberKey
         splitKeyShape = settings.splitKeyShape
+        symbolKeyOpensPicker = settings.symbolKeyOpensPicker
+        symbolChinesePunctuation = settings.symbolChinesePunctuation
+        emailSuffixEnabled = settings.emailSuffixEnabled
+        customEmailSuffixes = settings.customEmailSuffixes
         candidateFontSize = settings.candidateFontSize
         candidateFontWeight = settings.candidateFontWeight
         keyFont = settings.keyFont
@@ -482,6 +490,10 @@ final class SettingsStore: ObservableObject {
         splitSymbolNumberKey = settings.splitSymbolNumberKey
         swapSymbolNumberKey = settings.swapSymbolNumberKey
         splitKeyShape = settings.splitKeyShape
+        symbolKeyOpensPicker = settings.symbolKeyOpensPicker
+        symbolChinesePunctuation = settings.symbolChinesePunctuation
+        emailSuffixEnabled = settings.emailSuffixEnabled
+        customEmailSuffixes = settings.customEmailSuffixes
         candidateFontSize = settings.candidateFontSize
         candidateFontWeight = settings.candidateFontWeight
         keyFont = settings.keyFont

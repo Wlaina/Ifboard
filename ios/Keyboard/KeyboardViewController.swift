@@ -12,6 +12,7 @@ final class KeyboardViewController: UIInputViewController,
                                     CandidateGridViewDelegate,
                                     StatusPanelViewDelegate,
                                     ClipboardPanelViewDelegate,
+                                    QuickPhrasePanelViewDelegate,
                                     EmojiPickerPanelViewDelegate,
                                     TextEditingPanelViewDelegate,
                                     TranslatePanelViewDelegate,
@@ -35,6 +36,7 @@ final class KeyboardViewController: UIInputViewController,
     // 免得每次弹出都白搭几百个视图。「IfLoaded」用来访问已经建好的，不会触发创建
     private var statusPanelIfLoaded: StatusPanelView?
     private var clipboardPanelIfLoaded: ClipboardPanelView?
+    private var quickPhrasePanelIfLoaded: QuickPhrasePanelView?
     private var emojiPickerPanelIfLoaded: EmojiPickerPanelView?
     private var textEditingPanelIfLoaded: TextEditingPanelView?
     private var statusPanel: StatusPanelView {
@@ -53,6 +55,15 @@ final class KeyboardViewController: UIInputViewController,
         p.delegate = self
         p.isDark = keyboard.isDark
         p.hasFullAccess = hasFullAccess
+        installOverlayPanel(p)
+        return p
+    }
+    private var quickPhrasePanel: QuickPhrasePanelView {
+        if let p = quickPhrasePanelIfLoaded { return p }
+        let p = QuickPhrasePanelView()
+        quickPhrasePanelIfLoaded = p
+        p.delegate = self
+        p.isDark = keyboard.isDark
         installOverlayPanel(p)
         return p
     }
@@ -147,9 +158,12 @@ final class KeyboardViewController: UIInputViewController,
     private var isGridExpanded = false
     private var isStatusPanelOpen = false
     private var isClipboardPanelOpen = false
+    private var isQuickPhrasePanelOpen = false
     private var isEmojiPanelOpen = false
     private var isTextEditingPanelOpen = false
     private var isTranslatePanelOpen = false
+    private var isShowingEmailSuffixCandidates = false
+    private var currentMarkedPreedit = ""
     private var passwordNumberRowCollapsed = false
 
     private struct ThemeSignature: Equatable {
@@ -579,6 +593,7 @@ final class KeyboardViewController: UIInputViewController,
         borderBeam.stop()
         ClipSyncManager.shared.onKeyboardWillDisappear()
         keyboard.cancelAllInteractions()
+        quickPhrasePanelIfLoaded?.hideOverlays()
         emojiPickerPanelIfLoaded?.cancelInteractions()
         textEditingPanelIfLoaded?.cancelInteractions()
         undoMenuPopup.dismiss(animated: false)
@@ -745,6 +760,7 @@ final class KeyboardViewController: UIInputViewController,
               SharedSettings.shared.clipboardSuggestionEnabled,
               !isStatusPanelOpen,
               !isClipboardPanelOpen,
+              !isQuickPhrasePanelOpen,
               !isEmojiPanelOpen,
               !isTextEditingPanelOpen,
               !isComposingCached else {
@@ -806,6 +822,9 @@ final class KeyboardViewController: UIInputViewController,
         keyboard.splitSymbolNumber = s.splitSymbolNumberKey
         keyboard.swapSymbolNumber = s.swapSymbolNumberKey
         keyboard.splitKeyShape = s.splitKeyShape
+        keyboard.symbolKeyOpensPicker = s.symbolKeyOpensPicker
+        keyboard.symbolChinesePunctuation = s.symbolChinesePunctuation
+        keyboard.rimeAsciiPunct = s.rimeAsciiPunct
         keyboard.splitTwins = s.splitTwins
         if GboardFont.use(s.keyFont) { keyboard.fontDidChange() }
         if KeyStyle.applyCandidateFont(size: s.candidateFontSize, weight: s.candidateFontWeight) {
@@ -1135,6 +1154,26 @@ final class KeyboardViewController: UIInputViewController,
         englishSuggestionProvider.cancelPending()
         activeEnglishSuggestionPrefix = nil
         candidateBar.clearEnglishSuggestions()
+        clearEmailSuffixCandidatesIfNeeded()
+    }
+
+    private func clearEmailSuffixCandidatesIfNeeded() {
+        guard isShowingEmailSuffixCandidates else { return }
+        isShowingEmailSuffixCandidates = false
+        if !isComposingCached {
+            candidateBar.updateCandidates([], hasMore: false, resetScroll: true)
+        }
+    }
+
+    /// 无 App Group 时把钥匙串桥接过来的常用语落盘，再刷新本地存储
+    private func refreshQuickPhrasesFromStorage() {
+        if !SharedSettings.shared.isAppGroupAvailable,
+           let bridged = SharedSettings.shared.quickPhrasesBridgeJSON,
+           let data = bridged.data(using: .utf8) {
+            QuickPhraseStore.shared.importJSONData(data)
+        } else {
+            QuickPhraseStore.shared.reloadIfChanged()
+        }
     }
 
     /// 同步并重载个人补全词条（无 App Group 时先从钥匙串桥落盘，再立即检查文件变化，不受 30 秒冷却限制）
@@ -1165,6 +1204,7 @@ final class KeyboardViewController: UIInputViewController,
               !isTranslatePanelOpen,
               !isStatusPanelOpen,
               !isClipboardPanelOpen,
+              !isQuickPhrasePanelOpen,
               !isEmojiPanelOpen,
               !isTextEditingPanelOpen,
               glideAltWord == nil,
@@ -1177,6 +1217,34 @@ final class KeyboardViewController: UIInputViewController,
         let before = proxy.documentContextBeforeInput ?? ""
         let after = proxy.documentContextAfterInput
         let selected = proxy.selectedText
+
+        // 邮箱后缀补全（中英文模式与邮箱框通用）：刚输入 `@` 或 `@域名前缀` 时在候选栏展示可滚动常用后缀
+        let afterIsEmailTailChar: Bool = {
+            guard let ch = after?.first else { return false }
+            return ch.isLetter || ch.isNumber || ch == "." || ch == "-"
+        }()
+        if SharedSettings.shared.emailSuffixEnabled,
+           (selected?.isEmpty ?? true),
+           !afterIsEmailTailChar,
+           let emailMatch = EmailSuffixPolicy.match(
+               beforeCursor: before,
+               customText: SharedSettings.shared.customEmailSuffixes,
+               limit: 8
+           ) {
+            englishSuggestionProvider.cancelPending()
+            activeEnglishSuggestionPrefix = nil
+            candidateBar.clearEnglishSuggestions()
+            let items = emailMatch.suggestions.map {
+                CandidateDisplayItem(
+                    text: $0.displayText,
+                    source: .emailSuffix(replaceLength: $0.replaceLength, replacement: $0.replacement)
+                )
+            }
+            isShowingEmailSuffixCandidates = true
+            candidateBar.updateCandidates(items, hasMore: false, resetScroll: true)
+            return
+        }
+        clearEmailSuffixCandidatesIfNeeded()
 
         // 0. 邮箱/网址/搜索框或关闭自动更正的输入框：不跑系统拼写纠错，但仍提示个人补全词条（快捷短语）
         if !cachedEditorAllowsEnglishSuggestions {
@@ -1353,6 +1421,7 @@ final class KeyboardViewController: UIInputViewController,
                   !self.isTranslatePanelOpen,
                   !self.isStatusPanelOpen,
                   !self.isClipboardPanelOpen,
+                  !self.isQuickPhrasePanelOpen,
                   !self.isEmojiPanelOpen,
                   !self.isTextEditingPanelOpen,
                   self.glideAltWord == nil,
@@ -1392,6 +1461,7 @@ final class KeyboardViewController: UIInputViewController,
         if candidateGrid.isDark != dark { candidateGrid.isDark = dark }
         if let p = statusPanelIfLoaded, p.isDark != dark { p.isDark = dark }
         if let p = clipboardPanelIfLoaded, p.isDark != dark { p.isDark = dark }
+        if let p = quickPhrasePanelIfLoaded, p.isDark != dark { p.isDark = dark }
         if let p = emojiPickerPanelIfLoaded, p.isDark != dark { p.isDark = dark }
         if let p = textEditingPanelIfLoaded, p.isDark != dark { p.isDark = dark }
         if translatePanel.isDark != dark { translatePanel.isDark = dark }
@@ -1403,6 +1473,7 @@ final class KeyboardViewController: UIInputViewController,
             candidateGrid.refreshTheme()
             statusPanelIfLoaded?.refreshTheme()
             clipboardPanelIfLoaded?.refreshTheme()
+            quickPhrasePanelIfLoaded?.refreshTheme()
             emojiPickerPanelIfLoaded?.refreshTheme()
             textEditingPanelIfLoaded?.refreshTheme()
             translatePanel.refreshTheme()
@@ -1812,6 +1883,7 @@ final class KeyboardViewController: UIInputViewController,
         proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
         proxy.unmarkText()
         hasMarkedText = false
+        currentMarkedPreedit = ""
         isGlidePreviewMarked = false
     }
 
@@ -1836,12 +1908,37 @@ final class KeyboardViewController: UIInputViewController,
             isT9: keyboard.board == .t9,
             limit: 3
         )
-        return WordLearner.mergeManualCompletions(
+        let withManual = WordLearner.mergeManualCompletions(
             hits,
             into: base,
             textOf: { $0.text },
             makeManual: { CandidateDisplayItem(text: $0, source: .manualCompletion) }
         )
+        // 中文模式下刚打出 `name@` 再继续打字母（触发 Rime 组字）时，优先在候选首位提示匹配的邮箱后缀
+        if SharedSettings.shared.emailSuffixEnabled,
+           let rawBefore = textDocumentProxy.documentContextBeforeInput {
+            let committedBefore: String
+            if hasMarkedText, !currentMarkedPreedit.isEmpty, rawBefore.hasSuffix(currentMarkedPreedit) {
+                committedBefore = String(rawBefore.dropLast(currentMarkedPreedit.count))
+            } else {
+                committedBefore = rawBefore
+            }
+            if let emailMatch = EmailSuffixPolicy.match(
+                beforeCursor: committedBefore,
+                composingRaw: currentComposingRawInput,
+                customText: SharedSettings.shared.customEmailSuffixes,
+                limit: 4
+            ) {
+                let emailItems = emailMatch.suggestions.map {
+                    CandidateDisplayItem(
+                        text: $0.displayText,
+                        source: .emailSuffix(replaceLength: $0.replaceLength, replacement: $0.replacement)
+                    )
+                }
+                return emailItems + withManual
+            }
+        }
+        return withManual
     }
 
     private func buildImmediateDisplayedCandidates(from allRimeItems: [RimeCandidateItem]) -> [CandidateDisplayItem] {
@@ -1997,16 +2094,19 @@ final class KeyboardViewController: UIInputViewController,
                 let atEnd = snapshot.caret >= UInt((snapshot.preedit ?? "").utf16.count)
                 proxy.setMarkedText(preedit, selectedRange: NSRange(location: atEnd ? utf16Len : min(Int(snapshot.caret), utf16Len), length: 0))
                 hasMarkedText = true
+                currentMarkedPreedit = preedit
                 isGlidePreviewMarked = false
             } else if hasMarkedText {
                 proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
                 proxy.unmarkText()
                 hasMarkedText = false
+                currentMarkedPreedit = ""
                 isGlidePreviewMarked = false
             }
         }
 
         if composing {
+            isShowingEmailSuffixCandidates = false
             closeNonCandidateOverlayPanels(animated: !SharedSettings.shared.disableAnimation)
             loadedCandidates = snapshot.candidates
             hasMoreCandidates = snapshot.hasMoreCandidates
@@ -2044,7 +2144,7 @@ final class KeyboardViewController: UIInputViewController,
         let injectedWords = Set(displayedCandidates.compactMap { item -> String? in
             switch item.source {
             case .rime: return nil
-            case .manualCompletion, .glideAlternate, .typoCorrection: return item.text
+            case .manualCompletion, .emailSuffix, .glideAlternate, .typoCorrection: return item.text
             }
         })
         let appended = next.compactMap { item -> CandidateDisplayItem? in
@@ -2065,6 +2165,7 @@ final class KeyboardViewController: UIInputViewController,
         if isGridExpanded { return candidateGrid }
         if isStatusPanelOpen { return statusPanel }
         if isClipboardPanelOpen { return clipboardPanel }
+        if isQuickPhrasePanelOpen { return quickPhrasePanel }
         if isEmojiPanelOpen { return emojiPickerPanel }
         if isTextEditingPanelOpen { return textEditingPanel }
         return nil
@@ -2074,6 +2175,7 @@ final class KeyboardViewController: UIInputViewController,
         setGridExpanded(false, animated: animated)
         setStatusPanelOpen(false, animated: animated)
         setClipboardPanelOpen(false, animated: animated)
+        setQuickPhrasePanelOpen(false, animated: animated)
         setEmojiPanelOpen(false, animated: animated)
         setTextEditingPanelOpen(false, animated: animated)
     }
@@ -2081,6 +2183,7 @@ final class KeyboardViewController: UIInputViewController,
     private func closeNonCandidateOverlayPanels(animated: Bool) {
         if isStatusPanelOpen { setStatusPanelOpen(false, animated: animated) }
         if isClipboardPanelOpen { setClipboardPanelOpen(false, animated: animated) }
+        if isQuickPhrasePanelOpen { setQuickPhrasePanelOpen(false, animated: animated) }
         if isEmojiPanelOpen { setEmojiPanelOpen(false, animated: animated) }
         if isTextEditingPanelOpen { setTextEditingPanelOpen(false, animated: animated) }
     }
@@ -2163,10 +2266,22 @@ final class KeyboardViewController: UIInputViewController,
             clipboardPanel.isHidden = true
             clipboardPanel.alpha = 1
         }
+        if isQuickPhrasePanelOpen && target !== quickPhrasePanel {
+            isQuickPhrasePanelOpen = false
+            quickPhrasePanel.hideOverlays()
+            if emojiPickerPanelIfLoaded == nil || target !== emojiPickerPanelIfLoaded,
+               textEditingPanelIfLoaded == nil || target !== textEditingPanelIfLoaded {
+                candidateBar.setExtendedBarMode(.none)
+            }
+            quickPhrasePanel.layer.removeAllAnimations()
+            quickPhrasePanel.isHidden = true
+            quickPhrasePanel.alpha = 1
+        }
         if isEmojiPanelOpen && target !== emojiPickerPanel {
             isEmojiPanelOpen = false
             emojiPickerPanel.cancelInteractions()
-            if textEditingPanelIfLoaded == nil || target !== textEditingPanelIfLoaded {
+            if (textEditingPanelIfLoaded == nil || target !== textEditingPanelIfLoaded) &&
+               (quickPhrasePanelIfLoaded == nil || target !== quickPhrasePanelIfLoaded) {
                 candidateBar.setExtendedBarMode(.none)
             }
             emojiPickerPanel.layer.removeAllAnimations()
@@ -2176,7 +2291,8 @@ final class KeyboardViewController: UIInputViewController,
         if isTextEditingPanelOpen && target !== textEditingPanel {
             isTextEditingPanelOpen = false
             textEditingPanel.cancelInteractions()
-            if emojiPickerPanelIfLoaded == nil || target !== emojiPickerPanelIfLoaded {
+            if (emojiPickerPanelIfLoaded == nil || target !== emojiPickerPanelIfLoaded) &&
+               (quickPhrasePanelIfLoaded == nil || target !== quickPhrasePanelIfLoaded) {
                 candidateBar.setExtendedBarMode(.none)
             }
             textEditingPanel.layer.removeAllAnimations()
@@ -2252,6 +2368,30 @@ final class KeyboardViewController: UIInputViewController,
             transitionPanels(from: outgoing, to: clipboardPanel, animated: useAnim)
         } else {
             transitionPanels(from: clipboardPanel, to: keyboard, animated: useAnim)
+        }
+    }
+
+    private func setQuickPhrasePanelOpen(_ open: Bool, animated: Bool = true) {
+        guard isQuickPhrasePanelOpen != open else { return }
+        let useAnim = animated && !SharedSettings.shared.disableAnimation
+        let outgoing = activeOverlayView ?? keyboard
+        if open {
+            commitCurrentCompositionIfNeeded()
+            deactivateOtherOverlayPanels(except: quickPhrasePanel)
+        }
+        isQuickPhrasePanelOpen = open
+        quickPhrasePanel.hideOverlays()
+
+        if open {
+            clearEnglishSuggestions()
+            keyboard.cancelAllInteractions()
+            refreshQuickPhrasesFromStorage()
+            quickPhrasePanel.reloadData()
+            candidateBar.setExtendedBarMode(.titleBar(title: "常用语", showClipboard: true))
+            transitionPanels(from: outgoing, to: quickPhrasePanel, animated: useAnim)
+        } else {
+            candidateBar.setExtendedBarMode(.none)
+            transitionPanels(from: quickPhrasePanel, to: keyboard, animated: useAnim)
         }
     }
 
@@ -2338,13 +2478,15 @@ final class KeyboardViewController: UIInputViewController,
         } completion: { _ in
             let shouldHide: Bool
             if outgoing === self.keyboard {
-                shouldHide = self.isGridExpanded || self.isStatusPanelOpen || self.isClipboardPanelOpen || self.isEmojiPanelOpen || self.isTextEditingPanelOpen
+                shouldHide = self.isGridExpanded || self.isStatusPanelOpen || self.isClipboardPanelOpen || self.isQuickPhrasePanelOpen || self.isEmojiPanelOpen || self.isTextEditingPanelOpen
             } else if outgoing === self.candidateGrid {
                 shouldHide = !self.isGridExpanded
             } else if outgoing === self.statusPanelIfLoaded {
                 shouldHide = !self.isStatusPanelOpen
             } else if outgoing === self.clipboardPanelIfLoaded {
                 shouldHide = !self.isClipboardPanelOpen
+            } else if outgoing === self.quickPhrasePanelIfLoaded {
+                shouldHide = !self.isQuickPhrasePanelOpen
             } else if outgoing === self.emojiPickerPanelIfLoaded {
                 shouldHide = !self.isEmojiPanelOpen
             } else if outgoing === self.textEditingPanelIfLoaded {
@@ -3292,6 +3434,10 @@ final class KeyboardViewController: UIInputViewController,
         advanceToNextInputMode()
     }
 
+    func keyboardViewDidRequestSymbolPanel(_ view: KeyboardView) {
+        setEmojiPanelOpen(true, mode: .symbol)
+    }
+
     func keyboardViewDidTapDismiss(_ view: KeyboardView) {
         dismissKeyboard()
     }
@@ -3633,6 +3779,10 @@ final class KeyboardViewController: UIInputViewController,
             setClipboardPanelOpen(false)
             return
         }
+        if isQuickPhrasePanelOpen {
+            setQuickPhrasePanelOpen(false)
+            return
+        }
         if isEmojiPanelOpen {
             setEmojiPanelOpen(false)
             return
@@ -3748,6 +3898,7 @@ final class KeyboardViewController: UIInputViewController,
 
     func candidateBarDidTapExtendedBack(_ bar: CandidateBarView) {
         triggerKeyPressFeedback()
+        if isQuickPhrasePanelOpen { setQuickPhrasePanelOpen(false) }
         if isEmojiPanelOpen { setEmojiPanelOpen(false) }
         if isTextEditingPanelOpen { setTextEditingPanelOpen(false) }
     }
@@ -3768,6 +3919,12 @@ final class KeyboardViewController: UIInputViewController,
 
     func emojiPickerDidTapBack(_ panel: EmojiPickerPanelView) {
         setEmojiPanelOpen(false)
+    }
+
+    func emojiPickerDidTapNumbers(_ panel: EmojiPickerPanelView) {
+        setEmojiPanelOpen(false, animated: false)
+        keyboard.layer_ = .numbers
+        refreshPasswordNumberRow()
     }
 
     func emojiPickerDidTapSpace(_ panel: EmojiPickerPanelView) {
@@ -4114,6 +4271,9 @@ final class KeyboardViewController: UIInputViewController,
         case .textEditing:
             setTextEditingPanelOpen(true)
 
+        case .quickPhrase:
+            setQuickPhrasePanelOpen(true)
+
         case .clipSync:
             let sync = ClipSyncManager.shared
             let next = !sync.isEnabled
@@ -4186,6 +4346,7 @@ final class KeyboardViewController: UIInputViewController,
         case .asciiPunct:
             let on = !s.rimeAsciiPunct
             s.rimeAsciiPunct = on
+            keyboard.rimeAsciiPunct = on
             if engineReady {
                 rime.setOption("ascii_punct", value: on)
                 lastSyncedRimeOptions = currentDesiredRimeOptions()
@@ -4215,6 +4376,7 @@ final class KeyboardViewController: UIInputViewController,
             SharedSettings.shared.reloadHotCache()
             SharedSettings.shared.reloadPolishHotCache()
             refreshPersonalCompletionsFromStorage()
+            refreshQuickPhrasesFromStorage()
             applySharedUserSettings()
             updateAppearance(force: true)
             if engineReady {
@@ -4358,6 +4520,17 @@ final class KeyboardViewController: UIInputViewController,
         updateAutoCaps()
     }
 
+    func clipboardPanel(_ panel: ClipboardPanelView, didPasteAndDeleteText text: String, id: String) {
+        englishAssist.onOtherKeyInput()
+        commitCurrentCompositionIfNeeded()
+        insertProcessedText(text, allowAutoSpace: false)
+        if SharedSettings.shared.clipboardReturnAfterPaste {
+            setClipboardPanelOpen(false)
+        }
+        updateAutoCaps()
+        candidateBar.showToast("已粘贴并删除")
+    }
+
     func clipboardPanel(_ panel: ClipboardPanelView, didCopyImageData data: Data) {
         guard hasFullAccess, let img = UIImage(data: data) else {
             candidateBar.showToast("请先开启「允许完全访问」")
@@ -4365,6 +4538,56 @@ final class KeyboardViewController: UIInputViewController,
         }
         UIPasteboard.general.image = img
         candidateBar.showToast("图片已放入剪贴板，长按输入框可粘贴")
+    }
+
+    func clipboardPanel(_ panel: ClipboardPanelView, didCopyAndDeleteImageData data: Data, id: String) {
+        guard hasFullAccess, let img = UIImage(data: data) else {
+            candidateBar.showToast("请先开启「允许完全访问」")
+            return
+        }
+        UIPasteboard.general.image = img
+        candidateBar.showToast("图片已复制并删除")
+    }
+
+    func clipboardPanelDidTapQuickPhrases(_ panel: ClipboardPanelView) {
+        setQuickPhrasePanelOpen(true)
+    }
+
+    // MARK: QuickPhrasePanelViewDelegate
+
+    func quickPhrasePanel(_ panel: QuickPhrasePanelView, didCommit content: String) {
+        englishAssist.onOtherKeyInput()
+        commitCurrentCompositionIfNeeded()
+        insertProcessedText(content, allowAutoSpace: false)
+        if SharedSettings.shared.clipboardReturnAfterPaste {
+            setQuickPhrasePanelOpen(false)
+        }
+        updateAutoCaps()
+    }
+
+    func quickPhrasePanelDidTapManage(_ panel: QuickPhrasePanelView) {
+        if !openHostApp(route: "quickphrase") {
+            candidateBar.showToast("请在 Ifboard 主 App「词库与短语 → 常用语」中管理")
+        }
+    }
+
+    func quickPhrasePanel(_ panel: QuickPhrasePanelView, showToast message: String) {
+        candidateBar.showToast(message)
+    }
+
+    func quickPhrasePanelDidTriggerHaptic(_ panel: QuickPhrasePanelView) {
+        if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+            haptic.impactOccurred()
+            haptic.prepare()
+        }
+    }
+
+    func quickPhrasePanelDidMutateStore(_ panel: QuickPhrasePanelView) {
+        if !SharedSettings.shared.isAppGroupAvailable,
+           let json = QuickPhraseStore.shared.exportJSONString() {
+            SharedSettings.shared.quickPhrasesBridgeJSON = json
+            SettingsBridge.shared.syncInBackground()
+        }
     }
 
     func clipboardPanel(_ panel: ClipboardPanelView, showToast message: String) {
@@ -4639,6 +4862,54 @@ final class KeyboardViewController: UIInputViewController,
             TypoCorrector.shared.clear()
             currentComposingRawInput = ""
             commitCustomWordAndResetRime(item.text)
+
+        case .emailSuffix(let replaceLength, let replacement):
+            if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {
+                haptic.impactOccurred()
+                haptic.prepare()
+            }
+            GlideAlternates.shared.clear()
+            primaryCorrectionWord = nil
+            primaryCorrectionCode = nil
+            TypoCorrector.shared.clear()
+            isShowingEmailSuffixCandidates = false
+            autoSpaceEngine.reset()
+            englishAssist.onOtherKeyInput()
+            isUpdatingProxy = true
+            if hasMarkedText {
+                clearHostMarkedText()
+            }
+            if engineReady && isComposingCached {
+                rime.clearComposition()
+            }
+            isComposingCached = false
+            currentComposingRawInput = ""
+            loadedCandidates = []
+            displayedCandidates = []
+            hasMoreCandidates = false
+            if isGridExpanded {
+                setGridExpanded(false, animated: false)
+            }
+            let proxy = textDocumentProxy
+            var removedChars: [Character] = []
+            if replaceLength > 0 {
+                for _ in 0..<replaceLength {
+                    if let last = proxy.documentContextBeforeInput?.last {
+                        removedChars.append(last)
+                    }
+                    proxy.deleteBackward()
+                }
+            }
+            proxy.insertText(replacement)
+            if removedChars.isEmpty {
+                inputUndoManager.recordInsert(replacement)
+            } else {
+                inputUndoManager.recordReplace(old: String(removedChars.reversed()), new: replacement)
+            }
+            isUpdatingProxy = false
+            candidateBar.updateCandidates([], hasMore: false, resetScroll: true)
+            keyboard.refreshReturnKey()
+            updateAutoCaps()
 
         case .glideAlternate(let code):
             if hasFullAccess && SharedSettings.shared.hapticOnKeyPress {

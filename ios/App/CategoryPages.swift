@@ -511,6 +511,26 @@ struct DictionarySettingsView: View {
 
             Section(header: SectionTitle("联想与短语")) {
                 NavigationLink {
+                    QuickPhrasesView()
+                } label: {
+                    SettingLinkLabel(
+                        title: "常用语",
+                        note: "常用回复、地址或模板，支持多行文本与拖拽排序"
+                    )
+                }
+                .settingAnchor("quickPhrases", highlightedId: highlightedId)
+
+                NavigationLink {
+                    EmailSuffixSettingsView(store: store)
+                } label: {
+                    SettingLinkLabel(
+                        title: "邮箱后缀",
+                        note: store.emailSuffixEnabled ? "输入 @ 自动提示常用及自定义邮箱后缀" : "已关闭"
+                    )
+                }
+                .settingAnchor("emailSuffix", highlightedId: highlightedId)
+
+                NavigationLink {
                     PersonalCompletionsView()
                 } label: {
                     HStack(spacing: 12) {
@@ -1417,6 +1437,20 @@ struct KeyStyleSettingsView: View {
                     )
                     .settingAnchor("splitKeyShape", highlightedId: highlightedId)
                 }
+
+                SettingToggleRow(
+                    title: "点「?123」或「符」打开分类符号面板",
+                    note: SettingDescriptions.symbolKeyOpensPicker,
+                    isOn: $store.symbolKeyOpensPicker
+                )
+                .settingAnchor("symbolKeyOpensPicker", highlightedId: highlightedId)
+
+                SettingToggleRow(
+                    title: "符号键盘中文标点",
+                    note: SettingDescriptions.symbolChinesePunctuation,
+                    isOn: $store.symbolChinesePunctuation
+                )
+                .settingAnchor("symbolChinesePunctuation", highlightedId: highlightedId)
             }
 
             Section(header: SectionTitle("九键与数字键盘")) {

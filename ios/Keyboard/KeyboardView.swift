@@ -54,6 +54,8 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardViewDidTapReturn(_ view: KeyboardView)
     func keyboardViewDidTapLangSwitch(_ view: KeyboardView)
     func keyboardViewDidTapGlobe(_ view: KeyboardView)
+    /// 开启「?123 / 符 打开分类符号面板」后点击符号入口键时触发
+    func keyboardViewDidRequestSymbolPanel(_ view: KeyboardView)
 
     /// 空格键 / 语言键长按选中输入模式或方案
     func keyboardViewDidTapDismiss(_ view: KeyboardView)
@@ -154,7 +156,8 @@ final class KeyboardView: UIView {
             let newLayout = effectiveLetterLayout
             let oldSemi = !oldValue && activeSchema.usesSemicolonInAlphabet
             let newSemi = usesSemicolonOnL
-            if oldLayout != newLayout || oldSemi != newSemi || activeSchema.board != .full {
+            let inSymbols = (layer_ == .symbols1 || layer_ == .symbols2)
+            if oldLayout != newLayout || oldSemi != newSemi || activeSchema.board != .full || (inSymbols && symbolChinesePunctuation) {
                 relayout()
             } else {
                 invalidateStaticKeys()
@@ -298,6 +301,35 @@ final class KeyboardView: UIView {
     /// 拆分后「符」「123」的圆角形状
     var splitKeyShape: SplitKeyShape = .follow {
         didSet { if oldValue != splitKeyShape { relayout() } }
+    }
+
+    /// 点「?123」或「符」时是否直接打开分类符号面板
+    var symbolKeyOpensPicker = false
+
+    /// 符号键盘中文标点开关（中文模式且未开英文标点时自动映射为中文标点）
+    var symbolChinesePunctuation = false {
+        didSet {
+            if oldValue != symbolChinesePunctuation, layer_ == .symbols1 || layer_ == .symbols2 {
+                relayout()
+            }
+        }
+    }
+
+    /// 当前 Rime 是否处于英文半角标点态（用于联动符号键盘中文标点）
+    var rimeAsciiPunct = false {
+        didSet {
+            if oldValue != rimeAsciiPunct, symbolChinesePunctuation, layer_ == .symbols1 || layer_ == .symbols2 {
+                relayout()
+            }
+        }
+    }
+
+    private var effectiveChineseSymbolPunct: Bool {
+        SymbolChinesePunctuationPolicy.shouldUseChinesePunctuation(
+            settingEnabled: symbolChinesePunctuation,
+            isAsciiMode: isAsciiMode,
+            rimeAsciiPunct: rimeAsciiPunct
+        )
     }
 
     /// 当前英文布局是否为紧凑布局（美式/英式紧凑，对应 1.7.6 #21）
@@ -789,6 +821,7 @@ final class KeyboardView: UIView {
             swapSymbolNumber: swapSymbolNumber,
             splitKeyShape: splitKeyShape,
             compactEnglish: isAsciiMode && compactEnglish,
+            useChinesePunct: effectiveChineseSymbolPunct,
             metrics: layoutMetrics
         )
         if layer_ == .numbers || showsT9 {
@@ -2006,9 +2039,16 @@ final class KeyboardView: UIView {
             let idx = smartKeyIndex(hit: hitIdx, at: p)
             let key = keys[idx]
 
-            // 在字母层按下 ?123 或拆分后的「符」：按下的瞬间立即切换到符号层并重绘，不等待任何长按或和弦判定
-            // 拆分模式下点「符」强制进符号页（不走 rememberNumberPad），点「123」走常规 .layer(.numbers) 直接进数字页
+            // 在字母层按下 ?123 或拆分后的「符」：
+            // - 若开启「?123 / 符 打开分类符号面板」（且未走 rememberNumberPad 进数字页），直接回调打开分类符号面板；
+            // - 否则按下的瞬间立即切换到符号层并重绘，支持按住滑选符号。
             if layer_ == .letters, case .layer(.symbols1, let label, _) = key.kind {
+                let openNumbers = (label == "?123") && rememberNumberPad && SharedSettings.shared.lastNumberPad
+                if !openNumbers && symbolKeyOpensPicker {
+                    delegate?.keyboardViewDidPressDown(self, kind: key.kind)
+                    delegate?.keyboardViewDidRequestSymbolPanel(self)
+                    continue
+                }
                 let state = TouchState(
                     keyIndex: idx,
                     key: key,
@@ -2024,7 +2064,6 @@ final class KeyboardView: UIView {
                 slideLineActive = false
                 slideLineFadeStart = nil
                 slideLineAlpha = 0
-                let openNumbers = (label == "?123") && rememberNumberPad && SharedSettings.shared.lastNumberPad
                 layer_ = openNumbers ? .numbers : .symbols1
                 // 在符号层左下角「返回」键上立即给一圈按下反馈，然后触发触感与按键音
                 if let bottomLeft = keys.first(where: { $0.frame.contains(p) }) {
@@ -2909,6 +2948,14 @@ final class KeyboardView: UIView {
         case .backspace:
             delegate?.keyboardViewDidTapBackspace(self)
         case .layer(let target, _, _):
+            if target == .symbols1 && symbolKeyOpensPicker {
+                if layer_ != .letters {
+                    SharedSettings.shared.lastNumberPad = false
+                }
+                layer_ = .letters
+                delegate?.keyboardViewDidRequestSymbolPanel(self)
+                return
+            }
             // 只在符号页和九宫格之间换的时候记；九键自己的「123」不算
             if layer_ != .letters, target != .letters {
                 SharedSettings.shared.lastNumberPad = (target == .numbers)

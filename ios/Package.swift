@@ -42,6 +42,7 @@ let package = Package(
                 "BackupManager.swift",
                 "Batch1CorePolicies.swift",
                 "Batch2CorePolicies.swift",
+                "Batch3CorePolicies.swift",
                 "BeamMath.swift",
                 "CandidateGestures.swift",
                 "ChineseUserDict.swift",

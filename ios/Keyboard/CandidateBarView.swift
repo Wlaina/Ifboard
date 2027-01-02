@@ -15,6 +15,7 @@ struct CandidateDisplayItem: Equatable {
     enum Source: Equatable {
         case rime(UInt)
         case manualCompletion
+        case emailSuffix(replaceLength: Int, replacement: String)
         case glideAlternate(code: String)
         case typoCorrection(code: String)
     }

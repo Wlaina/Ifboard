@@ -378,6 +378,8 @@ struct ClipSyncSettingsView: View {
     @ObservedObject private var localNetPerm = LocalNetworkPermissionChecker.shared
     private let appGroupAvailable = SharedSettings.shared.isAppGroupAvailable
     @State private var backupExpanded: Bool = false
+    @State private var showQRScanner: Bool = false
+    @State private var showPairingQR: Bool = false
 
     var body: some View {
         Form {
@@ -466,11 +468,22 @@ struct ClipSyncSettingsView: View {
                 HStack(spacing: 10) {
                     Button("保存") { vm.savePairingCode() }
                         .buttonStyle(.borderedProminent)
+                    Button("扫码") { showQRScanner = true }
+                        .buttonStyle(.bordered)
                     Button("生成新码") { vm.generatePairingCode() }
                         .buttonStyle(.bordered)
                     if vm.fingerprint != nil {
                         Button("复制") { vm.copyPairingCode() }
                             .buttonStyle(.bordered)
+                    }
+                }
+
+                if vm.fingerprint != nil, let invite = ClipSyncManager.shared.syncInviteText() {
+                    DisclosureGroup("显示配对二维码", isExpanded: $showPairingQR) {
+                        QRCodeCardView(
+                            payload: invite,
+                            caption: "用另一台设备的 Ifboard 扫描即可填入配对信息；二维码等同加密钥匙，请勿分享给他人"
+                        )
                     }
                 }
 
@@ -588,6 +601,19 @@ struct ClipSyncSettingsView: View {
             vm.reload()
             Task {
                 await LocalNetworkPermissionChecker.shared.probe(force: false)
+            }
+        }
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerSheetView(
+                title: "扫描配对二维码",
+                hint: "将其他设备 Ifboard 显示的配对二维码置于框内"
+            ) { scanned in
+                if case .syncInvite(let parsed) = SyncQRPayload.parse(scanned) {
+                    vm.pairingCodeInput = SyncInvite.format(code: parsed.code, relay: parsed.relay)
+                    vm.pairingMessage = "已识别配对信息，请核对后点保存"
+                } else {
+                    vm.pairingMessage = "未识别到有效的配对二维码（需为配对码或「配对码@中转地址」）"
+                }
             }
         }
     }
