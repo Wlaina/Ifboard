@@ -38,6 +38,7 @@ object AiEndpoint {
         Preset("Claude", "https://api.anthropic.com/v1", ""),
         Preset("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", ""),
         Preset("Groq", "https://api.groq.com/openai/v1", "也能识别语音"),
+        Preset("AI API（aiapi.network）", "https://api.aiapi.network/v1", ""),
     )
 
     class Config(val url: String, val model: String, val key: String)
@@ -71,6 +72,7 @@ object AiEndpoint {
     internal fun noThinking(url: String): Pair<String, Any>? = when (url.toHttpUrlOrNull()?.host) {
         "api.deepseek.com", "open.bigmodel.cn", "api.moonshot.cn" -> "thinking" to JSONObject().put("type", "disabled")
         "dashscope.aliyuncs.com", "api.siliconflow.cn" -> "enable_thinking" to false
+        "api.aiapi.network" -> "reasoning_effort" to "none"
         else -> null
     }
 

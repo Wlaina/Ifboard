@@ -71,6 +71,8 @@ class TranslateTest {
     @Test
     fun aiPresets() {
         assertEquals("enable_thinking" to false, AiEndpoint.noThinking("https://api.siliconflow.cn/v1"))
+        assertEquals("reasoning_effort" to "none", AiEndpoint.noThinking("https://api.aiapi.network/v1"))
+        assertEquals("AI API", AiEndpoint.shortName("https://api.aiapi.network/v1"))
         assertNull(AiEndpoint.noThinking("http://192.168.1.5:11434/v1"))
         assertNull(AiEndpoint.noThinking("https://api.openai.com/v1"))
         assertTrue(AiEndpoint.PRESETS.none { "国内" in it.name + it.note })
