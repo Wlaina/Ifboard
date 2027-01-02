@@ -229,6 +229,6 @@ public enum FuzzyExactFirstPolicy {
             }
         }
         guard !exact.isEmpty, !fuzzy.isEmpty else { return candidates }
-        return exact + fuzzy + candidates[splitAt...]
+        return exact + fuzzy + Array(candidates[splitAt...])
     }
 }
